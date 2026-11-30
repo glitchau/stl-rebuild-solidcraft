@@ -210,8 +210,9 @@ which number.
 
 ### Open (for you)
 
-- Whether sketches may be left unconstrained (or constrained less) when that is what lets a part
-  build: it goes against "snapped and constrained" (your plan decision), so I haven't done it.
+- ~~Whether sketches may be left unconstrained (or constrained less) when that is what lets a part
+  build.~~ Answered 2026-12-01: **no**. Sketches stay snapped and constrained; a part that only
+  builds unconstrained is reported as a failure, not built loose.
 - The units mistake in the comment posted on tangency-labs/solidcraft#22139: it says 16–20 µm where
   it should say 0.016–0.02 µm (the script in it is right). Correcting it changes public content,
   so it waits for your OK.
