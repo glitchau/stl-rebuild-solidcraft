@@ -1,0 +1,6 @@
+{
+  "entry": "analyse",
+  "params": {"file": "plate-boss.stl"},
+  "grants": {},
+  "expect": {"error": "permission_denied"}
+}

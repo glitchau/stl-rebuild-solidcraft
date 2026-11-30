@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 80, "width": 50, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}},
+  {"command": "solid.cylinder", "params": {"diameter": 24, "height": 15, "base": [40, 25, 10], "operation": "join"}},
+  {"command": "solid.hole", "params": {"position": [40, 25, 25], "diameter": 12, "extent": "through_all"}}
+]}

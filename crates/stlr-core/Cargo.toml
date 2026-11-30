@@ -1,0 +1,11 @@
+[package]
+name = "stlr-core"
+description = "STL analysis for the STL Rebuild plugin: parsing, welding, segmentation, fitting, deviation"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

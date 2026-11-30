@@ -1,0 +1,36 @@
+{
+  "id": "stl-rebuild",
+  "name": "STL Rebuild",
+  "version": "0.1.0",
+  "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters.",
+  "capabilities": ["commands@0.2"],
+  "runtime": {
+    "module": "stl-rebuild.wasm",
+    "commands": [],
+    "entries": [
+      {
+        "name": "analyse",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "required": ["file"],
+          "properties": {
+            "file": {"type": "string", "title": "STL file", "description": "Its path inside the STL folder approved at install, such as bracket.stl", "default": ""},
+            "units": {"type": "string", "title": "File units", "enum": ["mm", "cm", "m", "in", "ft"], "default": "mm"}
+          }
+        },
+        "slots": [{"kind": "menu", "name": "Analyse STL"}]
+      },
+      {
+        "name": "help",
+        "effect": "read",
+        "input_schema": {"type": "object", "properties": {}},
+        "slots": [{"kind": "menu", "name": "STL Rebuild Help"}]
+      }
+    ],
+    "permissions": {
+      "files": [{"name": "stl", "read": true}]
+    },
+    "limits": {"fuel": 100000000000, "memory_mib": 128, "deadline_ms": 30000}
+  }
+}

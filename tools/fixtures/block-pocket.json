@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}},
+  {"command": "solid.box", "params": {"length": 30, "width": 20, "height": 8, "corner": [15, 10, 12], "operation": "cut"}}
+]}

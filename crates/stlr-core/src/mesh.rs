@@ -1,0 +1,237 @@
+//! An indexed triangle mesh welded from a soup, with the edge adjacency the segmentation walks.
+
+use std::collections::HashMap;
+
+use crate::geom::{self, V3};
+use crate::stl::Soup;
+
+#[derive(Debug, Clone, Default)]
+pub struct Mesh {
+    pub vertices: Vec<V3>,
+    pub triangles: Vec<[u32; 3]>,
+    /// Triangles dropped while welding: two corners on one point, or no area.
+    pub dropped_degenerate: usize,
+    /// The weld distance used, in the file's units.
+    pub weld: f64,
+}
+
+/// What a quick look at a mesh says about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stats {
+    pub triangles: usize,
+    pub vertices: usize,
+    pub bbox_min: V3,
+    pub bbox_max: V3,
+    pub area: f64,
+    /// Signed volume by the divergence theorem: meaningful only for a closed, oriented mesh.
+    pub volume: f64,
+    /// Edges used by one triangle only (holes in the surface).
+    pub open_edges: usize,
+    /// Edges used by more than two triangles.
+    pub nonmanifold_edges: usize,
+    /// Edges whose two triangles run along it the same way (flipped neighbours).
+    pub misoriented_edges: usize,
+}
+
+impl Stats {
+    pub fn closed(&self) -> bool {
+        self.open_edges == 0 && self.nonmanifold_edges == 0 && self.misoriented_edges == 0
+    }
+}
+
+impl Mesh {
+    /// Weld corners closer than `rel_tol` times the box diagonal (CAD exports share exact
+    /// coordinates, so a tiny tolerance only merges float noise).
+    pub fn weld(soup: &Soup, rel_tol: f64) -> Mesh {
+        let Some((lo, hi)) = geom::bounds(soup.triangles.iter().flatten().copied()) else {
+            return Mesh::default();
+        };
+        let diag = geom::norm(geom::sub(hi, lo)).max(1e-12);
+        let tol = (rel_tol * diag).max(1e-12);
+        let cell = |p: V3| -> [i64; 3] {
+            // Coordinates are finite and bounded by the box, so the cast is in range.
+            [0, 1, 2].map(|k| ((p[k] - lo[k]) / tol).floor() as i64)
+        };
+        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let mut vertices: Vec<V3> = Vec::new();
+        let mut find_or_add = |p: V3, vertices: &mut Vec<V3>| -> u32 {
+            let c = cell(p);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(ids) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
+                            for &id in ids {
+                                let q = vertices.get(id as usize).copied().unwrap_or([f64::NAN; 3]);
+                                if geom::norm(geom::sub(p, q)) <= tol {
+                                    return id;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let id = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
+            vertices.push(p);
+            grid.entry(c).or_default().push(id);
+            id
+        };
+        let mut triangles = Vec::with_capacity(soup.triangles.len());
+        let mut dropped = 0;
+        for t in &soup.triangles {
+            let ids = t.map(|p| find_or_add(p, &mut vertices));
+            let area2 = geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0])));
+            if ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2] || area2 <= tol * tol {
+                dropped += 1;
+                continue;
+            }
+            triangles.push(ids);
+        }
+        Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol }
+    }
+
+    pub fn corners(&self, t: usize) -> Option<[V3; 3]> {
+        let ids = self.triangles.get(t)?;
+        Some([
+            *self.vertices.get(ids[0] as usize)?,
+            *self.vertices.get(ids[1] as usize)?,
+            *self.vertices.get(ids[2] as usize)?,
+        ])
+    }
+
+    /// Unit normal (by corner order) and area of triangle `t`.
+    pub fn normal_area(&self, t: usize) -> Option<(V3, f64)> {
+        let [a, b, c] = self.corners(t)?;
+        let n = geom::cross(geom::sub(b, a), geom::sub(c, a));
+        let len = geom::norm(n);
+        Some((geom::unit(n)?, 0.5 * len))
+    }
+
+    /// For each triangle, its neighbour across each edge (edge k runs from corner k to k+1), when
+    /// exactly one other triangle shares that edge. Non-manifold and open edges have none.
+    pub fn neighbours(&self) -> Vec<[Option<u32>; 3]> {
+        let mut by_edge: HashMap<(u32, u32), Vec<(u32, u8)>> = HashMap::new();
+        for (t, ids) in self.triangles.iter().enumerate() {
+            for k in 0..3u8 {
+                let a = ids[usize::from(k)];
+                let b = ids[usize::from((k + 1) % 3)];
+                let key = (a.min(b), a.max(b));
+                by_edge.entry(key).or_default().push((u32::try_from(t).unwrap_or(u32::MAX), k));
+            }
+        }
+        let mut out = vec![[None; 3]; self.triangles.len()];
+        for users in by_edge.values() {
+            if let [(t0, k0), (t1, k1)] = users.as_slice() {
+                if let Some(slot) = out.get_mut(*t0 as usize) {
+                    slot[usize::from(*k0)] = Some(*t1);
+                }
+                if let Some(slot) = out.get_mut(*t1 as usize) {
+                    slot[usize::from(*k1)] = Some(*t0);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn stats(&self) -> Stats {
+        let (bbox_min, bbox_max) = geom::bounds(self.vertices.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let mut area = 0.0;
+        let mut volume = 0.0;
+        for t in 0..self.triangles.len() {
+            if let Some([a, b, c]) = self.corners(t) {
+                // Relative to the box corner, so a part far from the origin keeps its precision.
+                let (a, b, c) = (geom::sub(a, bbox_min), geom::sub(b, bbox_min), geom::sub(c, bbox_min));
+                area += 0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)));
+                volume += geom::dot(a, geom::cross(b, c)) / 6.0;
+            }
+        }
+        let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
+        for ids in &self.triangles {
+            for k in 0..3 {
+                *directed.entry((ids[k], ids[(k + 1) % 3])).or_default() += 1;
+            }
+        }
+        let (mut open, mut nonmanifold, mut misoriented) = (0, 0, 0);
+        let mut seen: HashMap<(u32, u32), ()> = HashMap::new();
+        for &(a, b) in directed.keys() {
+            let key = (a.min(b), a.max(b));
+            if seen.insert(key, ()).is_some() {
+                continue;
+            }
+            let fwd = directed.get(&(key.0, key.1)).copied().unwrap_or(0);
+            let back = directed.get(&(key.1, key.0)).copied().unwrap_or(0);
+            match (fwd, back) {
+                (1, 1) => {}
+                (1, 0) | (0, 1) => open += 1,
+                (2, 0) | (0, 2) => misoriented += 1,
+                _ => nonmanifold += 1,
+            }
+        }
+        Stats {
+            triangles: self.triangles.len(),
+            vertices: self.vertices.len(),
+            bbox_min,
+            bbox_max,
+            area,
+            volume,
+            open_edges: open,
+            nonmanifold_edges: nonmanifold,
+            misoriented_edges: misoriented,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A closed, outward-facing axis-aligned box as a soup, for tests across the crate.
+    pub fn box_soup(lo: V3, hi: V3) -> Soup {
+        let p = |i: usize| -> V3 {
+            [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ]
+        };
+        // Quads by corner index, counter-clockwise seen from outside.
+        let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        let mut triangles = Vec::new();
+        for q in quads {
+            triangles.push([p(q[0]), p(q[1]), p(q[2])]);
+            triangles.push([p(q[0]), p(q[2]), p(q[3])]);
+        }
+        Soup { triangles, ascii: false }
+    }
+
+    #[test]
+    fn box_stats() {
+        let mesh = Mesh::weld(&box_soup([1.0, 2.0, 3.0], [11.0, 7.0, 5.0]), 1e-9);
+        let s = mesh.stats();
+        assert_eq!((s.triangles, s.vertices), (12, 8));
+        assert!(s.closed(), "{s:?}");
+        assert!((s.volume - 100.0).abs() < 1e-9, "{}", s.volume);
+        assert!((s.area - 2.0 * (50.0 + 20.0 + 10.0)).abs() < 1e-9);
+        assert!(mesh.neighbours().iter().flatten().all(Option::is_some));
+    }
+
+    #[test]
+    fn holes_and_flips_are_counted() {
+        let mut soup = box_soup([0.0; 3], [1.0; 3]);
+        soup.triangles.pop();
+        let s = Mesh::weld(&soup, 1e-9).stats();
+        assert_eq!(s.open_edges, 3);
+        let mut soup = box_soup([0.0; 3], [1.0; 3]);
+        soup.triangles[0].swap(1, 2);
+        assert!(Mesh::weld(&soup, 1e-9).stats().misoriented_edges > 0);
+    }
+
+    #[test]
+    fn degenerate_triangles_are_dropped() {
+        let mut soup = box_soup([0.0; 3], [1.0; 3]);
+        soup.triangles.push([[0.0; 3], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+        soup.triangles.push([[0.0; 3], [0.0; 3], [1.0, 1.0, 0.0]]);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        assert_eq!(mesh.dropped_degenerate, 2);
+        assert_eq!(mesh.triangles.len(), 12);
+    }
+}

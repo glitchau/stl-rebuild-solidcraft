@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "YZ", "name": "Profile"}},
+  {"command": "sketch.line", "params": {"points": [[0, 0], [30, 0], [30, 5], [8, 5], [8, 25], [0, 25]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 40, "body_name": "Angle"}}
+]}

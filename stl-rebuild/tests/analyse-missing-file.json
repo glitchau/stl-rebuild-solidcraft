@@ -1,0 +1,6 @@
+{
+  "entry": "analyse",
+  "params": {"file": "no-such.stl"},
+  "grants": {"folders": [{"name": "stl", "read": true, "from": "stl"}]},
+  "expect": {"error": "invalid_input", "message": "no such file"}
+}

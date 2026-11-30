@@ -1,0 +1,17 @@
+[package]
+name = "stlr-plugin"
+description = "The STL Rebuild SolidCraft plugin component"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+stlr-core = { path = "../stlr-core" }
+serde_json = "1"
+wit-bindgen = "0.63"
+
+[lints]
+workspace = true

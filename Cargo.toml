@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/stlr-core", "crates/stlr-plugin"]
+# The plugin crate links SolidCraft host imports and builds only for wasm32-unknown-unknown.
+default-members = ["crates/stlr-core"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1

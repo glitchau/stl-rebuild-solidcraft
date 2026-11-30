@@ -1,0 +1,27 @@
+//! The STL Rebuild plugin component: SolidCraft calls `execute` with an entry name and its
+//! parameters; the analysis lives in `stlr-core`, this crate only talks to the host.
+
+wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+
+mod entries;
+mod host;
+
+use craft::plugin::types::PluginError;
+use exports::craft::plugin::entry::Guest;
+
+struct Plugin;
+
+impl Guest for Plugin {
+    fn execute(entry: String, params: String) -> Result<String, PluginError> {
+        let params: serde_json::Value =
+            serde_json::from_str(&params).map_err(|e| host::invalid("params", e))?;
+        let reply = match entry.as_str() {
+            "help" => entries::help(),
+            "analyse" => entries::analyse(&params)?,
+            _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
+        };
+        Ok(reply.to_string())
+    }
+}
+
+export!(Plugin);

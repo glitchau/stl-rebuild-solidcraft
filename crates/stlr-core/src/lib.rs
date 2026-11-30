@@ -1,0 +1,7 @@
+//! The analysis half of the STL Rebuild plugin. Nothing here knows about SolidCraft: it reads an
+//! STL, finds the surfaces and features it is made of, and says what to build. Every algorithm is
+//! written from first principles or from papers; no code from other CAD tools is used.
+
+pub mod geom;
+pub mod mesh;
+pub mod stl;

@@ -1,0 +1,4 @@
+{
+  "entry": "help",
+  "expect": {"reply": {"result": {}}}
+}
