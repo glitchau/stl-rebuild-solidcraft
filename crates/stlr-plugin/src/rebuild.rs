@@ -372,6 +372,9 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent) -> Result<V
             stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
         )));
     }
+    if let Some(why) = entries::size_problem(&stats) {
+        return Err(PluginError::Unsupported(why));
+    }
     let Choice { prism, axis, rounds, sides, fixed_main } = choose(&mesh, settings.tolerance, intent)?;
     let merge = (settings.tolerance * 0.1).max(1e-5);
     if prism.slabs.len() > MAX_SLABS {

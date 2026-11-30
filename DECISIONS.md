@@ -274,3 +274,34 @@ which number.
     applied; a worse choice (the spool as extrusions) is reported outside tolerance. The trial
     agent was Claude Code over the CLI harness; I didn't run it through the in-app Assistant,
     which needs you to approve each plugin call.
+
+## M6: hardening (2026-12-01)
+
+63. **Fuzzing is a deterministic test, not cargo-fuzz** (`crates/stlr-core/tests/fuzz.rs`):
+    random bytes, mutated binary and ASCII files (flipped, cut, lying counts, junk inserted),
+    awkward meshes (degenerate, open, inside out, duplicated, flat, huge, tiny, far away, thin,
+    tilted, fine, scattered) and random section outlines, through every stage the plugin runs
+    before it asks SolidCraft anything. A fixed seed, so a failure repeats; 300 cases per kind by
+    default, `STLR_FUZZ_CASES` for more. 20,000 per kind in a debug build (overflow checks on):
+    no panic, nothing slow. cargo-fuzz needs a nightly toolchain and isn't set up here.
+64. **Hostile files through the real plugin** (`tools/make_hostile.py`, 14 plugin tests): each
+    ends in a stated error (`invalid_input` for a broken file, `unsupported` for one it can't
+    rebuild), never a trap. New checks: a file whose triangles all have no area, and a part
+    over 100 m or under 0.01 mm across ("check the file's units"), which before reached
+    SolidCraft's importer and failed there. An inside-out STL is rebuilt (SolidCraft turns it
+    the right way out) rather than refused.
+65. **Analysis work is done once per mesh.** The patch segmentation and the candidate directions
+    are cached on the mesh; `analyse` ran out of fuel on a 500,000-triangle file because every
+    candidate redid them. It now takes 3 s.
+66. **A file may have at most 500,000 triangles**, refused with a clear message before anything
+    is built. A plugin has 128 MiB at most (SolidCraft's ceiling), and the old message told the
+    user to ask the author to raise it. Edge lookups, the weld grid and the segmentation now use
+    flat arrays instead of maps of lists, and the file's bytes are freed before welding: that
+    took `analyse` from failing at 750,000 triangles to working, and rebuild to 500,000 (600,000
+    still runs out). Your STLs are all under 30,000. Going further means reading binary files in
+    parts and keeping triangles as f32; I've left that for when a real part needs it.
+67. **Speed:** the second_box run takes 234 s: 98 s in SolidCraft's kernel booleans, 2 s in
+    tessellation, and 134 s in the rest (other SolidCraft commands and the plugin's own work).
+    It is inside your 10-minute limit, so I've stopped there; splitting the 134 s needs timing
+    inside the plugin. Results on your STLs are unchanged by M6 (same verdicts and numbers to the
+    last digit).

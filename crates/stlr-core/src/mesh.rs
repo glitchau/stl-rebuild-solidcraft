@@ -13,6 +13,11 @@ pub struct Mesh {
     pub dropped_degenerate: usize,
     /// The weld distance used, in the file's units.
     pub weld: f64,
+    /// [`crate::segment::patches`] at [`crate::segment::SHARP_DEG`], made once: every stage of
+    /// the analysis asks for it, and on a big mesh it is most of the cost.
+    sharp_patches: std::sync::OnceLock<crate::segment::Patches>,
+    /// The direction analysis's per-patch sums and candidate directions, made once.
+    pub(crate) directions_cache: std::sync::OnceLock<crate::prism::Shared>,
 }
 
 /// What a quick look at a mesh says about it.
@@ -52,27 +57,33 @@ impl Mesh {
             // Coordinates are finite and bounded by the box, so the cast is in range.
             [0, 1, 2].map(|k| ((p[k] - lo[k]) / tol).floor() as i64)
         };
-        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
-        let mut vertices: Vec<V3> = Vec::new();
+        // Each grid cell holds its newest vertex; `next` chains to the cell's earlier ones. Lean
+        // on purpose: a plugin run has 128 MiB at most, and a Vec per cell cost more than the
+        // triangles themselves.
+        // A closed mesh has about half as many vertices as triangles.
+        let expect = soup.triangles.len() / 2 + 16;
+        let mut grid: HashMap<[i64; 3], u32> = HashMap::with_capacity(expect);
+        let mut next: Vec<u32> = Vec::with_capacity(expect);
+        let mut vertices: Vec<V3> = Vec::with_capacity(expect);
         let mut find_or_add = |p: V3, vertices: &mut Vec<V3>| -> u32 {
             let c = cell(p);
             for dx in -1..=1 {
                 for dy in -1..=1 {
                     for dz in -1..=1 {
-                        if let Some(ids) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
-                            for &id in ids {
-                                let q = vertices.get(id as usize).copied().unwrap_or([f64::NAN; 3]);
-                                if geom::norm(geom::sub(p, q)) <= tol {
-                                    return id;
-                                }
+                        let mut at = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]).copied();
+                        while let Some(id) = at.filter(|id| *id != u32::MAX) {
+                            let q = vertices.get(id as usize).copied().unwrap_or([f64::NAN; 3]);
+                            if geom::norm(geom::sub(p, q)) <= tol {
+                                return id;
                             }
+                            at = next.get(id as usize).copied();
                         }
                     }
                 }
             }
             let id = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
             vertices.push(p);
-            grid.entry(c).or_default().push(id);
+            next.push(grid.insert(c, id).unwrap_or(u32::MAX));
             id
         };
         let mut triangles = Vec::with_capacity(soup.triangles.len());
@@ -88,7 +99,7 @@ impl Mesh {
             }
             triangles.push(ids);
         }
-        Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol }
+        Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }
     }
 
     pub fn corners(&self, t: usize) -> Option<[V3; 3]> {
@@ -111,18 +122,22 @@ impl Mesh {
     /// For each triangle, its neighbour across each edge (edge k runs from corner k to k+1), when
     /// exactly one other triangle shares that edge. Non-manifold and open edges have none.
     pub fn neighbours(&self) -> Vec<[Option<u32>; 3]> {
-        let mut by_edge: HashMap<(u32, u32), Vec<(u32, u8)>> = HashMap::new();
+        // Every half-edge as (edge key, triangle and side), sorted so an edge's users sit
+        // together. Flat arrays, not a map of lists: a plugin run has 128 MiB at most.
+        let mut half: Vec<(u64, u32, u8)> = Vec::with_capacity(3 * self.triangles.len());
         for (t, ids) in self.triangles.iter().enumerate() {
             for k in 0..3u8 {
                 let a = ids[usize::from(k)];
                 let b = ids[usize::from((k + 1) % 3)];
-                let key = (a.min(b), a.max(b));
-                by_edge.entry(key).or_default().push((u32::try_from(t).unwrap_or(u32::MAX), k));
+                let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+                half.push((key, u32::try_from(t).unwrap_or(u32::MAX), k));
             }
         }
+        half.sort_unstable();
         let mut out = vec![[None; 3]; self.triangles.len()];
-        for users in by_edge.values() {
-            if let [(t0, k0), (t1, k1)] = users.as_slice() {
+        // An edge with exactly two users links them; one used once or three times links nothing.
+        for run in half.chunk_by(|x, y| x.0 == y.0) {
+            if let [(_, t0, k0), (_, t1, k1)] = run {
                 if let Some(slot) = out.get_mut(*t0 as usize) {
                     slot[usize::from(*k0)] = Some(*t1);
                 }
@@ -132,6 +147,11 @@ impl Mesh {
             }
         }
         out
+    }
+
+    /// The patches at the usual angle, computed on first use.
+    pub fn sharp_patches(&self) -> &crate::segment::Patches {
+        self.sharp_patches.get_or_init(|| crate::segment::compute(self, crate::segment::SHARP_DEG))
     }
 
     pub fn stats(&self) -> Stats {
@@ -146,21 +166,20 @@ impl Mesh {
                 volume += geom::dot(a, geom::cross(b, c)) / 6.0;
             }
         }
-        let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
+        // Each edge's uses, as (edge key, true when it runs from the lower to the higher vertex),
+        // sorted so an edge's uses sit together: flat arrays fit a plugin's 128 MiB, maps don't.
+        let mut uses: Vec<(u64, bool)> = Vec::with_capacity(3 * self.triangles.len());
         for ids in &self.triangles {
             for k in 0..3 {
-                *directed.entry((ids[k], ids[(k + 1) % 3])).or_default() += 1;
+                let (a, b) = (ids[k], ids[(k + 1) % 3]);
+                uses.push(((u64::from(a.min(b)) << 32) | u64::from(a.max(b)), a < b));
             }
         }
+        uses.sort_unstable();
         let (mut open, mut nonmanifold, mut misoriented) = (0, 0, 0);
-        let mut seen: HashMap<(u32, u32), ()> = HashMap::new();
-        for &(a, b) in directed.keys() {
-            let key = (a.min(b), a.max(b));
-            if seen.insert(key, ()).is_some() {
-                continue;
-            }
-            let fwd = directed.get(&(key.0, key.1)).copied().unwrap_or(0);
-            let back = directed.get(&(key.1, key.0)).copied().unwrap_or(0);
+        for run in uses.chunk_by(|x, y| x.0 == y.0) {
+            let fwd = run.iter().filter(|u| u.1).count();
+            let back = run.len() - fwd;
             match (fwd, back) {
                 (1, 1) => {}
                 (1, 0) | (0, 1) => open += 1,

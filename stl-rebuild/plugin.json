@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters. Agents: call stl-rebuild.help first; it has the workflow and the recipe format.",
   "capabilities": [
     "commands@0.2",

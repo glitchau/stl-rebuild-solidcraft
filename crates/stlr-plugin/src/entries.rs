@@ -61,13 +61,47 @@ pub fn load(params: &Value) -> Result<(Mesh, bool), PluginError> {
     let path = params.get("file").and_then(Value::as_str).unwrap_or("");
     let bytes = host::read_stl(path, folder(params))?;
     let mut soup = stl::parse(&bytes).map_err(|e| host::invalid("file", e))?;
+    // The file's bytes go before welding: with the triangles and the weld's grid, all three
+    // would not fit in the plugin's memory for a big file.
+    drop(bytes);
+    if soup.triangles.len() > MAX_TRIANGLES {
+        return Err(PluginError::Unsupported(format!(
+            "the file has {} triangles; this plugin rebuilds at most {MAX_TRIANGLES} in the memory SolidCraft gives it (128 MiB). Export the part from CAD with a coarser tolerance",
+            soup.triangles.len()
+        )));
+    }
     let s = unit_scale(params)?;
     if s != 1.0 {
         for p in soup.triangles.iter_mut().flatten() {
             *p = p.map(|v| v * s);
         }
     }
-    Ok((Mesh::weld(&soup, 1e-9), soup.ascii))
+    let mesh = Mesh::weld(&soup, 1e-9);
+    if mesh.triangles.is_empty() {
+        return Err(host::invalid("file", format!("all {} triangles in the file have no area", soup.triangles.len())));
+    }
+    Ok((mesh, soup.ascii))
+}
+
+/// The most triangles a rebuild takes in SolidCraft's 128 MiB: a 500,000-triangle cylinder
+/// rebuilds and a 600,000-triangle one runs out of memory (plugin 0.6.0; decision 66).
+pub const MAX_TRIANGLES: usize = 500_000;
+
+/// The largest and smallest part this plugin rebuilds, across its largest size, in mm. SolidCraft
+/// models in mm with fixed tolerances; a part far outside this is nearly always in other units.
+pub const MAX_SIZE_MM: f64 = 1.0e5;
+pub const MIN_SIZE_MM: f64 = 0.01;
+
+/// Why a part this size can't be rebuilt, or `None`.
+pub fn size_problem(stats: &stlr_core::mesh::Stats) -> Option<String> {
+    let size = (0..3).map(|k| stats.bbox_max[k] - stats.bbox_min[k]).fold(0.0, f64::max);
+    if size > MAX_SIZE_MM {
+        Some(format!("the part is {size:.3e} mm across, too big to rebuild (at most {MAX_SIZE_MM:.0} mm): check the file's units"))
+    } else if size < MIN_SIZE_MM {
+        Some(format!("the part is {size:.3e} mm across, too small to rebuild (at least {MIN_SIZE_MM} mm): check the file's units"))
+    } else {
+        None
+    }
 }
 
 pub fn analyse(params: &Value) -> Result<Value, PluginError> {
@@ -83,6 +117,9 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     }
     if s.volume < 0.0 {
         notes.push("the triangles face inwards".to_string());
+    }
+    if let Some(why) = size_problem(&s) {
+        notes.push(why);
     }
     if mesh.dropped_degenerate > 0 {
         notes.push(format!("{} triangles with no area were left out", mesh.dropped_degenerate));

@@ -1,0 +1,23 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "bad-garbage.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "more than the"
+  }
+}

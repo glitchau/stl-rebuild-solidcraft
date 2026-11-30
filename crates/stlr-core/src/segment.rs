@@ -66,6 +66,14 @@ fn flood(of: &mut [u32], neighbours: &[[Option<u32>; 3]], first: u32, skip: &[bo
 /// (A flat face of two triangles stays with its smooth neighbours: a cylinder's facets come in
 /// pairs too.)
 pub fn patches(mesh: &Mesh, sharp_deg: f64) -> Patches {
+    if sharp_deg == SHARP_DEG {
+        return mesh.sharp_patches().clone();
+    }
+    compute(mesh, sharp_deg)
+}
+
+/// [`patches`], computed (the mesh caches the usual angle's).
+pub(crate) fn compute(mesh: &Mesh, sharp_deg: f64) -> Patches {
     let cos_sharp = sharp_deg.to_radians().cos();
     // Coplanar: normals within 0.2 degrees (CAD faces are exactly flat; a cylinder's facets
     // turn by its chord angle, a degree or more).
@@ -94,7 +102,6 @@ pub fn patches(mesh: &Mesh, sharp_deg: f64) -> Patches {
         if l > 0.0 { 2.0 * area(t) / l } else { 0.0 }
     };
     let mut size = vec![(0usize, 0.0f64, 0.0f64); regions as usize];
-    let mut around: Vec<Vec<f64>> = vec![Vec::new(); regions as usize];
     let mut total = 0.0;
     for (t, &r) in flat.iter().enumerate() {
         total += area(t);
@@ -103,28 +110,42 @@ pub fn patches(mesh: &Mesh, sharp_deg: f64) -> Patches {
             s.1 += area(t);
             s.2 = s.2.max(longest(t));
         }
+    }
+    // Small regions of three or more triangles are judged by the triangles around them: their
+    // widths, gathered for those regions only and in one flat list (a list per region cost more
+    // than the mesh on a fine cylinder, where nearly every facet is a region of its own).
+    let judged = |s: &(usize, f64, f64)| s.0 >= 3 && s.1 < 1e-3 * total && s.1 >= 1e-5 * total;
+    let mut around: Vec<(u32, f64)> = Vec::new();
+    for (t, &r) in flat.iter().enumerate() {
+        if !size.get(r as usize).is_some_and(judged) {
+            continue;
+        }
         for &u in neighbours.get(t).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
-            if flat.get(u as usize) != Some(&r)
-                && let Some(list) = around.get_mut(r as usize)
-            {
-                list.push(width(u as usize));
+            if flat.get(u as usize) != Some(&r) {
+                around.push((r, width(u as usize)));
             }
         }
     }
+    around.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut median = vec![0.0f64; regions as usize];
+    for run in around.chunk_by(|a, b| a.0 == b.0) {
+        if let (Some(m), Some(mid)) = (median.get_mut(run[0].0 as usize), run.get(run.len() / 2)) {
+            *m = mid.1;
+        }
+    }
+    drop(around);
     let face_regions: Vec<bool> = size
         .iter()
-        .zip(around.iter_mut())
-        .map(|(s, widths)| {
+        .zip(&median)
+        .map(|(s, &median)| {
             if s.0 < 3 {
                 return false;
             }
             if s.1 >= 1e-3 * total {
                 return true;
             }
-            widths.sort_by(f64::total_cmp);
-            let median = widths.get(widths.len() / 2).copied().unwrap_or(0.0);
             let own = if s.2 > 0.0 { s.1 / s.2 } else { 0.0 };
-            s.1 >= 1e-5 * total && median > 0.0 && own >= 3.0 * median
+            judged(s) && median > 0.0 && own >= 3.0 * median
         })
         .collect();
     let is_face = |t: usize| flat.get(t).and_then(|r| face_regions.get(*r as usize)).copied().unwrap_or(false);

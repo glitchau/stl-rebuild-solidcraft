@@ -524,3 +524,18 @@ mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4
   Experiments that make 20mm build but break the other two are on branch `wip/near-coincident`.
   The root cause there is SolidCraft's auto-constrain moving drawn points, differently in each
   sketch.
+
+### 2026-12-01: M5 and M6 (versions 0.6.0, 0.7.0)
+
+- M5: `analyse` lists candidates (route, direction, share explained, the plugin's choice) each
+  with a recipe; a new `build` entry builds exactly a recipe; `rebuild` and `build` reply with the
+  recipe that repeats the run and save it in the design. Recipes hold choices and names only,
+  never geometry or tolerance (decisions 56–62). Agent guidance: the `help` entry, a Claude Code
+  skill (`agent/skills/stl-rebuild/`) and a prompt for the in-app Assistant. Trial on 5 parts:
+  every name applied and the check identical; a worse choice is reported outside tolerance.
+- M6: deterministic fuzz tests (80,000 cases, no panic), 14 hostile-file plugin tests (each a
+  stated error, never a trap), clear refusals for degenerate, too big or too small parts and
+  over 500,000 triangles; analysis cached per mesh and flat-array edge lookups, so 500,000
+  triangles analyse in 3 s and rebuild in 8 s (decisions 63–67).
+- 41 plugin tests, 44 core unit tests, 4 fuzz tests, 7 fixture tests, 3 plugin unit tests.
+

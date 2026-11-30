@@ -8,7 +8,7 @@
 
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
-use crate::segment::{self, Patches};
+use crate::segment::Patches;
 
 /// How far from square or parallel a triangle's normal may be and still count (sine of the angle).
 /// Float32 STL coordinates put about 1e-6 of noise on a facet's normal; 1e-3 is about 0.06°.
@@ -109,7 +109,27 @@ fn candidates(mesh: &Mesh, max: usize) -> Vec<V3> {
     groups.into_iter().take(max).map(|(n, _)| n).collect()
 }
 
+/// What every direction question starts from, worked out once per mesh: the sums of each patch
+/// at the usual angle, and the candidate directions.
+#[derive(Debug, Clone)]
+pub(crate) struct Shared {
+    sums: Vec<PatchSums>,
+    candidates: Vec<V3>,
+}
+
+/// The mesh's [`Shared`], computed on first use.
+fn shared(mesh: &Mesh) -> &Shared {
+    mesh.directions_cache.get_or_init(|| Shared {
+        sums: patch_sums(mesh, mesh.sharp_patches()),
+        candidates: candidates(mesh, CANDIDATE_COUNT),
+    })
+}
+
+/// How many candidate directions are scored.
+const CANDIDATE_COUNT: usize = 8;
+
 /// Per patch, what it holds: area, and the area-weighted mean of `n` and of `n nᵀ`.
+#[derive(Debug, Clone)]
 struct PatchSums {
     area: f64,
     /// Σ a·n
@@ -187,9 +207,8 @@ fn score(sums: &[PatchSums], d: V3) -> Direction {
 /// surface (each patch a wall or cap for one of them), most explained first, and the share they
 /// explain. Directions that explain nothing new are left out.
 pub fn cover(mesh: &Mesh, max: usize) -> (Vec<Direction>, f64) {
-    let sums = patch_sums(mesh, &segment::patches(mesh, segment::SHARP_DEG));
+    let Shared { sums, candidates: cands } = shared(mesh);
     let total: f64 = sums.iter().map(|p| p.area).sum();
-    let cands = candidates(mesh, 8);
     let mut done = vec![false; sums.len()];
     let mut chosen: Vec<Direction> = Vec::new();
     for _ in 0..max {
@@ -210,7 +229,7 @@ pub fn cover(mesh: &Mesh, max: usize) -> (Vec<Direction>, f64) {
                 *done = true;
             }
         }
-        chosen.push(score(&sums, d));
+        chosen.push(score(sums, d));
     }
     let explained: f64 = sums.iter().zip(&done).filter(|(_, d)| **d).map(|(p, _)| p.area).sum();
     (chosen, if total > 0.0 { explained / total } else { 0.0 })
@@ -218,8 +237,8 @@ pub fn cover(mesh: &Mesh, max: usize) -> (Vec<Direction>, f64) {
 
 /// Directions worth trying, best first.
 pub fn directions(mesh: &Mesh) -> Vec<Direction> {
-    let sums = patch_sums(mesh, &segment::patches(mesh, segment::SHARP_DEG));
-    let mut out: Vec<Direction> = candidates(mesh, 8).into_iter().map(|d| score(&sums, d)).collect();
+    let Shared { sums, candidates } = shared(mesh);
+    let mut out: Vec<Direction> = candidates.iter().map(|d| score(sums, *d)).collect();
     // Prefer the better fit; between equal fits, the direction with more cap area (a plate is
     // extruded through its thickness, not along its length).
     out.sort_by(|a, b| b.fit.total_cmp(&a.fit).then(b.cap_area.total_cmp(&a.cap_area)));
@@ -288,8 +307,8 @@ pub fn best(mesh: &Mesh, merge: f64, min_fit: f64) -> Option<Prism> {
 /// rounds are left out of the sketches and put back as fillets on the cap edges.
 pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
     let d = prism.direction.d;
-    let patches = segment::patches(mesh, segment::SHARP_DEG);
-    let sums = patch_sums(mesh, &patches);
+    let patches = mesh.sharp_patches();
+    let sums = &shared(mesh).sums;
     let members = patches.members();
     let neighbours = mesh.neighbours();
     let eps = 1e-4 * (1.0 + prism.levels.iter().fold(0.0f64, |m, l| m.max(l.abs())));
