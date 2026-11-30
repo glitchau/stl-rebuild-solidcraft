@@ -68,7 +68,10 @@ pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<
         .iter()
         .filter(|s| s.distance(q) <= near)
         .filter(|s| tree.nearest(s.project(p)).is_some_and(|(d, _)| d <= s.mesh_slack(chord)))
+        // The true surface is within a chord of the mesh, so a face farther from `p` than the
+        // mesh plus a chord is not the surface `p` is on (a cylinder beside a fillet's torus).
         .map(|s| s.distance(p))
+        .filter(|d| *d <= mesh_d + chord + 1e-6)
         .fold(f64::INFINITY, f64::min);
     Some(if exact.is_finite() { (exact, true) } else { ((mesh_d - chord).max(0.0), false) })
 }

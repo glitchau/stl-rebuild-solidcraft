@@ -147,6 +147,29 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                 .filter(|g| g.centers.iter().all(|c| dist2(*c, axis_uv).sqrt() > g.r.max(tol)))
                 .collect();
             features::build_holes(ctx, &off_axis, &mut params, &body, &mut features_out)?;
+            // Kept only if they bring the rebuild closer to the STL on average: lugs with a
+            // ramp or a twist are not prisms, and a prism for them can add more than it fixes.
+            let score = |c: &serde_json::Value| {
+                let dv = &c["deviation"];
+                dv["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + dv["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY)
+            };
+            let before = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+            let (kept_features, kept_params) = (features_out.len(), params.0.len());
+            build_lugs(ctx, &sections, axis_uv, origin, &loops, options, band, &projected, &mut params, &body, &mut features_out, &mut notes)?;
+            if features_out.len() > kept_features {
+                let after = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+                if score(&after) >= score(&before) {
+                    step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                    features_out.truncate(kept_features);
+                    params.0.truncate(kept_params);
+                    notes.push(format!(
+                        "material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average ({:.4} mm against {:.4} mm), so it is not a straight prism",
+                        score(&after),
+                        score(&before)
+                    ));
+                }
+            }
         }
         Err(why) => notes.push(format!("holes along the axis were not read: {why}")),
     }
@@ -169,4 +192,101 @@ fn describe_loop(lp: &Loop) -> serde_json::Value {
             profile::Seg::Circle { c, r: rad } => json!(["circle", r(*c), crate::rebuild::round_len(*rad)]),
         })
         .collect::<Vec<_>>())
+}
+
+/// Material inside the bore the revolve lacks (lugs): found in the sections across the axis as
+/// sectors off the bore circle (their angular width and where they are), and drawn from one more
+/// section through the axis at the first one's middle, as what bulges from the agreed profile.
+/// Each is a revolve through its width, symmetric about that section, joined to the body; equal
+/// ones evenly round the axis become one and a circular pattern.
+#[allow(clippy::too_many_arguments)]
+fn build_lugs(
+    ctx: &Context,
+    sections: &[recipe::SlabSection],
+    axis_uv: P2,
+    origin: V3,
+    profile_loops: &[Loop],
+    options: Options,
+    band: f64,
+    projected: &fit::Projected,
+    params: &mut Params,
+    body: &str,
+    features_out: &mut Vec<serde_json::Value>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    // The first slab with lugs: their sectors.
+    let mut sectors: Vec<(f64, f64, f64)> = Vec::new();
+    for sec in sections {
+        for lp in sec.loops.iter().filter(|l| l.circle().is_none()) {
+            if let Some(found) = revolve::lugs(lp, axis_uv, options.same.max(0.01)) {
+                sectors.extend(found.iter().map(|l| {
+                    let (mid, width) = revolve::sector(l, axis_uv);
+                    (mid, width, l.area())
+                }));
+            }
+        }
+        if !sectors.is_empty() {
+            break;
+        }
+    }
+    let Some(&(mid, width, area)) = sectors.first() else { return Ok(()) };
+    let equal: Vec<f64> = sectors.iter().filter(|s| (s.2 - area).abs() <= 0.02 * area && (s.1 - width).abs() < 0.01).map(|s| s.0).collect();
+    let mut angles = equal.clone();
+    angles.sort_by(f64::total_cmp);
+    let pitch = std::f64::consts::TAU / equal.len().max(1) as f64;
+    let even = equal.len() >= 2
+        && angles.windows(2).all(|w| ((w[1] - w[0]) - pitch).abs() < 0.01)
+        && angles.first().zip(angles.last()).is_some_and(|(a, b)| ((a + std::f64::consts::TAU - b) - pitch).abs() < 0.01);
+
+    // The section through the axis at the lug's middle, and what it has beyond the profile.
+    let d = ctx.prism.direction.d;
+    let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
+    step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": e, "y_dir": d}, "name": "STL lug profile"}))?;
+    step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
+    let inspected = step("sketch.inspect", json!({}))?;
+    step("sketch.cancel", json!({}))?;
+    let Some(half) = profile::chain(features::segments(&inspected), CHAIN).and_then(|l| revolve::half(&l, 1e-4)) else {
+        notes.push("the section through a lug could not be read".into());
+        return Ok(());
+    };
+    let mut bumps = Vec::new();
+    for lp in &half {
+        let lp = fit::refit_profile(lp, projected, band);
+        for reference in profile_loops {
+            for b in revolve::bumps(&lp, reference, band.max(options.same)) {
+                if let Some(b) = profile::snap_loop(&b, options.snap, options.moves.max(band), true).or_else(|| profile::snap_loop(&b, 0.0, options.moves.max(band), false)) {
+                    bumps.push(b);
+                }
+            }
+        }
+    }
+    if bumps.is_empty() {
+        notes.push("material inside the bore (lugs) was found, but not its profile".into());
+        return Ok(());
+    }
+    let place = |p: P2| geom::add(origin, geom::add(geom::scale(e, p[0]), geom::scale(d, p[1])));
+    let sketch = Sketch::open(ctx, json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), "Lug sketch")?;
+    for b in &bumps {
+        sketch.draw_mapped(b, &place)?;
+    }
+    let (sketch_id, _) = sketch.finish()?;
+    let deg = profile::snap_steps(width.to_degrees(), 0.05, &[5.0, 1.0, 0.5, 0.1, 0.01]);
+    step("parameters.add", json!({"name": "lug_angle", "expression": format!("{deg} deg")}))?;
+    params.0.push(("lug_angle".into(), deg));
+    let axis_arg = match world_axis(d) {
+        Some(name) if origin.iter().all(|v| *v == 0.0) => json!(name),
+        _ => json!({"origin": round3(origin), "dir": d}),
+    };
+    let made = step(
+        "solid.revolve",
+        json!({"sketch": sketch_id, "axis": axis_arg, "angle": "lug_angle", "direction": "symmetric", "operation": "join", "targets": [body], "name": "Lug"}),
+    )?;
+    features_out.push(json!({"feature": made["name"], "kind": "lug (partial revolve)", "angle_deg": deg, "count": if even { equal.len() } else { 1 }}));
+    if even {
+        let pattern = step("solid.pattern.circular", json!({"features": [made["name"]], "axis": axis_arg, "count": equal.len()}))?;
+        features_out.push(json!({"feature": pattern["name"], "kind": "circular pattern"}));
+    } else if sectors.len() > 1 {
+        notes.push(format!("{} lugs were found but are not equal and evenly spaced; only one was built", sectors.len()));
+    }
+    Ok(())
 }

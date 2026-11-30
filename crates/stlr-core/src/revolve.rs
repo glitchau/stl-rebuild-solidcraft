@@ -154,6 +154,143 @@ pub fn majority(halves: &[Vec<Loop>], tol: f64) -> Option<(usize, usize)> {
         .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
 }
 
+/// Material inside a bore that a revolve lacks (lugs, keys, ribs): where the outline of an
+/// opening about `c` leaves its circle (the largest arc about `c`), each piece closed back along
+/// that circle the short way. `None` when the outline never leaves its circle, or isn't one.
+pub fn lugs(lp: &Loop, c: P2, tol: f64) -> Option<Vec<Loop>> {
+    let about = |s: &Seg| match s {
+        Seg::Arc { c: ac, r, .. } if (ac[0] - c[0]).hypot(ac[1] - c[1]) <= tol => Some(*r),
+        _ => None,
+    };
+    let bore = lp.segs.iter().filter_map(about).fold(f64::NEG_INFINITY, f64::max);
+    if !bore.is_finite() {
+        return None;
+    }
+    let on = |s: &Seg| about(s).is_some_and(|r| (r - bore).abs() <= tol);
+    let n = lp.segs.len();
+    let start = lp.segs.iter().position(on)?;
+    let radius = |p: P2| (p[0] - c[0]).hypot(p[1] - c[1]);
+    let mut out = Vec::new();
+    let mut run: Vec<Seg> = Vec::new();
+    for k in 1..=n {
+        let Some(s) = lp.segs.get((start + k) % n) else { continue };
+        if !on(s) {
+            run.push(s.clone());
+            continue;
+        }
+        if let (Some(first), Some(last)) = (run.first(), run.last()) {
+            let (a, b) = (first.start(), last.end());
+            if (radius(a) - bore).abs() > tol || (radius(b) - bore).abs() > tol {
+                return None;
+            }
+            let (ta, tb) = ((a[1] - c[1]).atan2(a[0] - c[0]), (b[1] - c[1]).atan2(b[0] - c[0]));
+            let ccw = (ta - tb).rem_euclid(std::f64::consts::TAU) <= std::f64::consts::PI;
+            let mut segs = std::mem::take(&mut run);
+            segs.push(Seg::Arc { c, r: bore, a: b, b: a, ccw });
+            out.push(Loop { segs });
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// What one loop has beyond another along a straight stretch of the other's boundary: each run
+/// of `lp`'s segments that leaves `reference` (a lug seen in a section through the axis), closed
+/// back with a straight line where it left. Only where that line lies on `reference` too.
+pub fn bumps(lp: &Loop, reference: &Loop, tol: f64) -> Vec<Loop> {
+    let on_ref = |p: P2| reference.boundary_distance(p) <= tol;
+    // A line that runs on along the reference (a lug's ramp continuing a chamfer) is split where
+    // the reference's own corners lie on it, so the part on the reference is told apart.
+    let corners: Vec<P2> = reference.segs.iter().map(Seg::end).collect();
+    let mut split: Vec<Seg> = Vec::new();
+    for s in &lp.segs {
+        let Seg::Line { a, b } = s else {
+            split.push(s.clone());
+            continue;
+        };
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len2 = d[0] * d[0] + d[1] * d[1];
+        let mut ts: Vec<f64> = corners
+            .iter()
+            .filter_map(|c| {
+                if len2 <= 0.0 {
+                    return None;
+                }
+                let t = ((c[0] - a[0]) * d[0] + (c[1] - a[1]) * d[1]) / len2;
+                let q = [a[0] + d[0] * t, a[1] + d[1] * t];
+                let off = (c[0] - q[0]).hypot(c[1] - q[1]);
+                let margin = tol / len2.sqrt();
+                (off <= tol && t > margin && t < 1.0 - margin).then_some(t)
+            })
+            .collect();
+        ts.sort_by(f64::total_cmp);
+        let mut from = *a;
+        for t in ts {
+            let q = [a[0] + d[0] * t, a[1] + d[1] * t];
+            split.push(Seg::Line { a: from, b: q });
+            from = q;
+        }
+        split.push(Seg::Line { a: from, b: *b });
+    }
+    let lp = &Loop { segs: split };
+    let mid = |s: &Seg| -> P2 {
+        match s {
+            Seg::Arc { c, r, a, .. } => {
+                let t0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+                let t = t0 + 0.5 * sweep_of(s);
+                [c[0] + r * t.cos(), c[1] + r * t.sin()]
+            }
+            _ => [0.5 * (s.start()[0] + s.end()[0]), 0.5 * (s.start()[1] + s.end()[1])],
+        }
+    };
+    let on = |s: &Seg| on_ref(s.start()) && on_ref(s.end()) && on_ref(mid(s));
+    let n = lp.segs.len();
+    let Some(start) = lp.segs.iter().position(on) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut run: Vec<Seg> = Vec::new();
+    for k in 1..=n {
+        let Some(s) = lp.segs.get((start + k) % n) else { continue };
+        if !on(s) {
+            run.push(s.clone());
+            continue;
+        }
+        if let (Some(first), Some(last)) = (run.first(), run.last()) {
+            let (a, b) = (first.start(), last.end());
+            let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+            if on_ref(a) && on_ref(b) && on_ref(m) {
+                let mut segs = std::mem::take(&mut run);
+                segs.push(Seg::Line { a: b, b: a });
+                out.push(Loop { segs });
+            }
+        }
+        run.clear();
+    }
+    out
+}
+
+fn sweep_of(s: &Seg) -> f64 {
+    match s {
+        Seg::Arc { c, a, b, ccw, .. } => {
+            let ta = (a[1] - c[1]).atan2(a[0] - c[0]);
+            let tb = (b[1] - c[1]).atan2(b[0] - c[0]);
+            let tau = std::f64::consts::TAU;
+            if *ccw { (tb - ta).rem_euclid(tau) } else { -((ta - tb).rem_euclid(tau)) }
+        }
+        _ => 0.0,
+    }
+}
+
+/// The angles (radians, about `c`, from the frame's x axis) a sector-shaped loop spans: its
+/// middle and its width.
+pub fn sector(lp: &Loop, c: P2) -> (f64, f64) {
+    let angles: Vec<f64> = lp.segs.iter().map(|s| (s.start()[1] - c[1]).atan2(s.start()[0] - c[0])).collect();
+    // Measured from the loop's middle so a sector across ±180° comes out whole.
+    let m = lp.interior_point();
+    let mid = (m[1] - c[1]).atan2(m[0] - c[0]);
+    let rel: Vec<f64> = angles.iter().map(|a| (a - mid + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI).collect();
+    let (lo, hi) = rel.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), a| (lo.min(*a), hi.max(*a)));
+    (mid + 0.5 * (lo + hi), hi - lo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +319,95 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert!((h[0].area() - 300.0).abs() < 1e-9, "{:?}", h[0]);
         assert!(h[0].same(&rect(0.0, 0.0, 10.0, 30.0), 1e-9));
+    }
+
+    #[test]
+    fn three_lugs_in_a_bore() {
+        // A bore of r 35 with three lugs reaching in to r 32.6, 20 degrees wide, every 120 degrees.
+        let c = [0.0, 0.0];
+        let at = |r: f64, deg: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin()];
+        let mut segs = Vec::new();
+        for k in 0..3 {
+            let base = 120.0 * f64::from(k);
+            segs.push(Seg::Line { a: at(35.0, base + 80.0), b: at(32.6, base + 80.0) });
+            segs.push(Seg::Arc { c, r: 32.6, a: at(32.6, base + 80.0), b: at(32.6, base + 100.0), ccw: true });
+            segs.push(Seg::Line { a: at(32.6, base + 100.0), b: at(35.0, base + 100.0) });
+            segs.push(Seg::Arc { c, r: 35.0, a: at(35.0, base + 100.0), b: at(35.0, base + 200.0), ccw: true });
+        }
+        let lugs = lugs(&Loop { segs }, c, 1e-6).expect("lugs");
+        assert_eq!(lugs.len(), 3);
+        let sector = 20f64.to_radians() / 2.0 * (35.0f64.powi(2) - 32.6f64.powi(2));
+        for l in &lugs {
+            assert!((l.area() - sector).abs() < 1e-9, "{} vs {sector}", l.area());
+        }
+        let plain = Loop { segs: vec![Seg::Circle { c, r: 35.0 }] };
+        assert!(lugs_of(&plain).is_none());
+    }
+
+    #[test]
+    fn a_lug_bulges_from_the_bore_line() {
+        // Majority: a tube wall r 35..37.5, h 0..40. At the lug: the inner side has a trapezoid
+        // reaching in to r 32.6 between h 32.7 and 35.1, with 45 degree ends.
+        let tube = rect(35.0, 0.0, 37.5, 40.0);
+        let with_lug = Loop {
+            segs: vec![
+                Seg::Line { a: [35.0, 0.0], b: [37.5, 0.0] },
+                Seg::Line { a: [37.5, 0.0], b: [37.5, 40.0] },
+                Seg::Line { a: [37.5, 40.0], b: [35.0, 40.0] },
+                Seg::Line { a: [35.0, 40.0], b: [35.0, 37.5] },
+                Seg::Line { a: [35.0, 37.5], b: [32.6, 35.1] },
+                Seg::Line { a: [32.6, 35.1], b: [32.6, 32.7] },
+                Seg::Line { a: [32.6, 32.7], b: [35.0, 30.3] },
+                Seg::Line { a: [35.0, 30.3], b: [35.0, 0.0] },
+            ],
+        };
+        let b = bumps(&with_lug, &tube, 1e-6);
+        assert_eq!(b.len(), 1);
+        // With the bore's inner chamfer, the lug's top ramp runs on into it as one line.
+        let chamfered = Loop {
+            segs: vec![
+                Seg::Line { a: [35.0, 0.0], b: [37.5, 0.0] },
+                Seg::Line { a: [37.5, 0.0], b: [37.5, 40.0] },
+                Seg::Line { a: [37.5, 40.0], b: [35.0, 37.5] },
+                Seg::Line { a: [35.0, 37.5], b: [35.0, 0.0] },
+            ],
+        };
+        let merged = Loop {
+            segs: vec![
+                Seg::Line { a: [35.0, 0.0], b: [37.5, 0.0] },
+                Seg::Line { a: [37.5, 0.0], b: [37.5, 40.0] },
+                Seg::Line { a: [37.5, 40.0], b: [32.6, 35.1] },
+                Seg::Line { a: [32.6, 35.1], b: [32.6, 32.7] },
+                Seg::Line { a: [32.6, 32.7], b: [35.0, 30.3] },
+                Seg::Line { a: [35.0, 30.3], b: [35.0, 0.0] },
+            ],
+        };
+        let b2 = bumps(&merged, &chamfered, 1e-6);
+        assert_eq!(b2.len(), 1, "{b2:?}");
+        assert!((b2[0].area() - 0.5 * (7.2 + 2.4) * 2.4).abs() < 1e-9, "{}", b2[0].area());
+        let want = 0.5 * (7.2 + 2.4) * 2.4;
+        assert!((b[0].area() - want).abs() < 1e-9, "{} vs {want}", b[0].area());
+        assert!(bumps(&tube, &tube, 1e-6).is_empty());
+    }
+
+    #[test]
+    fn sector_angles() {
+        let at = |r: f64, deg: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin()];
+        let lp = Loop {
+            segs: vec![
+                Seg::Line { a: at(35.0, 170.0), b: at(32.6, 170.0) },
+                Seg::Arc { c: [0.0, 0.0], r: 32.6, a: at(32.6, 170.0), b: at(32.6, 190.0), ccw: true },
+                Seg::Line { a: at(32.6, 190.0), b: at(35.0, 190.0) },
+                Seg::Arc { c: [0.0, 0.0], r: 35.0, a: at(35.0, 190.0), b: at(35.0, 170.0), ccw: false },
+            ],
+        };
+        let (mid, width) = sector(&lp, [0.0, 0.0]);
+        assert!((width.to_degrees() - 20.0).abs() < 1e-9, "{}", width.to_degrees());
+        assert!((mid.to_degrees().abs() - 180.0).abs() < 1e-9, "{}", mid.to_degrees());
+    }
+
+    fn lugs_of(lp: &Loop) -> Option<Vec<Loop>> {
+        lugs(lp, [0.0, 0.0], 1e-6)
     }
 
     #[test]

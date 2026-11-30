@@ -370,7 +370,11 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
     let variants: Vec<Value> = parameters
         .iter()
         .take(12)
-        .map(|(name, v)| json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} mm", round_len(v * 1.1))}}))
+        .map(|(name, v)| {
+            // Angles are named `…angle` and kept in degrees; every other parameter is a length.
+            let unit = if name.ends_with("angle") { "deg" } else { "mm" };
+            json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} {unit}", round_len(v * 1.1))}})
+        })
         .collect();
     let reply = host::run("inspect.parameter_variants", &json!({"variants": variants}))?;
     Ok(reply)

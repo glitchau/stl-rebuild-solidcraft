@@ -494,3 +494,12 @@ and the M1 slab build.
 
 All flex tests pass. Planted fault (every height +0.3 mm) → caught, fell back to slabs, within
 tolerance.
+
+### 2026-11-30 (later): M3, turned parts (version 0.3.0)
+
+Spool fixture: revolve + R3 fillet + 6× Ø6 pattern, exact. HYDRO_5: revolve, R2 fillet, 6× Ø6.6
+bolt circle, 3 bayonet lugs (partial revolve + pattern); volume −0.0000%. Its check still says
+0.12 mm "outside tolerance" on the fillet at a lug angle, but probing the rebuilt body there with
+`inspect.classify_points` puts its surface within 0.03 mm of the STL vertex: a check artifact
+near tori (SolidCraft gives no torus parameters), to fix next. Still refused: 18 DP, 20mm, Dyson
+mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4).

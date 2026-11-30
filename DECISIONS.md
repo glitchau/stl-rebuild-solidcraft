@@ -84,3 +84,24 @@ which number.
     angle** (15°, 5°, 1°, 0.5°, 0.1°, 0.01°), so every patterned copy is exact.
 22. **Open or closed ends of an opening are judged just inside its rim**, not at its middle (a
     counterbore's floor is a ring around the narrower hole).
+
+## M3 (2026-11-30)
+
+23. **Turned parts** are tried when a part isn't 2.5D: at least 90% of the surface must turn about
+    one axis (judged per smooth patch). The axis comes from the biggest cylinder-like wall patch.
+    A 3° drafted extrude now counts as turned (a cone), which is right.
+24. **Profile = the half section most of 8 angles agree on** (7°, 52°, … off the round angles holes
+    usually sit at), each refitted to the STL vertices mapped to (radius, height). Coarse cuts that
+    split a rounded corner into straight pieces are turned back into arcs.
+25. **Profile corner rounds become Fillet features** on the circular edges; chamfers stay in the
+    sketch. Holes along the axis are read as in M2 (bolt circles → circular pattern).
+26. **Lugs inside a bore** become a partial revolve (symmetric about the lug's middle, angle as
+    parameter `lug_angle`) plus a circular pattern, and are **kept only if the average deviation
+    gets better** (checkpoint, build, check, roll back otherwise).
+27. **Turned parts have no slab fallback**: outside tolerance they are built and reported, as you
+    chose for leftovers.
+28. **The check uses one `model.mesh` call** with chord max(tolerance, 0.05% of the part's size): a
+    refused call (over 16,384 triangles) would end the run. Faces SolidCraft describes only as
+    "other" (tori, cones) are judged against the mesh with the chord taken off (generous).
+29. **A failed SolidCraft command ends the whole plugin run**, so fillets are only sent to corners
+    that turn by at least 10°, and every drawn loop is checked to close first.

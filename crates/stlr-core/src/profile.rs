@@ -228,6 +228,39 @@ impl Loop {
         centroid
     }
 
+    /// Distance from `p` to the loop's boundary (on a fine polygon of it: arcs within a few
+    /// microns per millimetre of radius).
+    pub fn boundary_distance(&self, p: P2) -> f64 {
+        if let Some((c, r)) = self.circle() {
+            return (dist(p, c) - r).abs();
+        }
+        let mut poly = Vec::new();
+        for s in &self.segs {
+            match s {
+                Seg::Arc { c, r, a, .. } => {
+                    let t0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+                    let sweep = s.sweep();
+                    let k = ((sweep.abs() / std::f64::consts::TAU) * 1024.0).ceil().max(2.0) as usize;
+                    for i in 0..k {
+                        let t = t0 + sweep * i as f64 / k as f64;
+                        poly.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                    }
+                }
+                _ => s.polyline(&mut poly),
+            }
+        }
+        let n = poly.len();
+        (0..n)
+            .filter_map(|i| Some((*poly.get(i)?, *poly.get((i + 1) % n)?)))
+            .map(|(a, b)| {
+                let d = sub(b, a);
+                let l2 = dot(d, d);
+                let t = if l2 > 0.0 { (dot(sub(p, a), d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                dist(p, add(a, mul(d, t)))
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
     /// A point just inside the loop's rim: what lies above or below an opening is judged there,
     /// since its middle can be over a narrower opening (a counterbore's floor is a ring).
     pub fn rim_point(&self) -> P2 {
@@ -482,6 +515,20 @@ fn solve_line(s: Anchor, e: Anchor, a: P2, b: P2) -> Option<(P2, P2)> {
         })
 }
 
+/// Where two circles cross, nearest `near`.
+fn circles_cross(c1: P2, r1: f64, c2: P2, r2: f64, near: P2) -> Option<P2> {
+    let d = dist(c1, c2);
+    if d <= 0.0 || d > r1 + r2 || d < (r1 - r2).abs() {
+        return None;
+    }
+    let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
+    let h = (r1 * r1 - a * a).max(0.0).sqrt();
+    let u = mul(sub(c2, c1), 1.0 / d);
+    let m = add(c1, mul(u, a));
+    let (p, q) = (add(m, mul(perp(u), h)), sub(m, mul(perp(u), h)));
+    Some(if dist(p, near) <= dist(q, near) { p } else { q })
+}
+
 fn foot(p: P2, d: P2, x: P2) -> P2 {
     add(p, mul(d, dot(sub(x, p), d)))
 }
@@ -516,6 +563,22 @@ pub fn snap_loop(lp: &Loop, tol: f64, move_tol: f64, positions: bool) -> Option<
         .collect();
     let joint = |i: usize| lp.segs.get(i).map(Seg::end).unwrap_or([0.0; 2]);
     let mut points: Vec<P2> = (0..n).map(|i| snap2(joint(i), tol)).collect();
+    // A corner where a curve meets at an angle lies on that curve's (snapped) circle: on the
+    // circle along its radius, or where two circles cross.
+    for (j, point) in points.iter_mut().enumerate() {
+        if tangent_at.get(j).copied().unwrap_or(false) {
+            continue;
+        }
+        let (cs, ct) = (circles.get(j).copied().flatten(), circles.get((j + 1) % n).copied().flatten());
+        *point = match (cs, ct) {
+            (Some((c1, r1)), Some((c2, r2))) => circles_cross(c1, r1, c2, r2, *point).unwrap_or(*point),
+            (Some((c, r)), None) | (None, Some((c, r))) => match unit(sub(*point, c)) {
+                Some(u) => add(c, mul(u, r)),
+                None => *point,
+            },
+            (None, None) => *point,
+        };
+    }
     // Lines: each held at its two joints.
     let mut lines: Vec<Option<(P2, P2)>> = vec![None; n];
     for i in 0..n {
