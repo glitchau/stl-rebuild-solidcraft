@@ -172,3 +172,16 @@ which number.
 - 20mm and second_box still end in a SolidCraft kernel boolean refusal ("imprinting on a face
   failed: a merged vertex needs tolerance …"). A reproduction for an upstream issue is the next
   step; I haven't filed anything.
+
+## M4 follow-up: kernel refusal reproduction (2026-11-30)
+
+48. **The upstream reproduction uses synthetic geometry only.** The failing step was found by a
+    temporary debug build (not committed) that stopped the run before the refused feature. It was
+    reduced from the 20mm part to two plates, and then rebuilt from scratch as two 70 × 35 mm
+    rectangles, one corner moved 20 µm. Nothing from your STLs is in `upstream/`. second_box
+    fails with the same error (Extrude 14); it wasn't reduced separately.
+49. **Nothing filed.** `upstream/smlib-near-corner/ISSUE.md` is a draft waiting for your OK.
+    It hasn't been checked against the latest main.
+50. **A plugin-side fix to follow:** stacked slabs whose outlines agree within the snap
+    tolerance should share the same corner coordinates (snap each slab's corners to the
+    neighbouring slab's), so faces never touch with corners a few µm apart. Not done yet.

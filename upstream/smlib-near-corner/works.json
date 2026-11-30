@@ -1,0 +1,113 @@
+{
+ "commands": [
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Top sketch"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      70,
+      0
+     ],
+     [
+      70,
+      35
+     ],
+     [
+      0,
+      35
+     ],
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": 0.3,
+    "operation": "new",
+    "name": "Top",
+    "body_name": "Plate"
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": {
+     "origin": [
+      0,
+      0,
+      -0.6
+     ],
+     "x_dir": [
+      1,
+      0,
+      0
+     ],
+     "y_dir": [
+      0,
+      1,
+      0
+     ]
+    },
+    "name": "Lower sketch"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      2.9999999999999997e-05,
+      2.9999999999999997e-05
+     ],
+     [
+      70,
+      0
+     ],
+     [
+      70,
+      35
+     ],
+     [
+      0,
+      35
+     ],
+     [
+      2.9999999999999997e-05,
+      2.9999999999999997e-05
+     ]
+    ]
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": 0.6,
+    "operation": "join",
+    "name": "Lower"
+   }
+  }
+ ]
+}
