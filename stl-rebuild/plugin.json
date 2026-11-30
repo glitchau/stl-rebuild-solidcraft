@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters.",
   "capabilities": [
     "commands@0.2",
@@ -15,12 +15,14 @@
       "edit.checkpoint",
       "edit.restore_checkpoint",
       "file.insert_mesh",
+      "inspect.classify_points",
       "inspect.measure",
       "inspect.parameter_variants",
       "model.edges",
       "model.faces",
       "model.mesh",
       "parameters.add",
+      "parameters.change",
       "sketch.arc.center_point",
       "sketch.auto_constrain_from_datum",
       "sketch.cancel",
@@ -37,7 +39,11 @@
       "solid.hole",
       "solid.pattern.circular",
       "solid.pattern.rectangular",
-      "solid.revolve"
+      "solid.revolve",
+      "timeline.add",
+      "timeline.delete",
+      "timeline.inspect",
+      "timeline.suppress"
     ],
     "entries": [
       {

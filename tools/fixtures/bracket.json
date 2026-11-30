@@ -1,0 +1,9 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "YZ", "name": "Profile"}},
+  {"command": "sketch.line", "params": {"points": [[0, 0], [40, 0], [40, 6], [6, 6], [6, 35], [0, 35]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 50, "body_name": "Bracket"}},
+  {"command": "solid.hole", "params": {"position": [12, 25, 6], "diameter": 6}},
+  {"command": "solid.hole", "params": {"position": [38, 25, 6], "diameter": 6}},
+  {"command": "solid.hole", "params": {"position": [25, 0, 22], "diameter": 8}}
+]}

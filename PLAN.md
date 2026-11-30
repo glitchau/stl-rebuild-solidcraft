@@ -503,3 +503,15 @@ bolt circle, 3 bayonet lugs (partial revolve + pattern); volume −0.0000%. Its 
 `inspect.classify_points` puts its surface within 0.03 mm of the STL vertex: a check artifact
 near tori (SolidCraft gives no torus parameters), to fix next. Still refused: 18 DP, 20mm, Dyson
 mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4).
+
+### 2026-11-30 (evening): M3 finished, M4 (versions 0.4.0, 0.5.0)
+
+- M3: HYDRO_5 within tolerance (revolve, R2 fillet, 6× bolt circle, 3 lugs as partial revolve +
+  pattern, volume −0.0000%); bayonet fixture exact.
+- M4 part 1: rounded and chamfered cap edges for 2.5D parts (rounded-plate: base, hole pattern,
+  R5 corners, R2 and R1 rounds; double-chamfer: base + 5 mm chamfer, exact).
+- M4 part 2: parts made from several sides (cross-block and bracket fixtures exact).
+- Your STLs: cable holder and HYDRO_5 within tolerance; 18 DP (21 features), Dyson mount (12
+  extrudes) and perno stond build and are reported outside tolerance; 20mm and second_box end in
+  a SolidCraft kernel boolean refusal.
+- 22 plugin tests, 41 core unit tests + fixture tests. Decisions 30–47 in DECISIONS.md.

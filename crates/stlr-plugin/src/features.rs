@@ -40,28 +40,82 @@ fn vector(ctx: &Context, v: P2) -> V3 {
 
 /// Each slab's section, as SolidCraft fits it at the slab's middle, chained into loops.
 pub fn read_sections(ctx: &Context) -> Result<Vec<SlabSection>, String> {
+    read_sections_of(ctx, ctx.reference, &[0.5], true)
+}
+
+/// Each slab's section of `body`, fitted by SolidCraft at each of `samples` (fractions of the way
+/// up the slab), the one with the most material kept: features from other sides only take
+/// material away, so the fullest section is the one they miss. `refit`: refit its arcs and
+/// circles to the STL's vertices (for the STL itself; a rebuilt body's are exact already).
+pub fn read_sections_of(ctx: &Context, body: &str, samples: &[f64], refit: bool) -> Result<Vec<SlabSection>, String> {
+    Ok(read_sections_at(ctx, body, &vec![samples.to_vec(); ctx.prism.slabs.len()], refit)?.into_iter().map(|(s, _)| s).collect())
+}
+
+/// As [`read_sections_of`], with each slab's own candidate heights; also says which was used, so
+/// another body can be cut at the same place.
+pub fn read_sections_at(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool) -> Result<Vec<(SlabSection, f64)>, String> {
+    read_sections_open(ctx, body, samples, refit, false)
+}
+
+/// As [`read_sections_at`]; `skip_open`: a slab whose section never closes is left empty instead
+/// of failing.
+pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool) -> Result<Vec<(SlabSection, f64)>, String> {
     let pr = ctx.prism;
     let mut out = Vec::with_capacity(pr.slabs.len());
     let projected = fit::Projected::new(ctx.mesh, pr.direction.d, pr.x_dir, pr.y_dir);
+    let band = (0.5 * ctx.settings.tolerance).max(0.01);
+    let wide = (8.0 * band).max(0.2);
     for (i, slab) in pr.slabs.iter().enumerate() {
         host::progress(0.1 + 0.3 * i as f32 / pr.slabs.len().max(1) as f32, &format!("Reading section {} of {}", i + 1, pr.slabs.len()));
-        step("sketch.create", json!({"plane": {"origin": round3(geom::scale(pr.direction.d, slab.mid())), "x_dir": pr.x_dir, "y_dir": pr.y_dir}, "name": "STL section"}))?;
-        step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
-        let inspected = step("sketch.inspect", json!({}))?;
-        step("sketch.cancel", json!({}))?;
-        let segs = segments(&inspected);
-        let loops = profile::chain(segs, 1e-4).ok_or_else(|| format!("the section of slab {} does not close", i + 1))?;
-        let band = (0.5 * ctx.settings.tolerance).max(0.01);
-        // Refitted to the STL's vertices, first within a wide band (a cut through a coarse mesh
-        // can be a few hundredths off), then a narrow one; a circle cut in pieces made whole.
-        let wide = (8.0 * band).max(0.2);
-        let refit = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
-        let loops = loops
-            .iter()
-            .map(|lp| profile::as_circle(refit(lp), band))
-            .map(|lp| if lp.circle().is_some() { refit(&lp) } else { lp })
-            .collect();
-        out.push(SlabSection { from: slab.from, to: slab.to, loops });
+        let mut best: Option<(f64, Vec<Loop>, f64)> = None;
+        for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
+            let h = slab.from + f * (slab.to - slab.from);
+            step("sketch.create", json!({"plane": {"origin": round3(geom::scale(pr.direction.d, h)), "x_dir": pr.x_dir, "y_dir": pr.y_dir}, "name": "Section"}))?;
+            step("sketch.fit_curves_to_section", json!({"body": body}))?;
+            let inspected = step("sketch.inspect", json!({}))?;
+            step("sketch.cancel", json!({}))?;
+            let Some(loops) = profile::chain(segments(&inspected), 1e-4) else { continue };
+            let area = profile::material_area(&loops);
+            if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
+                best = Some((area, loops, *f));
+            }
+        }
+        // None of the heights asked for closed: try a few more before giving up.
+        if best.is_none() {
+            for f in [0.35, 0.65, 0.1, 0.9] {
+                let h = slab.from + f * (slab.to - slab.from);
+                step("sketch.create", json!({"plane": {"origin": round3(geom::scale(pr.direction.d, h)), "x_dir": pr.x_dir, "y_dir": pr.y_dir}, "name": "Section"}))?;
+                step("sketch.fit_curves_to_section", json!({"body": body}))?;
+                let inspected = step("sketch.inspect", json!({}))?;
+                step("sketch.cancel", json!({}))?;
+                if let Some(loops) = profile::chain(segments(&inspected), 1e-4) {
+                    best = Some((profile::material_area(&loops), loops, f));
+                    break;
+                }
+            }
+        }
+        let Some((_, loops, used)) = best else {
+            if skip_open {
+                // Left out (its material is missing from the rebuild, and the check shows it).
+                out.push((SlabSection { from: slab.from, to: slab.to, loops: Vec::new() }, 0.5));
+                continue;
+            }
+            return Err(format!("the section of slab {} does not close", i + 1));
+        };
+        let loops = if refit {
+            // Refitted to the STL's vertices, first within a wide band (a cut through a coarse
+            // mesh can be a few hundredths off), then a narrow one; a circle cut in pieces made
+            // whole.
+            let refine = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
+            loops
+                .iter()
+                .map(|lp| profile::as_circle(refine(lp), band))
+                .map(|lp| if lp.circle().is_some() { refine(&lp) } else { lp })
+                .collect()
+        } else {
+            loops.into_iter().map(|lp| profile::as_circle(lp, band)).collect()
+        };
+        out.push((SlabSection { from: slab.from, to: slab.to, loops }, used));
     }
     Ok(out)
 }
@@ -158,10 +212,17 @@ impl Sketch {
 
     /// Constrain from the origin, close the sketch; the degrees of freedom left.
     pub fn finish(self) -> Result<(Value, i64), String> {
+        let (id, dof, _) = self.finish_counted()?;
+        Ok((id, dof))
+    }
+
+    /// As [`Sketch::finish`], also saying how many closed profiles the sketch has: a feature
+    /// on a sketch with none is refused, and a refused command ends the run.
+    pub fn finish_counted(self) -> Result<(Value, i64, u64), String> {
         let constrained = step("sketch.auto_constrain_from_datum", json!({}))?;
         let dof = constrained["dof"].as_i64().unwrap_or(-1);
-        step("sketch.finish", json!({}))?;
-        Ok((self.id, dof))
+        let finished = step("sketch.finish", json!({}))?;
+        Ok((self.id, dof, finished["profiles"].as_u64().unwrap_or(0)))
     }
 }
 
@@ -171,10 +232,44 @@ fn round9(v: f64) -> f64 {
 
 /// The plane a sketch at `level` goes on: the face there facing `up` (along the direction) or
 /// down, found from the STL's caps; else a plane at that level facing that way.
-pub fn face_or_plane(ctx: &Context, level: f64, up: bool) -> (Value, bool) {
+/// Whether each point lies on the surface of `body` (`inspect.classify_points`, exact): a hole or
+/// a sketch placed on a face that isn't there would be refused, and a refused command ends the run.
+pub fn on_body(body: &str, points: &[V3]) -> Result<Vec<bool>, String> {
+    Ok(classify(body, points)?.iter().map(|c| c == "on").collect())
+}
+
+/// `inside`, `outside` or `on` for each point, against `body`'s exact faces.
+pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(points.len());
+    for chunk in points.chunks(256) {
+        let pts: Vec<V3> = chunk.iter().map(|p| round3(*p)).collect();
+        let reply = step("inspect.classify_points", json!({"body": body, "points": pts}))?;
+        let results = reply["results"].as_array().cloned().unwrap_or_default();
+        out.extend((0..chunk.len()).map(|i| results.get(i).and_then(|r| r["class"].as_str()).unwrap_or("").to_string()));
+    }
+    Ok(out)
+}
+
+pub fn face_or_plane(ctx: &Context, body: Option<&str>, level: f64, up: bool) -> (Value, bool) {
     let pr = ctx.prism;
     let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
-    match prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol) {
+    // The STL's face there, if the rebuild has it too (the STL can have one the rebuild lacks).
+    // On the face and well inside it: points a little to each side must be on it too (a point
+    // on an edge is on two faces, and SolidCraft refuses it as ambiguous).
+    let face = prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol).filter(|p| {
+        body.is_none_or(|b| {
+            let e = 0.05;
+            let around = [
+                *p,
+                geom::add(*p, geom::scale(pr.x_dir, e)),
+                geom::add(*p, geom::scale(pr.x_dir, -e)),
+                geom::add(*p, geom::scale(pr.y_dir, e)),
+                geom::add(*p, geom::scale(pr.y_dir, -e)),
+            ];
+            on_body(b, &around).is_ok_and(|on| on.iter().all(|x| *x))
+        })
+    });
+    match face {
         Some(p) => (json!({"face": round3(p)}), true),
         None => {
             let (x, y) = if up { (pr.x_dir, pr.y_dir) } else { (pr.y_dir, pr.x_dir) };
@@ -201,23 +296,83 @@ fn base_plane(ctx: &Context, level: f64) -> Value {
     json!({"origin": round3(geom::scale(d, level)), "x_dir": pr.x_dir, "y_dir": pr.y_dir})
 }
 
+/// Add a feature without risking the run: a feature that fails to compute through its own
+/// command (`solid.fillet` too big for the faces beside it, say) ends the whole plugin run, so it
+/// is added suppressed (`timeline.add`, nothing computed), switched on, and looked at; a failed
+/// one is deleted again, with SolidCraft's reason.
+pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
+    let mut definition = definition;
+    definition["suppressed"] = json!(true);
+    let added = step("timeline.add", json!({"feature": definition}))?;
+    let id = added["feature"].clone();
+    step("timeline.suppress", json!({"feature": id, "suppressed": false}))?;
+    let state = step("timeline.inspect", json!({"feature": id}))?;
+    match state["error"].as_str() {
+        None => Ok(Ok(added)),
+        Some(why) => {
+            step("timeline.delete", json!({"feature": id}))?;
+            Ok(Err(why.to_string()))
+        }
+    }
+}
+
+/// A feature whose size parameters (named in `sizes`, already added) are its real sizes, tried
+/// as [`try_feature`] does; on failure the feature and those parameters are taken out again.
+pub fn try_sized(definition: Value, sizes: &[(String, f64)], params: &mut Params) -> Result<Result<(), String>, String> {
+    match try_feature(definition)? {
+        Ok(_) => Ok(Ok(())),
+        Err(why) => {
+            for _ in sizes {
+                params.drop_last()?;
+            }
+            Ok(Err(why))
+        }
+    }
+}
+
+/// The size a fillet or chamfer is made at: its own (the feature is tried safely).
+pub fn probe_size(real: f64) -> f64 {
+    real
+}
+
 pub struct Params(pub Vec<(String, f64)>);
 
 impl Params {
+    /// Add a length parameter; a name already used gets `_2`, `_3`… (adding one SolidCraft has
+    /// already would end the run).
     pub fn add(&mut self, name: String, value: f64) -> Result<String, String> {
         let value = round_len(value);
-        step("parameters.add", json!({"name": name, "expression": format!("{value} mm")}))?;
-        self.0.push((name.clone(), value));
-        Ok(name)
+        let mut unique = name.clone();
+        let mut k = 2;
+        while self.0.iter().any(|(n, _)| *n == unique) {
+            unique = format!("{name}_{k}");
+            k += 1;
+        }
+        step("parameters.add", json!({"name": unique, "expression": format!("{value} mm")}))?;
+        self.0.push((unique.clone(), value));
+        Ok(unique)
+    }
+
+    /// Take back the parameter just added (its feature could not be made).
+    pub fn drop_last(&mut self) -> Result<(), String> {
+        if let Some((name, _)) = self.0.pop() {
+            step("parameters.change", json!({"delete": name}))?;
+        }
+        Ok(())
     }
 }
 
 pub fn build(ctx: &Context) -> Result<Built, String> {
     let sections = read_sections(ctx)?;
+    build_from(ctx, &sections)
+}
+
+/// The feature tree from sections already read.
+pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, String> {
     let d = ctx.prism.direction.d;
     let world_axis = d.iter().filter(|v| **v == 0.0).count() == 2;
-    let options = Options::for_tolerance(ctx.settings.tolerance, world_axis);
-    let recipe = recipe::build(&sections, options);
+    let options = Options { fillets: ctx.fillets, ..Options::for_tolerance(ctx.settings.tolerance, world_axis) };
+    let recipe = recipe::build(sections, options);
     if !recipe.problems.is_empty() {
         return Err(recipe.problems.join("; "));
     }
@@ -231,7 +386,7 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
         let (plane, on_face, name, param) = match ex.side {
             Side::Base => (base_plane(ctx, ex.from), false, "Base".to_string(), "base_height".to_string()),
             side => {
-                let (plane, on_face) = face_or_plane(ctx, ex.sketch_level(), side == Side::Up);
+                let (plane, on_face) = face_or_plane(ctx, Some(&body), ex.sketch_level(), side == Side::Up);
                 (plane, on_face, format!("Extrude {}", k + 1), format!("extrude_{}_height", k + 1))
             }
         };
@@ -239,45 +394,49 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
         for lp in &ex.loops {
             sketch.draw(ctx, lp, ex.sketch_level())?;
         }
-        let (sketch_id, dof) = sketch.finish()?;
+        let (sketch_id, dof, profiles) = sketch.finish_counted()?;
+        if profiles == 0 {
+            if ex.side == Side::Base {
+                return Err(format!("{name}'s sketch has no closed profile"));
+            }
+            notes.push(format!("{name} was left out: its sketch has no closed profile"));
+            continue;
+        }
         let height = params.add(param, ex.height())?;
-        let mut args = json!({"sketch": sketch_id, "distance": height, "name": name});
-        if ex.side == Side::Base {
-            args["operation"] = json!("new");
-            args["body_name"] = json!(ctx.settings.body_name);
+        let made = if ex.side == Side::Base {
+            let made = step("solid.extrude", json!({"sketch": sketch_id, "distance": height, "name": name, "operation": "new", "body_name": ctx.settings.body_name}))?;
+            if let Some(n) = made["created_bodies"][0].as_str() {
+                body = n.to_string();
+            }
+            made
         } else {
-            args["operation"] = json!("join");
-            args["targets"] = json!([body]);
-        }
-        let made = step("solid.extrude", args)?;
-        if ex.side == Side::Base
-            && let Some(n) = made["created_bodies"][0].as_str()
-        {
-            body = n.to_string();
-        }
+            // Joined safely: a join the kernel can't make would end the run.
+            let def = json!({
+                "type": "extrude", "name": name, "sketch": sketch_id, "operation": "join", "targets": [body],
+                "extent": {"convention": "total_distance", "direction": "positive", "distance": height},
+                "profiles": {"type": "all"},
+            });
+            match try_feature(def)? {
+                Ok(_) => json!({"name": name}),
+                Err(why) => {
+                    params.drop_last()?;
+                    notes.push(format!("{name} could not be joined: {why}"));
+                    continue;
+                }
+            }
+        };
         if dof != 0 {
             notes.push(format!("{name}'s sketch has {dof} degrees of freedom left"));
         }
         features.push(json!({"feature": made["name"], "kind": "extrude", "sketch_on": if on_face || ex.side == Side::Base { "face or base plane" } else { "plane" }, "height_mm": round_len(ex.height()), "sketch_dof": dof}));
     }
 
-    for (k, pocket) in recipe.pockets.iter().enumerate() {
-        let name = format!("Pocket {}", k + 1);
-        let (plane, _) = face_or_plane(ctx, pocket.level, pocket.down);
-        let sketch = Sketch::open(ctx, plane, &format!("{name} sketch"))?;
-        sketch.draw(ctx, &pocket.lp, pocket.level)?;
-        let (sketch_id, _) = sketch.finish()?;
-        let mut args = json!({"sketch": sketch_id, "operation": "cut", "direction": "negative", "targets": [body], "name": name});
-        match pocket.depth {
-            Some(depth) => args["distance"] = json!(params.add(format!("pocket_{}_depth", k + 1), depth)?),
-            None => args["through_all"] = json!(true),
-        }
-        let made = step("solid.extrude", args)?;
-        features.push(json!({"feature": made["name"], "kind": "pocket", "depth_mm": pocket.depth.map(round_len)}));
-    }
-
-    build_holes(ctx, &recipe.holes, &mut params, &body, &mut features)?;
+    // A designer's order: the outline's rounded corners before the pockets and holes that
+    // could eat into the faces beside them.
     build_fillets(ctx, &recipe.fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
+    build_pockets(ctx, &recipe.pockets, "Pocket", &mut params, &body, &mut features)?;
+    build_fillets(ctx, &recipe.pocket_fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
+    build_holes(ctx, &recipe.holes, &mut params, &body, &mut features)?;
     if ctx.rounds && ctx.settings.round_edges {
         host::progress(0.8, "Rounding the edges");
         crate::rounds::build(ctx, &mut params, &body, &mut features, &mut notes)?;
@@ -285,10 +444,48 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
     Ok(Built { body, features, parameters: params.0, notes })
 }
 
+/// Pocket cuts, each sketched on the face it opens from; `label` names them ("Pocket 1").
+pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
+    for (k, pocket) in pockets.iter().enumerate() {
+        let name = format!("{label} {}", k + 1);
+        let (plane, _) = face_or_plane(ctx, Some(body), pocket.level, pocket.down);
+        let sketch = Sketch::open(ctx, plane, &format!("{name} sketch"))?;
+        sketch.draw(ctx, &pocket.lp, pocket.level)?;
+        let (sketch_id, _, profiles) = sketch.finish_counted()?;
+        if profiles == 0 {
+            features.push(json!({"feature": null, "kind": "pocket (not made)", "why": "its sketch has no closed profile"}));
+            continue;
+        }
+        let mut args = json!({"sketch": sketch_id, "operation": "cut", "direction": "negative", "targets": [body], "name": name});
+        match pocket.depth {
+            Some(depth) => args["distance"] = json!(params.add(format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1), depth)?),
+            None => args["through_all"] = json!(true),
+        }
+        let made = step("solid.extrude", args)?;
+        features.push(json!({"feature": made["name"], "kind": "pocket", "depth_mm": pocket.depth.map(round_len)}));
+    }
+
+    Ok(())
+}
+
 /// Hole features for each group, with their patterns.
 pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
     for (k, g) in groups.iter().enumerate() {
         let n = k + 1;
+        // A degenerate circle (a sliver cut through a corner) is no hole; SolidCraft would refuse it.
+        if g.r < 1e-3 {
+            continue;
+        }
+        let starts: Vec<V3> = g.centers.iter().map(|c| world(ctx, *c, g.level)).collect();
+        // On a face of the rebuild, and with material just behind it (a point on an edge is
+        // "on" too, and SolidCraft drills only from inside a face).
+        let into = if g.down { -1.0 } else { 1.0 };
+        let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(ctx.prism.direction.d, into * 0.01))).collect();
+        let inside = classify(body, &behind)?;
+        if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
+            features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": "the face it starts on is not in the rebuild there"}));
+            continue;
+        }
         let diameter = params.add(format!("hole_{n}_diameter"), 2.0 * g.r)?;
         let depth = match g.depth {
             Some(d) => Some(params.add(format!("hole_{n}_depth"), d)?),
@@ -315,7 +512,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
             None => {
                 // Holes in no pattern: one sketch of points on the face, one Hole feature.
-                let (plane, _) = face_or_plane(ctx, g.level, g.down);
+                let (plane, _) = face_or_plane(ctx, Some(body), g.level, g.down);
                 let sketch = Sketch::open(ctx, plane, &format!("Hole {n} points"))?;
                 let mut ids = Vec::new();
                 for c in &g.centers {
@@ -365,10 +562,14 @@ pub fn build_fillets(
     features: &mut Vec<Value>,
 ) -> Result<(), String> {
     for (k, g) in groups.iter().enumerate() {
-        let radius = params.add(format!("fillet_{}_radius", k + 1), g.r)?;
+        let radius = params.add(format!("fillet_{}_radius", k + 1), probe_size(g.r))?;
         let edges: Vec<V3> = g.edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
-        let made = step("solid.fillet", json!({"edges": edges, "radius": radius, "body": body}))?;
-        features.push(json!({"feature": made["name"], "kind": "fillet", "radius_mm": round_len(g.r), "edges": edges.len()}));
+        let name = format!("Fillet {}", k + 1);
+        let def = json!({"type": "fillet", "name": name, "body": body, "edges": edges, "radius": radius});
+        match try_sized(def, &[(radius, g.r)], params)? {
+            Ok(()) => features.push(json!({"feature": name, "kind": "fillet", "radius_mm": round_len(g.r), "edges": edges.len()})),
+            Err(why) => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": round_len(g.r), "why": why})),
+        }
     }
     Ok(())
 }

@@ -137,3 +137,38 @@ which number.
 38. **Section arcs are refitted in two passes** (wide band, then narrow), each fit robust: the
     half of the points nearest the circle as read, fitted again. A loop of arcs about one circle
     (with tiny joining lines) is that circle. Joints next to an arc go exactly onto its circle.
+
+## M4 part 2: parts made from several sides (2026-11-30, version 0.5.0)
+
+39. **Several sides** is tried when the part is neither 2.5D, turned, nor 2.5D with rounds: up to
+    three directions must explain at least 70% of the surface between them, and the main one at
+    least 50% on its own (a frustum's sloped faces are walls of the other directions, but it is
+    not made from sides). Mode `"sides"`.
+40. **The main side is built the 2.5D way from each slab's fullest section** (read at 0.5, 0.2
+    and 0.8 of the slab), since features from other sides only take material away. If its
+    sections can't be read, each other direction is tried as the main one (checkpoint between).
+41. **Other sides add only openings** (holes, pockets) the STL has and the rebuild doesn't, read
+    at the same heights in both; each side is kept only if the average deviation improves.
+42. **On multi-sided parts, rounded outline corners stay as arcs in the sketches, and cap edges
+    are not rounded** (reported). *Why:* SolidCraft refuses some fillets outright on these parts,
+    and a refused command ends the whole plugin run; 2.5D parts keep their Fillet features.
+43. **Features that might fail are added safely**: fillets, chamfers and joined extrudes go in
+    suppressed through `timeline.add`, are switched on, and are deleted again if they report an
+    error. *Limit found:* some failures (rolling ball too big, kernel booleans) still fail the
+    switching-on command and end the run.
+44. **Placements are checked first**: a hole starts only where the rebuild has a face with
+    material behind it (`inspect.classify_points`); a face sketch's point must be inside the face
+    (points around it on it too); sketches with no closed profile are not extruded. Each is
+    reported instead.
+45. **Build order** is a designer's: extrudes, outline corner fillets, pockets, pocket fillets,
+    holes, edge rounds.
+46. **Values that don't snap go on a 0.1 µm grid** (tangencies re-derived), and **levels along a
+    world axis snap** like sketch values, so faces built from different sides meet exactly.
+47. **Parameter names stay unique** (`_2`, `_3`…): adding a name SolidCraft already has would end
+    the run.
+
+### Open (for you)
+
+- 20mm and second_box still end in a SolidCraft kernel boolean refusal ("imprinting on a face
+  failed: a merged vertex needs tolerance …"). A reproduction for an upstream issue is the next
+  step; I haven't filed anything.

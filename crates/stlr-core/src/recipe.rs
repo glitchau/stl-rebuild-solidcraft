@@ -25,12 +25,15 @@ pub struct Options {
     /// A shaped opening through exactly one run stays in that run's sketch (a window); off, it is
     /// a pocket cut like any other (for openings found from a second side).
     pub windows: bool,
+    /// Rounded corners of the outlines become Fillet features (taken out of the sketches); off,
+    /// they stay in the sketches as arcs.
+    pub fillets: bool,
 }
 
 impl Options {
     pub fn for_tolerance(tol: f64, positions: bool) -> Options {
         let snap = (0.1 * tol).clamp(1e-4, 0.005);
-        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions, windows: true }
+        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions, windows: true, fillets: true }
     }
 }
 
@@ -109,6 +112,8 @@ pub struct Recipe {
     pub pockets: Vec<Pocket>,
     pub holes: Vec<HoleGroup>,
     pub fillets: Vec<FilletGroup>,
+    /// The rounded corners of the pockets: filleted after the pockets are cut.
+    pub pocket_fillets: Vec<FilletGroup>,
     /// Why parts of the section could not be read as features; the rebuild then falls back to one
     /// extrude per slab.
     pub problems: Vec<String>,
@@ -132,10 +137,15 @@ fn read_slab(s: &SlabSection, o: Options) -> Vec<Read> {
         .filter_map(|i| {
             let raw = s.loops.get(i)?;
             let outer = depth(i) % 2 == 0;
-            let (sharp, fillets) = if raw.circle().is_some() { (raw.clone(), Vec::new()) } else { profile::remove_fillets(raw) };
+            let (sharp, fillets) = if raw.circle().is_some() || !o.fillets { (raw.clone(), Vec::new()) } else { profile::remove_fillets(raw) };
             // Snapped; else at least with its joints re-derived from its (refitted) circles, so
             // tangencies are exact; else as fitted.
-            let Some(lp) = profile::snap_loop(&sharp, o.snap, o.moves, o.positions).or_else(|| profile::snap_loop(&sharp, 0.0, o.moves, o.positions)) else {
+            // Snapped to round values; else on a 0.1 µm grid (so near-identical readings in two
+            // slabs become identical); else with its joints re-derived; else as read.
+            let snapped = profile::snap_loop(&sharp, o.snap, o.moves, o.positions)
+                .or_else(|| o.positions.then(|| profile::grid_loop(&sharp, 1e-4, o.moves)).flatten())
+                .or_else(|| profile::snap_loop(&sharp, 0.0, o.moves, o.positions));
+            let Some(lp) = snapped else {
                 // As read, rounded corners and all: its curves are known to join.
                 return Some(Read { lp: raw.clone(), fillets: Vec::new(), outer });
             };
@@ -237,7 +247,7 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
             let through = if down { clear_below } else { clear_above };
             let mid = 0.5 * (level_top(s.b) + level_bottom(s.a));
             if !s.fillets.is_empty() {
-                add_fillets(&mut recipe.fillets, &s.fillets, mid, o.snap);
+                add_fillets(&mut recipe.pocket_fillets, &s.fillets, mid, o.snap);
             }
             recipe.pockets.push(Pocket { lp: s.lp.clone(), level, down, depth: (!through).then_some(height) });
             continue;
@@ -445,7 +455,7 @@ mod tests {
     fn circle(x: f64, y: f64, r: f64) -> Loop {
         Loop { segs: vec![Seg::Circle { c: [x, y], r }] }
     }
-    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true };
+    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true, fillets: true };
 
     #[test]
     fn plate_with_boss_and_bore() {

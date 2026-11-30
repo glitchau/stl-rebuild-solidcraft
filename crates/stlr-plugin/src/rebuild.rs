@@ -13,6 +13,7 @@ use stlr_core::revolve;
 use crate::craft::plugin::types::PluginError;
 use crate::entries;
 use crate::features;
+use crate::multi;
 use crate::turned;
 use crate::host;
 
@@ -102,14 +103,36 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         (None, Some(_)) => Err(String::new()),
         (None, None) => plan(&mesh, settings.tolerance),
     };
+    let merge = (settings.tolerance * 0.1).max(1e-5);
+    let mut sides: Option<Vec<prism::Direction>> = None;
     let (prism, axis, rounds) = match planned {
         Ok((p, rounds)) => (p, None, rounds),
         Err(why) => match turned_axis(&mesh) {
             Some(axis) => {
                 let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
-                (prism::slabs(&mesh, dir, (settings.tolerance * 0.1).max(1e-5)), Some(axis), false)
+                (prism::slabs(&mesh, dir, merge), Some(axis), false)
             }
-            None => return Err(PluginError::Unsupported(format!("{why}; nor is it turned about one axis"))),
+            None => {
+                // Made from several sides: the directions that between them explain most of the
+                // surface, the first built the 2.5D way.
+                let (dirs, share) = prism::cover(&mesh, 3);
+                match dirs.split_first() {
+                    Some((main, others)) if !others.is_empty() && share >= MIN_SIDES && main.fit >= MIN_MAIN => {
+                        sides = Some(others.to_vec());
+                        // No edge rounds on parts made from several sides yet: where a side
+                        // feature meets a round, SolidCraft can refuse the fillet outright, and a
+                        // refused command ends the whole run. They are reported instead.
+                        (prism::slabs(&mesh, main.clone(), merge), None, false)
+                    }
+                    _ => {
+                        return Err(PluginError::Unsupported(format!(
+                            "{why}; nor is it turned about one axis, nor made from a few sides (they explain {:.1}% of the surface; this version needs {:.0}%)",
+                            100.0 * share,
+                            100.0 * MIN_SIDES
+                        )));
+                    }
+                }
+            }
         },
     };
     if prism.slabs.len() > MAX_SLABS {
@@ -134,10 +157,55 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
     let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
 
-    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds };
+    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true };
 
     // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
     // go back and build one exact extrude per slab instead.
+    if let Some(others) = &sides {
+        // The main side first; if its sections can't be read, each other side as the main one.
+        let mut order: Vec<prism::Direction> = vec![prism.direction.clone()];
+        order.extend(others.iter().cloned());
+        let mut attempt = Err(String::new());
+        let mut used = prism.clone();
+        for k in 0..order.len() {
+            let Some(main) = order.get(k).cloned() else { continue };
+            let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
+            let main_prism = prism::slabs(&mesh, main, merge);
+            // Rounded corners stay arcs in the sketches here: a fillet SolidCraft refuses ends the
+            // whole run, and on parts made from several sides that happens.
+            let main_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+            let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+            attempt = multi::build(&main_ctx, &rest);
+            if attempt.is_ok() {
+                used = main_prism.clone();
+                break;
+            }
+            // Whatever that attempt made goes before the next one starts.
+            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+        }
+        let built = attempt.map_err(PluginError::Unsupported)?;
+        let prism = used;
+        host::progress(0.85, "Checking the rebuild against the STL");
+        let check = check(&mesh, &built.body, settings.tolerance)?;
+        let flex = features::flex(&built.parameters)?;
+        if settings.keep_reference {
+            host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+        }
+        host::progress(1.0, "Done");
+        return Ok(json!({
+            "body": built.body,
+            "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+            "mode": "sides",
+            "directions": std::iter::once(prism.direction.d).chain(others.iter().map(|d| d.d)).map(round3).collect::<Vec<_>>(),
+            "features": built.features,
+            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
+            "notes": built.notes,
+            "flex_test": flex,
+            "verdict": check["verdict"].clone(),
+            "check": check,
+        }));
+    }
+
     if let Some(axis) = &axis {
         let built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
         host::progress(0.85, "Checking the rebuild against the STL");
@@ -214,6 +282,13 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     }))
 }
 
+/// The share of the surface a part made from several sides must have explained by walls and caps
+/// of its directions for this version to try it; the rest (rounds, text, free-form) is reported.
+pub const MIN_SIDES: f64 = 0.7;
+/// And its main direction alone at least this share (a frustum's sloped faces are walls of the
+/// other two directions, but it is not made from sides).
+pub const MIN_MAIN: f64 = 0.5;
+
 /// The parts of the surface that turn about an axis: the best of the main directions' axes, when
 /// at least 90% of the surface turns about it.
 pub const MIN_TURNED: f64 = 0.9;
@@ -231,6 +306,8 @@ fn turned_axis(mesh: &Mesh) -> Option<revolve::Axis> {
 pub struct Context<'a> {
     /// The 2.5D reading needs its cap edges rounded afterwards.
     pub rounds: bool,
+    /// Rounded outline corners as Fillet features (else arcs in the sketches).
+    pub fillets: bool,
     pub mesh: &'a Mesh,
     pub prism: &'a Prism,
     pub reference: &'a str,

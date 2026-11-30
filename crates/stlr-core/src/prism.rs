@@ -251,6 +251,14 @@ pub fn slabs(mesh: &Mesh, direction: Direction, merge: f64) -> Prism {
     if !group.is_empty() {
         levels.push(group.iter().sum::<f64>() / group.len() as f64);
     }
+    // Along a world axis, levels snap to round values as sketch values do (an STL's float32
+    // heights read 9.99998 for 10): faces built from different sides then meet exactly, where
+    // microns apart they make booleans fail.
+    if world_axis(d).is_some() {
+        let tol = merge.max(1e-4);
+        levels = levels.into_iter().map(|h| crate::profile::snap(h, tol)).collect();
+        levels.dedup();
+    }
     let slabs = levels.windows(2).map(|w| Slab { from: w[0], to: w[1] }).collect();
     let (x_dir, y_dir) = sketch_frame(d);
     Prism { direction, levels, slabs, x_dir, y_dir }

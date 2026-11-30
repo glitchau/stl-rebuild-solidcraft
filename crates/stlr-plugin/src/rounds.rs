@@ -7,7 +7,7 @@ use stlr_core::deviation::Tree;
 use stlr_core::geom::{self, V3};
 use stlr_core::profile;
 
-use crate::features::{Params, step};
+use crate::features::{Params, probe_size, step, try_sized};
 use crate::rebuild::{Context, round3, round_len};
 
 /// What the STL has at a 90° edge, measured from the sharp corner, with `u` the distance from
@@ -177,10 +177,16 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         }
     }
     for (k, (r, mids)) in groups.iter().enumerate() {
-        let radius = params.add(format!("round_{}_radius", k + 1), *r)?;
+        let radius = params.add(format!("round_{}_radius", k + 1), probe_size(*r))?;
         let picks: Vec<V3> = mids.iter().map(|m| round3(*m)).collect();
-        let made = step("solid.fillet", json!({"edges": picks, "radius": radius, "body": body}))?;
-        features.push(json!({"feature": made["name"], "kind": "edge round", "radius_mm": round_len(*r), "edges": picks.len()}));
+        let name = format!("Round {}", k + 1);
+        // Only the picked edges: every rounded edge is picked, and tangent propagation could carry
+        // the round onto an edge the STL keeps sharp, or past a face too narrow for it.
+        let def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "tangent_chain": false});
+        match try_sized(def, &[(radius, *r)], params)? {
+            Ok(()) => features.push(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(*r), "edges": picks.len()})),
+            Err(why) => notes.push(format!("the R{} round on {} edge(s) could not be made: {why}", round_len(*r), picks.len())),
+        }
     }
     // Chamfers: one feature per size; equal sides as one distance.
     let snap = |x: f64| profile::snap(x, (0.05 * x).max(0.005));
@@ -194,14 +200,20 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
     }
     for (k, ((cu, cv), mids)) in sizes.iter().enumerate() {
         let picks: Vec<V3> = mids.iter().map(|m| round3(*m)).collect();
-        let distance = params.add(format!("chamfer_{}_distance", k + 1), *cu)?;
-        let mut args = json!({"edges": picks, "distance": distance, "body": body});
+        let distance = params.add(format!("chamfer_{}_distance", k + 1), probe_size(*cu))?;
+        let name = format!("Chamfer {}", k + 1);
+        let mut def = json!({"type": "chamfer", "name": name, "body": body, "edges": picks, "distance": distance});
+        let mut sizes = vec![(distance, *cu)];
         if (cu - cv).abs() > 1e-9 {
             // The first face is the one facing up most: the cap.
-            args["distance2"] = json!(params.add(format!("chamfer_{}_distance_2", k + 1), *cv)?);
+            let second = params.add(format!("chamfer_{}_distance_2", k + 1), probe_size(*cv))?;
+            def["distance2"] = json!(second);
+            sizes.push((second, *cv));
         }
-        let made = step("solid.chamfer", args)?;
-        features.push(json!({"feature": made["name"], "kind": "edge chamfer", "distance_mm": round_len(*cu), "distance_2_mm": round_len(*cv), "edges": picks.len()}));
+        match try_sized(def, &sizes, params)? {
+            Ok(()) => features.push(json!({"feature": name, "kind": "edge chamfer", "distance_mm": round_len(*cu), "distance_2_mm": round_len(*cv), "edges": picks.len()})),
+            Err(why) => notes.push(format!("the {} mm chamfer on {} edge(s) could not be made: {why}", round_len(*cu), picks.len())),
+        }
     }
     Ok(())
 }

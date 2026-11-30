@@ -488,9 +488,6 @@ pub fn snap_steps(v: f64, tol: f64, steps: &[f64]) -> f64 {
     v
 }
 
-fn snap2(p: P2, tol: f64) -> P2 {
-    [snap(p[0], tol), snap(p[1], tol)]
-}
 
 /// How a line's end is held: at a corner point, or tangent to a circle.
 #[derive(Clone, Copy)]
@@ -578,7 +575,20 @@ fn foot(p: P2, d: P2, x: P2) -> P2 {
 /// `positions`: snap coordinates too. Off when the sketch frame is not the part's own (a part
 /// turned to an odd angle), where round coordinates mean nothing; sizes still snap.
 pub fn snap_loop(lp: &Loop, tol: f64, move_tol: f64, positions: bool) -> Option<Loop> {
-    let snap2 = |p: P2, tol: f64| if positions { snap2(p, tol) } else { p };
+    snap_loop_with(lp, &|v| snap(v, tol), move_tol, positions)
+}
+
+/// The loop's values on a fixed grid (centres, radii, corners; tangent points re-derived): two
+/// readings of one edge that differ by microns become the same numbers, so faces that should
+/// meet do meet exactly (near-coincident faces are what a boolean can't join).
+pub fn grid_loop(lp: &Loop, grid: f64, move_tol: f64) -> Option<Loop> {
+    snap_loop_with(lp, &|v| (v / grid).round() * grid + 0.0, move_tol, true)
+}
+
+fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, positions: bool) -> Option<Loop> {
+    let snap = |v: f64, _tol: f64| value(v);
+    let snap2 = |p: P2, _tol: f64| if positions { [value(p[0]), value(p[1])] } else { p };
+    let tol = 0.0;
     if let Some((c, r)) = lp.circle() {
         return Some(Loop { segs: vec![Seg::Circle { c: snap2(c, tol), r: snap(r, tol) }] });
     }
