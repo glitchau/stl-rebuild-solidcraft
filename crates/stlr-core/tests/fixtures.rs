@@ -296,3 +296,88 @@ fn rounded_plate_corner_refit() {
     let wide = fit::refine(&lp, &cloud, 0.0, 8.0, 0.2);
     println!("wide: {:?}", wide.segs.iter().filter_map(|s| if let Seg::Arc { c, r, .. } = s { Some((*c, *r)) } else { None }).collect::<Vec<_>>());
 }
+
+fn sections_from_dump(path: &str) -> Option<(stlr_core::recipe::Options, Vec<stlr_core::recipe::SlabSection>)> {
+    use stlr_core::profile::{Loop, Seg};
+    use stlr_core::recipe::{Options, SlabSection};
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let o = &v["options"];
+    let f = |k: &str| o[k].as_f64().unwrap();
+    let b = |k: &str| o[k].as_bool().unwrap();
+    let options = Options { snap: f("snap"), moves: f("moves"), same: f("same"), positions: b("positions"), windows: b("windows"), fillets: b("fillets") };
+    let p = |x: &serde_json::Value| [x[0].as_f64().unwrap(), x[1].as_f64().unwrap()];
+    let sections = v["sections"]
+        .as_array()?
+        .iter()
+        .map(|s| SlabSection {
+            from: s["from"].as_f64().unwrap(),
+            to: s["to"].as_f64().unwrap(),
+            loops: s["loops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| Loop {
+                    segs: l["segs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|g| match g["_t"].as_str().unwrap() {
+                            "Line" => Seg::Line { a: p(&g["a"]), b: p(&g["b"]) },
+                            "Arc" => Seg::Arc { c: p(&g["c"]), r: g["r"].as_f64().unwrap(), a: p(&g["a"]), b: p(&g["b"]), ccw: g["ccw"].as_bool().unwrap() },
+                            _ => Seg::Circle { c: p(&g["c"]), r: g["r"].as_f64().unwrap() },
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    Some((options, sections))
+}
+
+/// The recipe of a dumped section set (a local debug dump, not committed): for each pair of
+/// extrudes that touch, how many of the upper one's values are not exactly the lower one's
+/// though within 0.01 mm of one.
+#[test]
+#[ignore]
+fn dumped_sections_share_corners() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../out/repro2/sections.json");
+    let Some((o, sections)) = sections_from_dump(path) else { return };
+    let r = stlr_core::recipe::build(&sections, o);
+    let values = |e: &stlr_core::recipe::Extrude| -> Vec<f64> { e.loops.iter().flat_map(stlr_core::profile::loop_values).collect() };
+    for a in &r.extrudes {
+        for b in &r.extrudes {
+            if (a.to - b.from).abs() > 1e-9 {
+                continue;
+            }
+            let va = values(a);
+            let near: Vec<f64> = values(b)
+                .into_iter()
+                .filter(|x| !va.contains(x) && va.iter().any(|y| (x - y).abs() <= 0.01))
+                .collect();
+            println!("{:.3}-{:.3} under {:.3}-{:.3}: {} near-miss values", a.from, a.to, b.from, b.to, near.len());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn dumped_sections_paths() {
+    use stlr_core::profile;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../out/repro2/sections.json");
+    let Some((o, sections)) = sections_from_dump(path) else { return };
+    for s in &sections {
+        let mut out = Vec::new();
+        for lp in &s.loops {
+            if lp.circle().is_some() {
+                out.push("circle".to_string());
+                continue;
+            }
+            let a = profile::snap_loop(lp, o.snap, o.moves, o.positions).is_some();
+            let b = profile::grid_loop(lp, 1e-4, o.moves).is_some();
+            let c = profile::snap_loop(lp, 0.0, o.moves, o.positions).is_some();
+            let d = profile::anchor_loop(lp, &[], o.same, o.moves).is_some();
+            out.push(format!("{}seg snap{} grid{} zero{} identity{}", lp.segs.len(), a as u8, b as u8, c as u8, d as u8));
+        }
+        println!("{:.3}-{:.3}: {}", s.from, s.to, out.join(" | "));
+    }
+}

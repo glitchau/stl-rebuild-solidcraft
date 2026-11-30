@@ -515,3 +515,12 @@ mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4
   extrudes) and perno stond build and are reported outside tolerance; 20mm and second_box end in
   a SolidCraft kernel boolean refusal.
 - 22 plugin tests, 41 core unit tests + fixture tests. Decisions 30–47 in DECISIONS.md.
+
+- 2026-12-01, near-coincident joins (decisions 50–53): fixed a sign error in the solver for a
+  line tangent to two opposite-turning arcs, so far more section outlines snap. Each slab is also
+  snapped onto the values of the slabs below it. The check now merges coplanar faces and
+  measures each STL vertex once. Result: second_box now builds (outside tolerance), 18 DP still
+  builds, 20mm still ends in the kernel refusal.
+  Experiments that make 20mm build but break the other two are on branch `wip/near-coincident`.
+  The root cause there is SolidCraft's auto-constrain moving drawn points, differently in each
+  sketch.

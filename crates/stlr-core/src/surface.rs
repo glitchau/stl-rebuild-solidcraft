@@ -50,6 +50,34 @@ impl Surface {
     }
 }
 
+/// The surfaces with repeats taken out: many faces of a stacked part lie on one plane, and each
+/// is otherwise tried for every point measured (with a nearest-point query each for its trim).
+/// Faces on one surface give the same answer, so one of them is enough.
+pub fn distinct(surfaces: &[Surface]) -> Vec<Surface> {
+    let key = |s: &Surface| -> Vec<i64> {
+        let q = |v: f64| (v * 1e8).round() as i64;
+        // A direction with its first clear component positive, so n and -n are one.
+        let canon = |d: V3| -> V3 {
+            let first = d.iter().copied().find(|c| c.abs() > 1e-9).unwrap_or(1.0);
+            if first < 0.0 { geom::scale(d, -1.0) } else { d }
+        };
+        match s {
+            Surface::Plane { point, normal } => {
+                let n = canon(*normal);
+                vec![0, q(n[0]), q(n[1]), q(n[2]), q(geom::dot(n, *point))]
+            }
+            Surface::Cylinder { origin, axis, radius } => {
+                let a = canon(*axis);
+                // The axis line's point nearest the origin.
+                let o = geom::sub(*origin, geom::scale(a, geom::dot(*origin, a)));
+                vec![1, q(a[0]), q(a[1]), q(a[2]), q(o[0]), q(o[1]), q(o[2]), q(*radius)]
+            }
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    surfaces.iter().filter(|s| seen.insert(key(s))).cloned().collect()
+}
+
 /// Distance from `p` to the exact surfaces of a body, using `tree` (a mesh of that body, made
 /// with chord tolerance `chord`) to find which faces are near: a face counts when its surface
 /// passes within `2 * chord` of the mesh point nearest to `p`. A point near no known surface (a
@@ -85,6 +113,16 @@ pub fn one_way_exact(points: &[V3], tree: &Tree, surfaces: &[Surface], chord: f6
 mod tests {
     use super::*;
     use crate::mesh::tests::box_soup;
+
+    #[test]
+    fn repeated_surfaces_count_once() {
+        let a = Surface::Plane { point: [0.0, 0.0, 2.0], normal: [0.0, 0.0, 1.0] };
+        let b = Surface::Plane { point: [5.0, -3.0, 2.0], normal: [0.0, 0.0, -1.0] };
+        let c = Surface::Plane { point: [0.0, 0.0, 2.5], normal: [0.0, 0.0, 1.0] };
+        let d = Surface::Cylinder { origin: [1.0, 1.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 3.0 };
+        let e = Surface::Cylinder { origin: [1.0, 1.0, 7.0], axis: [0.0, 0.0, -1.0], radius: 3.0 };
+        assert_eq!(distinct(&[a.clone(), b, c.clone(), d.clone(), e]), vec![a, c, d]);
+    }
 
     #[test]
     fn distances() {

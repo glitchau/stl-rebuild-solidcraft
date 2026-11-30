@@ -127,7 +127,9 @@ struct Read {
     outer: bool,
 }
 
-fn read_slab(s: &SlabSection, o: Options) -> Vec<Read> {
+/// `anchors`: the values of the slabs read before this one, sorted; this slab's loops are
+/// snapped onto them where they agree within `o.same`.
+fn read_slab(s: &SlabSection, o: Options, anchors: &[f64]) -> Vec<Read> {
     let depth = |i: usize| -> usize {
         // A point on the loop itself: a loop's middle can lie in a hole of its own.
         let p = s.loops.get(i).and_then(|l| l.segs.first()).map(profile::Seg::start).unwrap_or([0.0; 2]);
@@ -145,9 +147,13 @@ fn read_slab(s: &SlabSection, o: Options) -> Vec<Read> {
             let snapped = profile::snap_loop(&sharp, o.snap, o.moves, o.positions)
                 .or_else(|| o.positions.then(|| profile::grid_loop(&sharp, 1e-4, o.moves)).flatten())
                 .or_else(|| profile::snap_loop(&sharp, 0.0, o.moves, o.positions));
+            // Onto the numbers of the slabs before it, so touching outlines share their corners.
+            let snapped = snapped.map(|lp| profile::anchor_loop(&lp, anchors, o.same, o.moves).unwrap_or(lp));
             let Some(lp) = snapped else {
-                // As read, rounded corners and all: its curves are known to join.
-                return Some(Read { lp: raw.clone(), fillets: Vec::new(), outer });
+                // As read, rounded corners and all: its curves are known to join. Still onto the
+                // numbers of the slabs before it where that keeps it whole.
+                let lp = profile::anchor_loop(raw, anchors, o.same, o.moves).unwrap_or_else(|| raw.clone());
+                return Some(Read { lp, fillets: Vec::new(), outer });
             };
             // Corners from the snapped loop (the nearest joint), radii snapped.
             let joints: Vec<P2> = lp.segs.iter().map(profile::Seg::end).collect();
@@ -193,7 +199,16 @@ struct Span {
 
 pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
     let mut recipe = Recipe::default();
-    let reads: Vec<Vec<Read>> = slabs.iter().map(|s| read_slab(s, o)).collect();
+    // Each slab is snapped onto the values of the slabs read before it.
+    let mut anchors: Vec<f64> = Vec::new();
+    let mut reads: Vec<Vec<Read>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let read = read_slab(s, o, &anchors);
+        anchors.extend(read.iter().flat_map(|r| profile::loop_values(&r.lp)));
+        anchors.sort_by(f64::total_cmp);
+        anchors.dedup();
+        reads.push(read);
+    }
     let n = slabs.len();
     let level_top = |i: usize| slabs.get(i).map_or(0.0, |s| s.to);
     let level_bottom = |i: usize| slabs.get(i).map_or(0.0, |s| s.from);
@@ -456,6 +471,27 @@ mod tests {
         Loop { segs: vec![Seg::Circle { c: [x, y], r }] }
     }
     const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true, fillets: true };
+
+    fn poly(pts: &[P2]) -> Loop {
+        Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() }
+    }
+
+    #[test]
+    fn touching_slabs_share_their_corners() {
+        // Two readings of one corner, 0.02 µm apart: a boolean refuses to join faces whose
+        // corners are that close and yet not the same.
+        let lower = poly(&[[0.12345495, 0.0], [70.0, 0.0], [70.0, 35.0], [0.0, 35.0]]);
+        let upper = poly(&[[0.12345493, 0.0], [60.0, 0.0], [60.0, 35.0], [0.0, 35.0]]);
+        let slabs = vec![SlabSection { from: 0.0, to: 0.6, loops: vec![lower] }, SlabSection { from: 0.6, to: 0.9, loops: vec![upper] }];
+        // Positions not snapped to round values (a frame off the world axes, or a loop whose snap
+        // would move it too far): only the anchoring can make them agree.
+        let r = build(&slabs, Options { positions: false, ..O });
+        assert_eq!(r.extrudes.len(), 2);
+        let corner = |e: &Extrude| -> f64 {
+            e.loops[0].segs.iter().map(|s| s.start()).filter(|p| p[1].abs() < 1e-9 && p[0] < 1.0).map(|p| p[0]).next().unwrap()
+        };
+        assert_eq!(corner(&r.extrudes[0]), corner(&r.extrudes[1]));
+    }
 
     #[test]
     fn plate_with_boss_and_bore() {

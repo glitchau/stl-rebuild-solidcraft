@@ -520,8 +520,11 @@ fn solve_line(s: Anchor, e: Anchor, a: P2, b: P2) -> Option<(P2, P2)> {
             let dd = len(v);
             for s1 in [1.0, -1.0] {
                 for s2 in [1.0, -1.0] {
-                    // n·v = s1 r1 - s2 r2 (from subtracting); n unit.
-                    let w = (s1 * r1 - s2 * r2) / dd;
+                    // n·c1 - k = s1 r1 and n·c2 - k = s2 r2, so n·v = s2 r2 - s1 r1; n unit.
+                    // (With the sign the other way round, a line between arcs that turn
+                    // opposite ways was tangent to the first circle only, and the loop failed
+                    // to snap.)
+                    let w = (s2 * r2 - s1 * r1) / dd;
                     if w.abs() > 1.0 {
                         continue;
                     }
@@ -583,6 +586,37 @@ pub fn snap_loop(lp: &Loop, tol: f64, move_tol: f64, positions: bool) -> Option<
 /// meet do meet exactly (near-coincident faces are what a boolean can't join).
 pub fn grid_loop(lp: &Loop, grid: f64, move_tol: f64) -> Option<Loop> {
     snap_loop_with(lp, &|v| (v / grid).round() * grid + 0.0, move_tol, true)
+}
+
+/// The loop with each value (coordinate, centre, radius) that lies within `within` of one of
+/// `anchors` (sorted) moved onto it, tangent points re-derived: a slab's outline that agrees with
+/// the slabs before it to a few µm then shares their numbers exactly. Corners a fraction of a
+/// micron apart on touching faces are what SolidCraft's boolean refuses to join.
+pub fn anchor_loop(lp: &Loop, anchors: &[f64], within: f64, move_tol: f64) -> Option<Loop> {
+    let value = |v: f64| {
+        let i = anchors.partition_point(|a| *a < v);
+        [i.checked_sub(1), Some(i)]
+            .into_iter()
+            .flatten()
+            .filter_map(|k| anchors.get(k).copied())
+            .filter(|a| (a - v).abs() <= within)
+            .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+            .unwrap_or(v)
+    };
+    snap_loop_with(lp, &value, move_tol, true)
+}
+
+/// Every value [`anchor_loop`] can snap to: the loop's coordinates, centres and radii.
+pub fn loop_values(lp: &Loop) -> Vec<f64> {
+    let mut out = Vec::new();
+    for s in &lp.segs {
+        match s {
+            Seg::Line { a, b } => out.extend([a[0], a[1], b[0], b[1]]),
+            Seg::Arc { c, r, a, b, .. } => out.extend([c[0], c[1], *r, a[0], a[1], b[0], b[1]]),
+            Seg::Circle { c, r } => out.extend([c[0], c[1], *r]),
+        }
+    }
+    out
 }
 
 fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, positions: bool) -> Option<Loop> {
@@ -704,6 +738,25 @@ fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, position
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_between_arcs_that_turn_opposite_ways_snaps() {
+        // An S-bend: the line from (0, 0) to (10, 0) leaves a ccw arc whose centre is above it
+        // and enters a cw arc whose centre is below it (a cross tangent of the two circles).
+        let lp = Loop {
+            segs: vec![
+                Seg::Arc { c: [0.0, 5.0], r: 5.0, a: [-5.0, 5.0], b: [0.0, 0.0], ccw: true },
+                Seg::Line { a: [0.0, 0.0], b: [10.0, 0.0] },
+                Seg::Arc { c: [10.0, -5.0], r: 5.0, a: [10.0, 0.0], b: [15.0, -5.0], ccw: false },
+                Seg::Line { a: [15.0, -5.0], b: [15.0, -20.0] },
+                Seg::Line { a: [15.0, -20.0], b: [-5.0, -20.0] },
+                Seg::Line { a: [-5.0, -20.0], b: [-5.0, 5.0] },
+            ],
+        };
+        let snapped = snap_loop(&lp, 0.005, 0.025, true).expect("the S-bend loop snaps");
+        let Seg::Line { a, b } = snapped.segs[1] else { panic!("segment 1 is the line") };
+        assert!(dist(a, [0.0, 0.0]) < 1e-9 && dist(b, [10.0, 0.0]) < 1e-9, "{a:?} {b:?}");
+    }
 
     /// An 80 × 50 rectangle with R6 corners, as a section fit lists it (noisy values).
     pub fn rounded_rect(noise: f64) -> Loop {

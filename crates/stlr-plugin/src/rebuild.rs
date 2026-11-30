@@ -402,7 +402,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     let stl_volume = mesh.stats().volume.abs();
 
     let faces = host::run("model.faces", &json!({"body": body}))?;
-    let surfaces = surfaces(&faces);
+    let surfaces = surface::distinct(&surfaces(&faces));
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
@@ -410,13 +410,31 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     let rebuilt_tree = Tree::new(rebuilt_tris.clone());
 
     let exact = |p: V3| surface::distance(p, &rebuilt_tree, &surfaces, chord).map(|(d, _)| d);
-    let stl_vertices = deviation::vertices(&stl_tris);
-    let by_mesh = stl_vertices.iter().filter(|p| surface::distance(**p, &rebuilt_tree, &surfaces, chord).is_some_and(|(_, exact)| !exact)).count();
-    let stl_to_rebuilt = OneWay::of(stl_vertices.into_iter().filter_map(|p| Some((p, exact(p)?))), tolerance);
-    let sag = stl_tris
+    // Each vertex of the STL measured once (the deviation, the count measured by mesh and the
+    // facet sag all use it).
+    let mut used = vec![false; mesh.vertices.len()];
+    for t in &mesh.triangles {
+        for &v in t {
+            if let Some(u) = used.get_mut(v as usize) {
+                *u = true;
+            }
+        }
+    }
+    let measured: Vec<Option<(f64, bool)>> = mesh
+        .vertices
         .iter()
-        .filter(|t| t.iter().all(|&p| exact(p).is_some_and(|d| d <= tolerance)))
-        .filter_map(|t| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
+        .zip(&used)
+        .map(|(p, u)| if *u { surface::distance(*p, &rebuilt_tree, &surfaces, chord) } else { None })
+        .collect();
+    let by_mesh = measured.iter().filter(|m| m.is_some_and(|(_, exact)| !exact)).count();
+    let stl_to_rebuilt = OneWay::of(mesh.vertices.iter().zip(&measured).filter_map(|(p, m)| Some((*p, m.as_ref()?.0))), tolerance);
+    let within = |v: u32| measured.get(v as usize).copied().flatten().is_some_and(|(d, _)| d <= tolerance);
+    let sag = mesh
+        .triangles
+        .iter()
+        .zip(&stl_tris)
+        .filter(|(ids, _)| ids.iter().all(|v| within(*v)))
+        .filter_map(|(_, t)| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
         .fold(0.0, f64::max);
     let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &Tree::new(stl_tris), tolerance + sag);
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;

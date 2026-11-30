@@ -178,11 +178,40 @@ which number.
 48. **The upstream reproduction uses synthetic geometry only.** The failing step was found by a
     temporary debug build (not committed) that stopped the run before the refused feature. It was
     reduced from the 20mm part to two plates, and then rebuilt from scratch as two 70 × 35 mm
-    rectangles, one corner moved 20 µm. Nothing from your STLs is in `upstream/`. second_box
+    rectangles, one corner moved 2e-5 mm (0.02 µm; first written up as 20 µm by mistake).
+    Nothing from your STLs is in `upstream/`. second_box
     fails with the same error (Extrude 14); it wasn't reduced separately.
 49. **Posted as a comment, not a new issue** (2026-11-30, at your request): the same bug is already
     open as tangency-labs/solidcraft#22139, so the reproduction went there as a comment
     (issuecomment-7277565430). `ISSUE.md` stays as the local draft.
-50. **A plugin-side fix to follow:** stacked slabs whose outlines agree within the snap
-    tolerance should share the same corner coordinates (snap each slab's corners to the
-    neighbouring slab's), so faces never touch with corners a few µm apart. Not done yet.
+50. **Plugin-side fix (2026-12-01): each slab's outline is snapped onto the values of the slabs
+    below it** where they agree within the "same" tolerance (0.01 mm at 0.05 tolerance), so
+    touching outlines share their numbers.
+51. **Found and fixed a sign error in the line-between-two-arcs solver.** A line tangent to two arcs
+    that turn opposite ways (an S-bend, a slot's ends) was solved tangent to the first circle only.
+    So outlines with such a line never snapped and were drawn exactly as read, with values
+    differing by microns from slab to slab. This was the main reason touching outlines didn't
+    match.
+52. **What the fix achieves:** second_box now builds and 18 DP still builds; 20mm still ends in
+    the kernel refusal. The deviation check also measures each STL vertex once and merges
+    coplanar faces (the same answer, much less computation).
+53. **Kept apart on branch `wip/near-coincident`, not on master:** further changes that make
+    20mm build, but make second_box and 18 DP fail again:
+    - lines within 0.06° of an axis made exact;
+    - tangent arcs kept touching after snapping;
+    - outlines snapped only to the slab directly below;
+    - auto-constrain at 0.1° instead of 1°.
+    The cause underneath is that SolidCraft's auto-constrain moves the drawn points. By default it
+    makes a 0.6° line vertical and moves points by up to 15 µm. Even when tight, its dimensions
+    are written to 6 decimals and then enforced. It does this differently in each sketch, so
+    exact outlines drift apart again.
+    Skipping auto-constrain (a test only) lets second_box and 20mm build, but 18 DP still fails.
+    20mm also takes 15 minutes on that branch, over the 10-minute limit.
+
+### Open (for you)
+
+- Whether sketches may be left unconstrained (or constrained less) when that is what lets a part
+  build: it goes against "snapped and constrained" (your plan decision), so I haven't done it.
+- The units mistake in the comment posted on tangency-labs/solidcraft#22139: it says 16–20 µm where
+  it should say 0.016–0.02 µm (the script in it is right). Correcting it changes public content,
+  so it waits for your OK.
