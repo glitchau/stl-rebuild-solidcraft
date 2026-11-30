@@ -372,7 +372,9 @@ pub fn remove_fillets(lp: &Loop) -> (Loop, Vec<Fillet>) {
         match corner {
             // A quarter turn or less of turning in a corner: an arc of 180° between parallel
             // lines is a slot's end, not a fillet.
-            Some(corner) if tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 => {
+            // The lines must turn by 10 degrees or more: a nearly straight run is no corner, and a
+            // fillet sent to an edge whose faces meet tangentially fails the whole run.
+            Some(corner) if tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 && cross(dp, dn).abs() > 0.17 => {
                 // The corner must lie ahead of both lines' kept parts.
                 if dot(sub(corner, pa), dp) <= 0.0 || dot(sub(nb, corner), dn) <= 0.0 {
                     i += 1;

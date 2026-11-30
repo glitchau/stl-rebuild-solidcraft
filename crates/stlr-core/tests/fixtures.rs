@@ -75,3 +75,53 @@ fn inspect_file() {
         println!("{:?} fit {} caps {}", d.d, d.fit, d.cap_area);
     }
 }
+
+#[test]
+#[ignore]
+fn inspect_axis() {
+    let path = std::env::var("STLR_FILE").expect("set STLR_FILE");
+    let mesh = Mesh::weld(&stl::parse(&std::fs::read(&path).unwrap()).unwrap(), 1e-9);
+    let d = prism::directions(&mesh)[0].d;
+    println!("axis {:?}", stlr_core::revolve::axis(&mesh, d));
+}
+
+#[test]
+#[ignore]
+fn spool_profile_refit() {
+    use stlr_core::fit::{self, Projected};
+    use stlr_core::profile::{Loop, Seg};
+    let mesh = load("spool");
+    let pts: Vec<[f64; 3]> = mesh.vertices.iter().map(|v| [(v[0] * v[0] + v[2] * v[2]).sqrt(), v[1], 0.0]).collect();
+    let near10 = pts.iter().filter(|p| (p[0] - 10.0).abs() < 0.5).count();
+    let exact10 = pts.iter().filter(|p| (p[0] - 10.0).abs() < 1e-4).count();
+    println!("points near r=10: {near10}, exactly 10: {exact10}");
+    let cloud = Projected::from_points(pts);
+    let p = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+    let lp = Loop {
+        segs: vec![
+            p([9.936921, 0.0], [9.939337, 30.0]),
+            p([9.939337, 30.0], [15.95187, 30.0]),
+            p([15.95187, 30.0], [16.104053, 8.272501]),
+            p([16.104053, 8.272501], [17.236562, 6.555872]),
+            p([17.236562, 6.555872], [19.39908, 6.0]),
+            p([19.39908, 6.0], [39.907104, 6.0]),
+            p([39.907104, 6.0], [39.948011, 0.0]),
+            p([39.948011, 0.0], [9.936921, 0.0]),
+        ],
+    };
+    let wide = 0.2;
+    let band = 0.025;
+    let s1 = fit::refine_lines(&lp, &cloud, 0.0, 0.0, wide);
+    println!("S1 lines wide: {s1:?}");
+    let s2 = fit::arcs_from_runs(&s1, &cloud, 0.0, 0.0, wide);
+    println!("S2 arcs: {s2:?}");
+    let s3 = fit::refine(&s2, &cloud, 0.0, 0.0, wide);
+    println!("S3 circles wide: {s3:?}");
+    let s4 = fit::refine_lines(&s3, &cloud, 0.0, 0.0, wide);
+    println!("S4 lines wide: {s4:?}");
+    let s5 = fit::refine(&s4, &cloud, 0.0, 0.0, band);
+    println!("S5 circles narrow: {s5:?}");
+    let s6 = fit::refine_lines(&s5, &cloud, 0.0, 0.0, band);
+    println!("S6 lines narrow: {s6:?}");
+    assert_eq!(s6, fit::refit_profile(&lp, &cloud, band));
+}

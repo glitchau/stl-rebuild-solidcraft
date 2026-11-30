@@ -9,6 +9,7 @@ pub mod mesh;
 pub mod prism;
 pub mod profile;
 pub mod recipe;
+pub mod revolve;
 pub mod segment;
 pub mod stl;
 pub mod surface;

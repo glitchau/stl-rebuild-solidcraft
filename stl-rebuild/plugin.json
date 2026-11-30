@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters.",
   "capabilities": [
     "commands@0.2",
@@ -34,7 +34,8 @@
       "solid.fillet",
       "solid.hole",
       "solid.pattern.circular",
-      "solid.pattern.rectangular"
+      "solid.pattern.rectangular",
+      "solid.revolve"
     ],
     "entries": [
       {

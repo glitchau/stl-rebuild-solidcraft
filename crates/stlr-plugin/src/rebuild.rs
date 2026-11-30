@@ -8,10 +8,12 @@ use stlr_core::surface::{self, Surface};
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
+use stlr_core::revolve;
 
 use crate::craft::plugin::types::PluginError;
 use crate::entries;
 use crate::features;
+use crate::turned;
 use crate::host;
 
 /// The share of the surface that must be wall or cap along one direction for M1 to rebuild it.
@@ -87,7 +89,17 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
             stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
         )));
     }
-    let prism = plan(&mesh, settings.tolerance).map_err(PluginError::Unsupported)?;
+    // Extruded along one direction (2.5D), else turned about an axis, else not yet.
+    let (prism, axis) = match plan(&mesh, settings.tolerance) {
+        Ok(p) => (p, None),
+        Err(why) => match turned_axis(&mesh) {
+            Some(axis) => {
+                let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
+                (prism::slabs(&mesh, dir, (settings.tolerance * 0.1).max(1e-5)), Some(axis))
+            }
+            None => return Err(PluginError::Unsupported(format!("{why}; nor is it turned about one axis"))),
+        },
+    };
     if prism.slabs.len() > MAX_SLABS {
         return Err(PluginError::Unsupported(format!(
             "the part has {} levels; this version rebuilds at most {MAX_SLABS}",
@@ -114,6 +126,29 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
 
     // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
     // go back and build one exact extrude per slab instead.
+    if let Some(axis) = &axis {
+        let built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
+        host::progress(0.85, "Checking the rebuild against the STL");
+        let check = check(&mesh, &built.body, settings.tolerance)?;
+        let flex = features::flex(&built.parameters)?;
+        if settings.keep_reference {
+            host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+        }
+        host::progress(1.0, "Done");
+        return Ok(json!({
+            "body": built.body,
+            "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+            "mode": "turned",
+            "axis": {"origin": round3(axis.origin), "direction": axis.d, "turned_share": axis.fit},
+            "features": built.features,
+            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value_mm": v})).collect::<Vec<_>>(),
+            "notes": built.notes,
+            "flex_test": flex,
+            "verdict": check["verdict"].clone(),
+            "check": check,
+        }));
+    }
+
     let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
     let mut fallback = None;
     let mut built = None;
@@ -163,6 +198,19 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         "check": check,
         "verdict": verdict,
     }))
+}
+
+/// The parts of the surface that turn about an axis: the best of the main directions' axes, when
+/// at least 90% of the surface turns about it.
+pub const MIN_TURNED: f64 = 0.9;
+
+fn turned_axis(mesh: &Mesh) -> Option<revolve::Axis> {
+    prism::directions(mesh)
+        .into_iter()
+        .take(3)
+        .filter_map(|d| revolve::axis(mesh, d.d))
+        .filter(|a| a.fit >= MIN_TURNED)
+        .max_by(|a, b| a.fit.total_cmp(&b.fit))
 }
 
 /// What a rebuild works from.
@@ -262,12 +310,16 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
 
     let faces = host::run("model.faces", &json!({"body": body}))?;
     let surfaces = surfaces(&faces);
-    let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance)?;
+    let stats = mesh.stats();
+    let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
+    let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
     let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
     let rebuilt_tree = Tree::new(rebuilt_tris.clone());
 
-    let exact = |p: V3| surface::distance(p, &rebuilt_tree, &surfaces, chord);
-    let stl_to_rebuilt = OneWay::of(deviation::vertices(&stl_tris).into_iter().filter_map(|p| Some((p, exact(p)?))), tolerance);
+    let exact = |p: V3| surface::distance(p, &rebuilt_tree, &surfaces, chord).map(|(d, _)| d);
+    let stl_vertices = deviation::vertices(&stl_tris);
+    let by_mesh = stl_vertices.iter().filter(|p| surface::distance(**p, &rebuilt_tree, &surfaces, chord).is_some_and(|(_, exact)| !exact)).count();
+    let stl_to_rebuilt = OneWay::of(stl_vertices.into_iter().filter_map(|p| Some((p, exact(p)?))), tolerance);
     let sag = stl_tris
         .iter()
         .filter(|t| t.iter().all(|&p| exact(p).is_some_and(|d| d <= tolerance)))
@@ -287,6 +339,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
             "stl_facet_sag_mm": sag,
             "rebuilt_mesh_chord_mm": chord,
             "faces_measured_exactly": surfaces.len(),
+            "points_measured_by_mesh": by_mesh,
         },
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
     }))
@@ -312,32 +365,28 @@ fn surfaces(reply: &Value) -> Vec<Surface> {
         .unwrap_or_default()
 }
 
-/// SolidCraft's mesh of the rebuilt body, as fine as its vertex limit allows, and its chord.
-fn rebuilt_mesh(body: &str, tolerance: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
-    let mut last = None;
-    for chord in [tolerance * 0.25, tolerance, 0.05, 0.2] {
-        let chord = chord.clamp(0.001, 1.0);
-        match host::run("model.mesh", &json!({"body": body, "tolerance": chord})) {
-            Ok(reply) => {
-                let positions: Vec<V3> = reply["positions"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())
-                    .unwrap_or_default();
-                let tris = reply["triangles"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|t| {
-                                let i = |k: usize| t[k].as_u64().and_then(|i| positions.get(i as usize).copied());
-                                Some([i(0)?, i(1)?, i(2)?])
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                return Ok((tris, chord));
-            }
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last.unwrap_or_else(|| host::invalid("body", "SolidCraft could not mesh the rebuilt body")))
+/// SolidCraft's mesh of the rebuilt body, and the chord it was made with. One request only: a
+/// refused one (over its 16,384-triangle limit) would end the whole run, so the chord is chosen
+/// from the part's size, never under the tolerance. The STL-to-rebuilt distances use the exact
+/// faces anyway; the chord only decides which faces are near a point, and how densely the
+/// rebuilt-to-STL direction is sampled.
+fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
+    let chord = tolerance.max(size * 5e-4).clamp(0.001, 1.0);
+    let reply = host::run("model.mesh", &json!({"body": body, "tolerance": chord}))?;
+    let positions: Vec<V3> = reply["positions"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())
+        .unwrap_or_default();
+    let tris = reply["triangles"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let i = |k: usize| t[k].as_u64().and_then(|i| positions.get(i as usize).copied());
+                    Some([i(0)?, i(1)?, i(2)?])
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((tris, chord))
 }

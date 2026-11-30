@@ -2,5 +2,5 @@
   "entry": "rebuild",
   "params": {"file": "tapered.stl"},
   "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"error": "unsupported", "message": "extruding along one direction"}
+  "expect": {"reply": {"result": {"mode": "turned", "verdict": "within tolerance"}}}
 }

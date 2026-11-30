@@ -13,7 +13,7 @@ use crate::host;
 use crate::rebuild::{Built, Context, round_len, round3};
 
 /// A host step for the feature build: a failure is a reason to fall back, not the end of the run.
-fn step(command: &str, args: Value) -> Result<Value, String> {
+pub fn step(command: &str, args: Value) -> Result<Value, String> {
     host::run(command, &args).map_err(|e| format!("{command} failed: {}", describe(&e)))
 }
 
@@ -50,8 +50,7 @@ pub fn read_sections(ctx: &Context) -> Result<Vec<SlabSection>, String> {
         let inspected = step("sketch.inspect", json!({}))?;
         step("sketch.cancel", json!({}))?;
         let segs = segments(&inspected);
-        let tol = 1e-6 * (1.0 + slab.mid().abs());
-        let loops = profile::chain(segs, tol.max(1e-6)).ok_or_else(|| format!("the section of slab {} does not close", i + 1))?;
+        let loops = profile::chain(segs, 1e-4).ok_or_else(|| format!("the section of slab {} does not close", i + 1))?;
         let band = (0.5 * ctx.settings.tolerance).max(0.01);
         let loops = loops.iter().map(|lp| fit::refine(lp, &projected, slab.from, slab.to, band)).collect();
         out.push(SlabSection { from: slab.from, to: slab.to, loops });
@@ -60,7 +59,7 @@ pub fn read_sections(ctx: &Context) -> Result<Vec<SlabSection>, String> {
 }
 
 /// The drawn curves of a `sketch.inspect` reply, in its sketch's 2D coordinates.
-fn segments(inspected: &Value) -> Vec<Seg> {
+pub fn segments(inspected: &Value) -> Vec<Seg> {
     let p2 = |v: &Value| -> Option<P2> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     inspected["curves"]
         .as_array()
@@ -81,7 +80,7 @@ fn segments(inspected: &Value) -> Vec<Seg> {
 }
 
 /// A sketch being drawn: its plane in the world, to map the prism frame's points into it.
-struct Sketch {
+pub struct Sketch {
     id: Value,
     origin: V3,
     x: V3,
@@ -91,7 +90,7 @@ struct Sketch {
 }
 
 impl Sketch {
-    fn open(ctx: &Context, plane: Value, name: &str) -> Result<Sketch, String> {
+    pub fn open(ctx: &Context, plane: Value, name: &str) -> Result<Sketch, String> {
         let created = step("sketch.create", json!({"plane": plane, "name": name}))?;
         let inspected = step("sketch.inspect", json!({}))?;
         let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
@@ -110,7 +109,12 @@ impl Sketch {
     }
 
     fn draw(&self, ctx: &Context, lp: &Loop, h: f64) -> Result<(), String> {
-        let at = |p: P2| self.at(world(ctx, p, h));
+        self.draw_mapped(lp, &|p| world(ctx, p, h))
+    }
+
+    /// Draw a loop whose points `to_world` places in the world.
+    pub fn draw_mapped(&self, lp: &Loop, to_world: &dyn Fn(P2) -> V3) -> Result<(), String> {
+        let at = |p: P2| self.at(to_world(p));
         if let Some((c, r)) = lp.circle() {
             step("sketch.circle.center", json!({"center": at(c), "radius": round9(r)}))?;
             return Ok(());
@@ -145,7 +149,7 @@ impl Sketch {
     }
 
     /// Constrain from the origin, close the sketch; the degrees of freedom left.
-    fn finish(self) -> Result<(Value, i64), String> {
+    pub fn finish(self) -> Result<(Value, i64), String> {
         let constrained = step("sketch.auto_constrain_from_datum", json!({}))?;
         let dof = constrained["dof"].as_i64().unwrap_or(-1);
         step("sketch.finish", json!({}))?;
@@ -159,7 +163,7 @@ fn round9(v: f64) -> f64 {
 
 /// The plane a sketch at `level` goes on: the face there facing `up` (along the direction) or
 /// down, found from the STL's caps; else a plane at that level facing that way.
-fn face_or_plane(ctx: &Context, level: f64, up: bool) -> (Value, bool) {
+pub fn face_or_plane(ctx: &Context, level: f64, up: bool) -> (Value, bool) {
     let pr = ctx.prism;
     let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
     match prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol) {
@@ -189,10 +193,10 @@ fn base_plane(ctx: &Context, level: f64) -> Value {
     json!({"origin": round3(geom::scale(d, level)), "x_dir": pr.x_dir, "y_dir": pr.y_dir})
 }
 
-struct Params(Vec<(String, f64)>);
+pub struct Params(pub Vec<(String, f64)>);
 
 impl Params {
-    fn add(&mut self, name: String, value: f64) -> Result<String, String> {
+    pub fn add(&mut self, name: String, value: f64) -> Result<String, String> {
         let value = round_len(value);
         step("parameters.add", json!({"name": name, "expression": format!("{value} mm")}))?;
         self.0.push((name.clone(), value));
@@ -264,7 +268,14 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
         features.push(json!({"feature": made["name"], "kind": "pocket", "depth_mm": pocket.depth.map(round_len)}));
     }
 
-    for (k, g) in recipe.holes.iter().enumerate() {
+    build_holes(ctx, &recipe.holes, &mut params, &body, &mut features)?;
+    build_fillets(ctx, &recipe.fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
+    Ok(Built { body, features, parameters: params.0, notes })
+}
+
+/// Hole features for each group, with their patterns.
+pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
+    for (k, g) in groups.iter().enumerate() {
         let n = k + 1;
         let diameter = params.add(format!("hole_{n}_diameter"), 2.0 * g.r)?;
         let depth = match g.depth {
@@ -329,13 +340,25 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
         }
     }
 
-    for (k, g) in recipe.fillets.iter().enumerate() {
+    Ok(())
+}
+
+/// One Fillet feature per radius; `place` puts each edge's corner and height in the world.
+pub fn build_fillets(
+    _ctx: &Context,
+    groups: &[recipe::FilletGroup],
+    place: &dyn Fn(P2, f64) -> V3,
+    params: &mut Params,
+    body: &str,
+    features: &mut Vec<Value>,
+) -> Result<(), String> {
+    for (k, g) in groups.iter().enumerate() {
         let radius = params.add(format!("fillet_{}_radius", k + 1), g.r)?;
-        let edges: Vec<V3> = g.edges.iter().map(|(c, h)| round3(world(ctx, *c, *h))).collect();
+        let edges: Vec<V3> = g.edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
         let made = step("solid.fillet", json!({"edges": edges, "radius": radius, "body": body}))?;
         features.push(json!({"feature": made["name"], "kind": "fillet", "radius_mm": round_len(g.r), "edges": edges.len()}));
     }
-    Ok(Built { body, features, parameters: params.0, notes })
+    Ok(())
 }
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the

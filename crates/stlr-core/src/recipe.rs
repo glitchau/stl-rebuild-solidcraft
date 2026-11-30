@@ -132,9 +132,10 @@ fn read_slab(s: &SlabSection, o: Options) -> Vec<Read> {
             let (sharp, fillets) = if raw.circle().is_some() { (raw.clone(), Vec::new()) } else { profile::remove_fillets(raw) };
             // Snapped; else at least with its joints re-derived from its (refitted) circles, so
             // tangencies are exact; else as fitted.
-            let lp = profile::snap_loop(&sharp, o.snap, o.moves, o.positions)
-                .or_else(|| profile::snap_loop(&sharp, 0.0, o.moves, o.positions))
-                .unwrap_or(sharp);
+            let Some(lp) = profile::snap_loop(&sharp, o.snap, o.moves, o.positions).or_else(|| profile::snap_loop(&sharp, 0.0, o.moves, o.positions)) else {
+                // As read, rounded corners and all: its curves are known to join.
+                return Some(Read { lp: raw.clone(), fillets: Vec::new(), outer });
+            };
             // Corners from the snapped loop (the nearest joint), radii snapped.
             let joints: Vec<P2> = lp.segs.iter().map(profile::Seg::end).collect();
             let fillets = fillets

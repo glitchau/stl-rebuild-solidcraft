@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 20, "body_name": "Block"}},
+  {"command": "solid.chamfer", "params": {"edges": [[20, 0, 20]], "distance": 5, "tangent_chain": false}},
+  {"command": "solid.chamfer", "params": {"edges": [[40, 15, 20]], "distance": 5, "tangent_chain": false}}
+]}

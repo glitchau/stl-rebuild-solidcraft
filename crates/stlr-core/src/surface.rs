@@ -12,6 +12,30 @@ pub enum Surface {
 }
 
 impl Surface {
+    /// The point of the untrimmed surface nearest `p`.
+    pub fn project(&self, p: V3) -> V3 {
+        match self {
+            Surface::Plane { point, normal } => geom::sub(p, geom::scale(*normal, geom::dot(geom::sub(p, *point), *normal))),
+            Surface::Cylinder { origin, axis, radius } => {
+                let v = geom::sub(p, *origin);
+                let foot = geom::add(*origin, geom::scale(*axis, geom::dot(v, *axis)));
+                match geom::unit(geom::sub(p, foot)) {
+                    Some(u) => geom::add(foot, geom::scale(u, *radius)),
+                    None => p,
+                }
+            }
+        }
+    }
+
+    /// How far the body's mesh may be from a point that is truly on this face: planar facets lie
+    /// on a plane, while a cylinder's facets cut inside it by up to the chord.
+    fn mesh_slack(&self, chord: f64) -> f64 {
+        match self {
+            Surface::Plane { .. } => 1e-5,
+            Surface::Cylinder { .. } => chord + 1e-5,
+        }
+    }
+
     /// Distance from `p` to the untrimmed surface.
     pub fn distance(&self, p: V3) -> f64 {
         match self {
@@ -30,20 +54,28 @@ impl Surface {
 /// with chord tolerance `chord`) to find which faces are near: a face counts when its surface
 /// passes within `2 * chord` of the mesh point nearest to `p`. A point near no known surface (a
 /// face of a kind not listed) falls back to its distance to the mesh.
-pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<f64> {
+///
+/// Near a face of a kind not listed (a torus, a cone, a spline), the distance to the mesh can be
+/// up to `chord` more than the true one, since the mesh's facets cut inside curved faces; that
+/// share is taken off, so such a point is judged generously, never harshly. The flag says which
+/// way it was measured.
+pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<(f64, bool)> {
     let (mesh_d, q) = tree.nearest(p)?;
     let near = 2.0 * chord + 1e-6;
+    // A face counts when its surface passes near the mesh point nearest `p`, and `p` projected
+    // onto it lands on the body (within the face's trim, not on its plane beyond its edge).
     let exact = surfaces
         .iter()
         .filter(|s| s.distance(q) <= near)
+        .filter(|s| tree.nearest(s.project(p)).is_some_and(|(d, _)| d <= s.mesh_slack(chord)))
         .map(|s| s.distance(p))
         .fold(f64::INFINITY, f64::min);
-    Some(if exact.is_finite() { exact } else { mesh_d })
+    Some(if exact.is_finite() { (exact, true) } else { ((mesh_d - chord).max(0.0), false) })
 }
 
 /// [`distance`] for many points, summed up.
 pub fn one_way_exact(points: &[V3], tree: &Tree, surfaces: &[Surface], chord: f64, tolerance: f64) -> OneWay {
-    OneWay::of(points.iter().filter_map(|&p| Some((p, distance(p, tree, surfaces, chord)?))), tolerance)
+    OneWay::of(points.iter().filter_map(|&p| Some((p, distance(p, tree, surfaces, chord)?.0))), tolerance)
 }
 
 #[cfg(test)]

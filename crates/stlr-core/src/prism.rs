@@ -55,9 +55,18 @@ pub struct Prism {
 /// get the same direction.
 fn canonical(d: V3) -> V3 {
     let k = (0..3).fold(0, |best, k| if d[k].abs() > d[best].abs() { k } else { best });
-    // `+ 0.0` turns a -0.0 into 0.0, so replies never show `-0`.
+    // Float noise off: a component within 1e-12 of 0 or 1 is that (so a world axis is exactly
+    // one), and `+ 0.0` turns a -0.0 into 0.0, so replies never show `-0`.
     let d = if d[k] < 0.0 { geom::scale(d, -1.0) } else { d };
-    d.map(|v| v + 0.0)
+    d.map(|v| {
+        if v.abs() < 1e-12 {
+            0.0
+        } else if (v.abs() - 1.0).abs() < 1e-12 {
+            v.signum()
+        } else {
+            v + 0.0
+        }
+    })
 }
 
 /// The world axis `d` lies on, if any (within ANGLE_TOL).

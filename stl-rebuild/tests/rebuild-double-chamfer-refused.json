@@ -1,0 +1,6 @@
+{
+  "entry": "rebuild",
+  "params": {"file": "double-chamfer.stl"},
+  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
+  "expect": {"error": "unsupported", "message": "nor is it turned"}
+}

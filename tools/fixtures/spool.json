@@ -1,0 +1,9 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Profile"}},
+  {"command": "sketch.line", "params": {"points": [[10, 0], [40, 0], [40, 6], [16, 6], [16, 30], [10, 30]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.revolve", "params": {"axis": "Y", "body_name": "Spool"}},
+  {"command": "solid.fillet", "params": {"edges": [[16, 6, 0]], "radius": 3}},
+  {"command": "solid.hole", "params": {"position": [30, 6, 0], "diameter": 6}},
+  {"command": "solid.pattern.circular", "params": {"features": ["Hole1"], "axis": "Y", "count": 6}}
+]}
