@@ -6,6 +6,7 @@ wit_bindgen::generate!({ path: "wit", world: "stl-rebuild" });
 mod entries;
 mod features;
 mod host;
+mod intent;
 mod multi;
 mod rebuild;
 mod rounds;
@@ -24,6 +25,7 @@ impl Guest for Plugin {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
             "rebuild" => rebuild::rebuild(&params)?,
+            "build" => rebuild::build(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };
         Ok(reply.to_string())

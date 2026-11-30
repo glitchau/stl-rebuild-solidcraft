@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.52.0/app/solidcraft-0.52.0-windows-x64-portable/solidcraft-cli.exe}"
 
 cargo test -p stlr-core --quiet
+cargo test -p stlr-plugin --quiet
 cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
 cargo clippy -p stlr-plugin --target wasm32-unknown-unknown --quiet -- -D warnings
 cargo build -p stlr-plugin --release --target wasm32-unknown-unknown --quiet

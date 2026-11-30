@@ -16,6 +16,7 @@ use crate::features;
 use crate::multi;
 use crate::turned;
 use crate::host;
+use crate::intent::{self, Intent, Route};
 
 /// The share of the surface that must be wall or cap along one direction for M1 to rebuild it.
 pub const MIN_FIT: f64 = 0.9999;
@@ -84,26 +85,283 @@ pub fn round3(v: V3) -> V3 {
     v.map(|x| (x * 1e6).round() / 1e6 + 0.0)
 }
 
+/// The `rebuild` entry: the plugin's own choices, from the dialog's options.
 pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
+    let intent = Intent {
+        round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
+        loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
+        ..Intent::default()
+    };
+    run(params, intent)
+}
+
+/// The `build` entry: exactly the recipe given (from `analyse` or a `rebuild` reply, perhaps
+/// changed by an agent or a person).
+pub fn build(params: &Value) -> Result<Value, PluginError> {
+    let recipe = params.get("recipe").ok_or_else(|| host::invalid("recipe", "give the recipe to build, from analyse or a rebuild reply"))?;
+    let recipe = match recipe {
+        Value::String(s) => serde_json::from_str(s).map_err(|e| host::invalid("recipe", format!("not JSON: {e}")))?,
+        v => v.clone(),
+    };
+    run(params, Intent::parse(&recipe)?)
+}
+
+fn run(params: &Value, intent: Intent) -> Result<Value, PluginError> {
     let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let settings = Settings::from(params, &file)?;
+    let mut settings = Settings::from(params, &file)?;
+    settings.round_edges = intent.round_edges;
+    settings.loose_sketches = intent.loose_sketches;
+    if let Some(n) = &intent.body_name {
+        settings.body_name = n.clone();
+    }
     crate::features::set_loose(settings.loose_sketches);
-    let mut reply = rebuild_with(params, settings)?;
+    let tolerance = settings.tolerance;
+    let mut reply = rebuild_with(params, settings, &intent)?;
     if let Some(o) = reply.as_object_mut() {
         let loose = crate::features::loose();
         o.insert("sketches".into(), json!(if loose { "unconstrained" } else { "constrained" }));
-        if loose
-            && let Some(notes) = o.get_mut("notes").and_then(Value::as_array_mut)
-        {
+        if loose && let Some(notes) = o.get_mut("notes").and_then(Value::as_array_mut) {
             notes.push(json!(
                 "sketches are left unconstrained, as asked: use this only when the constrained rebuild is refused by SolidCraft's kernel (tangency-labs/solidcraft#22139)"
             ));
         }
     }
+    // Kept in the design, so the run can be read back and repeated.
+    let saved = json!({
+        "recipe": reply["recipe"].clone(),
+        "file": file,
+        "tolerance_mm": tolerance,
+        "verdict": reply["verdict"].clone(),
+        "body": reply["body"].clone(),
+    });
+    host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
     Ok(reply)
 }
 
-fn rebuild_with(params: &Value, settings: Settings) -> Result<Value, PluginError> {
+/// How a run builds the part: which route, along what, and with which other sides.
+pub struct Choice {
+    pub prism: Prism,
+    pub axis: Option<revolve::Axis>,
+    pub rounds: bool,
+    /// Parts made from several sides: the other sides.
+    pub sides: Option<Vec<prism::Direction>>,
+    /// The main side was chosen by the recipe: don't try the others as the main one.
+    pub fixed_main: bool,
+}
+
+impl Choice {
+    pub fn route(&self) -> Route {
+        if self.sides.is_some() {
+            Route::Sides
+        } else if self.axis.is_some() {
+            Route::Turned
+        } else {
+            Route::Extrusions
+        }
+    }
+
+    pub fn direction(&self) -> V3 {
+        self.axis.as_ref().map_or(self.prism.direction.d, |a| a.d)
+    }
+}
+
+/// What the plugin would choose by itself: extruded along one direction exactly; else turned
+/// about an axis; else extruded with rounded or chamfered cap edges; else made from a few sides.
+pub fn choose_auto(mesh: &Mesh, tolerance: f64) -> Result<Choice, PluginError> {
+    let merge = (tolerance * 0.1).max(1e-5);
+    let exact = plan(mesh, tolerance).ok().filter(|(_, rounds)| !rounds);
+    if let Some((prism, _)) = exact {
+        return Ok(Choice { prism, axis: None, rounds: false, sides: None, fixed_main: false });
+    }
+    if let Some(axis) = turned_axis(mesh) {
+        let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
+        return Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: false });
+    }
+    let why = match plan(mesh, tolerance) {
+        Ok((prism, rounds)) => return Ok(Choice { prism, axis: None, rounds, sides: None, fixed_main: false }),
+        Err(why) => why,
+    };
+    // Made from several sides: the directions that between them explain most of the surface,
+    // the first built the 2.5D way.
+    let (dirs, share) = prism::cover(mesh, 3);
+    match dirs.split_first() {
+        Some((main, others)) if !others.is_empty() && share >= MIN_SIDES && main.fit >= MIN_MAIN => Ok(Choice {
+            prism: prism::slabs(mesh, main.clone(), merge),
+            axis: None,
+            rounds: false,
+            sides: Some(others.to_vec()),
+            fixed_main: false,
+        }),
+        _ => Err(PluginError::Unsupported(format!(
+            "{why}; nor is it turned about one axis, nor made from a few sides (they explain {:.1}% of the surface; this version needs {:.0}%)",
+            100.0 * share,
+            100.0 * MIN_SIDES
+        ))),
+    }
+}
+
+fn fmt_dir(d: V3) -> String {
+    format!("[{:.4}, {:.4}, {:.4}]", d[0], d[1], d[2])
+}
+
+/// The choice a recipe asks for, when the STL allows it; refused, with the reason, when not. A
+/// recipe can only pick among readings that pass the same thresholds the plugin uses itself.
+pub fn choose(mesh: &Mesh, tolerance: f64, intent: &Intent) -> Result<Choice, PluginError> {
+    let merge = (tolerance * 0.1).max(1e-5);
+    let bad = |why: String| host::invalid("recipe", why);
+    match intent.route {
+        Route::Auto => choose_auto(mesh, tolerance),
+        Route::Extrusions => {
+            let Some(want) = intent.direction else {
+                return plan(mesh, tolerance)
+                    .map(|(prism, rounds)| Choice { prism, axis: None, rounds, sides: None, fixed_main: false })
+                    .map_err(PluginError::Unsupported);
+            };
+            let dirs: Vec<prism::Direction> = prism::directions(mesh).into_iter().take(CANDIDATES).collect();
+            let offered: Vec<V3> = dirs.iter().map(|d| d.d).collect();
+            let d = intent::match_direction(want, &offered)
+                .ok_or_else(|| bad(format!("{} is not one of the directions analyse offers", fmt_dir(want))))?;
+            let d = dirs.into_iter().find(|x| x.d == d).ok_or_else(|| bad("no such direction".into()))?;
+            let exact = d.fit >= MIN_FIT;
+            let prism = prism::slabs(mesh, d, merge);
+            if prism.slabs.is_empty() {
+                return Err(PluginError::Unsupported(format!("along {} the part has no levels", fmt_dir(prism.direction.d))));
+            }
+            let rounded = !exact && prism::fit_with_rounds(mesh, &prism) >= MIN_FIT;
+            if !exact && !rounded {
+                return Err(PluginError::Unsupported(format!(
+                    "along {} only {:.2}% of the surface is walls and caps; extrusions need {:.2}%",
+                    fmt_dir(prism.direction.d),
+                    100.0 * prism.direction.fit,
+                    100.0 * MIN_FIT
+                )));
+            }
+            Ok(Choice { prism, axis: None, rounds: rounded, sides: None, fixed_main: true })
+        }
+        Route::Turned => {
+            let axes = turned_axes(mesh);
+            let axis = match intent.direction {
+                Some(want) => {
+                    let offered: Vec<V3> = axes.iter().map(|a| a.d).collect();
+                    let d = intent::match_direction(want, &offered)
+                        .ok_or_else(|| bad(format!("{} is not an axis the part turns about", fmt_dir(want))))?;
+                    axes.into_iter().find(|a| a.d == d)
+                }
+                None => axes.into_iter().next(),
+            };
+            let axis = axis.ok_or_else(|| {
+                PluginError::Unsupported(format!("the part doesn't turn about one axis: at least {:.0}% of the surface must", 100.0 * MIN_TURNED))
+            })?;
+            let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
+            Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: true })
+        }
+        Route::Sides => {
+            let (dirs, share) = prism::cover(mesh, 3);
+            if dirs.len() < 2 || share < MIN_SIDES {
+                return Err(PluginError::Unsupported(format!(
+                    "the part's sides explain {:.1}% of its surface; this version needs {:.0}% from at least two",
+                    100.0 * share,
+                    100.0 * MIN_SIDES
+                )));
+            }
+            let k = match intent.direction {
+                Some(want) => {
+                    let offered: Vec<V3> = dirs.iter().map(|d| d.d).collect();
+                    let d = intent::match_direction(want, &offered)
+                        .ok_or_else(|| bad(format!("{} is not one of the part's sides", fmt_dir(want))))?;
+                    dirs.iter().position(|x| x.d == d).unwrap_or(0)
+                }
+                None => 0,
+            };
+            let main = dirs[k].clone();
+            if main.fit < MIN_MAIN {
+                return Err(PluginError::Unsupported(format!(
+                    "the side {} explains {:.1}% of the surface; the main side needs {:.0}%",
+                    fmt_dir(main.d),
+                    100.0 * main.fit,
+                    100.0 * MIN_MAIN
+                )));
+            }
+            let others = dirs.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
+            Ok(Choice { prism: prism::slabs(mesh, main, merge), axis: None, rounds: false, sides: Some(others), fixed_main: intent.direction.is_some() })
+        }
+    }
+}
+
+/// How many of the best directions are offered as extrusion candidates.
+pub const CANDIDATES: usize = 4;
+
+fn percent(share: f64) -> f64 {
+    (100.0 * share * 1e4).round() / 1e4
+}
+
+/// The readings `analyse` offers, the plugin's own choice first, each with the recipe that
+/// builds it.
+pub fn candidates(mesh: &Mesh, tolerance: f64) -> Vec<Value> {
+    let merge = (tolerance * 0.1).max(1e-5);
+    let auto = choose_auto(mesh, tolerance).ok().map(|c| (c.route(), c.direction()));
+    let mut out: Vec<(bool, Value)> = Vec::new();
+    let mut push = |route: Route, d: V3, mut v: Value| {
+        let is_auto = auto.is_some_and(|(r, a)| r == route && geom::dot(a, d) > 1.0 - 1e-12);
+        let recipe = Intent { route, direction: Some(d), ..Intent::default() };
+        v["route"] = json!(route.as_str());
+        v["direction"] = json!(round3(d));
+        v["plugin_choice"] = json!(is_auto);
+        v["recipe"] = recipe.to_json();
+        out.push((is_auto, v));
+    };
+    for d in prism::directions(mesh).into_iter().take(CANDIDATES) {
+        let exact = d.fit >= MIN_FIT;
+        let p = prism::slabs(mesh, d.clone(), merge);
+        if p.slabs.is_empty() || p.slabs.len() > MAX_SLABS {
+            continue;
+        }
+        let with_rounds = if exact { d.fit } else { prism::fit_with_rounds(mesh, &p) };
+        if with_rounds < MIN_FIT {
+            continue;
+        }
+        let summary = format!(
+            "{} level(s) of extrusion{}",
+            p.slabs.len(),
+            if exact { "" } else { ", then rounded or chamfered cap edges" }
+        );
+        push(
+            Route::Extrusions,
+            d.d,
+            json!({"summary": summary, "levels": p.levels.len(), "rounded_edges": !exact, "surface_explained_percent": percent(with_rounds)}),
+        );
+    }
+    for a in turned_axes(mesh) {
+        push(
+            Route::Turned,
+            a.d,
+            json!({
+                "summary": "a revolve about this axis, then holes, patterns and lugs",
+                "axis_origin": round3(a.origin),
+                "surface_explained_percent": percent(a.fit),
+            }),
+        );
+    }
+    let (dirs, share) = prism::cover(mesh, 3);
+    if dirs.len() >= 2 && share >= MIN_SIDES {
+        for (k, main) in dirs.iter().enumerate().filter(|(_, d)| d.fit >= MIN_MAIN) {
+            let others: Vec<V3> = dirs.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| round3(d.d)).collect();
+            push(
+                Route::Sides,
+                main.d,
+                json!({
+                    "summary": format!("extrusions along this side, then pockets and holes from {} other side(s)", others.len()),
+                    "other_sides": others,
+                    "surface_explained_percent": percent(share),
+                }),
+            );
+        }
+    }
+    out.sort_by_key(|(a, _)| !*a);
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
+fn rebuild_with(params: &Value, settings: Settings, intent: &Intent) -> Result<Value, PluginError> {
     let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
     host::progress(0.0, "Reading the STL");
     let (mesh, _) = entries::load(params)?;
@@ -114,48 +372,8 @@ fn rebuild_with(params: &Value, settings: Settings) -> Result<Value, PluginError
             stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
         )));
     }
-    // Extruded along one direction (2.5D), else turned about an axis, else not yet.
-    // Extruded along one direction exactly; else turned about an axis; else extruded with
-    // rounded or chamfered cap edges; else not yet.
-    let exact = plan(&mesh, settings.tolerance).ok().filter(|(_, rounds)| !rounds);
-    let turned = if exact.is_none() { turned_axis(&mesh) } else { None };
-    let planned = match (exact, turned) {
-        (Some(p), _) => Ok(p),
-        (None, Some(_)) => Err(String::new()),
-        (None, None) => plan(&mesh, settings.tolerance),
-    };
+    let Choice { prism, axis, rounds, sides, fixed_main } = choose(&mesh, settings.tolerance, intent)?;
     let merge = (settings.tolerance * 0.1).max(1e-5);
-    let mut sides: Option<Vec<prism::Direction>> = None;
-    let (prism, axis, rounds) = match planned {
-        Ok((p, rounds)) => (p, None, rounds),
-        Err(why) => match turned_axis(&mesh) {
-            Some(axis) => {
-                let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
-                (prism::slabs(&mesh, dir, merge), Some(axis), false)
-            }
-            None => {
-                // Made from several sides: the directions that between them explain most of the
-                // surface, the first built the 2.5D way.
-                let (dirs, share) = prism::cover(&mesh, 3);
-                match dirs.split_first() {
-                    Some((main, others)) if !others.is_empty() && share >= MIN_SIDES && main.fit >= MIN_MAIN => {
-                        sides = Some(others.to_vec());
-                        // No edge rounds on parts made from several sides yet: where a side
-                        // feature meets a round, SolidCraft can refuse the fillet outright, and a
-                        // refused command ends the whole run. They are reported instead.
-                        (prism::slabs(&mesh, main.clone(), merge), None, false)
-                    }
-                    _ => {
-                        return Err(PluginError::Unsupported(format!(
-                            "{why}; nor is it turned about one axis, nor made from a few sides (they explain {:.1}% of the surface; this version needs {:.0}%)",
-                            100.0 * share,
-                            100.0 * MIN_SIDES
-                        )));
-                    }
-                }
-            }
-        },
-    };
     if prism.slabs.len() > MAX_SLABS {
         return Err(PluginError::Unsupported(format!(
             "the part has {} levels; this version rebuilds at most {MAX_SLABS}",
@@ -179,128 +397,115 @@ fn rebuild_with(params: &Value, settings: Settings) -> Result<Value, PluginError
     let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
 
     let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true };
+    // The recipe that repeats this run: the route and direction actually used.
+    let mut used = intent.clone();
+    used.body_name = Some(settings.body_name.clone());
+    // `checked`: the check already made of this body (names don't change the geometry).
+    let finish = |mut built: Built, mode: &str, extra: Value, flex: bool, used: &Intent, checked: Option<Value>| -> Result<Value, PluginError> {
+        let renames = intent::apply_names(intent, &mut built.features, &mut built.parameters)?;
+        built.notes.extend(renames);
+        let check = match checked {
+            Some(c) => c,
+            None => {
+                host::progress(0.85, "Checking the rebuild against the STL");
+                check(&mesh, &built.body, settings.tolerance)?
+            }
+        };
+        let flex = if flex { features::flex(&built.parameters)? } else { Value::Null };
+        if settings.keep_reference {
+            host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+        }
+        host::progress(1.0, "Done");
+        let mut out = json!({
+            "body": built.body,
+            "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+            "mode": mode,
+            "features": built.features,
+            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
+            "notes": built.notes,
+            "flex_test": flex,
+            "verdict": check["verdict"].clone(),
+            "check": check,
+            "recipe": used.to_json(),
+        });
+        if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+        Ok(out)
+    };
 
     // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
     // go back and build one exact extrude per slab instead.
     if let Some(others) = &sides {
-        // The main side first; if its sections can't be read, each other side as the main one.
+        // The main side first; unless the recipe fixed it, each other side as the main one when
+        // its sections can't be read.
         let mut order: Vec<prism::Direction> = vec![prism.direction.clone()];
         order.extend(others.iter().cloned());
+        let tries = if fixed_main { 1 } else { order.len() };
         let mut attempt = Err(String::new());
-        let mut used = prism.clone();
-        for k in 0..order.len() {
+        let mut main_used = prism.direction.clone();
+        for k in 0..tries {
             let Some(main) = order.get(k).cloned() else { continue };
             let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
-            let main_prism = prism::slabs(&mesh, main, merge);
+            let main_prism = prism::slabs(&mesh, main.clone(), merge);
             // Rounded corners stay arcs in the sketches here: a fillet SolidCraft refuses ends the
             // whole run, and on parts made from several sides that happens.
             let main_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
             let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
             attempt = multi::build(&main_ctx, &rest);
             if attempt.is_ok() {
-                used = main_prism.clone();
+                main_used = main;
                 break;
             }
             // Whatever that attempt made goes before the next one starts.
             host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
         }
         let built = attempt.map_err(PluginError::Unsupported)?;
-        let prism = used;
-        host::progress(0.85, "Checking the rebuild against the STL");
-        let check = check(&mesh, &built.body, settings.tolerance)?;
-        let flex = features::flex(&built.parameters)?;
-        if settings.keep_reference {
-            host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
-        }
-        host::progress(1.0, "Done");
-        return Ok(json!({
-            "body": built.body,
-            "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
-            "mode": "sides",
-            "directions": std::iter::once(prism.direction.d).chain(others.iter().map(|d| d.d)).map(round3).collect::<Vec<_>>(),
-            "features": built.features,
-            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
-            "notes": built.notes,
-            "flex_test": flex,
-            "verdict": check["verdict"].clone(),
-            "check": check,
-        }));
+        used.route = Route::Sides;
+        used.direction = Some(main_used.d);
+        let rest = order.iter().map(|d| d.d).filter(|d| *d != main_used.d);
+        let extra = json!({"directions": std::iter::once(main_used.d).chain(rest).map(round3).collect::<Vec<_>>()});
+        return finish(built, "sides", extra, true, &used, None);
     }
 
     if let Some(axis) = &axis {
         let built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
-        host::progress(0.85, "Checking the rebuild against the STL");
-        let check = check(&mesh, &built.body, settings.tolerance)?;
-        let flex = features::flex(&built.parameters)?;
-        if settings.keep_reference {
-            host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
-        }
-        host::progress(1.0, "Done");
-        return Ok(json!({
-            "body": built.body,
-            "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
-            "mode": "turned",
-            "axis": {"origin": round3(axis.origin), "direction": axis.d, "turned_share": axis.fit},
-            "features": built.features,
-            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
-            "notes": built.notes,
-            "flex_test": flex,
-            "verdict": check["verdict"].clone(),
-            "check": check,
-        }));
+        used.route = Route::Turned;
+        used.direction = Some(axis.d);
+        let extra = json!({"axis": {"origin": round3(axis.origin), "direction": axis.d, "turned_share": axis.fit}});
+        return finish(built, "turned", extra, true, &used, None);
     }
 
+    used.route = Route::Extrusions;
+    used.direction = Some(prism.direction.d);
+    let levels: Vec<f64> = prism.levels.iter().map(|h| round_len(*h)).collect();
     let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-    let mut fallback = None;
-    let mut built = None;
-    match features::build(&ctx) {
+    let why = match features::build(&ctx) {
         Ok(b) => {
-            host::progress(0.85, "Checking the feature tree against the STL");
-            let check = check(&mesh, &b.body, settings.tolerance)?;
             // With rounded edges the slab build can't do better (it has no rounds), so the
-            // feature tree is kept and reported whatever its check says.
-            if check["verdict"] == "within tolerance" || ctx.rounds {
-                built = Some((b, check));
-            } else {
-                fallback = Some(format!(
-                    "the feature tree was {:.4} mm from the STL, more than the tolerance",
-                    check["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(f64::NAN)
-                        .max(check["deviation"]["rebuilt_to_stl"]["max_mm"].as_f64().unwrap_or(f64::NAN))
-                ));
+            // feature tree is kept whatever its check says.
+            host::progress(0.8, "Checking the feature tree against the STL");
+            let first = check(&mesh, &b.body, settings.tolerance)?;
+            if first["verdict"] == "within tolerance" || ctx.rounds {
+                let extra = json!({"direction": round3(prism.direction.d), "levels_mm": levels, "fallback_reason": Value::Null});
+                return finish(b, "features", extra, true, &used, Some(first));
             }
+            format!(
+                "the feature tree was {:.4} mm from the STL, more than the tolerance",
+                first["deviation"]["stl_to_rebuilt"]["max_mm"]
+                    .as_f64()
+                    .unwrap_or(f64::NAN)
+                    .max(first["deviation"]["rebuilt_to_stl"]["max_mm"].as_f64().unwrap_or(f64::NAN))
+            )
         }
-        Err(why) => fallback = Some(why),
-    }
-    let (built, check) = match built {
-        Some(b) => b,
-        None => {
-            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
-            let b = build_slabs(&ctx)?;
-            host::progress(0.85, "Checking the rebuild against the STL");
-            let check = check(&mesh, &b.body, settings.tolerance)?;
-            (b, check)
-        }
+        Err(why) => why,
     };
-    let flex = if fallback.is_none() { features::flex(&built.parameters)? } else { Value::Null };
-    if settings.keep_reference {
-        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
-    }
-    let verdict = check["verdict"].clone();
-    host::progress(1.0, "Done");
-    Ok(json!({
-        "body": built.body,
-        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
-        "mode": if fallback.is_none() { "features" } else { "slabs" },
-        "fallback_reason": fallback,
-        "direction": round3(prism.direction.d),
-        "levels_mm": prism.levels.iter().map(|h| round_len(*h)).collect::<Vec<_>>(),
-        "features": built.features,
-        "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
-        "notes": built.notes,
-        "flex_test": flex,
-        "check": check,
-        "verdict": verdict,
-    }))
+    host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+    let b = build_slabs(&ctx)?;
+    let extra = json!({"direction": round3(prism.direction.d), "levels_mm": levels, "fallback_reason": why});
+    finish(b, "slabs", extra, false, &used, None)
 }
 
 /// The share of the surface a part made from several sides must have explained by walls and caps
@@ -315,12 +520,19 @@ pub const MIN_MAIN: f64 = 0.5;
 pub const MIN_TURNED: f64 = 0.9;
 
 fn turned_axis(mesh: &Mesh) -> Option<revolve::Axis> {
-    prism::directions(mesh)
+    turned_axes(mesh).into_iter().next()
+}
+
+/// The axes the part turns about well enough, best first.
+fn turned_axes(mesh: &Mesh) -> Vec<revolve::Axis> {
+    let mut axes: Vec<revolve::Axis> = prism::directions(mesh)
         .into_iter()
         .take(3)
         .filter_map(|d| revolve::axis(mesh, d.d))
         .filter(|a| a.fit >= MIN_TURNED)
-        .max_by(|a, b| a.fit.total_cmp(&b.fit))
+        .collect();
+    axes.sort_by(|a, b| b.fit.total_cmp(&a.fit));
+    axes
 }
 
 /// What a rebuild works from.
