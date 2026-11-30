@@ -158,18 +158,25 @@ pub fn majority(halves: &[Vec<Loop>], tol: f64) -> Option<(usize, usize)> {
 /// opening about `c` leaves its circle (the largest arc about `c`), each piece closed back along
 /// that circle the short way. `None` when the outline never leaves its circle, or isn't one.
 pub fn lugs(lp: &Loop, c: P2, tol: f64) -> Option<Vec<Loop>> {
-    let about = |s: &Seg| match s {
-        Seg::Arc { c: ac, r, .. } if (ac[0] - c[0]).hypot(ac[1] - c[1]) <= tol => Some(*r),
-        _ => None,
+    // Judged by where the curves are, not by their fitted centres: a cut through a coarse mesh
+    // can fit a short arc about a centre well off the axis.
+    let radius = |p: P2| (p[0] - c[0]).hypot(p[1] - c[1]);
+    let middle = |s: &Seg| -> P2 {
+        match s {
+            Seg::Arc { c: ac, r, a, .. } => {
+                let t = (a[1] - ac[1]).atan2(a[0] - ac[0]) + 0.5 * sweep_of(s);
+                [ac[0] + r * t.cos(), ac[1] + r * t.sin()]
+            }
+            _ => [0.5 * (s.start()[0] + s.end()[0]), 0.5 * (s.start()[1] + s.end()[1])],
+        }
     };
-    let bore = lp.segs.iter().filter_map(about).fold(f64::NEG_INFINITY, f64::max);
-    if !bore.is_finite() {
+    if lp.circle().is_some() {
         return None;
     }
-    let on = |s: &Seg| about(s).is_some_and(|r| (r - bore).abs() <= tol);
+    let bore = lp.segs.iter().map(|s| radius(s.start())).fold(f64::NEG_INFINITY, f64::max);
+    let on = |s: &Seg| matches!(s, Seg::Arc { .. }) && [s.start(), s.end(), middle(s)].iter().all(|p| (radius(*p) - bore).abs() <= tol);
     let n = lp.segs.len();
     let start = lp.segs.iter().position(on)?;
-    let radius = |p: P2| (p[0] - c[0]).hypot(p[1] - c[1]);
     let mut out = Vec::new();
     let mut run: Vec<Seg> = Vec::new();
     for k in 1..=n {

@@ -156,7 +156,8 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             let before = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
-            build_lugs(ctx, &sections, axis_uv, origin, &loops, options, band, &projected, &mut params, &body, &mut features_out, &mut notes)?;
+            let lug_heights = bump_heights(&halves, &half, band.max(options.same));
+            build_lugs(ctx, &sections, &lug_heights, axis_uv, origin, &half, options, band, &projected, &mut params, &body, &mut features_out, &mut notes)?;
             if features_out.len() > kept_features {
                 let after = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
                 if score(&after) >= score(&before) {
@@ -203,6 +204,7 @@ fn describe_loop(lp: &Loop) -> serde_json::Value {
 fn build_lugs(
     ctx: &Context,
     sections: &[recipe::SlabSection],
+    heights: &[f64],
     axis_uv: P2,
     origin: V3,
     profile_loops: &[Loop],
@@ -214,20 +216,40 @@ fn build_lugs(
     features_out: &mut Vec<serde_json::Value>,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
-    // The first slab with lugs: their sectors.
+    let d = ctx.prism.direction.d;
+    let sectors_of = |loops: &[Loop]| -> Vec<(f64, f64, f64)> {
+        loops
+            .iter()
+            .filter(|l| l.circle().is_none())
+            .filter_map(|lp| revolve::lugs(lp, axis_uv, (4.0 * band).max(0.05)))
+            .flatten()
+            .map(|l| {
+                let (mid, width) = revolve::sector(&l, axis_uv);
+                (mid, width, l.area())
+            })
+            .collect()
+    };
+    // Lug sectors: first across the axis at the heights where some profile bulged from the
+    // agreed one (lugs with ramps have no flat faces, so no slab is cut through their middle),
+    // then in the slabs' own sections.
     let mut sectors: Vec<(f64, f64, f64)> = Vec::new();
-    for sec in sections {
-        for lp in sec.loops.iter().filter(|l| l.circle().is_none()) {
-            if let Some(found) = revolve::lugs(lp, axis_uv, options.same.max(0.01)) {
-                sectors.extend(found.iter().map(|l| {
-                    let (mid, width) = revolve::sector(l, axis_uv);
-                    (mid, width, l.area())
-                }));
-            }
+    for h in heights {
+        step("sketch.create", json!({"plane": {"origin": round3(geom::scale(d, *h)), "x_dir": ctx.prism.x_dir, "y_dir": ctx.prism.y_dir}, "name": "STL lug section"}))?;
+        step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
+        let inspected = step("sketch.inspect", json!({}))?;
+        step("sketch.cancel", json!({}))?;
+        if let Some(loops) = profile::chain(features::segments(&inspected), CHAIN) {
+            sectors = sectors_of(&loops);
         }
         if !sectors.is_empty() {
             break;
         }
+    }
+    for sec in sections {
+        if !sectors.is_empty() {
+            break;
+        }
+        sectors = sectors_of(&sec.loops);
     }
     let Some(&(mid, width, area)) = sectors.first() else { return Ok(()) };
     let equal: Vec<f64> = sectors.iter().filter(|s| (s.2 - area).abs() <= 0.02 * area && (s.1 - width).abs() < 0.01).map(|s| s.0).collect();
@@ -239,7 +261,6 @@ fn build_lugs(
         && angles.first().zip(angles.last()).is_some_and(|(a, b)| ((a + std::f64::consts::TAU - b) - pitch).abs() < 0.01);
 
     // The section through the axis at the lug's middle, and what it has beyond the profile.
-    let d = ctx.prism.direction.d;
     let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
     step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": e, "y_dir": d}, "name": "STL lug profile"}))?;
     step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
@@ -289,4 +310,25 @@ fn build_lugs(
         notes.push(format!("{} lugs were found but are not equal and evenly spaced; only one was built", sectors.len()));
     }
     Ok(())
+}
+
+/// The heights (along the axis) at the middle of each bulge some profile has beyond the agreed
+/// one: where material that doesn't turn all the way round (lugs) is.
+fn bump_heights(halves: &[Vec<Loop>], agreed: &[Loop], tol: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for half in halves {
+        for lp in half {
+            for reference in agreed {
+                for b in revolve::bumps(lp, reference, tol) {
+                    let hs: Vec<f64> = b.segs.iter().map(|s| s.start()[1]).collect();
+                    let (lo, hi) = hs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
+                    let mid = 0.5 * (lo + hi);
+                    if mid.is_finite() && !out.iter().any(|h| (h - mid).abs() < 1e-3) {
+                        out.push(mid);
+                    }
+                }
+            }
+        }
+    }
+    out
 }

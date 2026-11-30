@@ -93,10 +93,10 @@ fn refine_circles(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64) -> 
     let segs = lp
         .segs
         .iter()
-        .map(|s| match s {
+        .flat_map(|s| match s {
             Seg::Circle { c, r } => {
                 let (c, r) = accept(*c, *r, circle_fit(&near(*c, *r, &|_| true)));
-                Seg::Circle { c, r }
+                vec![Seg::Circle { c, r }]
             }
             Seg::Arc { c, r, a, b, ccw } => {
                 let ta = (a[1] - c[1]).atan2(a[0] - c[0]);
@@ -105,10 +105,24 @@ fn refine_circles(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64) -> 
                 let sweep = if *ccw { (tb - ta).rem_euclid(tau) } else { -((ta - tb).rem_euclid(tau)) };
                 let sweep = if sweep == 0.0 { if *ccw { tau } else { -tau } } else { sweep };
                 let (start, inner) = (ta + 0.1 * sweep, 0.8 * sweep);
-                let (c2, r2) = accept(*c, *r, circle_fit(&near(*c, *r, &|t| angle_in(t, start, inner))));
-                Seg::Arc { c: c2, r: r2, a: *a, b: *b, ccw: *ccw }
+                let inside = near(*c, *r, &|t| angle_in(t, start, inner));
+                // Distinct places, not distinct numbers: one vertex seen from every angle of a
+                // turned part differs only by float noise.
+                let mut distinct: Vec<P2> = Vec::new();
+                for p in &inside {
+                    if !distinct.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= 0.01) {
+                        distinct.push(*p);
+                    }
+                }
+                // An arc held up by one point only is a corner the fit rounded over (a lug's
+                // ramp meeting its face): two straight lines through that corner, as the STL has.
+                if let [corner] = distinct.as_slice() {
+                    return vec![Seg::Line { a: *a, b: *corner }, Seg::Line { a: *corner, b: *b }];
+                }
+                let (c2, r2) = accept(*c, *r, circle_fit(&inside));
+                vec![Seg::Arc { c: c2, r: r2, a: *a, b: *b, ccw: *ccw }]
             }
-            Seg::Line { .. } => s.clone(),
+            Seg::Line { .. } => vec![s.clone()],
         })
         .collect();
     Loop { segs }
@@ -316,7 +330,16 @@ pub fn arcs_from_runs(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64)
                 && let Some((c, r)) = circle_fit(&inliers)
             {
                 let chord = dot2(sub2(b, a), sub2(b, a)).sqrt();
-                let fits = on(c, r).len() >= inliers.len();
+                // A rounded corner touches the straight lines either side of it.
+                let touches = |s: Option<&Seg>| match s {
+                    Some(Seg::Line { a, b }) => {
+                        let d = sub2(*b, *a);
+                        let l = dot2(d, d).sqrt();
+                        l > 0.0 && (cross2(d, sub2(c, *a)).abs() / l - r).abs() <= band
+                    }
+                    _ => false,
+                };
+                let fits = on(c, r).len() >= inliers.len() && touches(lp.segs.get((i + n - 1) % n)) && touches(lp.segs.get(j % n));
                 if fits && r < 10.0 * chord.max(1e-9) {
                     // Left turns make a counter-clockwise arc.
                     let d1 = sub2(first.end(), first.start());

@@ -365,19 +365,31 @@ fn surfaces(reply: &Value) -> Vec<Surface> {
         .unwrap_or_default()
 }
 
-/// SolidCraft's mesh of the rebuilt body, and the chord it was made with. One request only: a
-/// refused one (over its 16,384-triangle limit) would end the whole run, so the chord is chosen
-/// from the part's size, never under the tolerance. The STL-to-rebuilt distances use the exact
-/// faces anyway; the chord only decides which faces are near a point, and how densely the
-/// rebuilt-to-STL direction is sampled.
+/// SolidCraft's mesh of the rebuilt body, and the chord it was made with: as fine as is safe.
+/// A refused request (over its 16,384-triangle limit) would end the whole run, so a coarse mesh
+/// comes first, and the second chord is chosen from its triangle count: a mesh never grows faster
+/// than one over the chord (both directions of a doubly curved face), so aiming at 12,000
+/// triangles that way stays under the limit. The STL-to-rebuilt distances use the exact faces;
+/// the chord decides which faces are near a point (near a fillet a finer one tells the fillet
+/// from the face beside it) and how densely the rebuilt-to-STL direction is sampled.
 fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
-    let chord = tolerance.max(size * 5e-4).clamp(0.001, 1.0);
+    const AIM: f64 = 12_000.0;
+    let coarse = (size * 2e-3).max(tolerance).clamp(0.001, 1.0);
+    let first = mesh_reply(body, coarse)?;
+    let fine = (coarse * first.len() as f64 / AIM).max(0.02 * tolerance).max(0.001);
+    if fine < 0.9 * coarse {
+        return Ok((mesh_reply(body, fine)?, fine));
+    }
+    Ok((first, coarse))
+}
+
+fn mesh_reply(body: &str, chord: f64) -> Result<Vec<[V3; 3]>, PluginError> {
     let reply = host::run("model.mesh", &json!({"body": body, "tolerance": chord}))?;
     let positions: Vec<V3> = reply["positions"]
         .as_array()
         .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())
         .unwrap_or_default();
-    let tris = reply["triangles"]
+    Ok(reply["triangles"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -387,6 +399,5 @@ fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, 
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    Ok((tris, chord))
+        .unwrap_or_default())
 }

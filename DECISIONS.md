@@ -105,3 +105,12 @@ which number.
     "other" (tori, cones) are judged against the mesh with the chord taken off (generous).
 29. **A failed SolidCraft command ends the whole plugin run**, so fillets are only sent to corners
     that turn by at least 10°, and every drawn loop is checked to close first.
+30. **Lug heights come from the profiles that disagree with the agreed one** (where they bulge),
+    then a section across the axis there gives the lugs' width and spacing. *Why:* lugs with
+    ramped ends have no flat faces, so no slab is cut through them.
+31. **An arc supported by only one place in the STL is two lines through that corner.** A cut
+    through a coarse mesh can round a sharp corner (a lug's ramp meeting its face) into an arc.
+    Points within 0.01 mm count as one place (a vertex seen from every angle).
+32. **The check's mesh is requested twice**: coarse first, then the finest chord whose triangle
+    count stays safely under SolidCraft's limit (aiming at 12,000). A finer mesh stops a face
+    beside a fillet from claiming the fillet's points (HYDRO_5 read 0.12 mm instead of 0.03).

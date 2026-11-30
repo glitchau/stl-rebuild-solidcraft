@@ -173,6 +173,9 @@ dependencies = [
 [[package]]
 name = "stlr-core"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "stlr-plugin"

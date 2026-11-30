@@ -125,3 +125,76 @@ fn spool_profile_refit() {
     println!("S6 lines narrow: {s6:?}");
     assert_eq!(s6, fit::refit_profile(&lp, &cloud, band));
 }
+
+/// The check's exact distance at one STL vertex of HYDRO_5, against a saved mesh and face list
+/// of the rebuilt body (`out/proto/hydro_mesh.json`, `hydro_faces.json`).
+#[test]
+#[ignore]
+fn hydro_check_point() {
+    use stlr_core::deviation::Tree;
+    use stlr_core::surface::{self, Surface};
+    let root = format!("{}/../../out/proto", env!("CARGO_MANIFEST_DIR"));
+    let mesh: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/hydro_mesh.json")).unwrap()).unwrap();
+    let faces: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/hydro_faces.json")).unwrap()).unwrap();
+    let v3 = |v: &serde_json::Value| -> Option<[f64; 3]> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
+    let pos: Vec<[f64; 3]> = mesh["positions"].as_array().unwrap().iter().filter_map(v3).collect();
+    let tris: Vec<[[f64; 3]; 3]> = mesh["triangles"].as_array().unwrap().iter().map(|t| [0, 1, 2].map(|k| pos[t[k].as_u64().unwrap() as usize])).collect();
+    let tree = Tree::new(tris);
+    let mut surfaces = Vec::new();
+    for f in faces["faces"].as_array().unwrap() {
+        if let (Some(n), Some(p)) = (v3(&f["plane_normal"]), v3(&f["point"])) {
+            surfaces.push(Surface::Plane { point: p, normal: n });
+        } else if let (Some(o), Some(a)) = (v3(&f["cylinder"]["origin"]), v3(&f["cylinder"]["axis"])) {
+            surfaces.push(Surface::Cylinder { origin: o, axis: a, radius: f["cylinder"]["radius"].as_f64().unwrap() });
+        }
+    }
+    let p = [-19.35095, 30.68404, 32.26223];
+    let chord = 0.0575;
+    let (mesh_d, q) = tree.nearest(p).unwrap();
+    println!("mesh_d {mesh_d} q {q:?}");
+    for (i, s) in surfaces.iter().enumerate() {
+        let near = s.distance(q);
+        if near <= 2.0 * chord + 1e-6 {
+            let proj = tree.nearest(s.project(p)).unwrap().0;
+            println!("face {i} {s:?}: at q {near:.4}, at p {:.4}, projection off mesh {proj:.4}", s.distance(p));
+        }
+    }
+    println!("distance {:?}", surface::distance(p, &tree, &surfaces, chord));
+}
+
+#[test]
+#[ignore]
+fn hydro_lug_profile_refit() {
+    use stlr_core::fit::{self, Projected};
+    use stlr_core::profile::{Loop, Seg};
+    let path = std::env::var("STLR_FILE").expect("set STLR_FILE to HYDRO_5.stl");
+    let mesh = Mesh::weld(&stl::parse(&std::fs::read(&path).unwrap()).unwrap(), 1e-9);
+    let pts: Vec<[f64; 3]> = mesh.vertices.iter().map(|v| [(v[0] * v[0] + v[2] * v[2]).sqrt(), v[1], 0.0]).collect();
+    let cloud = Projected::from_points(pts);
+    let l = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+    let lp = Loop {
+        segs: vec![
+            l([57.495393, 39.0], [57.495393, 32.0]),
+            l([57.495393, 32.0], [39.499496, 31.999649]),
+            Seg::Arc { c: [39.499535, 30.000315], r: 1.999334, a: [39.499496, 31.999649], b: [37.5002, 30.000637], ccw: true },
+            l([37.5002, 30.000637], [37.495368, 0.0]),
+            l([37.495368, 0.0], [35.000004, 0.0]),
+            l([35.000004, 0.0], [34.999998, 30.3]),
+            Seg::Arc { c: [36.2, 33.9], r: 3.795, a: [34.999998, 30.3], b: [32.599999, 35.099998], ccw: false },
+            l([32.599999, 35.099998], [37.495368, 40.0]),
+            l([37.495368, 40.0], [56.491675, 40.0]),
+            l([56.491675, 40.0], [57.495393, 39.0]),
+        ],
+    };
+    let (wide, band) = (0.2, 0.025);
+    let show = |name: &str, lp: &Loop| println!("{name}: {:?}", lp.segs.iter().map(|s| match s { Seg::Arc { c, r, .. } => format!("A{c:?} r{r:.3}"), Seg::Line { a, b } => format!("L{a:?}{b:?}"), Seg::Circle { .. } => "C".into() }).collect::<Vec<_>>());
+    let s1 = fit::refine_lines(&lp, &cloud, 0.0, 0.0, wide);
+    show("S1", &s1);
+    let s2 = fit::arcs_from_runs(&s1, &cloud, 0.0, 0.0, wide);
+    show("S2", &s2);
+    let s3 = fit::refine(&s2, &cloud, 0.0, 0.0, wide);
+    show("S3", &s3);
+    let s4 = fit::refine_lines(&s3, &cloud, 0.0, 0.0, wide);
+    show("S4", &s4);
+    show("final", &fit::refit_profile(&lp, &cloud, band));
+}

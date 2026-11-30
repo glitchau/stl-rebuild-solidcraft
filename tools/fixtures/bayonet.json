@@ -1,0 +1,11 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Profile"}},
+  {"command": "sketch.line", "params": {"points": [[25, 0], [30, 0], [30, 20], [25, 20]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.revolve", "params": {"axis": "Y", "body_name": "Bayonet"}},
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Lug"}},
+  {"command": "sketch.line", "params": {"points": [[25, 10], [23, 12], [23, 14], [25, 16]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.revolve", "params": {"axis": "Y", "angle": "24 deg", "direction": "symmetric", "operation": "join", "name": "Lug"}},
+  {"command": "solid.pattern.circular", "params": {"features": ["Lug"], "axis": "Y", "count": 3}}
+]}
