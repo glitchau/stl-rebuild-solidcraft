@@ -7,6 +7,7 @@ mod entries;
 mod features;
 mod host;
 mod rebuild;
+mod rounds;
 mod turned;
 
 use craft::plugin::types::PluginError;

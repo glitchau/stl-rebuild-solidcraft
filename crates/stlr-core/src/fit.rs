@@ -84,6 +84,16 @@ fn refine_circles(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64) -> 
             .map(|p| [p[0], p[1]])
             .collect()
     };
+    // Robustly: fit, keep the half of the points nearest that circle, fit again (vertices of a
+    // round or blend next to a wall can sit near its circle in plan and pull the fit off).
+    let robust = |pts: &[P2], c: P2, r: f64| -> Option<(P2, f64)> {
+        // The half nearest the circle as read (blend vertices in a corner can pull a first fit
+        // of all the points well away from it).
+        let mut by: Vec<(f64, P2)> = pts.iter().map(|p| (((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs(), *p)).collect();
+        by.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let keep: Vec<P2> = by.iter().take((by.len() / 2).max(3)).map(|x| x.1).collect();
+        circle_fit(&keep)
+    };
     let accept = |c: P2, r: f64, fit: Option<(P2, f64)>| -> (P2, f64) {
         match fit {
             Some((c2, r2)) if (c2[0] - c[0]).hypot(c2[1] - c[1]) <= band && (r2 - r).abs() <= band => (c2, r2),
@@ -95,7 +105,7 @@ fn refine_circles(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64) -> 
         .iter()
         .flat_map(|s| match s {
             Seg::Circle { c, r } => {
-                let (c, r) = accept(*c, *r, circle_fit(&near(*c, *r, &|_| true)));
+                let (c, r) = accept(*c, *r, robust(&near(*c, *r, &|_| true), *c, *r));
                 vec![Seg::Circle { c, r }]
             }
             Seg::Arc { c, r, a, b, ccw } => {
@@ -119,7 +129,7 @@ fn refine_circles(lp: &Loop, pts: &Projected, from: f64, to: f64, band: f64) -> 
                 if let [corner] = distinct.as_slice() {
                     return vec![Seg::Line { a: *a, b: *corner }, Seg::Line { a: *corner, b: *b }];
                 }
-                let (c2, r2) = accept(*c, *r, circle_fit(&inside));
+                let (c2, r2) = accept(*c, *r, robust(&inside, *c, *r));
                 vec![Seg::Arc { c: c2, r: r2, a: *a, b: *b, ccw: *ccw }]
             }
             Seg::Line { .. } => vec![s.clone()],

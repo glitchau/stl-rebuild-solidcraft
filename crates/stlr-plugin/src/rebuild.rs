@@ -23,6 +23,8 @@ const MAX_SLABS: usize = 200;
 
 pub struct Settings {
     pub tolerance: f64,
+    /// Put rounded cap edges back as fillets (default on).
+    pub round_edges: bool,
     pub body_name: String,
     pub keep_reference: bool,
 }
@@ -40,15 +42,16 @@ impl Settings {
             _ => stem.to_string(),
         };
         let keep_reference = params.get("keep_reference").and_then(Value::as_bool).unwrap_or(true);
-        Ok(Settings { tolerance, body_name, keep_reference })
+        let round_edges = params.get("round_edges").and_then(Value::as_bool).unwrap_or(true);
+        Ok(Settings { tolerance, round_edges, body_name, keep_reference })
     }
 }
 
 /// How the mesh reads as a prism, or why it doesn't, in words for the user.
-pub fn plan(mesh: &Mesh, tolerance: f64) -> Result<Prism, String> {
+pub fn plan(mesh: &Mesh, tolerance: f64) -> Result<(Prism, bool), String> {
     let merge = (tolerance * 0.1).max(1e-5);
-    if let Some(p) = prism::best(mesh, merge, MIN_FIT) {
-        return Ok(p);
+    if let Some(found) = prism::best_with_rounds(mesh, merge, MIN_FIT) {
+        return Ok(found);
     }
     let best = prism::directions(mesh).into_iter().next();
     Err(match best {
@@ -90,12 +93,21 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         )));
     }
     // Extruded along one direction (2.5D), else turned about an axis, else not yet.
-    let (prism, axis) = match plan(&mesh, settings.tolerance) {
-        Ok(p) => (p, None),
+    // Extruded along one direction exactly; else turned about an axis; else extruded with
+    // rounded or chamfered cap edges; else not yet.
+    let exact = plan(&mesh, settings.tolerance).ok().filter(|(_, rounds)| !rounds);
+    let turned = if exact.is_none() { turned_axis(&mesh) } else { None };
+    let planned = match (exact, turned) {
+        (Some(p), _) => Ok(p),
+        (None, Some(_)) => Err(String::new()),
+        (None, None) => plan(&mesh, settings.tolerance),
+    };
+    let (prism, axis, rounds) = match planned {
+        Ok((p, rounds)) => (p, None, rounds),
         Err(why) => match turned_axis(&mesh) {
             Some(axis) => {
                 let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
-                (prism::slabs(&mesh, dir, (settings.tolerance * 0.1).max(1e-5)), Some(axis))
+                (prism::slabs(&mesh, dir, (settings.tolerance * 0.1).max(1e-5)), Some(axis), false)
             }
             None => return Err(PluginError::Unsupported(format!("{why}; nor is it turned about one axis"))),
         },
@@ -122,7 +134,7 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
     let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
 
-    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings };
+    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds };
 
     // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
     // go back and build one exact extrude per slab instead.
@@ -156,7 +168,9 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         Ok(b) => {
             host::progress(0.85, "Checking the feature tree against the STL");
             let check = check(&mesh, &b.body, settings.tolerance)?;
-            if check["verdict"] == "within tolerance" {
+            // With rounded edges the slab build can't do better (it has no rounds), so the
+            // feature tree is kept and reported whatever its check says.
+            if check["verdict"] == "within tolerance" || ctx.rounds {
                 built = Some((b, check));
             } else {
                 fallback = Some(format!(
@@ -215,6 +229,8 @@ fn turned_axis(mesh: &Mesh) -> Option<revolve::Axis> {
 
 /// What a rebuild works from.
 pub struct Context<'a> {
+    /// The 2.5D reading needs its cap edges rounded afterwards.
+    pub rounds: bool,
     pub mesh: &'a Mesh,
     pub prism: &'a Prism,
     pub reference: &'a str,

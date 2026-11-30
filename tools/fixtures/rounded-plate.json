@@ -1,0 +1,8 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 60, "width": 40, "height": 8, "body_name": "Plate"}},
+  {"command": "solid.fillet", "params": {"edges": [[0, 0, 4], [60, 0, 4], [60, 40, 4], [0, 40, 4]], "radius": 5}},
+  {"command": "solid.hole", "params": {"position": [12, 20, 8], "diameter": 5}},
+  {"command": "solid.hole", "params": {"position": [48, 20, 8], "diameter": 5}},
+  {"command": "solid.fillet", "params": {"edges": [[30, 0, 8]], "radius": 2}},
+  {"command": "solid.fillet", "params": {"edges": [[30, 0, 0]], "radius": 1}}
+]}

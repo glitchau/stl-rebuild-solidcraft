@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Profile"}},
+  {"command": "sketch.line", "params": {"points": [[0, 0], [30, 0], [30, 20], [0, 20]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 15, "taper": "-5 deg", "body_name": "Frustum"}}
+]}

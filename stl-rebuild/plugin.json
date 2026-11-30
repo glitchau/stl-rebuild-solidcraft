@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters.",
   "capabilities": [
     "commands@0.2",
@@ -17,6 +17,7 @@
       "file.insert_mesh",
       "inspect.measure",
       "inspect.parameter_variants",
+      "model.edges",
       "model.faces",
       "model.mesh",
       "parameters.add",
@@ -30,6 +31,7 @@
       "sketch.inspect",
       "sketch.line",
       "sketch.point",
+      "solid.chamfer",
       "solid.extrude",
       "solid.fillet",
       "solid.hole",
@@ -93,6 +95,12 @@
               "x-solidcraft-grant": "read",
               "default": "",
               "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            },
+            "round_edges": {
+              "type": "boolean",
+              "title": "Round edges",
+              "description": "Put rounded edges along the part's faces back as fillets",
+              "default": true
             }
           }
         },

@@ -114,3 +114,26 @@ which number.
 32. **The check's mesh is requested twice**: coarse first, then the finest chord whose triangle
     count stays safely under SolidCraft's limit (aiming at 12,000). A finer mesh stops a face
     beside a fillet from claiming the fillet's points (HYDRO_5 read 0.12 mm instead of 0.03).
+
+## M4 part 1: rounded and chamfered edges (2026-11-30, version 0.4.0)
+
+33. **Flat faces are split out of smooth patches** (three or more coplanar triangles, at least
+    0.1% of the surface or three times wider than the triangles around it), so a face and the
+    rounds that meet it tangentially are judged apart. *Why:* on rounded parts everything was one
+    patch; your files' coverage went from 17–37% to 74–97%.
+34. **A 2.5D part may have rounded or chamfered cap edges**: patches that are neither wall nor cap
+    are accepted when they lie within a band beside a cap level (less than 45% of the slab).
+    Order of routes: exact 2.5D, then turned, then 2.5D with rounds, so a turned part's fillet
+    isn't mistaken for an edge round.
+35. **Rounds and chamfers are measured, then built as Fillet / Chamfer features** on the rebuilt
+    body's own cap edges (`model.edges`, so every pick is a real edge): where the cut meets the
+    cap and the side (a, b), and the gap at the sharp corner decide round (gap r(√2 − 1)) or
+    chamfer (gap ab/√(a² + b²)). A round's radius comes from its own vertices (u + v + √(2uv)),
+    on straight edges where there are any. Edges that meet end to end are one outline: one
+    radius, one feature. Parameters `round_<n>_radius`, `chamfer_<n>_distance(_2)`.
+36. **A "Round edges" option** (default on) can turn this off.
+37. **With rounds, no slab fallback**: slabs can't round edges, so the feature tree is kept and
+    reported whatever its check says.
+38. **Section arcs are refitted in two passes** (wide band, then narrow), each fit robust: the
+    half of the points nearest the circle as read, fitted again. A loop of arcs about one circle
+    (with tiny joining lines) is that circle. Joints next to an arc go exactly onto its circle.

@@ -50,6 +50,7 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("--tolerance", type=float, default=0.05)
     ap.add_argument("--units", default="mm")
+    ap.add_argument("--no-rounds", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "runs"))
     a = ap.parse_args()
 
@@ -68,7 +69,7 @@ def main():
             "path": os.path.join(plugins, "stl-rebuild"),
             "approval": approval,
             "entry": "rebuild",
-            "params": {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f)},
+            "params": {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f), "round_edges": not a.no_rounds},
         }
         script = os.path.join(a.out, f"{name}.script.json")
         with open(script, "w", encoding="utf-8") as s:

@@ -198,3 +198,101 @@ fn hydro_lug_profile_refit() {
     show("S4", &s4);
     show("final", &fit::refit_profile(&lp, &cloud, band));
 }
+
+#[test]
+#[ignore]
+fn print_cover() {
+    for path in std::env::var("STLR_FILES").expect("set STLR_FILES (;-separated)").split(';') {
+        let mesh = Mesh::weld(&stl::parse(&std::fs::read(path).unwrap()).unwrap(), 1e-9);
+        let (dirs, share) = prism::cover(&mesh, 3);
+        println!("{path}: {share:.4} {:?}", dirs.iter().map(|d| (d.d, (d.fit * 1000.0).round() / 1000.0)).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+#[ignore]
+fn print_fits() {
+    for name in ["plate-holes", "plate-boss", "plate-boss-turned"] {
+        let mesh = load(name);
+        let p = stlr_core::segment::patches(&mesh, stlr_core::segment::SHARP_DEG);
+        println!("{name}: {} patches; {:?}", p.count, prism::directions(&mesh).iter().take(2).map(|d| (d.d, d.fit)).collect::<Vec<_>>());
+        // The patches that are neither wall nor cap along the best direction.
+        let d = prism::directions(&mesh)[0].d;
+        for (i, m) in p.members().iter().enumerate() {
+            let (mut a, mut nd, mut nd2) = (0.0, 0.0, 0.0);
+            for &t in m {
+                let (n, ar) = mesh.normal_area(t as usize).unwrap();
+                let c = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+                a += ar;
+                nd += ar * c;
+                nd2 += ar * c * c;
+            }
+            if (nd / a).abs() > 2e-3 && (nd / a).abs() < 0.999 || nd2 / a > 1e-2 && (nd / a).abs() < 0.999 {
+                println!("  patch {i}: {} tris, area {a:.3}, mean {:.4}, sq {:.4}", m.len(), nd / a, nd2 / a);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plate_with_rounded_top_and_bottom_edges_is_2_5d_with_rounds() {
+    let mesh = load("rounded-plate");
+    assert!(prism::best(&mesh, 1e-4, 0.9999).is_none(), "not without rounds");
+    let (prism, rounds) = prism::best_with_rounds(&mesh, 1e-4, 0.9999).expect("with rounds");
+    assert!(rounds);
+    assert_eq!(prism.direction.d, [0.0, 0.0, 1.0]);
+    assert_eq!(prism.levels.iter().map(|h| (h * 1e4).round() / 1e4).collect::<Vec<_>>(), vec![0.0, 8.0]);
+}
+
+#[test]
+#[ignore]
+fn print_rounds() {
+    let mesh = load("rounded-plate");
+    for d in prism::directions(&mesh).into_iter().take(3) {
+        let p = prism::slabs(&mesh, d.clone(), 1e-4);
+        println!("{:?} fit {} levels {:?} with rounds {}", d.d, d.fit, p.levels, prism::fit_with_rounds(&mesh, &p));
+    }
+    let patches = stlr_core::segment::patches(&mesh, stlr_core::segment::SHARP_DEG);
+    for (i, m) in patches.members().iter().enumerate() {
+        let hs: Vec<f64> = m.iter().filter_map(|&t| mesh.corners(t as usize)).flatten().map(|v| v[2]).collect();
+        let (lo, hi) = hs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), h| (a.min(*h), b.max(*h)));
+        let area: f64 = m.iter().filter_map(|&t| mesh.normal_area(t as usize)).map(|(_, a)| a).sum();
+        let nz: f64 = m.iter().filter_map(|&t| mesh.normal_area(t as usize)).map(|(n, a)| n[2] * a).sum::<f64>() / area;
+        println!("patch {i}: {} tris area {area:.2} h {lo:.3}..{hi:.3} mean nz {nz:.3}", m.len());
+    }
+}
+
+#[test]
+#[ignore]
+fn inspect_rounds_file() {
+    let path = std::env::var("STLR_FILE").expect("set STLR_FILE");
+    let mesh = Mesh::weld(&stl::parse(&std::fs::read(&path).unwrap()).unwrap(), 1e-9);
+    for d in prism::directions(&mesh).into_iter().take(3) {
+        let p = prism::slabs(&mesh, d.clone(), 1e-4);
+        println!("{path} {:?} fit {:.3} with rounds {:.3} levels {}", d.d, d.fit, prism::fit_with_rounds(&mesh, &p), p.levels.len());
+    }
+}
+
+#[test]
+#[ignore]
+fn rounded_plate_corner_refit() {
+    use stlr_core::fit::{self, Projected};
+    use stlr_core::profile::{Loop, Seg};
+    let mesh = load("rounded-plate");
+    let cloud = Projected::new(&mesh, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let l = |a: [f64; 2], b: [f64; 2]| Seg::Line { a, b };
+    let lp = Loop {
+        segs: vec![
+            l([5.0164, 40.0033], [54.9877, 39.9999]),
+            Seg::Arc { c: [54.9874, 34.984], r: 5.0159, a: [54.9877, 39.9999], b: [60.0033, 34.9834], ccw: false },
+            l([60.0033, 34.9834], [59.9999, 5.0121]),
+            Seg::Arc { c: [54.984, 5.0126], r: 5.0159, a: [59.9999, 5.0121], b: [54.9836, -0.0033], ccw: false },
+            l([54.9836, -0.0033], [5.0123, 0.0001]),
+            Seg::Arc { c: [5.0126, 5.016], r: 5.0159, a: [5.0123, 0.0001], b: [-0.0033, 5.0166], ccw: false },
+            l([-0.0033, 5.0166], [0.0001, 34.9879]),
+            Seg::Arc { c: [5.016, 34.9874], r: 5.0159, a: [0.0001, 34.9879], b: [5.0164, 40.0033], ccw: false },
+        ],
+    };
+    let wide = fit::refine(&lp, &cloud, 0.0, 8.0, 0.2);
+    println!("wide: {:?}", wide.segs.iter().filter_map(|s| if let Seg::Arc { c, r, .. } = s { Some((*c, *r)) } else { None }).collect::<Vec<_>>());
+}

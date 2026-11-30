@@ -149,21 +149,71 @@ const WALL_MEAN: f64 = 2e-3;
 /// And the mean of (n·d)² stays small: about 6° of lean at most.
 const WALL_SQUARE: f64 = 1e-2;
 
+/// What patch `p` is for direction `d`: a cap (flat, facing along it), a wall (square to it), or
+/// neither.
+fn kind(p: &PatchSums, d: V3) -> Option<bool> {
+    if p.area <= 0.0 {
+        return None;
+    }
+    let mean = geom::dot(p.n, d) / p.area;
+    let nn = &p.nn;
+    let square = (0..3).map(|i| (0..3).map(|j| d[i] * nn[3 * i + j] * d[j]).sum::<f64>()).sum::<f64>() / p.area;
+    if p.flat && mean.abs() > 1.0 - ANGLE_TOL * ANGLE_TOL {
+        Some(true)
+    } else if mean.abs() < WALL_MEAN && square < WALL_SQUARE {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 fn score(sums: &[PatchSums], d: V3) -> Direction {
     let (mut total, mut good, mut caps) = (0.0, 0.0, 0.0);
     for p in sums.iter().filter(|p| p.area > 0.0) {
         total += p.area;
-        let mean = geom::dot(p.n, d) / p.area;
-        let nn = &p.nn;
-        let square = (0..3).map(|i| (0..3).map(|j| d[i] * nn[3 * i + j] * d[j]).sum::<f64>()).sum::<f64>() / p.area;
-        if p.flat && mean.abs() > 1.0 - ANGLE_TOL * ANGLE_TOL {
-            good += p.area;
-            caps += p.area;
-        } else if mean.abs() < WALL_MEAN && square < WALL_SQUARE {
-            good += p.area;
+        match kind(p, d) {
+            Some(true) => {
+                good += p.area;
+                caps += p.area;
+            }
+            Some(false) => good += p.area,
+            None => {}
         }
     }
     Direction { d, fit: if total > 0.0 { good / total } else { 0.0 }, cap_area: caps }
+}
+
+/// A part machined from several sides: up to `max` directions that between them explain the
+/// surface (each patch a wall or cap for one of them), most explained first, and the share they
+/// explain. Directions that explain nothing new are left out.
+pub fn cover(mesh: &Mesh, max: usize) -> (Vec<Direction>, f64) {
+    let sums = patch_sums(mesh, &segment::patches(mesh, segment::SHARP_DEG));
+    let total: f64 = sums.iter().map(|p| p.area).sum();
+    let cands = candidates(mesh, 8);
+    let mut done = vec![false; sums.len()];
+    let mut chosen: Vec<Direction> = Vec::new();
+    for _ in 0..max {
+        let gain = |d: V3| -> f64 { sums.iter().zip(&done).filter(|(p, done)| !**done && kind(p, d).is_some()).map(|(p, _)| p.area).sum() };
+        let Some(d) = cands
+            .iter()
+            .copied()
+            .filter(|d| chosen.iter().all(|c| geom::dot(c.d, *d).abs() < 1.0 - ANGLE_TOL))
+            .max_by(|a, b| gain(*a).total_cmp(&gain(*b)))
+        else {
+            break;
+        };
+        if gain(d) <= 1e-9 * total.max(1.0) {
+            break;
+        }
+        for (p, done) in sums.iter().zip(done.iter_mut()) {
+            if kind(p, d).is_some() {
+                *done = true;
+            }
+        }
+        chosen.push(score(&sums, d));
+    }
+    let explained: f64 = sums.iter().zip(&done).filter(|(_, d)| **d).map(|(p, _)| p.area).sum();
+    (chosen, if total > 0.0 { explained / total } else { 0.0 })
 }
 
 /// Directions worth trying, best first.
@@ -221,6 +271,117 @@ pub fn best(mesh: &Mesh, merge: f64, min_fit: f64) -> Option<Prism> {
                 .cmp(&b.slabs.len())
                 .then(b.direction.cap_area.total_cmp(&a.direction.cap_area))
         })
+}
+
+/// The share of the surface a 2.5D reading of `prism` explains when rounded edges along its caps
+/// are allowed: patches that are walls or caps, and patches that lie in a band beside a cap level
+/// (within less than half the slab there; a coarse round's facets can be flat strips that don't
+/// touch the cap themselves). Those
+/// rounds are left out of the sketches and put back as fillets on the cap edges.
+pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
+    let d = prism.direction.d;
+    let patches = segment::patches(mesh, segment::SHARP_DEG);
+    let sums = patch_sums(mesh, &patches);
+    let members = patches.members();
+    let neighbours = mesh.neighbours();
+    let eps = 1e-4 * (1.0 + prism.levels.iter().fold(0.0f64, |m, l| m.max(l.abs())));
+    let in_band = |tris: &[u32]| -> bool {
+        let heights = tris.iter().filter_map(|&t| mesh.corners(t as usize)).flatten().map(|v| geom::dot(v, d));
+        let (lo, hi) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
+        (0..prism.levels.len()).any(|k| {
+            [true, false].into_iter().any(|below| {
+                let Some(&l) = prism.levels.get(k) else { return false };
+                let other = if below { k.checked_sub(1).and_then(|j| prism.levels.get(j)) } else { prism.levels.get(k + 1) };
+                let Some(&o) = other else { return false };
+                let room = 0.45 * (l - o).abs();
+                if below { hi <= l + eps && lo >= l - room } else { lo >= l - eps && hi <= l + room }
+            })
+        })
+    };
+    let (mut total, mut good) = (0.0, 0.0);
+    for (p, tris) in sums.iter().zip(&members) {
+        if p.area <= 0.0 {
+            continue;
+        }
+        total += p.area;
+        if kind(p, d).is_some() || in_band(tris) {
+            good += p.area;
+            continue;
+        }
+        // A curved patch can run from a wall (a rounded vertical corner) over a round onto a cap
+        // edge: split it into its nearly upright triangles, judged as walls together, and the
+        // rest, which must lie in cap bands, each connected piece on its own.
+        let upright = |t: u32| mesh.normal_area(t as usize).is_some_and(|(n, _)| geom::dot(n, d).abs() < 0.1);
+        let mut piece = vec![u32::MAX; mesh.triangles.len()];
+        let mut pieces: Vec<Vec<u32>> = Vec::new();
+        for &seed in tris {
+            if piece.get(seed as usize).copied() != Some(u32::MAX) {
+                continue;
+            }
+            let class = upright(seed);
+            let id = pieces.len() as u32;
+            let mut list = vec![seed];
+            if let Some(slot) = piece.get_mut(seed as usize) {
+                *slot = id;
+            }
+            let mut k = 0;
+            while let Some(&t) = list.get(k) {
+                k += 1;
+                for &u in neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                    let same_patch = patches.of.get(u as usize) == patches.of.get(t as usize);
+                    if same_patch && piece.get(u as usize).copied() == Some(u32::MAX) && upright(u) == class {
+                        if let Some(slot) = piece.get_mut(u as usize) {
+                            *slot = id;
+                        }
+                        list.push(u);
+                    }
+                }
+            }
+            pieces.push(list);
+        }
+        let mixed = pieces.iter().any(|list| list.first().is_some_and(|&t| !upright(t)));
+        let explained = pieces.iter().all(|list| {
+            if list.first().is_some_and(|&t| upright(t)) {
+                let mut sub = PatchSums { area: 0.0, n: [0.0; 3], nn: [0.0; 9], flat: false, first: None };
+                for &t in list {
+                    if let Some((n, a)) = mesh.normal_area(t as usize) {
+                        sub.area += a;
+                        sub.n = geom::add(sub.n, geom::scale(n, a));
+                        for r in 0..3 {
+                            for c in 0..3 {
+                                sub.nn[3 * r + c] += a * n[r] * n[c];
+                            }
+                        }
+                    }
+                }
+                // Beside rounds, the upright piece takes in the rounds' steepest facets, so its
+                // lean is judged more loosely (about 1 degree on average).
+                let lean = if sub.area > 0.0 { (geom::dot(sub.n, d) / sub.area).abs() } else { 1.0 };
+                kind(&sub, d) == Some(false) || (mixed && lean < 0.02) || in_band(list)
+            } else {
+                in_band(list)
+            }
+        });
+        if explained {
+            good += p.area;
+        }
+    }
+    if total > 0.0 { good / total } else { 0.0 }
+}
+
+/// Like [`best`], also taking a direction whose only misfits are rounded cap edges; the flag says
+/// whether rounds were needed.
+pub fn best_with_rounds(mesh: &Mesh, merge: f64, min_fit: f64) -> Option<(Prism, bool)> {
+    if let Some(p) = best(mesh, merge, min_fit) {
+        return Some((p, false));
+    }
+    directions(mesh)
+        .into_iter()
+        .take(4)
+        .map(|d| slabs(mesh, d, merge))
+        .filter(|p| !p.slabs.is_empty() && fit_with_rounds(mesh, p) >= min_fit)
+        .min_by(|a, b| a.slabs.len().cmp(&b.slabs.len()).then(b.direction.cap_area.total_cmp(&a.direction.cap_area)))
+        .map(|p| (p, true))
 }
 
 /// A point on a cap face at height `level` along `d`, facing along `d` (`up`) or against it: the

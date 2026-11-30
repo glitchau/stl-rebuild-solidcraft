@@ -52,7 +52,15 @@ pub fn read_sections(ctx: &Context) -> Result<Vec<SlabSection>, String> {
         let segs = segments(&inspected);
         let loops = profile::chain(segs, 1e-4).ok_or_else(|| format!("the section of slab {} does not close", i + 1))?;
         let band = (0.5 * ctx.settings.tolerance).max(0.01);
-        let loops = loops.iter().map(|lp| fit::refine(lp, &projected, slab.from, slab.to, band)).collect();
+        // Refitted to the STL's vertices, first within a wide band (a cut through a coarse mesh
+        // can be a few hundredths off), then a narrow one; a circle cut in pieces made whole.
+        let wide = (8.0 * band).max(0.2);
+        let refit = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
+        let loops = loops
+            .iter()
+            .map(|lp| profile::as_circle(refit(lp), band))
+            .map(|lp| if lp.circle().is_some() { refit(&lp) } else { lp })
+            .collect();
         out.push(SlabSection { from: slab.from, to: slab.to, loops });
     }
     Ok(out)
@@ -270,6 +278,10 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
 
     build_holes(ctx, &recipe.holes, &mut params, &body, &mut features)?;
     build_fillets(ctx, &recipe.fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
+    if ctx.rounds && ctx.settings.round_edges {
+        host::progress(0.8, "Rounding the edges");
+        crate::rounds::build(ctx, &mut params, &body, &mut features, &mut notes)?;
+    }
     Ok(Built { body, features, parameters: params.0, notes })
 }
 

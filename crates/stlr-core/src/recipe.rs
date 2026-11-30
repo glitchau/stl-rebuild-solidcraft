@@ -22,12 +22,15 @@ pub struct Options {
     pub same: f64,
     /// Snap coordinates (not only sizes): only when the sketch frame is the world's.
     pub positions: bool,
+    /// A shaped opening through exactly one run stays in that run's sketch (a window); off, it is
+    /// a pocket cut like any other (for openings found from a second side).
+    pub windows: bool,
 }
 
 impl Options {
     pub fn for_tolerance(tol: f64, positions: bool) -> Options {
         let snap = (0.1 * tol).clamp(1e-4, 0.005);
-        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions }
+        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions, windows: true }
     }
 }
 
@@ -224,7 +227,7 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
                 holes.push((r, level, down, (!through).then_some(height), c));
                 continue;
             }
-        } else if let Some(run) = run {
+        } else if let Some(run) = run.filter(|_| o.windows) {
             // A shaped opening through exactly one run stays in that run's sketch.
             windows.push((run, s.lp.clone(), s.fillets.clone()));
             continue;
@@ -442,7 +445,7 @@ mod tests {
     fn circle(x: f64, y: f64, r: f64) -> Loop {
         Loop { segs: vec![Seg::Circle { c: [x, y], r }] }
     }
-    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true };
+    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true };
 
     #[test]
     fn plate_with_boss_and_bore() {

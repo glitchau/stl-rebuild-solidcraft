@@ -316,6 +316,20 @@ fn seg_same(s: &Seg, o: &Seg, tol: f64) -> bool {
     }
 }
 
+/// The area of material a section's loops enclose: a loop inside an even number of others is
+/// material, inside an odd number a hole.
+pub fn material_area(loops: &[Loop]) -> f64 {
+    loops
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let on = l.segs.first().map(Seg::start).unwrap_or([0.0; 2]);
+            let depth = loops.iter().enumerate().filter(|(j, o)| *j != i && o.contains(on)).count();
+            if depth % 2 == 0 { l.area() } else { -l.area() }
+        })
+        .sum()
+}
+
 /// Chain loose segments (as a sketch lists them) into closed loops. `None` when some segment
 /// does not close into a loop.
 pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
@@ -352,9 +366,33 @@ pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
                 }
             }
         }
-        loops.push(Loop { segs: lp });
+        loops.push(as_circle(Loop { segs: lp }, tol.max(1e-4)));
     }
     Some(loops)
+}
+
+/// A loop made only of arcs about one centre with one radius (a circle fitted in pieces) as the
+/// circle it is.
+pub fn as_circle(lp: Loop, tol: f64) -> Loop {
+    let arcs: Vec<(P2, f64)> = lp.segs.iter().filter_map(|s| if let Seg::Arc { c, r, .. } = s { Some((*c, *r)) } else { None }).collect();
+    let Some(&(c0, r0)) = arcs.first() else { return lp };
+    if arcs.len() < 2 {
+        return lp;
+    }
+    let scale = tol.max(1e-3 * r0);
+    let same = arcs.iter().all(|(c, r)| dist(*c, c0) <= 10.0 * scale && (r - r0).abs() <= 10.0 * scale);
+    // Lines in it must be short pieces on that circle (where a coarse cut joined two arcs).
+    let lines_ok = lp.segs.iter().all(|s| match s {
+        Seg::Line { a, b } => dist(*a, *b) <= 0.05 * r0 && (dist(*a, c0) - r0).abs() <= 10.0 * scale && (dist(*b, c0) - r0).abs() <= 10.0 * scale,
+        _ => true,
+    });
+    if same && lines_ok {
+        let n = arcs.len() as f64;
+        let c = arcs.iter().fold([0.0, 0.0], |a, (c, _)| [a[0] + c[0] / n, a[1] + c[1] / n]);
+        let r = arcs.iter().map(|(_, r)| r).sum::<f64>() / n;
+        return Loop { segs: vec![Seg::Circle { c, r }] };
+    }
+    lp
 }
 
 /// A rounded corner taken out of a loop: the sharp corner it rounds and its radius.
@@ -619,6 +657,16 @@ pub fn snap_loop(lp: &Loop, tol: f64, move_tol: f64, positions: bool) -> Option<
             *slot = p;
         }
     }
+    // A joint next to one arc goes exactly onto that arc's circle (solving can leave it a few
+    // microns off, and an arc end off its circle would leave a gap where the sketch joins).
+    for (j, point) in points.iter_mut().enumerate() {
+        let (cs, ct) = (circles.get(j).copied().flatten(), circles.get((j + 1) % n).copied().flatten());
+        if let (Some((c, r)), None) | (None, Some((c, r))) = (cs, ct)
+            && let Some(u) = unit(sub(*point, c))
+        {
+            *point = add(c, mul(u, r));
+        }
+    }
     let mut segs = Vec::with_capacity(n);
     for i in 0..n {
         let a = points.get((i + n - 1) % n).copied()?;
@@ -727,6 +775,18 @@ mod tests {
         let far = rounded_rect(0.02);
         let s = snap_loop(&far, 0.005, 0.01, true);
         assert!(s.is_none_or(|l| !l.same(&rounded_rect(0.0), 1e-9)));
+    }
+
+    #[test]
+    fn a_circle_in_two_arcs_is_a_circle() {
+        let segs = vec![
+            Seg::Arc { c: [5.0, 5.0], r: 2.0, a: [7.0, 5.0], b: [3.0, 5.0], ccw: true },
+            Seg::Arc { c: [5.00001, 5.0], r: 2.00001, a: [3.0, 5.0], b: [7.0, 5.0], ccw: true },
+        ];
+        let loops = chain(segs, 1e-6).unwrap();
+        assert_eq!(loops.len(), 1);
+        let (c, r) = loops[0].circle().expect("a circle");
+        assert!(dist(c, [5.0, 5.0]) < 1e-4 && (r - 2.0).abs() < 1e-4);
     }
 
     #[test]

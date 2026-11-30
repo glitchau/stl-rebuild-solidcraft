@@ -74,7 +74,8 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     }
     let tolerance = params.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
     let plan = match crate::rebuild::plan(&mesh, tolerance) {
-        Ok(p) => json!({
+        Ok((p, rounds)) => json!({
+            "rounded_edges": rounds,
             "kind": "extrusions",
             "direction": p.direction.d,
             "levels_mm": p.levels,
