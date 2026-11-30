@@ -1,0 +1,19 @@
+{
+ "what": "block with a shaft bore, a slot that splits it and a counterbored clamp screw across the slot",
+ "dims": {
+  "block_length": 50,
+  "block_depth": 30,
+  "block_height": 40,
+  "bore_diameter": 12,
+  "slot_width": 2,
+  "screw_diameter": 5.5,
+  "counterbore_diameter": 10,
+  "counterbore_depth": 5,
+  "edge_chamfer": 1
+ },
+ "features": {
+  "extrude": 2,
+  "hole": 2,
+  "chamfer": 1
+ }
+}

@@ -1,0 +1,145 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "lid_length",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "lid_width",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "lid_height",
+    "expression": "15",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_thickness",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "top_radius",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "boss_diameter",
+    "expression": "7",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "boss_hole_diameter",
+    "expression": "2.5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "lid_length",
+    "width": "lid_width",
+    "height": "lid_height",
+    "body_name": "Enclosure lid"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      40,
+      0,
+      15
+     ]
+    ],
+    "radius": "top_radius"
+   }
+  },
+  {
+   "command": "solid.shell",
+   "params": {
+    "faces": [
+     [
+      40,
+      25,
+      0
+     ]
+    ],
+    "thickness": "wall_thickness"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "boss_diameter",
+    "height": 13,
+    "base": [
+     10,
+     25,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "boss_diameter",
+    "height": 13,
+    "base": [
+     70,
+     25,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     10,
+     25,
+     0
+    ],
+    "diameter": "boss_hole_diameter",
+    "depth": 10
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     70,
+     25,
+     0
+    ],
+    "diameter": "boss_hole_diameter",
+    "depth": 10
+   }
+  }
+ ]
+}

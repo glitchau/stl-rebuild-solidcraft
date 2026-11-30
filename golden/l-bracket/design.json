@@ -1,0 +1,17 @@
+{
+ "what": "L bracket with an inside bend fillet and two holes in each leg",
+ "dims": {
+  "bracket_width": 40,
+  "base_length": 50,
+  "upright_height": 45,
+  "bracket_thickness": 5,
+  "bend_radius": 4,
+  "base_hole_diameter": 6.5,
+  "upright_hole_diameter": 5.5
+ },
+ "features": {
+  "extrude": 1,
+  "fillet": 1,
+  "hole": 4
+ }
+}

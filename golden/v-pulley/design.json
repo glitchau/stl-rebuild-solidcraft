@@ -1,0 +1,14 @@
+{
+ "what": "turned V pulley with a 40 degree groove, a hub on one side and a bore",
+ "dims": {
+  "pulley_diameter": 50,
+  "rim_width": 14,
+  "hub_diameter": 20,
+  "hub_length": 8,
+  "bore_diameter": 8,
+  "groove_depth": 8
+ },
+ "features": {
+  "revolve": 1
+ }
+}

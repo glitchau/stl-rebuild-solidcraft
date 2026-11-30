@@ -1,0 +1,145 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "flange_diameter",
+    "expression": "44",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "flange_thickness",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "body_diameter",
+    "expression": "24",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "body_length",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bore_diameter",
+    "expression": "14",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "flange_hole_diameter",
+    "expression": "4.5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bore_chamfer",
+    "expression": "1",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Bushing profile"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      7,
+      0
+     ],
+     [
+      22,
+      0
+     ],
+     [
+      22,
+      5
+     ],
+     [
+      12,
+      5
+     ],
+     [
+      12,
+      25
+     ],
+     [
+      7,
+      25
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.revolve",
+   "params": {
+    "axis": "Y",
+    "body_name": "Flanged bushing"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      7,
+      25,
+      0
+     ]
+    ],
+    "distance": "bore_chamfer"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     17,
+     5,
+     0
+    ],
+    "diameter": "flange_hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.pattern.circular",
+   "params": {
+    "features": [
+     "Hole1"
+    ],
+    "axis": "Y",
+    "count": 4
+   }
+  }
+ ]
+}

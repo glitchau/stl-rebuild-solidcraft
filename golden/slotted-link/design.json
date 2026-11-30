@@ -1,0 +1,15 @@
+{
+ "what": "rounded-end link bar with a hole at each end and an adjustment slot",
+ "dims": {
+  "link_centres": 80,
+  "link_width": 20,
+  "link_thickness": 6,
+  "end_hole_diameter": 8,
+  "slot_width": 6,
+  "slot_length": 30
+ },
+ "features": {
+  "extrude": 2,
+  "hole": 2
+ }
+}

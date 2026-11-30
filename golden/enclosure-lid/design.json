@@ -1,0 +1,19 @@
+{
+ "what": "shelled lid, 2 mm walls, filleted top edges, two screw bosses inside",
+ "dims": {
+  "lid_length": 80,
+  "lid_width": 50,
+  "lid_height": 15,
+  "wall_thickness": 2,
+  "top_radius": 3,
+  "boss_diameter": 7,
+  "boss_hole_diameter": 2.5
+ },
+ "features": {
+  "extrude": 1,
+  "fillet": 1,
+  "shell": 1,
+  "extrude_boss": 2,
+  "hole": 2
+ }
+}

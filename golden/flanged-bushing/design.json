@@ -1,0 +1,18 @@
+{
+ "what": "turned bushing with a flange, chamfered bore and four flange holes",
+ "dims": {
+  "flange_diameter": 44,
+  "flange_thickness": 5,
+  "body_diameter": 24,
+  "body_length": 20,
+  "bore_diameter": 14,
+  "flange_hole_diameter": 4.5,
+  "bore_chamfer": 1
+ },
+ "features": {
+  "revolve": 1,
+  "chamfer": 1,
+  "hole": 1,
+  "pattern": 1
+ }
+}

@@ -3,3 +3,5 @@
 /dist
 /out
 *.sc.bak
+golden/*/out/
+__pycache__/

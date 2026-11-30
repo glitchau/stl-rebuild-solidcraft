@@ -1,0 +1,145 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_length",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_depth",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_height",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bore_diameter",
+    "expression": "12",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "slot_width",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "screw_diameter",
+    "expression": "5.5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "counterbore_diameter",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "counterbore_depth",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "edge_chamfer",
+    "expression": "1",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "block_length",
+    "width": "block_depth",
+    "height": "block_height",
+    "body_name": "Clamp block"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      25,
+      0,
+      40
+     ],
+     [
+      25,
+      30,
+      40
+     ]
+    ],
+    "distance": "edge_chamfer",
+    "tangent_chain": false
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     25,
+     0,
+     20
+    ],
+    "diameter": "bore_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "slot_width",
+    "width": "block_depth",
+    "height": "block_height / 2",
+    "corner": [
+     "block_length / 2 - slot_width / 2",
+     0,
+     "block_height / 2"
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     50,
+     15,
+     32
+    ],
+    "diameter": "screw_diameter",
+    "type": "counterbore",
+    "cb_diameter": "counterbore_diameter",
+    "cb_depth": "counterbore_depth",
+    "extent": "through_all"
+   }
+  }
+ ]
+}

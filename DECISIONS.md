@@ -335,3 +335,20 @@ open.
     component of its own, and `model.mesh` gives the mesh in that component's coordinates. If the
     component has been moved, the rebuild would land where the STL was, not where it was moved
     to. I haven't tested this; rebuild before moving the mesh.
+
+## Golden parts (2026-12-01)
+
+74. **Ten golden parts** (`golden/parts.py`), drawn as a designer would with named dimensions:
+    mount plate, L bracket, flanged bushing, V pulley, stepped shaft, pillow block, clamp block,
+    hex standoff, slotted link, enclosure lid. `golden/run.py` exports each at SolidCraft's
+    standard STL quality, rebuilds it through the file route at 0.05 mm, and compares the
+    rebuilt body with the original solid: deviation both ways on fine exports (0.002 mm chord)
+    with a separate compare tool (`crates/stlr-core/examples/compare.rs`), volume, area, face
+    types, feature kinds and which design dimensions come back as parameters. Results in
+    `golden/REPORT.md`. Generated files (`golden/*/out`) are not committed; the parts are
+    rebuilt from their scripts each run.
+75. **"Match" means within 0.05 mm everywhere and the volume within 0.1%.** The plugin's own
+    verdict agreed with the independent comparison on all ten parts.
+76. **Dimensions recovered counts parameters only.** Outline sizes (plate length, width) sit as
+    sketch dimensions, not named parameters, so they show as not found. That is a real gap in
+    design intent, but a smaller one than the count suggests.
