@@ -191,6 +191,12 @@ def report(results):
 
 def main():
     names = sys.argv[1:] or list(golden_parts.PARTS)
+    # The plugin rebuild.py installs is the zip: a build whose tests failed leaves an older one.
+    version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
+    zip_path = os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
+    wasm = os.path.join(ROOT, "stl-rebuild", "stl-rebuild.wasm")
+    if not os.path.exists(zip_path) or os.path.getmtime(zip_path) < os.path.getmtime(wasm):
+        sys.exit(f"{zip_path} is older than the built plugin: run ./build.sh --zip (and see that its tests pass)")
     golden_parts.main()
     results = []
     for n in names:

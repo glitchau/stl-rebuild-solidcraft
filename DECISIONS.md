@@ -352,3 +352,34 @@ open.
 76. **Dimensions recovered counts parameters only.** Outline sizes (plate length, width) sit as
     sketch dimensions, not named parameters, so they show as not found. That is a real gap in
     design intent, but a smaller one than the count suggests.
+
+## Golden fixes (2026-12-01)
+
+77. **Arc direction comes from the mapping into the sketch**, not from a flag for the prism's
+    direction. A turned profile's (radius, height) lands on its sketch swapped, which mirrors
+    it, so its arcs were drawn the long way round: the stepped shaft's shoulder fillet became
+    three quarters of a circle and the shaft grew to Ø22. Fixes any turned part with a fillet
+    or round in its profile.
+78. **A surface that turns all the way round is not a rounded edge.** Holes lying across the
+    build direction, near a cap, were counted as rounded cap edges and never drilled (the L
+    bracket's upright holes). A patch whose mean normal is under 0.3 of its area (a full tube is
+    0; a quarter round 0.9, a half 0.64) is no longer taken for a round.
+79. **Candidate directions are named by the facet normal with the most area in their group**,
+    and the sides picker breaks near-ties (within 1% of what is left to explain) by how much of
+    the whole part a direction explains. The L bracket's third side came out 4.6° off Y,
+    because a fillet facet started the group and lined up with nothing.
+80. **Joined extrudes take only the material regions of their sketch.** They asked for every
+    region, so a cavity with islands in it (the lid's bosses) was filled. Nesting is counted
+    among the plugin's own loops only: a sketch on a face also holds the face's outline.
+81. **A part built from several sides tries its other main sides when the first misses the
+    tolerance, and keeps the closest**, but only for up to 20 features. Each try is a full
+    build and check, and second_box (43 features) would take many minutes per try. This needs
+    no clock permission, and results don't depend on the machine's speed.
+82. **A reading with no base extrude fails that side cleanly.** Before, it went on with a body
+    that didn't exist, and SolidCraft's refusal ended the run.
+83. **Left for later: intersecting features from several sides.** The clamp block's slot runs
+    into the shaft bore, so from the Y side the bore merges into the slot's outline. The
+    screw hole across the slot then starts on a face that isn't there yet. The enclosure lid
+    has a rounded edge along a secondary side, and the sides route can only cut holes and
+    pockets, not round an outline. Both need the sides route to read intersecting features
+    and outline changes, which is a bigger change than these fixes.

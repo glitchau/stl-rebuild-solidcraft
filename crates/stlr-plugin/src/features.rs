@@ -162,12 +162,10 @@ pub struct Sketch {
     origin: V3,
     x: V3,
     y: V3,
-    /// The sketch's normal is against the prism's direction, so arcs turn the other way.
-    flipped: bool,
 }
 
 impl Sketch {
-    pub fn open(ctx: &Context, plane: Value, name: &str) -> Result<Sketch, String> {
+    pub fn open(plane: Value, name: &str) -> Result<Sketch, String> {
         let created = step("sketch.create", json!({"plane": plane, "name": name}))?;
         let inspected = step("sketch.inspect", json!({}))?;
         let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
@@ -176,8 +174,7 @@ impl Sketch {
         let (Some(origin), Some(x), Some(y)) = (origin, x, y) else {
             return Err(format!("sketch {name} has no plane to draw on"));
         };
-        let flipped = geom::dot(geom::cross(x, y), ctx.prism.direction.d) < 0.0;
-        Ok(Sketch { id: created["sketch"].clone(), origin, x, y, flipped })
+        Ok(Sketch { id: created["sketch"].clone(), origin, x, y })
     }
 
     fn at(&self, w: V3) -> P2 {
@@ -216,7 +213,12 @@ impl Sketch {
                 }
                 Seg::Arc { c, a, b, ccw, .. } => {
                     flush(&mut run)?;
-                    let clockwise = *ccw == self.flipped;
+                    // Whether the mapping into the sketch mirrors the loop, from the mapping itself:
+                    // a turned profile's (radius, height) lands on the sketch swapped, which a
+                    // flag for the prism's direction can't know (golden stepped-shaft).
+                    let (o, u, v) = (at(*c), at([c[0] + 1.0, c[1]]), at([c[0], c[1] + 1.0]));
+                    let det = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]);
+                    let clockwise = *ccw != (det > 0.0);
                     step("sketch.arc.center_point", json!({"center": at(*c), "start": at(*a), "end": at(*b), "clockwise": clockwise}))?;
                 }
                 Seg::Circle { .. } => {}
@@ -318,6 +320,58 @@ fn base_plane(ctx: &Context, level: f64) -> Value {
 /// command (`solid.fillet` too big for the faces beside it, say) ends the whole plugin run, so it
 /// is added suppressed (`timeline.add`, nothing computed), switched on, and looked at; a failed
 /// one is deleted again, with SolidCraft's reason.
+/// The regions of a finished sketch that are material, as an extrude's `profiles`: a loop inside
+/// another is its hole, and a loop inside that hole is material again (an island: a boss inside a
+/// shell's cavity, golden enclosure-lid). `{"type": "all"}` would fill the holes too. This is what
+/// SolidCraft does for an extrude made without `profiles`, which `timeline.add` won't take.
+pub fn material_profiles(sketch: &Value) -> Result<Value, String> {
+    let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
+    // Only the loops the plugin drew: a sketch on a face also holds the face's outline (curves
+    // with a `link`), which would make everything drawn on the face look like a hole in it.
+    let linked: Vec<&str> = inspected["curves"]
+        .as_array()
+        .map(|cs| cs.iter().filter(|c| !c["link"].is_null()).filter_map(|c| c["id"].as_str()).collect())
+        .unwrap_or_default();
+    let profiles: Vec<Value> = inspected["profiles"]
+        .as_array()
+        .map(|ps| {
+            ps.iter()
+                .filter(|p| p["curves"].as_array().is_some_and(|cs| cs.iter().all(|c| c.as_str().is_some_and(|id| !linked.contains(&id)))))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let set = |v: &Value| -> Vec<String> {
+        let mut c: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        c.sort();
+        c
+    };
+    // Each profile's parent: the profile with a hole made of its outer curves.
+    let parent: Vec<Option<usize>> = profiles
+        .iter()
+        .map(|p| {
+            let outer = set(&p["curves"]);
+            profiles.iter().position(|q| q["holes"].as_array().is_some_and(|hs| hs.iter().any(|h| set(h) == outer)))
+        })
+        .collect();
+    let depth = |mut i: usize| -> usize {
+        let mut d = 0;
+        while let Some(Some(p)) = parent.get(i) {
+            d += 1;
+            i = *p;
+            if d > profiles.len() {
+                break;
+            }
+        }
+        d
+    };
+    let loops: Vec<Value> = (0..profiles.len()).filter(|&i| depth(i) % 2 == 0).filter_map(|i| profiles.get(i).map(|p| p["curves"].clone())).collect();
+    if loops.is_empty() {
+        return Ok(json!({"type": "all"}));
+    }
+    Ok(json!({"type": "curves", "loops": loops}))
+}
+
 pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
     let mut definition = definition;
     definition["suppressed"] = json!(true);
@@ -394,6 +448,11 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
     if !recipe.problems.is_empty() {
         return Err(recipe.problems.join("; "));
     }
+    // No extrude, no body: everything after would name a body that isn't there, and a command
+    // refused for that ends the whole run (golden l-bracket, read from a side 4.6 degrees off).
+    if !recipe.extrudes.iter().any(|e| e.side == Side::Base) {
+        return Err("the sections read give no base extrude".to_string());
+    }
     let mut params = Params(Vec::new());
     let mut features = Vec::new();
     let mut notes = Vec::new();
@@ -408,7 +467,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
                 (plane, on_face, format!("Extrude {}", k + 1), format!("extrude_{}_height", k + 1))
             }
         };
-        let sketch = Sketch::open(ctx, plane, &format!("{name} sketch"))?;
+        let sketch = Sketch::open(plane, &format!("{name} sketch"))?;
         for lp in &ex.loops {
             sketch.draw(ctx, lp, ex.sketch_level())?;
         }
@@ -432,7 +491,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
             let def = json!({
                 "type": "extrude", "name": name, "sketch": sketch_id, "operation": "join", "targets": [body],
                 "extent": {"convention": "total_distance", "direction": "positive", "distance": height},
-                "profiles": {"type": "all"},
+                "profiles": material_profiles(&sketch_id)?,
             });
             match try_feature(def)? {
                 Ok(_) => json!({"name": name}),
@@ -467,7 +526,7 @@ pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, par
     for (k, pocket) in pockets.iter().enumerate() {
         let name = format!("{label} {}", k + 1);
         let (plane, _) = face_or_plane(ctx, Some(body), pocket.level, pocket.down);
-        let sketch = Sketch::open(ctx, plane, &format!("{name} sketch"))?;
+        let sketch = Sketch::open(plane, &format!("{name} sketch"))?;
         sketch.draw(ctx, &pocket.lp, pocket.level)?;
         let (sketch_id, _, profiles) = sketch.finish_counted()?;
         if profiles == 0 {
@@ -531,7 +590,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             None => {
                 // Holes in no pattern: one sketch of points on the face, one Hole feature.
                 let (plane, _) = face_or_plane(ctx, Some(body), g.level, g.down);
-                let sketch = Sketch::open(ctx, plane, &format!("Hole {n} points"))?;
+                let sketch = Sketch::open(plane, &format!("Hole {n} points"))?;
                 let mut ids = Vec::new();
                 for c in &g.centers {
                     let p = step("sketch.point", json!({"point": sketch.at(world(ctx, *c, g.level))}))?;

@@ -106,7 +106,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         _ => json!({"origin": round3(origin), "x_dir": ex, "y_dir": d}),
     };
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
-    let sketch = Sketch::open(ctx, plane, "Profile")?;
+    let sketch = Sketch::open(plane, "Profile")?;
     for lp in &loops {
         sketch.draw_mapped(lp, &place)?;
     }
@@ -286,7 +286,7 @@ fn build_lugs(
         return Ok(());
     }
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(e, p[0]), geom::scale(d, p[1])));
-    let sketch = Sketch::open(ctx, json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), "Lug sketch")?;
+    let sketch = Sketch::open(json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), "Lug sketch")?;
     for b in &bumps {
         sketch.draw_mapped(b, &place)?;
     }

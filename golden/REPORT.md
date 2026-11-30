@@ -8,16 +8,16 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 
 | Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Time |
 |---|---|---|---|---|---|---|---|---|
-| mount-plate | **match** | within tolerance | 0.0019 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 3.2 s |
-| l-bracket | differs | outside tolerance | 2.5000 mm | +1.3524% | no | 1 extrude, 1 fillet, 4 hole → 2 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 4/7 | 2.1 s |
+| mount-plate | **match** | within tolerance | 0.0019 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 3.0 s |
+| l-bracket | **match** | within tolerance | 0.0019 mm | +0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 2 hole, 2 rectangular pattern | 3/7 | 3.3 s |
 | flanged-bushing | **match** | within tolerance | 0.0020 mm | -0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 2.7 s |
-| v-pulley | **match** | within tolerance | 0.0020 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/6 | 2.1 s |
-| stepped-shaft | differs | outside tolerance | 2.5944 mm | +2.0812% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve | 0/8 | 2.2 s |
-| pillow-block | **match** | within tolerance | 0.0020 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 3.3 s |
-| clamp-block | differs | outside tolerance | 0.7071 mm | +0.0884% | no | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 counterbored hole, 1 hole (not made) | 4/9 | 3.6 s |
+| v-pulley | **match** | within tolerance | 0.0020 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/6 | 2.0 s |
+| stepped-shaft | **match** | within tolerance | 0.0021 mm | -0.0008% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve | 0/8 | 2.2 s |
+| pillow-block | **match** | within tolerance | 0.0020 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 3.2 s |
+| clamp-block | differs | outside tolerance | 0.7071 mm | +0.0884% | no | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 counterbored hole, 1 hole (not made) | 4/9 | 5.5 s |
 | hex-standoff | **match** | within tolerance | 0.0019 mm | -0.0000% | yes | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 edge chamfer | 3/4 | 1.8 s |
 | slotted-link | **match** | within tolerance | 0.0019 mm | +0.0000% | yes | 2 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 4/6 | 2.1 s |
-| enclosure-lid | differs | outside tolerance | 13.0000 mm | +290.6775% | no | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern | 3/7 | 2.9 s |
+| enclosure-lid | differs | outside tolerance | 4.7450 mm | +0.8829% | no | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 5 extrude | 1/7 | 4.5 s |
 
 ## Each part
 
@@ -26,7 +26,7 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 plate with rounded corners, 2x2 bolt-hole pattern and a centre bore.
 
 - STL: 10232 triangles
-- Plugin: mount-plate: within tolerance; features: 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern; volume -0.0124%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0178 mm; flex 6/6 ok; 3.0 s
+- Plugin: mount-plate: within tolerance; features: 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern; volume -0.0124%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0178 mm; flex 6/6 ok; 2.8 s
 - Deviation: original → rebuilt 0.0019 mm (at [34.54, 26.596, 2.417]), rebuilt → original 0.0017 mm (at [35.059, 25.292, 2.447])
 - Volume 29363.59 → 29363.59 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 9 cylinder, 6 plane; rebuilt 9 cylinder, 6 plane
@@ -39,13 +39,14 @@ plate with rounded corners, 2x2 bolt-hole pattern and a centre bore.
 L bracket with an inside bend fillet and two holes in each leg.
 
 - STL: 11910 triangles
-- Plugin: l-bracket: outside tolerance; features: 2 extrude, 1 hole, 1 rectangular pattern, 1 edge round; volume +1.3356%; stl->rebuilt 2.5000 mm, rebuilt->stl 0.0145 mm; flex 5/5 ok; 1.9 s
-- Deviation: original → rebuilt 2.5000 mm (at [7.251, 2.5, 29.931]), rebuilt → original 1.7860 mm (at [30.963, 5.0, 29.995])
-- Volume 17567.93 → 17805.51 mm³ (+1.3524%), area -0.9054%, bounding box within 0.0000 mm
-- Faces: original 5 cylinder, 8 plane; rebuilt 3 cylinder, 8 plane
-- Features: original 1 extrude, 1 fillet, 4 hole; rebuilt Base, Extrude 2, Hole1, RectangularPattern1, Round 1
-- Dimensions: bracket_width 40 → extrude_2_height; base_length 50 → **not found**; upright_height 45 → **not found**; bracket_thickness 5 → base_height; bend_radius 4 → round_1_radius; base_hole_diameter 6.5 → hole_1_diameter; upright_hole_diameter 5.5 → **not found**
+- Plugin: l-bracket: within tolerance; sides: 1 extrude, 2 hole, 2 rectangular pattern; volume -0.0166%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0150 mm; flex 5/5 ok; 3.1 s
+- Deviation: original → rebuilt 0.0019 mm (at [1.628, 6.315, 6.035]), rebuilt → original 0.0017 mm (at [1.292, 6.318, 6.032])
+- Volume 17567.93 → 17567.93 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
+- Faces: original 5 cylinder, 8 plane; rebuilt 5 cylinder, 8 plane
+- Features: original 1 extrude, 1 fillet, 4 hole; rebuilt Base, Hole1, RectangularPattern1, Hole2, RectangularPattern2
+- Dimensions: bracket_width 40 → base_height; base_length 50 → **not found**; upright_height 45 → **not found**; bracket_thickness 5 → **not found**; bend_radius 4 → **not found**; base_hole_diameter 6.5 → hole_1_diameter; upright_hole_diameter 5.5 → hole_1_diameter_2
 - Flex test: 5/5 ok
+- Notes: built from the X side first / 2 feature(s) from the Z side / 2 feature(s) from the Y side
 
 ### flanged-bushing
 
@@ -77,9 +78,9 @@ turned V pulley with a 40 degree groove, a hub on one side and a bore.
 turned shaft with three diameters, chamfered ends and a shoulder fillet.
 
 - STL: 19190 triangles
-- Plugin: stepped-shaft: outside tolerance; turned: 1 revolve; volume +2.2242%; stl->rebuilt 1.1363 mm, rebuilt->stl 2.5527 mm; 2.1 s
-- Deviation: original → rebuilt 1.1708 mm (at [7.554, 30.422, 3.803]), rebuilt → original 2.5944 mm (at [-1.942, 32.527, 10.414])
-- Volume 20271.80 → 20693.71 mm³ (+2.0812%), area +5.6514%, bounding box within 1.0004 mm
+- Plugin: stepped-shaft: within tolerance; turned: 1 revolve; volume +0.1392%; stl->rebuilt 0.0005 mm, rebuilt->stl 0.0184 mm; 2.0 s
+- Deviation: original → rebuilt 0.0021 mm (at [0.178, 31.5, -7.998]), rebuilt → original 0.0021 mm (at [8.44, 30.392, -0.906])
+- Volume 20271.80 → 20271.64 mm³ (-0.0008%), area +0.0004%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 3 cylinder, 1 other, 4 plane; rebuilt 2 cone, 3 cylinder, 1 other, 4 plane
 - Features: original 1 revolve, 2 chamfer, 1 fillet; rebuilt Revolve
 - Dimensions: d1 20 → **not found**; l1 30 → **not found**; d2 16 → **not found**; l2 40 → **not found**; d3 12 → **not found**; l3 25 → **not found**; end_chamfer 1 → **not found**; shoulder_radius 1.5 → **not found**
@@ -103,11 +104,11 @@ base with two bolt holes and a round-topped tower with a horizontal bore.
 block with a shaft bore, a slot that splits it and a counterbored clamp screw across the slot.
 
 - STL: 22252 triangles
-- Plugin: clamp-block: outside tolerance; sides: 1 extrude, 1 counterbored hole, 1 hole (not made); volume +0.0715%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.7071 mm; flex 4/4 ok; 3.5 s
+- Plugin: clamp-block: outside tolerance; sides: 1 extrude, 1 counterbored hole, 1 hole (not made); volume +0.0715%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.7071 mm; flex 4/4 ok; 5.3 s
 - Deviation: original → rebuilt 0.3333 mm (at [1.0, 29.667, 39.333]), rebuilt → original 0.7071 mm (at [0.0, 0.0, 40.0])
 - Volume 54303.10 → 54351.10 mm³ (+0.0884%), area +0.5140%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 14 plane; rebuilt 4 cylinder, 10 plane
-- Features: original 2 extrude, 2 hole, 1 chamfer; rebuilt Base, Hole1, ?
+- Features: original 2 extrude, 2 hole, 1 chamfer; rebuilt Base, Hole1, hole (not made)
 - Dimensions: block_length 50 → **not found**; block_depth 30 → base_height; block_height 40 → **not found**; bore_diameter 12 → **not found**; slot_width 2 → **not found**; screw_diameter 5.5 → hole_1_diameter; counterbore_diameter 10 → hole_1_cb_diameter; counterbore_depth 5 → hole_1_cb_depth; edge_chamfer 1 → **not found**
 - Flex test: 4/4 ok
 - Notes: built from the Y side first / 2 feature(s) from the X side
@@ -143,12 +144,12 @@ rounded-end link bar with a hole at each end and an adjustment slot.
 shelled lid, 2 mm walls, filleted top edges, two screw bosses inside.
 
 - STL: 19102 triangles
-- Plugin: enclosure-lid: outside tolerance; sides: 3 extrude, 1 hole, 1 rectangular pattern; volume +290.7887%; stl->rebuilt 3.0067 mm, rebuilt->stl 1.0151 mm; flex 6/6 ok; 2.7 s
-- Deviation: original → rebuilt 3.0063 mm (at [68.218, 28.011, 11.993]), rebuilt → original 13.0000 mm (at [26.726, 25.722, 0.0])
-- Volume 15316.22 → 59837.02 mm³ (+290.6775%), area -23.0221%, bounding box within 0.0000 mm
-- Faces: original 6 cylinder, 15 plane; rebuilt 2 cylinder, 12 plane
-- Features: original 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole; rebuilt Base, Extrude 2, Extrude 3, Hole1, RectangularPattern1
-- Dimensions: lid_length 80 → **not found**; lid_width 50 → **not found**; lid_height 15 → **not found**; wall_thickness 2 → base_height; top_radius 3 → extrude_2_height; boss_diameter 7 → **not found**; boss_hole_diameter 2.5 → hole_1_diameter
-- Flex test: 6/6 ok
-- Notes: built from the Z side first
+- Plugin: enclosure-lid: outside tolerance; sides: 5 extrude; volume +0.9116%; stl->rebuilt 4.7448 mm, rebuilt->stl 0.8428 mm; flex 5/5 ok; 4.3 s
+- Deviation: original → rebuilt 4.7450 mm (at [13.5, 25.0, 0.331]), rebuilt → original 2.5077 mm (at [74.918, 28.45, 8.667])
+- Volume 15316.22 → 15451.44 mm³ (+0.8829%), area -0.8168%, bounding box within 0.0000 mm
+- Faces: original 6 cylinder, 15 plane; rebuilt 2 cylinder, 25 plane
+- Features: original 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole; rebuilt Base, Extrude 2, Extrude 3, Extrude 4, Extrude 5
+- Dimensions: lid_length 80 → **not found**; lid_width 50 → **not found**; lid_height 15 → **not found**; wall_thickness 2 → extrude_3_height; top_radius 3 → **not found**; boss_diameter 7 → **not found**; boss_hole_diameter 2.5 → **not found**
+- Flex test: 5/5 ok
+- Notes: built from the X side first / openings from the Z side were tried and taken out again: they made the rebuild no closer to the STL
 

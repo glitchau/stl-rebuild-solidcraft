@@ -90,23 +90,47 @@ pub fn sketch_frame(d: V3) -> (V3, V3) {
 
 /// Candidate directions: the normals carrying the most area, grouped up to sign.
 fn candidates(mesh: &Mesh, max: usize) -> Vec<V3> {
-    let mut groups: Vec<(V3, f64)> = Vec::new();
+    // Each group: the normal it was started with, its area, and the distinct normals in it with
+    // their areas. A group is named by the normal with the most area, not the one met first: a
+    // fillet's facet 4.6 degrees off a face's normal can start the group the face joins (golden
+    // l-bracket), and a direction that far off lines up with nothing.
+    struct Group {
+        seed: V3,
+        area: f64,
+        normals: Vec<(V3, f64)>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
     for t in 0..mesh.triangles.len() {
         let Some((n, area)) = mesh.normal_area(t) else { continue };
         let n = canonical(n);
-        match groups.iter_mut().find(|(g, _)| geom::dot(*g, n) > 1.0 - 0.5 * ANGLE_TOL * ANGLE_TOL) {
-            Some(g) => g.1 += area,
-            None => groups.push((n, area)),
+        let g = match groups.iter().position(|g| geom::dot(g.seed, n) > 1.0 - 0.5 * ANGLE_TOL * ANGLE_TOL) {
+            Some(i) => i,
+            None => {
+                groups.push(Group { seed: n, area: 0.0, normals: Vec::new() });
+                groups.len() - 1
+            }
+        };
+        if let Some(g) = groups.get_mut(g) {
+            g.area += area;
+            if let Some(m) = g.normals.iter_mut().find(|(m, _)| geom::dot(*m, n) > 1.0 - 1e-12) {
+                m.1 += area;
+            } else if g.normals.len() < 64 {
+                g.normals.push((n, area));
+            }
         }
         // A curved part can have thousands of facet normals; the big flat faces come early in
         // area order anyway, so stop growing the list once it is long.
         if groups.len() > 4096 {
-            groups.sort_by(|a, b| b.1.total_cmp(&a.1));
+            groups.sort_by(|a, b| b.area.total_cmp(&a.area));
             groups.truncate(512);
         }
     }
-    groups.sort_by(|a, b| b.1.total_cmp(&a.1));
-    groups.into_iter().take(max).map(|(n, _)| n).collect()
+    groups.sort_by(|a, b| b.area.total_cmp(&a.area));
+    groups
+        .into_iter()
+        .take(max)
+        .map(|g| g.normals.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(g.seed, |m| m.0))
+        .collect()
 }
 
 /// What every direction question starts from, worked out once per mesh: the sums of each patch
@@ -213,11 +237,16 @@ pub fn cover(mesh: &Mesh, max: usize) -> (Vec<Direction>, f64) {
     let mut chosen: Vec<Direction> = Vec::new();
     for _ in 0..max {
         let gain = |d: V3| -> f64 { sums.iter().zip(&done).filter(|(p, done)| !**done && kind(p, d).is_some()).map(|(p, _)| p.area).sum() };
-        let Some(d) = cands
+        let open: Vec<V3> = cands.iter().copied().filter(|d| chosen.iter().all(|c| geom::dot(c.d, *d).abs() < 1.0 - ANGLE_TOL)).collect();
+        let most = open.iter().map(|d| gain(*d)).fold(0.0, f64::max);
+        // Among the directions that explain (nearly) as much of what is left, the one that
+        // explains most of the whole part: the true axis of a hole, not a direction a few
+        // degrees off it that its walls also pass for (golden l-bracket).
+        let Some(d) = open
             .iter()
             .copied()
-            .filter(|d| chosen.iter().all(|c| geom::dot(c.d, *d).abs() < 1.0 - ANGLE_TOL))
-            .max_by(|a, b| gain(*a).total_cmp(&gain(*b)))
+            .filter(|d| gain(*d) >= 0.99 * most)
+            .max_by(|a, b| score(sums, *a).fit.total_cmp(&score(sums, *b).fit))
         else {
             break;
         };
@@ -331,7 +360,18 @@ pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
             continue;
         }
         total += p.area;
-        if kind(p, d).is_some() || in_band(tris) {
+        if kind(p, d).is_some() {
+            good += p.area;
+            continue;
+        }
+        // A surface that turns all the way round (its normals cancel out) is a hole or a boss
+        // lying across the direction, not a rounded cap edge, however near a cap it lies: a
+        // round turns a quarter or at most a half (mean normal 0.9 or 0.64 of its area; a full
+        // tube 0). Golden l-bracket: the upright's holes were read as rounds and never drilled.
+        if geom::norm(p.n) < 0.3 * p.area {
+            continue;
+        }
+        if in_band(tris) {
             good += p.area;
             continue;
         }

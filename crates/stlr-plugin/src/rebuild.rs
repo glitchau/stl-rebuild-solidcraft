@@ -486,30 +486,72 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let mut order: Vec<prism::Direction> = vec![prism.direction.clone()];
         order.extend(others.iter().cloned());
         let tries = if fixed_main { 1 } else { order.len() };
-        let mut attempt = Err(String::new());
-        let mut main_used = prism.direction.clone();
-        for k in 0..tries {
-            let Some(main) = order.get(k).cloned() else { continue };
+        // Build with side `k` as the main one: the built part, or why it couldn't be built (and
+        // then nothing it made is left in the design).
+        let attempt = |k: usize| -> Result<Result<Built, String>, PluginError> {
+            let Some(main) = order.get(k).cloned() else { return Ok(Err(String::new())) };
             let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
-            let main_prism = prism::slabs(&mesh, main.clone(), merge);
+            let main_prism = prism::slabs(&mesh, main, merge);
             // Rounded corners stay arcs in the sketches here: a fillet SolidCraft refuses ends the
             // whole run, and on parts made from several sides that happens.
             let main_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
             let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-            attempt = multi::build(&main_ctx, &rest);
-            if attempt.is_ok() {
-                main_used = main;
+            let built = multi::build(&main_ctx, &rest);
+            if built.is_err() {
+                host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+            }
+            Ok(built)
+        };
+        let deviation = |c: &Value| -> f64 {
+            let d = &c["deviation"];
+            d["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(f64::INFINITY).max(d["rebuilt_to_stl"]["max_mm"].as_f64().unwrap_or(f64::INFINITY))
+        };
+        // The first side that builds; when it misses the tolerance and the part is small, each
+        // other side too, keeping the closest (golden clamp-block: its edge chamfers are only in
+        // the outline seen from the side). A big part keeps its first build: each try of
+        // second_box takes minutes.
+        let mut last_err = String::new();
+        let mut best: Option<(f64, usize)> = None;
+        let mut kept: Option<(usize, Built, Value)> = None;
+        for k in 0..tries {
+            let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+            let built = match attempt(k)? {
+                Ok(b) => b,
+                Err(why) => {
+                    last_err = why;
+                    continue;
+                }
+            };
+            host::progress(0.8, "Checking the rebuild against the STL");
+            let checked = check(&mesh, &built.body, settings.tolerance)?;
+            let dev = deviation(&checked);
+            let improved = best.is_none_or(|(b, _)| dev < b);
+            if improved {
+                best = Some((dev, k));
+            }
+            let small = built.features.len() <= MAX_FEATURES_TO_RETRY;
+            if checked["verdict"] == "within tolerance" || !small || (improved && k + 1 == tries) {
+                kept = Some((k, built, checked));
                 break;
             }
-            // Whatever that attempt made goes before the next one starts.
-            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+            // Try the next side from where this one started; the best is built again at the end.
+            host::run("edit.restore_checkpoint", &json!({"checkpoint": before}))?;
         }
-        let built = attempt.map_err(PluginError::Unsupported)?;
+        let (k, built, checked) = match kept {
+            Some(x) => x,
+            None => {
+                let Some((_, k)) = best else { return Err(PluginError::Unsupported(last_err)) };
+                let built = attempt(k)?.map_err(PluginError::Unsupported)?;
+                let checked = check(&mesh, &built.body, settings.tolerance)?;
+                (k, built, checked)
+            }
+        };
+        let main_used = order.get(k).cloned().unwrap_or_else(|| prism.direction.clone());
         used.route = Route::Sides;
         used.direction = Some(main_used.d);
         let rest = order.iter().map(|d| d.d).filter(|d| *d != main_used.d);
         let extra = json!({"directions": std::iter::once(main_used.d).chain(rest).map(round3).collect::<Vec<_>>()});
-        return finish(built, "sides", extra, true, &used, None);
+        return finish(built, "sides", extra, true, &used, Some(checked));
     }
 
     if let Some(axis) = &axis {
@@ -549,6 +591,10 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     let extra = json!({"direction": round3(prism.direction.d), "levels_mm": levels, "fallback_reason": why});
     finish(b, "slabs", extra, false, &used, None)
 }
+
+/// A part made from several sides with at most this many features is built from each of its
+/// sides in turn when the first misses the tolerance (decision 78).
+const MAX_FEATURES_TO_RETRY: usize = 20;
 
 /// The share of the surface a part made from several sides must have explained by walls and caps
 /// of its directions for this version to try it; the rest (rounds, text, free-form) is reported.
