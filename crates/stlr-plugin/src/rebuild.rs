@@ -28,6 +28,8 @@ pub struct Settings {
     pub round_edges: bool,
     pub body_name: String,
     pub keep_reference: bool,
+    /// Leave sketches unconstrained; see [`crate::features::set_loose`].
+    pub loose_sketches: bool,
 }
 
 impl Settings {
@@ -44,7 +46,8 @@ impl Settings {
         };
         let keep_reference = params.get("keep_reference").and_then(Value::as_bool).unwrap_or(true);
         let round_edges = params.get("round_edges").and_then(Value::as_bool).unwrap_or(true);
-        Ok(Settings { tolerance, round_edges, body_name, keep_reference })
+        let loose_sketches = params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false);
+        Ok(Settings { tolerance, round_edges, body_name, keep_reference, loose_sketches })
     }
 }
 
@@ -84,6 +87,24 @@ pub fn round3(v: V3) -> V3 {
 pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let settings = Settings::from(params, &file)?;
+    crate::features::set_loose(settings.loose_sketches);
+    let mut reply = rebuild_with(params, settings)?;
+    if let Some(o) = reply.as_object_mut() {
+        let loose = crate::features::loose();
+        o.insert("sketches".into(), json!(if loose { "unconstrained" } else { "constrained" }));
+        if loose
+            && let Some(notes) = o.get_mut("notes").and_then(Value::as_array_mut)
+        {
+            notes.push(json!(
+                "sketches are left unconstrained, as asked: use this only when the constrained rebuild is refused by SolidCraft's kernel (tangency-labs/solidcraft#22139)"
+            ));
+        }
+    }
+    Ok(reply)
+}
+
+fn rebuild_with(params: &Value, settings: Settings) -> Result<Value, PluginError> {
+    let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
     host::progress(0.0, "Reading the STL");
     let (mesh, _) = entries::load(params)?;
     let stats = mesh.stats();

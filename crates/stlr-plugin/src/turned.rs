@@ -129,7 +129,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         "profiles_read": halves.iter().map(|h| h.iter().map(describe_loop).collect::<Vec<_>>()).collect::<Vec<_>>(),
     })];
     let mut notes = Vec::new();
-    if dof != 0 {
+    if dof != 0 && !crate::features::loose() {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
     let mut params = Params(Vec::new());

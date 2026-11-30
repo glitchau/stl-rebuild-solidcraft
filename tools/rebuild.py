@@ -6,6 +6,10 @@ For each file it installs dist/stl-rebuild-<version>.zip (build it with ./build.
 scratch plugins folder, approving the `file` group and the file's own folder as the `stl` grant,
 then runs `rebuild` and writes <out>/<name>.sc (the rebuilt design) and <out>/<name>.json (the
 reply: features, volume and deviation check).
+
+Sketches are constrained. Only when SolidCraft's kernel refuses that build (its "imprinting on a
+face failed" boolean refusal, tangency-labs/solidcraft#22139) does it run once more with
+unconstrained sketches; the line then says "sketches unconstrained (kernel refusal)".
 """
 
 import argparse
@@ -14,6 +18,9 @@ import os
 import subprocess
 import sys
 import time
+
+# The kernel refusal that unconstrained sketches can get past (see the docstring).
+KERNEL_REFUSAL = "certified_vertex_gaps"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -72,12 +79,24 @@ def main():
             "params": {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f), "round_edges": not a.no_rounds},
         }
         script = os.path.join(a.out, f"{name}.script.json")
-        with open(script, "w", encoding="utf-8") as s:
-            json.dump({"commands": [{"command": "plugin.run", "params": run}]}, s)
         reply_path = os.path.join(a.out, f"{name}.json")
         start = time.time()
-        try:
+
+        def attempt(loose):
+            run["params"]["loose_sketches"] = loose
+            with open(script, "w", encoding="utf-8") as s:
+                json.dump({"commands": [{"command": "plugin.run", "params": run}]}, s)
             cli(["run", script, "--results", "--quiet", "--json-out", reply_path, "--save", os.path.join(a.out, f"{name}.sc")], plugins)
+
+        loose = False
+        try:
+            try:
+                attempt(False)
+            except RuntimeError as e:
+                if KERNEL_REFUSAL not in str(e):
+                    raise
+                loose = True
+                attempt(True)
             reply = json.load(open(reply_path, encoding="utf-8"))
             result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
             with open(reply_path, "w", encoding="utf-8") as r:
@@ -98,11 +117,13 @@ def main():
                 f"rebuilt->stl {dev.get('rebuilt_to_stl', {}).get('max_mm', float('nan')):.4f} mm; "
                 + (f"flex {len(flex.get('results', [])) - len(flex_bad)}/{len(flex.get('results', []))} ok; " if flex else "")
                 + (f"fallback: {result.get('fallback_reason')}; " if result.get("fallback_reason") else "")
+                + ("sketches unconstrained (kernel refusal); " if loose else "")
                 + f"{time.time() - start:.1f} s"
             )
         except RuntimeError as e:
             failed += 1
-            print(f"{name}: FAILED {str(e).splitlines()[-1]}")
+            tried = "constrained refused by the kernel, then unconstrained: " if loose else ""
+            print(f"{name}: FAILED {tried}{str(e).splitlines()[-1]}")
     sys.exit(1 if failed else 0)
 
 

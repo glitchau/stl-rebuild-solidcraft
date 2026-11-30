@@ -2,6 +2,8 @@
 //! reads out of the STL's sections. Sketches carry snapped, fully constrained profiles; sizes a
 //! user would change are named parameters.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 use stlr_core::geom::{self, V3};
 use stlr_core::fit;
@@ -13,6 +15,19 @@ use crate::host;
 use crate::rebuild::{Built, Context, round_len, round3};
 
 /// A host step for the feature build: a failure is a reason to fall back, not the end of the run.
+/// Leave sketches unconstrained (the `loose_sketches` option): only for a part whose
+/// constrained rebuild SolidCraft's kernel refuses (tangency-labs/solidcraft#22139), since
+/// auto-constrain moves drawn points by fractions of a micron, differently in each sketch.
+static LOOSE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_loose(loose: bool) {
+    LOOSE.store(loose, Ordering::Relaxed);
+}
+
+pub fn loose() -> bool {
+    LOOSE.load(Ordering::Relaxed)
+}
+
 pub fn step(command: &str, args: Value) -> Result<Value, String> {
     host::run(command, &args).map_err(|e| format!("{command} failed: {}", describe(&e)))
 }
@@ -219,8 +234,11 @@ impl Sketch {
     /// As [`Sketch::finish`], also saying how many closed profiles the sketch has: a feature
     /// on a sketch with none is refused, and a refused command ends the run.
     pub fn finish_counted(self) -> Result<(Value, i64, u64), String> {
-        let constrained = step("sketch.auto_constrain_from_datum", json!({}))?;
-        let dof = constrained["dof"].as_i64().unwrap_or(-1);
+        let dof = if loose() {
+            step("sketch.inspect", json!({}))?["dof"].as_i64().unwrap_or(-1)
+        } else {
+            step("sketch.auto_constrain_from_datum", json!({}))?["dof"].as_i64().unwrap_or(-1)
+        };
         let finished = step("sketch.finish", json!({}))?;
         Ok((self.id, dof, finished["profiles"].as_u64().unwrap_or(0)))
     }
@@ -425,7 +443,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
                 }
             }
         };
-        if dof != 0 {
+        if dof != 0 && !loose() {
             notes.push(format!("{name}'s sketch has {dof} degrees of freedom left"));
         }
         features.push(json!({"feature": made["name"], "kind": "extrude", "sketch_on": if on_face || ex.side == Side::Base { "face or base plane" } else { "plane" }, "height_mm": round_len(ex.height()), "sketch_dof": dof}));

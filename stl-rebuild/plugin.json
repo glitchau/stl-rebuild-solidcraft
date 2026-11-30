@@ -107,6 +107,12 @@
               "title": "Round edges",
               "description": "Put rounded edges along the part's faces back as fillets",
               "default": true
+            },
+            "loose_sketches": {
+              "type": "boolean",
+              "title": "Unconstrained sketches",
+              "description": "Only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "default": false
             }
           }
         },

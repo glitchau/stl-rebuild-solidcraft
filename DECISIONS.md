@@ -211,8 +211,35 @@ which number.
 ### Open (for you)
 
 - ~~Whether sketches may be left unconstrained (or constrained less) when that is what lets a part
-  build.~~ Answered 2026-12-01: **no**. Sketches stay snapped and constrained; a part that only
-  builds unconstrained is reported as a failure, not built loose.
+  build.~~ Answered 2026-12-01: first "no", then changed to **only when it would fail
+  otherwise** (decision 54).
+
+## Unconstrained sketches as a fallback (2026-12-01)
+
+54. **Unconstrained only after a refusal, as a second run.** A refused command ends the whole
+    plugin run, even when the plugin catches it. So the plugin can't try constrained and fall back
+    within one run. Instead:
+    - the rebuild entry has a `loose_sketches` option (default off), shown as "Unconstrained
+      sketches". With it on, sketches skip `sketch.auto_constrain_from_datum`, and the reply says
+      `"sketches": "unconstrained"` with a note naming the kernel issue. The per-sketch "degrees of
+      freedom left" notes are left out then, because every sketch would have one;
+    - `tools/rebuild.py` runs constrained first. Only when that run fails with the kernel refusal
+      (`certified_vertex_gaps`) does it run again with loose sketches, and it says so in its line.
+      Any other failure is reported as it is;
+    - the whole part goes loose on the retry, not only the sketch that caused the refusal: the
+      failed run can't say which feature it was (its output is discarded);
+    - in the app, a person who clicks Rebuild and gets the refusal ticks the option and runs
+      again. The agent layer (M5) will do that retry by itself, like the CLI.
+    Feature dimensions (extrude depths, hole sizes, patterns) stay parametric either way. Only the
+    sketch outlines lose their constraints.
 - The units mistake in the comment posted on tangency-labs/solidcraft#22139: it says 16–20 µm where
   it should say 0.016–0.02 µm (the script in it is right). Correcting it changes public content,
   so it waits for your OK.
+
+55. **Result on your STLs (master + decision 54):** no part changed. second_box, 18 DP, Dyson,
+    perno stond, HYDRO_5 and the cable holder build constrained as before, so none of them was
+    retried. 20mm is refused constrained, retried unconstrained, and refused again by a
+    different kernel check ("SmBrep Test #1 Bad Gap", a vertex 1.06e-5 mm off a face with a
+    tolerance of 1.06e-5 mm: the same near-coincidence family as #22139). The earlier test where
+    unconstrained sketches let 20mm build was on `wip/near-coincident`, with its other changes.
+    Constrained 20mm fails in about 15 s, and the full retry takes 34 s.

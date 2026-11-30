@@ -25,7 +25,8 @@
           "volume_mm3": {
             "rebuilt": 38560.0
           }
-        }
+        },
+        "sketches": "constrained"
       }
     },
     "model": {
