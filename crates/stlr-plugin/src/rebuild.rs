@@ -1,6 +1,6 @@
-//! The `rebuild` entry, first version (milestone M1): a part extruded along one direction is
-//! rebuilt as one sketch and one extrude per slab between its cap levels. Each sketch is the
-//! STL's own cross-section at the slab's middle, fitted with lines and arcs by SolidCraft.
+//! The `rebuild` entry: a part extruded along one direction is rebuilt as the feature tree a
+//! designer would draw (`features`), or, when that can't be read or misses the tolerance, as one
+//! exact sketch and extrude per slab between its cap levels.
 
 use serde_json::{Value, json};
 use stlr_core::deviation::{self, OneWay, Tree};
@@ -11,6 +11,7 @@ use stlr_core::prism::{self, Prism};
 
 use crate::craft::plugin::types::PluginError;
 use crate::entries;
+use crate::features;
 use crate::host;
 
 /// The share of the surface that must be wall or cap along one direction for M1 to rebuild it.
@@ -70,7 +71,7 @@ fn insert_path(file: &str, folder: Option<&str>) -> String {
     }
 }
 
-fn round3(v: V3) -> V3 {
+pub fn round3(v: V3) -> V3 {
     v.map(|x| (x * 1e6).round() / 1e6 + 0.0)
 }
 
@@ -109,27 +110,101 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
     let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
 
+    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings };
+
+    // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
+    // go back and build one exact extrude per slab instead.
+    let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+    let mut fallback = None;
+    let mut built = None;
+    match features::build(&ctx) {
+        Ok(b) => {
+            host::progress(0.85, "Checking the feature tree against the STL");
+            let check = check(&mesh, &b.body, settings.tolerance)?;
+            if check["verdict"] == "within tolerance" {
+                built = Some((b, check));
+            } else {
+                fallback = Some(format!(
+                    "the feature tree was {:.4} mm from the STL, more than the tolerance",
+                    check["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(f64::NAN)
+                        .max(check["deviation"]["rebuilt_to_stl"]["max_mm"].as_f64().unwrap_or(f64::NAN))
+                ));
+            }
+        }
+        Err(why) => fallback = Some(why),
+    }
+    let (built, check) = match built {
+        Some(b) => b,
+        None => {
+            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+            let b = build_slabs(&ctx)?;
+            host::progress(0.85, "Checking the rebuild against the STL");
+            let check = check(&mesh, &b.body, settings.tolerance)?;
+            (b, check)
+        }
+    };
+    let flex = if fallback.is_none() { features::flex(&built.parameters)? } else { Value::Null };
+    if settings.keep_reference {
+        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+    }
+    let verdict = check["verdict"].clone();
+    host::progress(1.0, "Done");
+    Ok(json!({
+        "body": built.body,
+        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+        "mode": if fallback.is_none() { "features" } else { "slabs" },
+        "fallback_reason": fallback,
+        "direction": round3(prism.direction.d),
+        "levels_mm": prism.levels.iter().map(|h| round_len(*h)).collect::<Vec<_>>(),
+        "features": built.features,
+        "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value_mm": v})).collect::<Vec<_>>(),
+        "notes": built.notes,
+        "flex_test": flex,
+        "check": check,
+        "verdict": verdict,
+    }))
+}
+
+/// What a rebuild works from.
+pub struct Context<'a> {
+    pub mesh: &'a Mesh,
+    pub prism: &'a Prism,
+    pub reference: &'a str,
+    pub settings: &'a Settings,
+}
+
+/// What a build made.
+pub struct Built {
+    pub body: String,
+    pub features: Vec<Value>,
+    pub parameters: Vec<(String, f64)>,
+    pub notes: Vec<String>,
+}
+
+/// M1's exact rebuild: one fitted sketch and one symmetric extrude per slab.
+fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
+    let prism = ctx.prism;
     let d = prism.direction.d;
     let mut features = Vec::new();
-    let mut skipped = Vec::new();
-    let mut body = settings.body_name.clone();
+    let mut notes = Vec::new();
+    let mut body = ctx.settings.body_name.clone();
     let count = prism.slabs.len();
     for (i, slab) in prism.slabs.iter().enumerate() {
         if host::cancelled() {
             return Err(PluginError::Cancelled);
         }
-        host::progress(0.1 + 0.7 * i as f32 / count as f32, &format!("Slab {} of {count}", i + 1));
+        host::progress(0.5 + 0.3 * i as f32 / count as f32, &format!("Slab {} of {count}", i + 1));
         let origin = round3(geom::scale(d, slab.mid()));
         let sketch_name = format!("Section {}", i + 1);
         let sketch = host::run(
             "sketch.create",
             &json!({"plane": {"origin": origin, "x_dir": prism.x_dir, "y_dir": prism.y_dir}, "name": sketch_name}),
         )?;
-        let fitted = host::run("sketch.fit_curves_to_section", &json!({"body": reference}))?;
+        let fitted = host::run("sketch.fit_curves_to_section", &json!({"body": ctx.reference}))?;
         let curves = fitted["curves"].as_array().map_or(0, Vec::len);
         if curves == 0 {
             host::run("sketch.cancel", &json!({}))?;
-            skipped.push(json!({"slab": i + 1, "reason": "the section there is empty"}));
+            notes.push(format!("slab {} has an empty section", i + 1));
             continue;
         }
         host::run("sketch.finish", &json!({}))?;
@@ -142,7 +217,7 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
             "name": format!("Extrude {}", i + 1),
         });
         if first {
-            args["body_name"] = json!(settings.body_name);
+            args["body_name"] = json!(ctx.settings.body_name);
         } else {
             args["targets"] = json!([body]);
         }
@@ -164,28 +239,11 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     if features.is_empty() {
         return Err(PluginError::Unsupported("no section of the STL had any material".into()));
     }
-
-    host::progress(0.85, "Checking the rebuild against the STL");
-    let check = check(&mesh, &body, settings.tolerance)?;
-    if settings.keep_reference {
-        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
-    }
-    let verdict = check["verdict"].clone();
-    host::progress(1.0, "Done");
-    Ok(json!({
-        "body": body,
-        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
-        "direction": round3(d),
-        "levels_mm": prism.levels.iter().map(|h| round_len(*h)).collect::<Vec<_>>(),
-        "features": features,
-        "skipped": skipped,
-        "check": check,
-        "verdict": verdict,
-    }))
+    Ok(Built { body, features, parameters: Vec::new(), notes })
 }
 
 /// Lengths in replies and feature fields: to 1e-6 mm, the STL's own float precision.
-fn round_len(v: f64) -> f64 {
+pub fn round_len(v: f64) -> f64 {
     (v * 1e6).round() / 1e6 + 0.0
 }
 

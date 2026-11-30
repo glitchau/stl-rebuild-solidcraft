@@ -1,0 +1,7 @@
+{"commands": [
+  {"command": "solid.cylinder", "params": {"diameter": 80, "height": 8, "body_name": "Flange"}},
+  {"command": "solid.cylinder", "params": {"diameter": 40, "height": 12, "base": [0, 0, 8], "operation": "join"}},
+  {"command": "solid.hole", "params": {"position": [0, 0, 20], "diameter": 20}},
+  {"command": "solid.hole", "params": {"position": [30, 0, 8], "diameter": 6.6}},
+  {"command": "solid.pattern.circular", "params": {"features": ["Hole2"], "axis": "Z", "count": 6}}
+]}

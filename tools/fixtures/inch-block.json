@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": "3 in", "width": "1.5 in", "height": "0.5 in", "body_name": "Block"}},
+  {"command": "solid.hole", "params": {"position": ["0.5 in", "0.75 in", "0.5 in"], "diameter": "0.25 in"}},
+  {"command": "solid.hole", "params": {"position": ["2.5 in", "0.75 in", "0.5 in"], "diameter": "0.25 in"}}
+]}

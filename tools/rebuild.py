@@ -84,12 +84,20 @@ def main():
             check = result.get("check", {})
             dev = check.get("deviation", {})
             vol = check.get("volume_mm3", {})
+            kinds = {}
+            for f in result.get("features", []):
+                kinds[f.get("kind", "extrude")] = kinds.get(f.get("kind", "extrude"), 0) + 1
+            flex = result.get("flex_test") or {}
+            flex_bad = [r["name"] for r in flex.get("results", []) if not r.get("ok")]
             print(
-                f"{name}: {result.get('verdict')}; {len(result.get('features', []))} slab(s); "
-                f"volume {vol.get('difference_percent', float('nan')):+.4f}%; "
-                f"max deviation stl->rebuilt {dev.get('stl_to_rebuilt', {}).get('max_mm', float('nan')):.4f} mm, "
+                f"{name}: {result.get('verdict')}; {result.get('mode')}: "
+                + ", ".join(f"{v} {k}" for k, v in kinds.items())
+                + f"; volume {vol.get('difference_percent', float('nan')):+.4f}%; "
+                f"stl->rebuilt {dev.get('stl_to_rebuilt', {}).get('max_mm', float('nan')):.4f} mm, "
                 f"rebuilt->stl {dev.get('rebuilt_to_stl', {}).get('max_mm', float('nan')):.4f} mm; "
-                f"{time.time() - start:.1f} s"
+                + (f"flex {len(flex.get('results', [])) - len(flex_bad)}/{len(flex.get('results', []))} ok; " if flex else "")
+                + (f"fallback: {result.get('fallback_reason')}; " if result.get("fallback_reason") else "")
+                + f"{time.time() - start:.1f} s"
             )
         except RuntimeError as e:
             failed += 1

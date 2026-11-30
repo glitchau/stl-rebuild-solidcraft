@@ -469,3 +469,28 @@ Upstream follow-ups to propose (need the user's OK before filing):
 
 Next: M2 (snap values, constraints, named parameters, holes as Hole features, patterns,
 fillets and chamfers as features, sketches on faces, flex test).
+
+### 2026-11-30 (later): M2 for 2.5D parts
+
+`rebuild` now builds the tree a designer would draw (version 0.2.0), and every decision taken
+on the way is in [DECISIONS.md](DECISIONS.md). Pipeline: fit each slab's section → chain →
+refit arcs to STL vertices → take out corner fillets → snap → runs of equal outlines become
+extrudes (largest first, others sketched on the faces they stand on) → openings become Holes
+(counterbored, patterned), pockets, or windows → fillets → named parameters → check → flex test
+(`inspect.parameter_variants`, each parameter +10%). Misses the tolerance → checkpoint restore
+and the M1 slab build.
+
+| Fixture | Tree | STL→rebuilt |
+|---|---|---|
+| plate-holes | Base, Hole + 2×2 pattern, Fillet ×4 | 0.0000 mm, volume = source |
+| plate-boss (and turned 35°) | Base, boss extrude on its face, through Hole | 0.0000 / 0.0000 |
+| block-pocket | Base, Pocket | 0.0000 |
+| pocket-round | Base, Pocket, Fillet ×4 (R4), 3 holes in one Hole feature | 0.0000 |
+| flange | Base, boss, bore Hole, Hole + 6× circular pattern | 0.0000 |
+| counterbore | Base, counterbored Hole + pattern | 0.0000 |
+| two-sided | Base, boss up, boss down | 0.0000 |
+| inch-block | Base, Hole + pattern (6.35, 50.8, 12.7 kept exact) | 0.0000 |
+| Extruder Cable Holder MK3 | 1 extrude + 1 fillet | 0.0000 |
+
+All flex tests pass. Planted fault (every height +0.3 mm) → caught, fell back to slabs, within
+tolerance.

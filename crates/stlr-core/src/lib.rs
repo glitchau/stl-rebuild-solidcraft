@@ -3,9 +3,12 @@
 //! written from first principles or from papers; no code from other CAD tools is used.
 
 pub mod deviation;
+pub mod fit;
 pub mod geom;
 pub mod mesh;
 pub mod prism;
+pub mod profile;
+pub mod recipe;
 pub mod segment;
 pub mod stl;
 pub mod surface;

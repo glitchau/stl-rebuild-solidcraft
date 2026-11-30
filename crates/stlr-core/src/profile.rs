@@ -1,0 +1,684 @@
+//! 2D profiles: the closed loops of lines, arcs and circles a cross-section is made of, and what
+//! the rebuild reads from them: areas, containment, corner fillets, and values snapped to the
+//! round numbers a designer would have typed.
+
+pub type P2 = [f64; 2];
+
+fn sub(a: P2, b: P2) -> P2 {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn add(a: P2, b: P2) -> P2 {
+    [a[0] + b[0], a[1] + b[1]]
+}
+fn mul(a: P2, s: f64) -> P2 {
+    [a[0] * s, a[1] * s]
+}
+fn dot(a: P2, b: P2) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+fn cross(a: P2, b: P2) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+fn len(a: P2) -> f64 {
+    dot(a, a).sqrt()
+}
+fn dist(a: P2, b: P2) -> f64 {
+    len(sub(a, b))
+}
+fn unit(a: P2) -> Option<P2> {
+    let l = len(a);
+    (l > 1e-300).then(|| mul(a, 1.0 / l))
+}
+fn perp(a: P2) -> P2 {
+    [-a[1], a[0]]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Seg {
+    Line { a: P2, b: P2 },
+    /// From `a` to `b` about `c`, counter-clockwise when `ccw`.
+    Arc { c: P2, r: f64, a: P2, b: P2, ccw: bool },
+    Circle { c: P2, r: f64 },
+}
+
+impl Seg {
+    pub fn start(&self) -> P2 {
+        match self {
+            Seg::Line { a, .. } | Seg::Arc { a, .. } => *a,
+            Seg::Circle { c, r } => [c[0] + r, c[1]],
+        }
+    }
+    pub fn end(&self) -> P2 {
+        match self {
+            Seg::Line { b, .. } | Seg::Arc { b, .. } => *b,
+            Seg::Circle { c, r } => [c[0] + r, c[1]],
+        }
+    }
+    pub fn reversed(&self) -> Seg {
+        match self {
+            Seg::Line { a, b } => Seg::Line { a: *b, b: *a },
+            Seg::Arc { c, r, a, b, ccw } => Seg::Arc { c: *c, r: *r, a: *b, b: *a, ccw: !ccw },
+            Seg::Circle { .. } => self.clone(),
+        }
+    }
+    /// Signed sweep of an arc, radians: positive counter-clockwise, in (0, 2π].
+    fn sweep(&self) -> f64 {
+        match self {
+            Seg::Arc { c, a, b, ccw, .. } => {
+                let ta = (a[1] - c[1]).atan2(a[0] - c[0]);
+                let tb = (b[1] - c[1]).atan2(b[0] - c[0]);
+                let mut s = tb - ta;
+                if *ccw {
+                    while s <= 1e-12 {
+                        s += std::f64::consts::TAU;
+                    }
+                    s
+                } else {
+                    while s >= -1e-12 {
+                        s -= std::f64::consts::TAU;
+                    }
+                    s
+                }
+            }
+            Seg::Circle { .. } => std::f64::consts::TAU,
+            Seg::Line { .. } => 0.0,
+        }
+    }
+    /// Unit direction of travel at the start and at the end.
+    fn tangents(&self) -> (P2, P2) {
+        match self {
+            Seg::Line { a, b } => {
+                let d = unit(sub(*b, *a)).unwrap_or([1.0, 0.0]);
+                (d, d)
+            }
+            Seg::Arc { c, a, b, ccw, .. } => {
+                let s = if *ccw { 1.0 } else { -1.0 };
+                let ta = unit(perp(sub(*a, *c))).unwrap_or([1.0, 0.0]);
+                let tb = unit(perp(sub(*b, *c))).unwrap_or([1.0, 0.0]);
+                (mul(ta, s), mul(tb, s))
+            }
+            Seg::Circle { .. } => ([0.0, 1.0], [0.0, 1.0]),
+        }
+    }
+    /// Points along the segment, for containment tests (not geometry output).
+    fn polyline(&self, out: &mut Vec<P2>) {
+        match self {
+            Seg::Line { a, .. } => out.push(*a),
+            Seg::Arc { c, r, a, .. } => {
+                let t0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+                let sweep = self.sweep();
+                let n = ((sweep.abs() / std::f64::consts::TAU) * 64.0).ceil().max(2.0) as usize;
+                for i in 0..n {
+                    let t = t0 + sweep * i as f64 / n as f64;
+                    out.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                }
+            }
+            Seg::Circle { c, r } => {
+                for i in 0..64 {
+                    let t = std::f64::consts::TAU * f64::from(i) / 64.0;
+                    out.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                }
+            }
+        }
+    }
+}
+
+/// A closed loop: each segment ends where the next starts, the last where the first starts. A
+/// circle is a loop of one segment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loop {
+    pub segs: Vec<Seg>,
+}
+
+impl Loop {
+    pub fn circle(&self) -> Option<(P2, f64)> {
+        match self.segs.as_slice() {
+            [Seg::Circle { c, r }] => Some((*c, *r)),
+            _ => None,
+        }
+    }
+
+    /// Signed area: positive when the loop runs counter-clockwise.
+    pub fn signed_area(&self) -> f64 {
+        let mut a = 0.0;
+        for s in &self.segs {
+            match s {
+                Seg::Circle { r, .. } => return std::f64::consts::PI * r * r,
+                Seg::Line { a: p, b: q } => a += 0.5 * cross(*p, *q),
+                Seg::Arc { r, a: p, b: q, .. } => {
+                    let t = s.sweep();
+                    a += 0.5 * cross(*p, *q) + 0.5 * r * r * (t - t.sin());
+                }
+            }
+        }
+        a
+    }
+
+    pub fn area(&self) -> f64 {
+        self.signed_area().abs()
+    }
+
+    pub fn reversed(&self) -> Loop {
+        Loop { segs: self.segs.iter().rev().map(Seg::reversed).collect() }
+    }
+
+    fn polygon(&self) -> Vec<P2> {
+        let mut out = Vec::new();
+        for s in &self.segs {
+            s.polyline(&mut out);
+        }
+        out
+    }
+
+    /// Whether `p` is inside (even-odd rule on a fine polygon of the loop).
+    pub fn contains(&self, p: P2) -> bool {
+        if let Some((c, r)) = self.circle() {
+            return dist(p, c) < r;
+        }
+        let poly = self.polygon();
+        let mut inside = false;
+        for (i, a) in poly.iter().enumerate() {
+            let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(*a);
+            if (a[1] > p[1]) != (b[1] > p[1]) {
+                let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                if p[0] < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// The loop's size: the diagonal of its box.
+    pub fn size(&self) -> f64 {
+        let poly = self.polygon();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in &poly {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if poly.is_empty() { 0.0 } else { len(sub(hi, lo)) }
+    }
+
+    /// A point inside the loop, away from its edges.
+    pub fn interior_point(&self) -> P2 {
+        if let Some((c, _)) = self.circle() {
+            return c;
+        }
+        let poly = self.polygon();
+        let n = poly.len().max(1) as f64;
+        let centroid = poly.iter().fold([0.0, 0.0], |acc, p| add(acc, mul(*p, 1.0 / n)));
+        if self.contains(centroid) {
+            return centroid;
+        }
+        // Step in from the middle of each edge until a point is inside.
+        let ccw = self.signed_area() > 0.0;
+        let eps = 1e-3 * self.size().max(1e-6);
+        for (i, a) in poly.iter().enumerate() {
+            let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(*a);
+            let Some(d) = unit(sub(b, *a)) else { continue };
+            let inward = if ccw { perp(d) } else { mul(perp(d), -1.0) };
+            let q = add(mul(add(*a, b), 0.5), mul(inward, eps));
+            if self.contains(q) {
+                return q;
+            }
+        }
+        centroid
+    }
+
+    /// A point just inside the loop's rim: what lies above or below an opening is judged there,
+    /// since its middle can be over a narrower opening (a counterbore's floor is a ring).
+    pub fn rim_point(&self) -> P2 {
+        if let Some((c, r)) = self.circle() {
+            return [c[0] + 0.98 * r, c[1]];
+        }
+        let poly = self.polygon();
+        let ccw = self.signed_area() > 0.0;
+        let eps = 1e-2 * self.size().max(1e-6);
+        for (i, a) in poly.iter().enumerate() {
+            let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(*a);
+            let Some(d) = unit(sub(b, *a)) else { continue };
+            let inward = if ccw { perp(d) } else { mul(perp(d), -1.0) };
+            let q = add(mul(add(*a, b), 0.5), mul(inward, eps));
+            if self.contains(q) {
+                return q;
+            }
+        }
+        self.interior_point()
+    }
+
+    /// Whether two loops are the same shape in the same place, within `tol`, whatever their
+    /// starting segment or direction.
+    pub fn same(&self, other: &Loop, tol: f64) -> bool {
+        if self.segs.len() != other.segs.len() || (self.area() - other.area()).abs() > tol * self.size().max(1.0) * 4.0 {
+            return false;
+        }
+        let mut used = vec![false; other.segs.len()];
+        'outer: for s in &self.segs {
+            for (j, o) in other.segs.iter().enumerate() {
+                if !used.get(j).copied().unwrap_or(true) && seg_same(s, o, tol) {
+                    if let Some(u) = used.get_mut(j) {
+                        *u = true;
+                    }
+                    continue 'outer;
+                }
+            }
+            return false;
+        }
+        true
+    }
+}
+
+fn seg_same(s: &Seg, o: &Seg, tol: f64) -> bool {
+    let ends = |a: P2, b: P2, c: P2, d: P2| (dist(a, c) <= tol && dist(b, d) <= tol) || (dist(a, d) <= tol && dist(b, c) <= tol);
+    match (s, o) {
+        (Seg::Line { a, b }, Seg::Line { a: c, b: d }) => ends(*a, *b, *c, *d),
+        (Seg::Arc { c, r, a, b, .. }, Seg::Arc { c: c2, r: r2, a: a2, b: b2, .. }) => {
+            dist(*c, *c2) <= tol && (r - r2).abs() <= tol && ends(*a, *b, *a2, *b2)
+        }
+        (Seg::Circle { c, r }, Seg::Circle { c: c2, r: r2 }) => dist(*c, *c2) <= tol && (r - r2).abs() <= tol,
+        _ => false,
+    }
+}
+
+/// Chain loose segments (as a sketch lists them) into closed loops. `None` when some segment
+/// does not close into a loop.
+pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
+    let mut loops = Vec::new();
+    segs.retain(|s| {
+        if matches!(s, Seg::Circle { .. }) {
+            loops.push(Loop { segs: vec![s.clone()] });
+            false
+        } else {
+            true
+        }
+    });
+    while let Some(first) = segs.pop() {
+        let start = first.start();
+        let mut lp = vec![first];
+        loop {
+            let end = lp.last().map(Seg::end)?;
+            if dist(end, start) <= tol && lp.len() > 1 {
+                break;
+            }
+            let i = segs.iter().position(|s| dist(s.start(), end) <= tol || dist(s.end(), end) <= tol)?;
+            let s = segs.swap_remove(i);
+            let s = if dist(s.start(), end) <= tol { s } else { s.reversed() };
+            lp.push(s);
+        }
+        // Make the joints exact: each segment starts where the one before ends.
+        let n = lp.len();
+        for i in 0..n {
+            let end = lp.get(i).map(Seg::end).unwrap_or([0.0; 2]);
+            if let Some(next) = lp.get_mut((i + 1) % n) {
+                match next {
+                    Seg::Line { a, .. } | Seg::Arc { a, .. } => *a = end,
+                    Seg::Circle { .. } => {}
+                }
+            }
+        }
+        loops.push(Loop { segs: lp });
+    }
+    Some(loops)
+}
+
+/// A rounded corner taken out of a loop: the sharp corner it rounds and its radius.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fillet {
+    pub corner: P2,
+    pub r: f64,
+}
+
+/// Directions within this angle (radians) count as tangent: about 1°.
+const TANGENT: f64 = 0.0175;
+
+fn tangent(a: P2, b: P2) -> bool {
+    dot(a, b) > 0.0 && cross(a, b).abs() < TANGENT
+}
+
+fn line_intersection(p: P2, d: P2, q: P2, e: P2) -> Option<P2> {
+    let den = cross(d, e);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = cross(sub(q, p), e) / den;
+    Some(add(p, mul(d, t)))
+}
+
+/// Replace each arc that rounds a corner between two lines (tangent to both, the lines not
+/// parallel) by the sharp corner, and list the fillets taken out.
+pub fn remove_fillets(lp: &Loop) -> (Loop, Vec<Fillet>) {
+    let mut segs = lp.segs.clone();
+    let mut fillets = Vec::new();
+    let mut i = 0;
+    while i < segs.len() && segs.len() >= 4 {
+        let n = segs.len();
+        let (prev, next) = ((i + n - 1) % n, (i + 1) % n);
+        let (Some(Seg::Line { a: pa, b: pb }), Some(arc @ Seg::Arc { r, .. }), Some(Seg::Line { a: na, b: nb })) =
+            (segs.get(prev).cloned(), segs.get(i).cloned(), segs.get(next).cloned())
+        else {
+            i += 1;
+            continue;
+        };
+        let (Some(dp), Some(dn)) = (unit(sub(pb, pa)), unit(sub(nb, na))) else {
+            i += 1;
+            continue;
+        };
+        let (t0, t1) = arc.tangents();
+        let corner = line_intersection(pa, dp, nb, dn);
+        let sweep = arc.sweep().abs();
+        match corner {
+            // A quarter turn or less of turning in a corner: an arc of 180° between parallel
+            // lines is a slot's end, not a fillet.
+            Some(corner) if tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 => {
+                // The corner must lie ahead of both lines' kept parts.
+                if dot(sub(corner, pa), dp) <= 0.0 || dot(sub(nb, corner), dn) <= 0.0 {
+                    i += 1;
+                    continue;
+                }
+                if let Some(Seg::Line { b, .. }) = segs.get_mut(prev) {
+                    *b = corner;
+                }
+                if let Some(Seg::Line { a, .. }) = segs.get_mut(next) {
+                    *a = corner;
+                }
+                segs.remove(i);
+                fillets.push(Fillet { corner, r });
+            }
+            _ => i += 1,
+        }
+    }
+    (Loop { segs }, fillets)
+}
+
+/// The step sizes values are snapped to, coarsest first.
+const STEPS: [f64; 11] = [10.0, 5.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005];
+
+/// `v` rounded to the coarsest step that moves it no more than `tol`, and no more than a fifth
+/// of the step: a value halfway between two steps (3.175 between 3.17 and 3.18) belongs to a
+/// finer one.
+pub fn snap(v: f64, tol: f64) -> f64 {
+    snap_steps(v, tol, &STEPS)
+}
+
+/// [`snap`] over other step sizes (degrees for angles).
+pub fn snap_steps(v: f64, tol: f64, steps: &[f64]) -> f64 {
+    for &step in steps {
+        let s = (v / step).round() * step;
+        if (s - v).abs() <= tol.min(0.2 * step) {
+            // Round off float noise from the division, and turn -0 into 0.
+            return (s * 1e9).round() / 1e9 + 0.0;
+        }
+    }
+    v
+}
+
+fn snap2(p: P2, tol: f64) -> P2 {
+    [snap(p[0], tol), snap(p[1], tol)]
+}
+
+/// How a line's end is held: at a corner point, or tangent to a circle.
+#[derive(Clone, Copy)]
+enum Anchor {
+    Point(P2),
+    Tangent(P2, f64),
+}
+
+/// The lines through `anchor` and `other` (as found from both); the one nearest `(a, b)`.
+fn solve_line(s: Anchor, e: Anchor, a: P2, b: P2) -> Option<(P2, P2)> {
+    // A line is a point on it and a unit direction; candidates come from the anchors.
+    let mut cands: Vec<(P2, P2)> = Vec::new();
+    match (s, e) {
+        (Anchor::Point(p), Anchor::Point(q)) => cands.push((p, unit(sub(q, p))?)),
+        (Anchor::Point(p), Anchor::Tangent(c, r)) | (Anchor::Tangent(c, r), Anchor::Point(p)) => {
+            let v = sub(c, p);
+            let dd = len(v);
+            if dd <= r {
+                return None;
+            }
+            let half = (r / dd).asin();
+            for sgn in [1.0, -1.0] {
+                let ang = v[1].atan2(v[0]) + sgn * half;
+                cands.push((p, [ang.cos(), ang.sin()]));
+            }
+        }
+        (Anchor::Tangent(c1, r1), Anchor::Tangent(c2, r2)) => {
+            // Lines n·x = k with |n·c1 - k| = r1, |n·c2 - k| = r2, signs s1, s2.
+            let v = sub(c2, c1);
+            let dd = len(v);
+            for s1 in [1.0, -1.0] {
+                for s2 in [1.0, -1.0] {
+                    // n·v = s1 r1 - s2 r2 (from subtracting); n unit.
+                    let w = (s1 * r1 - s2 * r2) / dd;
+                    if w.abs() > 1.0 {
+                        continue;
+                    }
+                    let base = v[1].atan2(v[0]);
+                    for sg in [1.0, -1.0] {
+                        let phi = base + sg * w.acos();
+                        let n = [phi.cos(), phi.sin()];
+                        // The tangent point on circle 1: c1 - s1 r1 n (so n·x = n·c1 - s1 r1).
+                        let p = sub(c1, mul(n, s1 * r1));
+                        cands.push((p, perp(n)));
+                    }
+                }
+            }
+        }
+    }
+    // The candidate nearest the original line's two ends.
+    let off = |p: P2, d: P2, x: P2| cross(d, sub(x, p)).abs();
+    let ad = unit(sub(b, a))?;
+    cands
+        .into_iter()
+        .map(|(p, d)| if dot(d, ad) < 0.0 { (p, mul(d, -1.0)) } else { (p, d) })
+        .min_by(|x, y| {
+            let fx = off(x.0, x.1, a) + off(x.0, x.1, b);
+            let fy = off(y.0, y.1, a) + off(y.0, y.1, b);
+            fx.total_cmp(&fy)
+        })
+}
+
+fn foot(p: P2, d: P2, x: P2) -> P2 {
+    add(p, mul(d, dot(sub(x, p), d)))
+}
+
+/// The loop with its values snapped: arc centres and radii, corner points, and the lines held
+/// by them recomputed so tangencies stay exact. `None` when snapping would move any joint more
+/// than `move_tol`; the caller then keeps the loop as fitted.
+///
+/// `positions`: snap coordinates too. Off when the sketch frame is not the part's own (a part
+/// turned to an odd angle), where round coordinates mean nothing; sizes still snap.
+pub fn snap_loop(lp: &Loop, tol: f64, move_tol: f64, positions: bool) -> Option<Loop> {
+    let snap2 = |p: P2, tol: f64| if positions { snap2(p, tol) } else { p };
+    if let Some((c, r)) = lp.circle() {
+        return Some(Loop { segs: vec![Seg::Circle { c: snap2(c, tol), r: snap(r, tol) }] });
+    }
+    let n = lp.segs.len();
+    // Snapped circles of the arcs.
+    let circles: Vec<Option<(P2, f64)>> = lp
+        .segs
+        .iter()
+        .map(|s| match s {
+            Seg::Arc { c, r, .. } => Some((snap2(*c, tol), snap(*r, tol))),
+            _ => None,
+        })
+        .collect();
+    // Joint i is between segment i and segment i + 1: tangent or a corner.
+    let tangent_at: Vec<bool> = (0..n)
+        .map(|i| {
+            let (Some(s), Some(t)) = (lp.segs.get(i), lp.segs.get((i + 1) % n)) else { return false };
+            tangent(s.tangents().1, t.tangents().0)
+        })
+        .collect();
+    let joint = |i: usize| lp.segs.get(i).map(Seg::end).unwrap_or([0.0; 2]);
+    let mut points: Vec<P2> = (0..n).map(|i| snap2(joint(i), tol)).collect();
+    // Lines: each held at its two joints.
+    let mut lines: Vec<Option<(P2, P2)>> = vec![None; n];
+    for i in 0..n {
+        let Some(Seg::Line { a, b }) = lp.segs.get(i) else { continue };
+        let anchor = |j: usize, other: usize| -> Anchor {
+            match (tangent_at.get(j).copied().unwrap_or(false), circles.get(other).copied().flatten()) {
+                (true, Some((c, r))) => Anchor::Tangent(c, r),
+                _ => Anchor::Point(points.get(j).copied().unwrap_or([0.0; 2])),
+            }
+        };
+        let start = anchor((i + n - 1) % n, (i + n - 1) % n);
+        let end = anchor(i, (i + 1) % n);
+        if let Some(slot) = lines.get_mut(i) {
+            *slot = Some(solve_line(start, end, *a, *b)?);
+        }
+    }
+    // Joints: where the two segments meet, from their snapped geometry.
+    for j in 0..n {
+        let (s, t) = (j, (j + 1) % n);
+        let orig = joint(j);
+        let p = match (lines.get(s).copied().flatten(), lines.get(t).copied().flatten(), circles.get(s).copied().flatten(), circles.get(t).copied().flatten()) {
+            (Some((p, d)), Some((q, e)), _, _) => line_intersection(p, d, q, e).unwrap_or(orig),
+            (Some((p, d)), None, _, Some((c, _))) | (None, Some((p, d)), Some((c, _)), _) if tangent_at.get(j).copied().unwrap_or(false) => foot(p, d, c),
+            (None, None, Some((c1, r1)), Some((c2, _))) if tangent_at.get(j).copied().unwrap_or(false) => {
+                let u = unit(sub(c2, c1))?;
+                let a = add(c1, mul(u, r1));
+                let b = sub(c1, mul(u, r1));
+                if dist(a, orig) < dist(b, orig) { a } else { b }
+            }
+            // A corner where an arc meets a line or arc at an angle: the snapped point, which
+            // must then lie on the snapped circles (checked below).
+            _ => points.get(j).copied().unwrap_or(orig),
+        };
+        if dist(p, orig) > move_tol {
+            return None;
+        }
+        if let Some(slot) = points.get_mut(j) {
+            *slot = p;
+        }
+    }
+    let mut segs = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = points.get((i + n - 1) % n).copied()?;
+        let b = points.get(i).copied()?;
+        match lp.segs.get(i)? {
+            Seg::Line { .. } => {
+                if dist(a, b) < 1e-9 {
+                    return None;
+                }
+                segs.push(Seg::Line { a, b });
+            }
+            Seg::Arc { ccw, .. } => {
+                let (c, r) = circles.get(i).copied().flatten()?;
+                if (dist(a, c) - r).abs() > 1e-6 || (dist(b, c) - r).abs() > 1e-6 {
+                    return None;
+                }
+                segs.push(Seg::Arc { c, r, a, b, ccw: *ccw });
+            }
+            Seg::Circle { .. } => return None,
+        }
+    }
+    Some(Loop { segs })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An 80 × 50 rectangle with R6 corners, as a section fit lists it (noisy values).
+    pub fn rounded_rect(noise: f64) -> Loop {
+        let (w, h, r) = (80.0, 50.0, 6.0);
+        let e = noise;
+        let segs = vec![
+            Seg::Line { a: [r + e, 0.0], b: [w - r, e] },
+            Seg::Arc { c: [w - r, r - e], r: r + e, a: [w - r, e], b: [w, r], ccw: true },
+            Seg::Line { a: [w, r], b: [w - e, h - r] },
+            Seg::Arc { c: [w - r, h - r], r, a: [w - e, h - r], b: [w - r, h], ccw: true },
+            Seg::Line { a: [w - r, h], b: [r, h + e] },
+            Seg::Arc { c: [r, h - r], r: r - e, a: [r, h + e], b: [0.0, h - r], ccw: true },
+            Seg::Line { a: [0.0, h - r], b: [e, r] },
+            Seg::Arc { c: [r, r], r, a: [e, r], b: [r + e, 0.0], ccw: true },
+        ];
+        Loop { segs }
+    }
+
+    #[test]
+    fn snapping() {
+        assert_eq!(snap(5.99993, 0.005), 6.0);
+        assert_eq!(snap(3.1749, 0.001), 3.175);
+        assert_eq!(snap(-0.00001, 0.005), 0.0);
+        assert_eq!(snap(12.3456789, 1e-6), 12.3456789);
+        assert_eq!(snap(25.4002, 0.001), 25.4);
+        assert_eq!(snap(3.175, 0.005), 3.175);
+        assert_eq!(snap(3.17499999, 0.005), 3.175);
+    }
+
+    #[test]
+    fn areas_and_containment() {
+        let lp = rounded_rect(0.0);
+        let want = 80.0 * 50.0 - (4.0 - std::f64::consts::PI) * 36.0;
+        assert!((lp.signed_area() - want).abs() < 1e-9, "{}", lp.signed_area());
+        assert!((lp.reversed().signed_area() + want).abs() < 1e-9);
+        assert!(lp.contains([40.0, 25.0]) && !lp.contains([0.5, 0.5]) && !lp.contains([90.0, 25.0]));
+        let c = Loop { segs: vec![Seg::Circle { c: [1.0, 2.0], r: 3.0 }] };
+        assert!((c.area() - std::f64::consts::PI * 9.0).abs() < 1e-12);
+        assert!(lp.contains(lp.interior_point()));
+    }
+
+    #[test]
+    fn fillets_come_out_as_sharp_corners() {
+        let (sharp, fillets) = remove_fillets(&rounded_rect(0.0));
+        assert_eq!(sharp.segs.len(), 4);
+        assert_eq!(fillets.len(), 4);
+        assert!(fillets.iter().all(|f| (f.r - 6.0).abs() < 1e-12));
+        assert!((sharp.area() - 4000.0).abs() < 1e-9);
+        let mut corners: Vec<P2> = fillets.iter().map(|f| f.corner.map(|v| (v * 1e9).round() / 1e9 + 0.0)).collect();
+        corners.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        assert_eq!(corners, vec![[0.0, 0.0], [0.0, 50.0], [80.0, 0.0], [80.0, 50.0]]);
+    }
+
+    #[test]
+    fn a_slot_end_is_not_a_fillet() {
+        // A 20 × 6 slot: two lines and two half circles.
+        let lp = Loop {
+            segs: vec![
+                Seg::Line { a: [0.0, 0.0], b: [20.0, 0.0] },
+                Seg::Arc { c: [20.0, 3.0], r: 3.0, a: [20.0, 0.0], b: [20.0, 6.0], ccw: true },
+                Seg::Line { a: [20.0, 6.0], b: [0.0, 6.0] },
+                Seg::Arc { c: [0.0, 3.0], r: 3.0, a: [0.0, 6.0], b: [0.0, 0.0], ccw: true },
+            ],
+        };
+        assert!(remove_fillets(&lp).1.is_empty());
+    }
+
+    #[test]
+    fn snapped_loop_keeps_tangency_exactly() {
+        let lp = rounded_rect(3e-5);
+        let s = snap_loop(&lp, 0.005, 0.01, true).expect("snaps");
+        assert!(s.same(&rounded_rect(0.0), 1e-9), "{s:?}");
+        for seg in &s.segs {
+            if let Seg::Arc { c, r, a, b, .. } = seg {
+                assert!((dist(*a, *c) - r).abs() < 1e-12 && (dist(*b, *c) - r).abs() < 1e-12);
+            }
+        }
+        // With noise beyond the snap tolerance, nothing moves to a round value it can't reach.
+        let far = rounded_rect(0.02);
+        let s = snap_loop(&far, 0.005, 0.01, true);
+        assert!(s.is_none_or(|l| !l.same(&rounded_rect(0.0), 1e-9)));
+    }
+
+    #[test]
+    fn chaining_reorders_and_flips() {
+        let lp = rounded_rect(0.0);
+        let mut segs: Vec<Seg> = lp.segs.clone();
+        segs.swap(0, 5);
+        segs[2] = segs[2].reversed();
+        segs.push(Seg::Circle { c: [10.0, 10.0], r: 3.0 });
+        let loops = chain(segs, 1e-6).expect("closed");
+        assert_eq!(loops.len(), 2);
+        let big = loops.iter().find(|l| l.circle().is_none()).unwrap();
+        assert!(big.same(&lp, 1e-9));
+        assert!((big.area() - lp.area()).abs() < 1e-9);
+        // An open chain is refused.
+        let mut open = lp.segs.clone();
+        open.pop();
+        assert!(chain(open, 1e-6).is_none());
+    }
+}

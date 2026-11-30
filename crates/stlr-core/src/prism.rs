@@ -214,6 +214,23 @@ pub fn best(mesh: &Mesh, merge: f64, min_fit: f64) -> Option<Prism> {
         })
 }
 
+/// A point on a cap face at height `level` along `d`, facing along `d` (`up`) or against it: the
+/// centroid of the largest STL triangle there, so the point sits well inside a face. `None` when
+/// the STL has no cap there facing that way.
+pub fn cap_point(mesh: &Mesh, d: V3, level: f64, up: bool, tol: f64) -> Option<V3> {
+    let mut best: Option<(f64, V3)> = None;
+    for t in 0..mesh.triangles.len() {
+        let (Some((n, area)), Some([a, b, c])) = (mesh.normal_area(t), mesh.corners(t)) else { continue };
+        let along = geom::dot(n, d);
+        let facing = if up { along > 1.0 - ANGLE_TOL * ANGLE_TOL } else { along < -1.0 + ANGLE_TOL * ANGLE_TOL };
+        let centroid = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+        if facing && (geom::dot(centroid, d) - level).abs() <= tol && best.is_none_or(|(ba, _)| area > ba) {
+            best = Some((area, centroid));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

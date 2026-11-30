@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 60, "width": 30, "height": 12, "body_name": "Plate"}},
+  {"command": "solid.hole", "params": {"position": [15, 15, 12], "diameter": 6.6, "type": "counterbore", "cb_diameter": 11, "cb_depth": 6.5}},
+  {"command": "solid.hole", "params": {"position": [45, 15, 12], "diameter": 6.6, "type": "counterbore", "cb_diameter": 11, "cb_depth": 6.5}}
+]}

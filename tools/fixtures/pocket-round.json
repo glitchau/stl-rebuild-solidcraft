@@ -1,0 +1,11 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": 70, "width": 45, "height": 15, "body_name": "Block"}},
+  {"command": "sketch.create", "params": {"plane": {"face": [35, 22.5, 15]}}},
+  {"command": "sketch.line", "params": {"points": [[10, 10], [45, 10], [45, 35], [10, 35]], "closed": true}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 9, "direction": "negative", "operation": "cut"}},
+  {"command": "solid.fillet", "params": {"edges": [[10, 10, 10], [45, 10, 10], [45, 35, 10], [10, 35, 10]], "radius": 4, "tangent_chain": false}},
+  {"command": "solid.hole", "params": {"position": [58, 8, 15], "diameter": 5, "depth": 10}},
+  {"command": "solid.hole", "params": {"position": [61, 30, 15], "diameter": 5, "depth": 10}},
+  {"command": "solid.hole", "params": {"position": [55, 39, 15], "diameter": 5, "depth": 10}}
+]}

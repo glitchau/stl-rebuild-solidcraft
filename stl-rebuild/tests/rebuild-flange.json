@@ -1,0 +1,36 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "flange.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "features",
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 47366.672
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.0001
+  }
+}

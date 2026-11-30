@@ -1,0 +1,36 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "counterbore.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "features",
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 19988.237
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.0001
+  }
+}
