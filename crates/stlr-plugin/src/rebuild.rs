@@ -1,0 +1,285 @@
+//! The `rebuild` entry, first version (milestone M1): a part extruded along one direction is
+//! rebuilt as one sketch and one extrude per slab between its cap levels. Each sketch is the
+//! STL's own cross-section at the slab's middle, fitted with lines and arcs by SolidCraft.
+
+use serde_json::{Value, json};
+use stlr_core::deviation::{self, OneWay, Tree};
+use stlr_core::surface::{self, Surface};
+use stlr_core::geom::{self, V3};
+use stlr_core::mesh::Mesh;
+use stlr_core::prism::{self, Prism};
+
+use crate::craft::plugin::types::PluginError;
+use crate::entries;
+use crate::host;
+
+/// The share of the surface that must be wall or cap along one direction for M1 to rebuild it.
+pub const MIN_FIT: f64 = 0.9999;
+/// The most slabs one rebuild makes (each is three or four host calls).
+const MAX_SLABS: usize = 200;
+
+pub struct Settings {
+    pub tolerance: f64,
+    pub body_name: String,
+    pub keep_reference: bool,
+}
+
+impl Settings {
+    pub fn from(params: &Value, file: &str) -> Result<Settings, PluginError> {
+        let tolerance = params.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
+        if !(tolerance.is_finite() && (0.0001..=10.0).contains(&tolerance)) {
+            return Err(host::invalid("tolerance", "give a tolerance from 0.0001 to 10 mm"));
+        }
+        let stem = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
+        let body_name = match params.get("name").and_then(Value::as_str).map(str::trim) {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => stem.to_string(),
+        };
+        let keep_reference = params.get("keep_reference").and_then(Value::as_bool).unwrap_or(true);
+        Ok(Settings { tolerance, body_name, keep_reference })
+    }
+}
+
+/// How the mesh reads as a prism, or why it doesn't, in words for the user.
+pub fn plan(mesh: &Mesh, tolerance: f64) -> Result<Prism, String> {
+    let merge = (tolerance * 0.1).max(1e-5);
+    if let Some(p) = prism::best(mesh, merge, MIN_FIT) {
+        return Ok(p);
+    }
+    let best = prism::directions(mesh).into_iter().next();
+    Err(match best {
+        Some(d) => format!(
+            "this version rebuilds parts made by extruding along one direction; the best direction, {:?}, \
+             covers {:.1}% of the surface (walls square to it and caps facing along it), and it needs 100%",
+            round3(d.d),
+            100.0 * d.fit
+        ),
+        None => "the mesh has no surface to work from".to_string(),
+    })
+}
+
+/// Where `file.insert_mesh` finds the STL: in the folder field's folder, else in the `stl` grant.
+fn insert_path(file: &str, folder: Option<&str>) -> String {
+    match folder {
+        Some(dir) => {
+            let sep = if dir.contains('\\') { '\\' } else { '/' };
+            format!("{}{sep}{}", dir.trim_end_matches(['/', '\\']), file.trim_start_matches(['/', '\\']))
+        }
+        None => format!("grant:{}/{}", host::STL_GRANT, file),
+    }
+}
+
+fn round3(v: V3) -> V3 {
+    v.map(|x| (x * 1e6).round() / 1e6 + 0.0)
+}
+
+pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
+    let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let settings = Settings::from(params, &file)?;
+    host::progress(0.0, "Reading the STL");
+    let (mesh, _) = entries::load(params)?;
+    let stats = mesh.stats();
+    if !stats.closed() {
+        return Err(PluginError::Unsupported(format!(
+            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
+            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
+        )));
+    }
+    let prism = plan(&mesh, settings.tolerance).map_err(PluginError::Unsupported)?;
+    if prism.slabs.len() > MAX_SLABS {
+        return Err(PluginError::Unsupported(format!(
+            "the part has {} levels; this version rebuilds at most {MAX_SLABS}",
+            prism.levels.len()
+        )));
+    }
+
+    host::progress(0.05, "Inserting the STL as the reference mesh");
+    let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
+    let inserted = host::run(
+        "file.insert_mesh",
+        &json!({"path": insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
+    )?;
+    let reference = inserted["created_bodies"][0]
+        .as_str()
+        .ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?
+        .to_string();
+    // The mesh body is named after the file, which is the rebuilt body's default name too.
+    let reference_name = format!("{} (STL)", settings.body_name);
+    let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
+    let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
+
+    let d = prism.direction.d;
+    let mut features = Vec::new();
+    let mut skipped = Vec::new();
+    let mut body = settings.body_name.clone();
+    let count = prism.slabs.len();
+    for (i, slab) in prism.slabs.iter().enumerate() {
+        if host::cancelled() {
+            return Err(PluginError::Cancelled);
+        }
+        host::progress(0.1 + 0.7 * i as f32 / count as f32, &format!("Slab {} of {count}", i + 1));
+        let origin = round3(geom::scale(d, slab.mid()));
+        let sketch_name = format!("Section {}", i + 1);
+        let sketch = host::run(
+            "sketch.create",
+            &json!({"plane": {"origin": origin, "x_dir": prism.x_dir, "y_dir": prism.y_dir}, "name": sketch_name}),
+        )?;
+        let fitted = host::run("sketch.fit_curves_to_section", &json!({"body": reference}))?;
+        let curves = fitted["curves"].as_array().map_or(0, Vec::len);
+        if curves == 0 {
+            host::run("sketch.cancel", &json!({}))?;
+            skipped.push(json!({"slab": i + 1, "reason": "the section there is empty"}));
+            continue;
+        }
+        host::run("sketch.finish", &json!({}))?;
+        let first = features.is_empty();
+        let mut args = json!({
+            "sketch": sketch["sketch"],
+            "distance": round_len(slab.thickness()),
+            "direction": "symmetric",
+            "operation": if first { "new" } else { "join" },
+            "name": format!("Extrude {}", i + 1),
+        });
+        if first {
+            args["body_name"] = json!(settings.body_name);
+        } else {
+            args["targets"] = json!([body]);
+        }
+        let extruded = host::run("solid.extrude", &args)?;
+        if first {
+            // The name asked for may have been taken; keep the one the body got.
+            if let Some(name) = extruded["created_bodies"][0].as_str() {
+                body = name.to_string();
+            }
+        }
+        features.push(json!({
+            "sketch": sketch_name,
+            "extrude": extruded["name"],
+            "curves": curves,
+            "from_mm": round_len(slab.from),
+            "to_mm": round_len(slab.to),
+        }));
+    }
+    if features.is_empty() {
+        return Err(PluginError::Unsupported("no section of the STL had any material".into()));
+    }
+
+    host::progress(0.85, "Checking the rebuild against the STL");
+    let check = check(&mesh, &body, settings.tolerance)?;
+    if settings.keep_reference {
+        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+    }
+    let verdict = check["verdict"].clone();
+    host::progress(1.0, "Done");
+    Ok(json!({
+        "body": body,
+        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+        "direction": round3(d),
+        "levels_mm": prism.levels.iter().map(|h| round_len(*h)).collect::<Vec<_>>(),
+        "features": features,
+        "skipped": skipped,
+        "check": check,
+        "verdict": verdict,
+    }))
+}
+
+/// Lengths in replies and feature fields: to 1e-6 mm, the STL's own float precision.
+fn round_len(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6 + 0.0
+}
+
+/// Compare the rebuilt body with the STL: volume, and how far each surface is from the other.
+///
+/// - STL to rebuilt: every STL vertex lies on the part's true surface, so its distance to the
+///   rebuilt body's exact faces is the rebuild's own error.
+/// - Rebuilt to STL: catches material the STL doesn't have. The STL's facets cut inside curved
+///   faces, so this direction is allowed the STL's own facet sag on top of the tolerance (the
+///   largest distance from a facet's middle to the rebuilt surface, among facets whose corners
+///   all lie within tolerance of it).
+pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
+    let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
+    let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    let stl_volume = mesh.stats().volume.abs();
+
+    let faces = host::run("model.faces", &json!({"body": body}))?;
+    let surfaces = surfaces(&faces);
+    let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance)?;
+    let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
+    let rebuilt_tree = Tree::new(rebuilt_tris.clone());
+
+    let exact = |p: V3| surface::distance(p, &rebuilt_tree, &surfaces, chord);
+    let stl_to_rebuilt = OneWay::of(deviation::vertices(&stl_tris).into_iter().filter_map(|p| Some((p, exact(p)?))), tolerance);
+    let sag = stl_tris
+        .iter()
+        .filter(|t| t.iter().all(|&p| exact(p).is_some_and(|d| d <= tolerance)))
+        .filter_map(|t| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
+        .fold(0.0, f64::max);
+    let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &Tree::new(stl_tris), tolerance + sag);
+    let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
+    let one = |w: &OneWay| {
+        json!({"max_mm": w.max, "mean_mm": w.mean, "at": round3(w.at), "samples": w.samples, "beyond": w.beyond})
+    };
+    Ok(json!({
+        "tolerance_mm": tolerance,
+        "volume_mm3": {"stl": stl_volume, "rebuilt": volume, "difference_percent": 100.0 * (volume - stl_volume) / stl_volume},
+        "deviation": {
+            "stl_to_rebuilt": one(&stl_to_rebuilt),
+            "rebuilt_to_stl": one(&rebuilt_to_stl),
+            "stl_facet_sag_mm": sag,
+            "rebuilt_mesh_chord_mm": chord,
+            "faces_measured_exactly": surfaces.len(),
+        },
+        "verdict": if ok { "within tolerance" } else { "outside tolerance" },
+    }))
+}
+
+/// The planes and cylinders among the faces `model.faces` lists.
+fn surfaces(reply: &Value) -> Vec<Surface> {
+    let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
+    reply["faces"]
+        .as_array()
+        .map(|faces| {
+            faces
+                .iter()
+                .filter_map(|f| {
+                    if let (Some(n), Some(p)) = (v3(&f["plane_normal"]), v3(&f["point"])) {
+                        return Some(Surface::Plane { point: p, normal: geom::unit(n)? });
+                    }
+                    let c = &f["cylinder"];
+                    Some(Surface::Cylinder { origin: v3(&c["origin"])?, axis: geom::unit(v3(&c["axis"])?)?, radius: c["radius"].as_f64()? })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// SolidCraft's mesh of the rebuilt body, as fine as its vertex limit allows, and its chord.
+fn rebuilt_mesh(body: &str, tolerance: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
+    let mut last = None;
+    for chord in [tolerance * 0.25, tolerance, 0.05, 0.2] {
+        let chord = chord.clamp(0.001, 1.0);
+        match host::run("model.mesh", &json!({"body": body, "tolerance": chord})) {
+            Ok(reply) => {
+                let positions: Vec<V3> = reply["positions"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())
+                    .unwrap_or_default();
+                let tris = reply["triangles"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|t| {
+                                let i = |k: usize| t[k].as_u64().and_then(|i| positions.get(i as usize).copied());
+                                Some([i(0)?, i(1)?, i(2)?])
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Ok((tris, chord));
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| host::invalid("body", "SolidCraft could not mesh the rebuilt body")))
+}

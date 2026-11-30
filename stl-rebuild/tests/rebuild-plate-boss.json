@@ -1,0 +1,9 @@
+{
+  "entry": "rebuild",
+  "params": {"file": "plate-boss.stl", "tolerance": 0.05},
+  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
+  "expect": {
+    "reply": {"result": {"body": "plate-boss", "verdict": "within tolerance", "levels_mm": [0, 10, 25]}},
+    "model": {"body_count": 2}
+  }
+}

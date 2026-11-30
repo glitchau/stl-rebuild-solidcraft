@@ -9,7 +9,7 @@ use crate::stl::Soup;
 pub struct Mesh {
     pub vertices: Vec<V3>,
     pub triangles: Vec<[u32; 3]>,
-    /// Triangles dropped while welding: two corners on one point, or no area.
+    /// Triangles dropped while welding: two corners on one point.
     pub dropped_degenerate: usize,
     /// The weld distance used, in the file's units.
     pub weld: f64,
@@ -79,8 +79,10 @@ impl Mesh {
         let mut dropped = 0;
         for t in &soup.triangles {
             let ids = t.map(|p| find_or_add(p, &mut vertices));
-            let area2 = geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0])));
-            if ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2] || area2 <= tol * tol {
+            // Only a triangle with a repeated corner goes. A sliver with three distinct corners
+            // stays even with no area: exporters use them to close T-junctions, and dropping them
+            // would open the surface. Analyses skip triangles without a normal.
+            if ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2] {
                 dropped += 1;
                 continue;
             }
@@ -226,12 +228,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn degenerate_triangles_are_dropped() {
+    fn collapsed_triangles_are_dropped_and_slivers_kept() {
         let mut soup = box_soup([0.0; 3], [1.0; 3]);
-        soup.triangles.push([[0.0; 3], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]]);
         soup.triangles.push([[0.0; 3], [0.0; 3], [1.0, 1.0, 0.0]]);
         let mesh = Mesh::weld(&soup, 1e-9);
-        assert_eq!(mesh.dropped_degenerate, 2);
+        assert_eq!(mesh.dropped_degenerate, 1);
         assert_eq!(mesh.triangles.len(), 12);
+        // A T-junction closed by a sliver: the bottom face split at a point on its edge, with a
+        // zero-area triangle along that edge. Dropping it would leave open edges.
+        let mut soup = box_soup([0.0; 3], [2.0, 1.0, 1.0]);
+        let mid = [1.0, 0.0, 0.0];
+        // Replace the front face (y = 0) with two triangles meeting at `mid`, plus the sliver.
+        let front = |t: &[V3; 3]| t.iter().all(|p| p[1] == 0.0);
+        soup.triangles.retain(|t| !front(t));
+        soup.triangles.push([[0.0, 0.0, 0.0], mid, [0.0, 0.0, 1.0]]);
+        soup.triangles.push([mid, [2.0, 0.0, 1.0], [0.0, 0.0, 1.0]]);
+        soup.triangles.push([mid, [2.0, 0.0, 0.0], [2.0, 0.0, 1.0]]);
+        soup.triangles.push([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], mid]);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        assert_eq!(mesh.dropped_degenerate, 0);
+        assert!(mesh.normal_area(mesh.triangles.len() - 1).is_none());
+        let s = mesh.stats();
+        assert!(s.closed(), "{s:?}");
+        assert!((s.volume - 2.0).abs() < 1e-12);
     }
 }

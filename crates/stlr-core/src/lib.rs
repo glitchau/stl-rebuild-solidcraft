@@ -2,6 +2,10 @@
 //! STL, finds the surfaces and features it is made of, and says what to build. Every algorithm is
 //! written from first principles or from papers; no code from other CAD tools is used.
 
+pub mod deviation;
 pub mod geom;
 pub mod mesh;
+pub mod prism;
+pub mod segment;
 pub mod stl;
+pub mod surface;

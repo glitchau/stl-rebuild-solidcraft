@@ -1,10 +1,11 @@
 //! The STL Rebuild plugin component: SolidCraft calls `execute` with an entry name and its
 //! parameters; the analysis lives in `stlr-core`, this crate only talks to the host.
 
-wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+wit_bindgen::generate!({ path: "wit", world: "stl-rebuild" });
 
 mod entries;
 mod host;
+mod rebuild;
 
 use craft::plugin::types::PluginError;
 use exports::craft::plugin::entry::Guest;
@@ -18,6 +19,7 @@ impl Guest for Plugin {
         let reply = match entry.as_str() {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
+            "rebuild" => rebuild::rebuild(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };
         Ok(reply.to_string())

@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::craft::plugin::types::{FieldFailure, PluginError};
-use crate::craft::plugin::{commands, control, files, log};
+use crate::craft::plugin::{commands, control, files, folders, log};
 
 /// The install-time folder grant the STL files are read from.
 pub const STL_GRANT: &str = "stl";
@@ -24,13 +24,37 @@ pub fn run(command: &str, args: &Value) -> Result<Value, PluginError> {
     })
 }
 
-/// A file from the STL folder grant, by its path relative to that folder.
-pub fn read_stl(path: &str) -> Result<Vec<u8>, PluginError> {
+/// The dialog field that names the STL folder for one run.
+pub const FOLDER_FIELD: &str = "folder";
+/// The most a binary or ASCII STL may be: about 2 million triangles.
+const MAX_STL_BYTES: u64 = 256 * 1024 * 1024;
+/// SolidCraft reads at most 1 MiB per call.
+const CHUNK: u32 = 1024 * 1024;
+
+/// The STL's bytes, by its path relative to its folder: from the `folder` field when it is set
+/// (read in 1 MiB parts, so any size works), else from the install-time `stl` grant (SolidCraft
+/// reads at most 1 MiB that way).
+pub fn read_stl(path: &str, folder: Option<&str>) -> Result<Vec<u8>, PluginError> {
     let path = path.trim().trim_start_matches(['/', '\\']);
     if path.is_empty() {
         return Err(invalid("file", "name the STL file, as a path inside the STL folder"));
     }
-    files::read_file(STL_GRANT, path)
+    if folder.is_none() {
+        return files::read_file(STL_GRANT, path);
+    }
+    let size = folders::size(FOLDER_FIELD, path)?.ok_or_else(|| invalid("file", "no such file in the STL folder"))?;
+    if size > MAX_STL_BYTES {
+        return Err(invalid("file", format!("the file is {size} bytes; this plugin reads at most {MAX_STL_BYTES}")));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    while (bytes.len() as u64) < size {
+        let part = folders::read(FOLDER_FIELD, path, bytes.len() as u64, CHUNK)?;
+        if part.is_empty() {
+            break;
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Ok(bytes)
 }
 
 pub fn progress(fraction: f32, message: &str) {

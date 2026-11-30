@@ -3,34 +3,178 @@
   "name": "STL Rebuild",
   "version": "0.1.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters.",
-  "capabilities": ["commands@0.2"],
+  "capabilities": [
+    "commands@0.2",
+    "folders@0.1"
+  ],
   "runtime": {
     "module": "stl-rebuild.wasm",
-    "commands": [],
+    "commands": [
+      "body.rename",
+      "browser.visibility",
+      "file.insert_mesh",
+      "inspect.measure",
+      "model.faces",
+      "model.mesh",
+      "sketch.cancel",
+      "sketch.create",
+      "sketch.finish",
+      "sketch.fit_curves_to_section",
+      "solid.extrude"
+    ],
     "entries": [
+      {
+        "name": "rebuild",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "file"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "title": "STL file",
+              "description": "Its path inside the STL folder approved at install, such as bracket.stl",
+              "default": ""
+            },
+            "units": {
+              "type": "string",
+              "title": "File units",
+              "enum": [
+                "mm",
+                "cm",
+                "m",
+                "in",
+                "ft"
+              ],
+              "default": "mm"
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Tolerance",
+              "description": "How far the rebuilt surface may be from the STL's",
+              "default": 0.05,
+              "minimum": 0.0001,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "name": {
+              "type": "string",
+              "title": "Body name",
+              "description": "Default: the file's name",
+              "default": ""
+            },
+            "keep_reference": {
+              "type": "boolean",
+              "title": "Keep the STL as a hidden reference mesh",
+              "default": true
+            },
+            "folder": {
+              "type": "string",
+              "title": "STL folder",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "Rebuild STL"
+          },
+          {
+            "kind": "ribbon",
+            "name": "Model"
+          }
+        ]
+      },
       {
         "name": "analyse",
         "effect": "read",
         "input_schema": {
           "type": "object",
-          "required": ["file"],
+          "required": [
+            "file"
+          ],
           "properties": {
-            "file": {"type": "string", "title": "STL file", "description": "Its path inside the STL folder approved at install, such as bracket.stl", "default": ""},
-            "units": {"type": "string", "title": "File units", "enum": ["mm", "cm", "m", "in", "ft"], "default": "mm"}
+            "file": {
+              "type": "string",
+              "title": "STL file",
+              "description": "Its path inside the STL folder approved at install, such as bracket.stl",
+              "default": ""
+            },
+            "units": {
+              "type": "string",
+              "title": "File units",
+              "enum": [
+                "mm",
+                "cm",
+                "m",
+                "in",
+                "ft"
+              ],
+              "default": "mm"
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Tolerance",
+              "description": "How far the rebuilt surface may be from the STL's",
+              "default": 0.05,
+              "minimum": 0.0001,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "folder": {
+              "type": "string",
+              "title": "STL folder",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            }
           }
         },
-        "slots": [{"kind": "menu", "name": "Analyse STL"}]
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "Analyse STL"
+          }
+        ]
       },
       {
         "name": "help",
         "effect": "read",
-        "input_schema": {"type": "object", "properties": {}},
-        "slots": [{"kind": "menu", "name": "STL Rebuild Help"}]
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        },
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "STL Rebuild Help"
+          }
+        ]
       }
     ],
     "permissions": {
-      "files": [{"name": "stl", "read": true}]
+      "files": [
+        {
+          "name": "stl",
+          "read": true
+        }
+      ],
+      "command_groups": [
+        "file"
+      ]
     },
-    "limits": {"fuel": 100000000000, "memory_mib": 128, "deadline_ms": 30000}
+    "limits": {
+      "fuel": 100000000000,
+      "memory_mib": 128,
+      "deadline_ms": 30000
+    }
   }
 }

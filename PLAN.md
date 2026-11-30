@@ -410,3 +410,62 @@ reached, the search state goes into design storage and a **Continue** entry carr
   [SECAD-Net](https://ar5iv.labs.arxiv.org/html/2303.10613), [Point2Primitive](https://arxiv.org/html/2505.02043v3)
 - Efficient RANSAC shape detection (paper by Schnabel et al.; the CGAL docs describe it, but CGAL's code is GPL and not to be used):
   [CGAL shape detection docs](https://doc.cgal.org/5.6/Shape_detection/Shape_detection_2efficient_RANSAC_with_parameters_8cpp-example.html)
+
+---
+
+## 11. Progress log
+
+### 2026-11-30: M0 done, M1 first version
+
+Built against SolidCraft **0.52.0** (clean portable install in `C:\dev-ai\solidcraft-0.52.0`,
+checksums verified; its WIT is identical to `main` at 586d05136f). `./build.sh` runs the core
+tests, clippy, the wasm build, `plugin check` and `plugin test --require-cases`;
+`./build.sh --zip` writes `dist/stl-rebuild-0.1.0.zip`. `python -I tools/rebuild.py FILE.stl…`
+installs the zip into a scratch plugins folder and runs `rebuild` with the CLI.
+
+What works (`rebuild`, job entry): parts extruded along one direction, any direction. One sketch
+(SolidCraft's fitted section at the slab's middle) and one symmetric extrude per slab between cap
+levels, joined into one body. The STL is kept as a hidden reference mesh body `<name> (STL)`.
+Check: volume, STL→rebuilt distance to the rebuilt body's **exact** planes and cylinders
+(`model.faces`), rebuilt→STL distance with the STL's own facet sag allowed.
+
+| File | Result |
+|---|---|
+| Fixtures plate-holes, plate-boss, plate-boss turned 35°, block-pocket, side-profile | within 0.05 mm; same face counts as the source designs; STL→rebuilt ≤ 0.0001 mm |
+| tapered (3° draft) | refused: not 2.5D (42% fit) |
+| Extruder Cable Holder MK3 | within tolerance, 1 sketch + 1 extrude, volume +0.015% (STL faceting) |
+| HYDRO_5, 18 DP, 20mm, Dyson mount, perno stond, second_box | refused for now (turned / multi-direction: M3, M4) |
+
+Planted faults, each caught: a slab 0.2 mm too thick (0.1 mm both ways, outside tolerance); a
+missing boss (15 mm, −11.6% volume).
+
+Decisions made while building (no user input needed):
+
+- **STL input.** Install-time read grant `stl` (also lets `file.insert_mesh` read the file with
+  `grant:stl/…`). SolidCraft's `files.read-file` refuses files over 1 MiB and fails the run, so an
+  optional **STL folder** field (`format: directory`, `x-solidcraft-grant: read`, capability
+  `folders@0.1`, own world `stl-rebuild` = `command-plugin` + `folders`) reads bigger files in
+  1 MiB parts. It must be the install folder or inside it, because the reference insert still
+  goes through the install grant. Plugin tests cover the small-file path only (the test harness
+  can't fill a folder field).
+- **Direction test per smooth patch, not per triangle.** SolidCraft's exporter staggers vertices
+  up cylinder walls, so single facets lean up to ~5°. A patch counts as wall when the
+  area-weighted mean of n·d is under 2e-3 (the leans cancel) and the mean of (n·d)² under 1e-2;
+  a real 3° draft fails.
+- **Fewest slabs wins** among directions that fit 100% (a box is extruded through its thickness).
+- **Slivers kept.** Zero-area triangles with three distinct corners stay (some exporters close
+  T-junctions with them); only triangles with a repeated corner are dropped. This fixed the
+  Dyson mount reading as open.
+- **Sketches sit at the slab middle for now** (fitted sections need a plane through material).
+  M2 redraws the snapped curves on model faces, as decided.
+- `inspect.classify_points` can't prove exactness: float32 STL noise puts 43% of true-surface
+  vertices outside the modelling tolerance. The exact-surface distance replaces it.
+
+Upstream follow-ups to propose (need the user's OK before filing):
+
+- `files.read-file` has no offset and a 1 MiB cap that fails the run; a ranged read like
+  `folders.read` would remove the second folder field.
+- The two from section 9 (`mesh.convert` fallback, slow `inspect.compare`) still stand.
+
+Next: M2 (snap values, constraints, named parameters, holes as Hole features, patterns,
+fillets and chamfers as features, sketches on faces, flex test).

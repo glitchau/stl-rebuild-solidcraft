@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Profile"}},
+  {"command": "sketch.circle.center", "params": {"center": [0, 0], "diameter": 30}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 20, "taper": "-3 deg", "body_name": "Tapered"}}
+]}

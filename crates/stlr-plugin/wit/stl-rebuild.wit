@@ -1,0 +1,8 @@
+// The STL Rebuild plugin's own world: a command plugin that also reads annotated folder fields
+// (capability folders@0.1), as SolidCraft's plugin guide suggests composing it.
+package craft:plugin@0.2.0;
+
+world stl-rebuild {
+    include command-plugin;
+    import folders;
+}
