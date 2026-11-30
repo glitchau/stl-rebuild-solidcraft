@@ -180,8 +180,9 @@ which number.
     reduced from the 20mm part to two plates, and then rebuilt from scratch as two 70 × 35 mm
     rectangles, one corner moved 20 µm. Nothing from your STLs is in `upstream/`. second_box
     fails with the same error (Extrude 14); it wasn't reduced separately.
-49. **Nothing filed.** `upstream/smlib-near-corner/ISSUE.md` is a draft waiting for your OK.
-    It hasn't been checked against the latest main.
+49. **Posted as a comment, not a new issue** (2026-11-30, at your request): the same bug is already
+    open as tangency-labs/solidcraft#22139, so the reproduction went there as a comment
+    (issuecomment-7277565430). `ISSUE.md` stays as the local draft.
 50. **A plugin-side fix to follow:** stacked slabs whose outlines agree within the snap
     tolerance should share the same corner coordinates (snap each slab's corners to the
     neighbouring slab's), so faces never touch with corners a few µm apart. Not done yet.
