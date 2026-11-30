@@ -1,6 +1,8 @@
 """Run the STL Rebuild plugin on STL files with a SolidCraft CLI, outside the app.
 
     python -I tools/rebuild.py FILE.stl [FILE.stl ...] [--tolerance 0.05] [--units mm] [--out out/runs]
+    python -I tools/rebuild.py FILE.stl --analyse          (print the candidates; changes nothing)
+    python -I tools/rebuild.py FILE.stl --recipe R.json    (build exactly that recipe)
 
 For each file it installs dist/stl-rebuild-<version>.zip (build it with ./build.sh --zip) into a
 scratch plugins folder, approving the `file` group and the file's own folder as the `stl` grant,
@@ -59,7 +61,10 @@ def main():
     ap.add_argument("--units", default="mm")
     ap.add_argument("--no-rounds", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "runs"))
+    ap.add_argument("--analyse", action="store_true", help="run analyse and print its candidates")
+    ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry")
     a = ap.parse_args()
+    recipe = json.load(open(a.recipe, encoding="utf-8")) if a.recipe else None
 
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     zip_path = os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
@@ -72,18 +77,37 @@ def main():
         f = os.path.abspath(f)
         name = os.path.splitext(os.path.basename(f))[0]
         approval = install(zip_path, os.path.dirname(f), plugins)
-        run = {
-            "path": os.path.join(plugins, "stl-rebuild"),
-            "approval": approval,
-            "entry": "rebuild",
-            "params": {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f), "round_edges": not a.no_rounds},
-        }
+        params = {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f)}
+        run = {"path": os.path.join(plugins, "stl-rebuild"), "approval": approval, "entry": "rebuild", "params": params}
+        if a.analyse:
+            run["entry"] = "analyse"
+            script = os.path.join(a.out, f"{name}.analyse.json")
+            with open(script, "w", encoding="utf-8") as s:
+                json.dump({"commands": [{"command": "plugin.run", "params": run}]}, s)
+            reply_path = os.path.join(a.out, f"{name}.analysis.json")
+            cli(["run", script, "--results", "--quiet", "--json-out", reply_path], plugins)
+            reply = json.load(open(reply_path, encoding="utf-8"))
+            result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
+            json.dump(result, open(reply_path, "w", encoding="utf-8"), indent=1)
+            for c in result.get("candidates", []):
+                mark = "*" if c.get("plugin_choice") else " "
+                print(f"{name}: {mark} {c['route']:<10} {c['direction']}  {c['surface_explained_percent']:.2f}%  {c['summary']}")
+            if not result.get("candidates"):
+                print(f"{name}: no candidates: {result.get('plan', {}).get('why')}")
+            continue
+        if recipe is not None:
+            run["entry"] = "build"
+        else:
+            params["round_edges"] = not a.no_rounds
         script = os.path.join(a.out, f"{name}.script.json")
         reply_path = os.path.join(a.out, f"{name}.json")
         start = time.time()
 
         def attempt(loose):
-            run["params"]["loose_sketches"] = loose
+            if recipe is not None:
+                run["params"]["recipe"] = json.dumps(dict(recipe, loose_sketches=loose or recipe.get("loose_sketches", False)))
+            else:
+                run["params"]["loose_sketches"] = loose
             with open(script, "w", encoding="utf-8") as s:
                 json.dump({"commands": [{"command": "plugin.run", "params": run}]}, s)
             cli(["run", script, "--results", "--quiet", "--json-out", reply_path, "--save", os.path.join(a.out, f"{name}.sc")], plugins)

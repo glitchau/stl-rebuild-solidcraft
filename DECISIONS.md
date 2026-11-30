@@ -243,3 +243,34 @@ which number.
     tolerance of 1.06e-5 mm: the same near-coincidence family as #22139). The earlier test where
     unconstrained sketches let 20mm build was on `wip/near-coincident`, with its other changes.
     Both attempts together take 34 s.
+
+## M5: agent layer (2026-12-01, version 0.6.0)
+
+56. **The recipe holds choices only, not geometry.** `stl-rebuild.recipe/1` has the route, a
+    direction, round edges, unconstrained sketches, the body name, and new names (and comments)
+    for features and parameters. The plan's version had every sketch and value in it; an agent
+    editing geometry could make a part "pass" that doesn't, and checking that is the plugin's
+    job. So geometry always comes from the STL, and a recipe can only pick among readings the
+    plugin itself would accept (the same thresholds). A direction must be one `analyse` offers
+    (within 0.5°, then snapped to it).
+57. **The tolerance is not in the recipe.** It is the run's input from the user; a recipe naming
+    one is refused, and so is any unknown key (a misspelt key would otherwise be ignored silently).
+58. **Names are applied after the build**, with `timeline.rename` and `parameters.change`
+    (`new_name`), so references and the flex test follow. A name the design already has is
+    skipped with a note instead of being sent: a refused command ends the run. Renaming doesn't
+    change the geometry, so the check made before renaming is reused (no second check).
+59. **`build` takes the recipe as JSON text.** SolidCraft's entry inputs are plain fields; an
+    object was refused as "not an input of this entry".
+60. **The last run's recipe is saved in the design** (`storage@0.1`, `storage.set`), with the
+    file, tolerance, verdict and body, so a run can be read back and repeated. This adds a
+    capability, so the install review asks for it.
+61. **Agent guidance lives in three places:** the `help` entry (the Assistant can call it; the
+    manifest description tells agents to), a Claude Code skill in `agent/skills/stl-rebuild/`,
+    and a prompt to paste into the in-app Assistant (`agent/assistant-prompt.md`). SolidCraft has
+    no way for a plugin to give the Assistant a prompt of its own. I haven't installed the skill
+    into your `~/.claude`: copy the folder there if you want it.
+62. **Agent trial** (`agent/trial/RESULTS.md`): on flange, bracket, rounded-plate, the cable
+    holder and HYDRO_5, the named build's check is identical to the unnamed one and every name is
+    applied; a worse choice (the spool as extrusions) is reported outside tolerance. The trial
+    agent was Claude Code over the CLI harness; I didn't run it through the in-app Assistant,
+    which needs you to approve each plugin call.

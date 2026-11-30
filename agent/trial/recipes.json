@@ -1,0 +1,49 @@
+{
+  "flange": {
+    "features": {"Base": "Flange", "Extrude 2": "Hub", "Hole1": "Bore", "Hole2": "Bolt hole", "CircularPattern1": "Bolt circle"},
+    "parameters": {
+      "base_height": {"name": "flange_thickness"},
+      "extrude_2_height": {"name": "hub_height"},
+      "hole_1_diameter": {"name": "bore_diameter"},
+      "hole_2_diameter": {"name": "bolt_hole_diameter", "comment": "M6 clearance"}
+    }
+  },
+  "bracket": {
+    "body_name": "Angle bracket",
+    "features": {"Base": "Base plate", "Extrude 2": "Upright", "Hole1": "Base hole", "RectangularPattern1": "Base hole pattern", "Hole2": "Upright hole"},
+    "parameters": {
+      "base_height": {"name": "base_thickness"},
+      "extrude_2_height": {"name": "upright_height"},
+      "hole_1_diameter": {"name": "base_hole_diameter"},
+      "hole_1_spacing_1": {"name": "base_hole_spacing"},
+      "hole_1_diameter_2": {"name": "upright_hole_diameter"}
+    }
+  },
+  "rounded-plate": {
+    "features": {"Base": "Plate", "Fillet 1": "Corner fillets", "Hole1": "Mount hole", "RectangularPattern1": "Mount hole pattern", "Round 1": "Edge round R2", "Round 2": "Edge round R1"},
+    "parameters": {
+      "base_height": {"name": "plate_thickness"},
+      "fillet_1_radius": {"name": "corner_radius"},
+      "hole_1_diameter": {"name": "mount_hole_diameter"},
+      "hole_1_spacing_1": {"name": "mount_hole_spacing"},
+      "round_1_radius": {"name": "edge_round_radius_a"},
+      "round_2_radius": {"name": "edge_round_radius_b"}
+    }
+  },
+  "Extruder Cable Holder MK3": {
+    "body_name": "Cable holder",
+    "features": {"Base": "Holder", "Fillet 1": "Edge fillets"},
+    "parameters": {
+      "base_height": {"name": "thickness"},
+      "fillet_1_radius": {"name": "edge_fillet_radius"}
+    }
+  },
+  "HYDRO_5": {
+    "features": {"Revolve": "Body", "Fillet 1": "Edge fillet", "Hole1": "Bolt hole", "CircularPattern1": "Bolt circle", "Lug": "Bayonet lug", "CircularPattern2": "Lug pattern"},
+    "parameters": {
+      "fillet_1_radius": {"name": "edge_fillet_radius"},
+      "hole_1_diameter": {"name": "bolt_hole_diameter", "comment": "M6 clearance"},
+      "lug_angle": {"name": "lug_width_angle"}
+    }
+  }
+}
