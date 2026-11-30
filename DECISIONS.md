@@ -242,4 +242,4 @@ which number.
     different kernel check ("SmBrep Test #1 Bad Gap", a vertex 1.06e-5 mm off a face with a
     tolerance of 1.06e-5 mm: the same near-coincidence family as #22139). The earlier test where
     unconstrained sketches let 20mm build was on `wip/near-coincident`, with its other changes.
-    Constrained 20mm fails in about 15 s, and the full retry takes 34 s.
+    Both attempts together take 34 s.
