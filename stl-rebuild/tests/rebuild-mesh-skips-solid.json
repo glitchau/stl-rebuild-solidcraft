@@ -1,0 +1,19 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "A solid in the design is not taken for the STL",
+  "design": "designs/mesh-and-box.sc",
+  "params": {
+    "tolerance": 0.05
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "body": "rounded-plate"
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

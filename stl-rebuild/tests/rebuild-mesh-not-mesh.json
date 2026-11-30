@@ -1,0 +1,18 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "Picking a solid is refused",
+  "design": "designs/mesh-and-box.sc",
+  "params": {
+    "tolerance": 0.05,
+    "mesh": [
+      {
+        "type": "body",
+        "name": "Block"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "is not a mesh body"
+  }
+}

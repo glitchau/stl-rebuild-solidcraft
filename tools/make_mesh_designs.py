@@ -1,0 +1,78 @@
+"""Write the designs the rebuild_mesh test cases start from: STLs opened or inserted in SolidCraft,
+saved as .sc files in stl-rebuild/tests/designs.
+
+    python -I tools/make_mesh_designs.py [path to solidcraft-cli]
+"""
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+STL = os.path.join(ROOT, 'stl-rebuild', 'tests', 'stl')
+OUT = os.path.join(ROOT, 'stl-rebuild', 'tests', 'designs')
+CLI = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+    ROOT, '..', 'solidcraft-0.52.0', 'app', 'solidcraft-0.52.0-windows-x64-portable', 'solidcraft-cli.exe')
+
+
+def sphere(path, radius=20.0, rings=100, segments=100):
+    """A closed UV sphere of 2 * segments * (rings - 1) triangles, as binary STL."""
+    def p(i, j):
+        t = math.pi * i / rings
+        f = 2 * math.pi * j / segments
+        return (radius * math.sin(t) * math.cos(f), radius * math.sin(t) * math.sin(f), radius * math.cos(t))
+    tris = []
+    for i in range(rings):
+        for j in range(segments):
+            a, b, c, d = p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)
+            if i > 0:
+                tris.append((a, b, d))
+            if i < rings - 1:
+                tris.append((b, c, d))
+    with open(path, 'wb') as f:
+        f.write(b'\0' * 80 + struct.pack('<I', len(tris)))
+        for t in tris:
+            f.write(struct.pack('<3f', 0, 0, 0))
+            for v in t:
+                f.write(struct.pack('<3f', *v))
+            f.write(b'\0\0')
+    return len(tris)
+
+
+def make(name, steps):
+    with tempfile.TemporaryDirectory() as tmp:
+        script = os.path.join(tmp, 'steps.json')
+        with open(script, 'w', encoding='utf-8') as f:
+            json.dump(steps, f)
+        out = os.path.join(OUT, name)
+        subprocess.run([CLI, 'run', script, '--quiet', '--save', out], check=True)
+        print(name, os.path.getsize(out), 'bytes')
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    stl = lambda n: os.path.join(STL, n).replace('\\', '/')
+    # File > Open of an STL, as a user does it.
+    make('mesh-opened.sc', [{"command": "doc.open", "params": {"path": stl('plate-holes.stl')}}])
+    # Two meshes: the one to rebuild must be picked.
+    make('mesh-two.sc', [
+        {"command": "file.insert_mesh", "params": {"path": stl('plate-holes.stl')}},
+        {"command": "file.insert_mesh", "params": {"path": stl('bracket.stl')}},
+    ])
+    # A mesh and a solid: the solid is not a mesh to rebuild.
+    make('mesh-and-box.sc', [
+        {"command": "file.insert_mesh", "params": {"path": stl('rounded-plate.stl')}},
+        {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10, "name": "Block"}},
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        big = os.path.join(tmp, 'fine-sphere.stl')
+        print('fine-sphere.stl', sphere(big), 'triangles')
+        make('mesh-too-fine.sc', [{"command": "file.insert_mesh", "params": {"path": big.replace('\\', '/')}}])
+
+
+if __name__ == '__main__':
+    main()

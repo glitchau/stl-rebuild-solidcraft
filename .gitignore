@@ -2,3 +2,4 @@
 /stl-rebuild/*.wasm
 /dist
 /out
+*.sc.bak

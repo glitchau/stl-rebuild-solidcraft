@@ -1,0 +1,12 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "Two meshes and none picked: the user is asked to pick one",
+  "design": "designs/mesh-two.sc",
+  "params": {
+    "tolerance": 0.05
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "pick the one to rebuild"
+  }
+}

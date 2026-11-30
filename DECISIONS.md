@@ -305,3 +305,33 @@ which number.
     It is inside your 10-minute limit, so I've stopped there; splitting the 134 s needs timing
     inside the plugin. Results on your STLs are unchanged by M6 (same verdicts and numbers to the
     last digit).
+
+## Rebuild open STL (2026-12-01, version 0.8.0)
+
+Asked for: browse to an STL anywhere on the PC, and a ribbon button that rebuilds the STL that is
+open.
+
+68. **There is no file picker for plugins in SolidCraft 0.52.0.** A command entry can only have a
+    folder field with Browse… (`format: directory`), plus a typed file name: what was there
+    already. An importer gets a real file picker, but it can't run commands (it writes a design
+    file instead), and a plugin's entries must all be commands or all importers. So browsing is
+    left to SolidCraft itself: File › Open or File › Insert › Mesh… reads the STL from anywhere,
+    and the new entry rebuilds that mesh.
+69. **New entry `rebuild-mesh`, titled "Rebuild open STL", with a Model ribbon button.** It has a
+    pick field for the mesh body (the selection fills it when the dialog opens). Left empty, it
+    takes the design's only visible mesh body; with none it says how to open one, with several
+    it asks for a pick, and it refuses a solid. The triangles come from `model.mesh`, which
+    returns the mesh exactly (same count as the file, single-precision corners as in the STL).
+    The mesh is renamed "<name> (STL)", kept and hidden, never deleted: it is the user's.
+70. **Meshes over 16,384 triangles are refused, with a pointer to Rebuild STL file.** That is
+    SolidCraft's cap on what `model.mesh` hands a plugin. The count is checked first (from
+    `document.inspect`), because a refused command would end the run with SolidCraft's own
+    message. Of your STLs, 20mm (28,616) is over; the rest are under.
+71. **The file entry stays**, as "Rebuild STL file" in the Plugins menu and for agents, since it
+    has no triangle cap below 500,000. The Model tab's Plugins group gets one "STL files"
+    drop-down (rebuild from a file, analyse, build, help) beside the Rebuild open STL button.
+72. **Entry names use a dash** (`rebuild-mesh`): SolidCraft refuses underscores in entry names.
+73. **Not handled: a mesh moved after opening.** SolidCraft puts an opened or inserted STL in a
+    component of its own, and `model.mesh` gives the mesh in that component's coordinates. If the
+    component has been moved, the rebuild would land where the STL was, not where it was moved
+    to. I haven't tested this; rebuild before moving the mesh.

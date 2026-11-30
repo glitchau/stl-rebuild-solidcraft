@@ -1,0 +1,27 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "With two meshes in the design, the picked one is rebuilt",
+  "design": "designs/mesh-two.sc",
+  "params": {
+    "tolerance": 0.05,
+    "mesh": [
+      {
+        "type": "body",
+        "name": "bracket"
+      }
+    ],
+    "name": "Bracket"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "body": "Bracket",
+        "reference": "Bracket (STL)"
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}

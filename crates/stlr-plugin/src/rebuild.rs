@@ -92,7 +92,26 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
         ..Intent::default()
     };
-    run(params, intent)
+    run(params, intent, &Source::File)
+}
+
+/// Where the STL comes from: the file the parameters name, or a mesh body already in the design
+/// (an STL the user opened or inserted in SolidCraft).
+pub enum Source {
+    File,
+    Body(String),
+}
+
+/// The `rebuild_mesh` entry: rebuilds the mesh body picked (or the design's only one), with the
+/// plugin's own choices. The STL was read by SolidCraft, from wherever the user browsed to.
+pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
+    let body = entries::mesh_body(params)?;
+    let intent = Intent {
+        round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
+        loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
+        ..Intent::default()
+    };
+    run(params, intent, &Source::Body(body))
 }
 
 /// The `build` entry: exactly the recipe given (from `analyse` or a `rebuild` reply, perhaps
@@ -103,12 +122,23 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
         Value::String(s) => serde_json::from_str(s).map_err(|e| host::invalid("recipe", format!("not JSON: {e}")))?,
         v => v.clone(),
     };
-    run(params, Intent::parse(&recipe)?)
+    run(params, Intent::parse(&recipe)?, &Source::File)
 }
 
-fn run(params: &Value, intent: Intent) -> Result<Value, PluginError> {
-    let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
+fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
+    let file = match source {
+        Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+        Source::Body(name) => name.clone(),
+    };
     let mut settings = Settings::from(params, &file)?;
+    if let Source::Body(name) = source {
+        // The body's own name, whole: a mesh body's name is not a file name with an extension.
+        if params.get("name").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
+            settings.body_name = name.clone();
+        }
+        // The user's own mesh is never deleted, only hidden.
+        settings.keep_reference = true;
+    }
     settings.round_edges = intent.round_edges;
     settings.loose_sketches = intent.loose_sketches;
     if let Some(n) = &intent.body_name {
@@ -116,7 +146,7 @@ fn run(params: &Value, intent: Intent) -> Result<Value, PluginError> {
     }
     crate::features::set_loose(settings.loose_sketches);
     let tolerance = settings.tolerance;
-    let mut reply = rebuild_with(params, settings, &intent)?;
+    let mut reply = rebuild_with(params, settings, &intent, source)?;
     if let Some(o) = reply.as_object_mut() {
         let loose = crate::features::loose();
         o.insert("sketches".into(), json!(if loose { "unconstrained" } else { "constrained" }));
@@ -129,7 +159,8 @@ fn run(params: &Value, intent: Intent) -> Result<Value, PluginError> {
     // Kept in the design, so the run can be read back and repeated.
     let saved = json!({
         "recipe": reply["recipe"].clone(),
-        "file": file,
+        "file": if matches!(source, Source::File) { json!(file) } else { Value::Null },
+        "mesh_body": if let Source::Body(n) = source { json!(n) } else { Value::Null },
         "tolerance_mm": tolerance,
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
@@ -361,10 +392,13 @@ pub fn candidates(mesh: &Mesh, tolerance: f64) -> Vec<Value> {
     out.into_iter().map(|(_, v)| v).collect()
 }
 
-fn rebuild_with(params: &Value, settings: Settings, intent: &Intent) -> Result<Value, PluginError> {
+fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &Source) -> Result<Value, PluginError> {
     let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
     host::progress(0.0, "Reading the STL");
-    let (mesh, _) = entries::load(params)?;
+    let mesh = match source {
+        Source::File => entries::load(params)?.0,
+        Source::Body(name) => entries::load_body(name)?,
+    };
     let stats = mesh.stats();
     if !stats.closed() {
         return Err(PluginError::Unsupported(format!(
@@ -384,16 +418,21 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent) -> Result<V
         )));
     }
 
-    host::progress(0.05, "Inserting the STL as the reference mesh");
-    let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
-    let inserted = host::run(
-        "file.insert_mesh",
-        &json!({"path": insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
-    )?;
-    let reference = inserted["created_bodies"][0]
-        .as_str()
-        .ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?
-        .to_string();
+    let reference = match source {
+        Source::Body(name) => name.clone(),
+        Source::File => {
+            host::progress(0.05, "Inserting the STL as the reference mesh");
+            let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
+            let inserted = host::run(
+                "file.insert_mesh",
+                &json!({"path": insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
+            )?;
+            inserted["created_bodies"][0]
+                .as_str()
+                .ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?
+                .to_string()
+        }
+    };
     // The mesh body is named after the file, which is the rebuilt body's default name too.
     let reference_name = format!("{} (STL)", settings.body_name);
     let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;

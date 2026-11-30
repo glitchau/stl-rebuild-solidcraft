@@ -1,0 +1,11 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "An empty design: the user is told how to open the STL",
+  "params": {
+    "tolerance": 0.05
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "File > Open"
+  }
+}

@@ -8,7 +8,8 @@ description: Rebuild an STL exported from CAD as an editable SolidCraft feature 
 The STL Rebuild plugin turns an STL that came out of a CAD program into sketches, extrudes,
 revolves, holes, patterns, fillets and chamfers with named parameters, and checks the result
 against the STL. You drive it through SolidCraft's MCP server. Its entries are tools named
-`stl-rebuild.analyse`, `stl-rebuild.rebuild`, `stl-rebuild.build` and `stl-rebuild.help`. If
+`stl-rebuild.analyse`, `stl-rebuild.rebuild`, `stl-rebuild.rebuild-mesh`, `stl-rebuild.build` and
+`stl-rebuild.help`. If
 they aren't listed, the plugin isn't installed or enabled: tell the user, and don't try to rebuild
 the part by hand instead.
 
@@ -22,6 +23,10 @@ Nothing you do may make a part look better than it is.
   tolerance yourself, and never raise it to make a part pass.
 - The file is a path inside the folder approved for the plugin at install. For a file over 1 MB,
   pass that folder as `folder` too.
+- When the STL is already open in SolidCraft (a mesh body in the design), use
+  `stl-rebuild.rebuild-mesh` instead: no file or folder, just `tolerance`, and `mesh:
+  [{"type": "body", "name": ...}]` when the design has more than one mesh. It takes meshes of up
+  to 16,384 triangles; for a finer one, use `rebuild` with the file.
 - Each plugin call is one undo step. Undo a rebuild before building again, or the design ends up
   with two bodies.
 - Report the verdict, the volume difference, the largest deviation each way, the flex test and the

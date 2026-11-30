@@ -12,6 +12,7 @@ sketches, extrudes, revolves, holes, fillets and chamfers, with named parameters
 \n\
 Entries:\n\
 - rebuild: inserts the STL as a hidden reference mesh, builds the feature tree the plugin chooses and checks it against the STL (volume, and how far each surface is from the other). The reply has the `recipe` that repeats it.\n\
+- rebuild-mesh: the same, for an STL already open in SolidCraft (File > Open, or File > Insert > Mesh): it rebuilds the mesh body picked in `mesh` (a list with one `{\"type\": \"body\", \"name\": ...}`), or the design's only mesh body, and hides that mesh. No file or folder is needed. SolidCraft hands a plugin at most 16,384 triangles of a mesh in the design; for a finer mesh use rebuild.
 - analyse: reads the STL and lists the ways it can be built (`candidates`, the plugin's own choice first), each with its `recipe`. Changes nothing.\n\
 - build: builds exactly the `recipe` given and checks it as rebuild does.\n\
 - help: this text.\n\
@@ -81,6 +82,99 @@ pub fn load(params: &Value) -> Result<(Mesh, bool), PluginError> {
         return Err(host::invalid("file", format!("all {} triangles in the file have no area", soup.triangles.len())));
     }
     Ok((mesh, soup.ascii))
+}
+
+/// The most triangles SolidCraft 0.52.0 hands a plugin from one body (`model.mesh`).
+pub const MAX_BODY_TRIANGLES: u64 = 16_384;
+
+/// The mesh body to rebuild: the one picked in the `mesh` field, else the design's only mesh
+/// body. Checked here, before `model.mesh` is called: a command SolidCraft refuses ends the run.
+pub fn mesh_body(params: &Value) -> Result<String, PluginError> {
+    let doc = host::run("document.inspect", &json!({"measure": true, "timeline": "summary", "bodies": true}))?;
+    let bodies = doc["bodies"].as_array().cloned().unwrap_or_default();
+    // A mesh body's faces are all triangles of its mesh.
+    let triangles = |b: &Value| -> Option<u64> {
+        let types = b["face_types"].as_object()?;
+        if types.len() == 1 { types.get("mesh")?.as_u64() } else { None }
+    };
+    let picked = params
+        .get("mesh")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("name").or_else(|| p.get("body")))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let (name, count) = match picked {
+        Some(name) => {
+            let body = bodies.iter().find(|b| b["name"].as_str() == Some(name.as_str()));
+            match body.and_then(triangles) {
+                Some(n) => (name, n),
+                None => {
+                    return Err(host::invalid(
+                        "mesh",
+                        format!("`{name}` is not a mesh body: pick the STL's mesh, or leave the field empty when the design has only one"),
+                    ));
+                }
+            }
+        }
+        None => {
+            let meshes: Vec<(String, u64)> = bodies
+                .iter()
+                .filter(|b| b["visible"].as_bool() != Some(false))
+                .filter_map(|b| Some((b["name"].as_str()?.to_string(), triangles(b)?)))
+                .collect();
+            match meshes.as_slice() {
+                [one] => one.clone(),
+                [] => {
+                    return Err(host::invalid(
+                        "mesh",
+                        "this design has no STL mesh to rebuild: open the STL with File > Open, or add it with File > Insert > Mesh..., then run Rebuild mesh again",
+                    ));
+                }
+                many => {
+                    let names: Vec<&str> = many.iter().map(|(n, _)| n.as_str()).collect();
+                    return Err(host::invalid(
+                        "mesh",
+                        format!("the design has {} mesh bodies ({}): pick the one to rebuild", many.len(), names.join(", ")),
+                    ));
+                }
+            }
+        }
+    };
+    if count > MAX_BODY_TRIANGLES {
+        return Err(PluginError::Unsupported(format!(
+            "`{name}` has {count} triangles, and SolidCraft hands a plugin at most {MAX_BODY_TRIANGLES} of a mesh in the design. \
+             Use Rebuild STL file instead (Plugins > STL Rebuild), which reads the file itself"
+        )));
+    }
+    Ok(name)
+}
+
+/// The mesh of a body in the design, welded as an STL's would be.
+pub fn load_body(name: &str) -> Result<Mesh, PluginError> {
+    let reply = host::run("model.mesh", &json!({"body": name}))?;
+    let positions: Vec<[f64; 3]> = reply["positions"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())
+        .unwrap_or_default();
+    let triangles: Vec<[[f64; 3]; 3]> = reply["triangles"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let i = |k: usize| t[k].as_u64().and_then(|i| positions.get(usize::try_from(i).ok()?).copied());
+                    Some([i(0)?, i(1)?, i(2)?])
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = triangles.len();
+    let soup = stl::Soup { triangles, ascii: false };
+    let mesh = Mesh::weld(&soup, 1e-9);
+    if mesh.triangles.is_empty() {
+        return Err(host::invalid("mesh", format!("all {count} triangles of `{name}` have no area")));
+    }
+    Ok(mesh)
 }
 
 /// The most triangles a rebuild takes in SolidCraft's 128 MiB: a 500,000-triangle cylinder

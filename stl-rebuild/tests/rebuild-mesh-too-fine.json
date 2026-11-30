@@ -1,0 +1,12 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "Over 16,384 triangles SolidCraft hands a plugin none: refused before asking, pointing to Rebuild STL file",
+  "design": "designs/mesh-too-fine.sc",
+  "params": {
+    "tolerance": 0.05
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "Rebuild STL file"
+  }
+}

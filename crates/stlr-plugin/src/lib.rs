@@ -25,6 +25,7 @@ impl Guest for Plugin {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
             "rebuild" => rebuild::rebuild(&params)?,
+            "rebuild-mesh" => rebuild::rebuild_mesh(&params)?,
             "build" => rebuild::build(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };

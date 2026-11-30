@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters. Agents: call stl-rebuild.help first; it has the workflow and the recipe format.",
   "capabilities": [
     "commands@0.2",
@@ -51,6 +51,66 @@
       "timeline.suppress"
     ],
     "entries": [
+      {
+        "name": "rebuild-mesh",
+        "effect": "edit",
+        "job": true,
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "Rebuild open STL"
+          },
+          {
+            "kind": "ribbon",
+            "name": "Model"
+          }
+        ],
+        "input_schema": {
+          "type": "object",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "mesh": {
+              "type": "array",
+              "title": "STL mesh",
+              "description": "The mesh to rebuild. Leave it empty when the design has only one: open the STL with File > Open, or add it with File > Insert > Mesh",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              }
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Tolerance",
+              "description": "How far the rebuilt surface may be from the STL's",
+              "default": 0.05,
+              "minimum": 0.0001,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "name": {
+              "type": "string",
+              "title": "Body name",
+              "description": "Default: the mesh's name",
+              "default": ""
+            },
+            "round_edges": {
+              "type": "boolean",
+              "title": "Round edges",
+              "description": "Put rounded edges along the part's faces back as fillets",
+              "default": true
+            },
+            "loose_sketches": {
+              "type": "boolean",
+              "title": "Unconstrained sketches",
+              "description": "Only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "default": false
+            }
+          }
+        }
+      },
       {
         "name": "rebuild",
         "effect": "edit",
@@ -124,11 +184,7 @@
         "slots": [
           {
             "kind": "menu",
-            "name": "Rebuild STL"
-          },
-          {
-            "kind": "ribbon",
-            "name": "Model"
+            "name": "Rebuild STL file"
           }
         ]
       },
@@ -276,6 +332,17 @@
       "memory_mib": 128,
       "deadline_ms": 30000
     },
-    "data_format": 1
+    "data_format": 1,
+    "ribbon_groups": [
+      {
+        "label": "STL files",
+        "entries": [
+          "rebuild",
+          "analyse",
+          "build",
+          "help"
+        ]
+      }
+    ]
   }
 }

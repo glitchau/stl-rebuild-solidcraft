@@ -63,6 +63,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "runs"))
     ap.add_argument("--analyse", action="store_true", help="run analyse and print its candidates")
     ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry")
+    ap.add_argument("--open", action="store_true", help="open the STL in SolidCraft and run rebuild-mesh on it, as the ribbon button does")
     a = ap.parse_args()
     recipe = json.load(open(a.recipe, encoding="utf-8")) if a.recipe else None
 
@@ -97,6 +98,9 @@ def main():
             continue
         if recipe is not None:
             run["entry"] = "build"
+        elif a.open:
+            run["entry"] = "rebuild-mesh"
+            run["params"] = params = {"tolerance": a.tolerance, "round_edges": not a.no_rounds}
         else:
             params["round_edges"] = not a.no_rounds
         script = os.path.join(a.out, f"{name}.script.json")
@@ -109,7 +113,10 @@ def main():
             else:
                 run["params"]["loose_sketches"] = loose
             with open(script, "w", encoding="utf-8") as s:
-                json.dump({"commands": [{"command": "plugin.run", "params": run}]}, s)
+                steps = [{"command": "plugin.run", "params": run}]
+                if a.open:
+                    steps.insert(0, {"command": "doc.open", "params": {"path": f}})
+                json.dump({"commands": steps}, s)
             cli(["run", script, "--results", "--quiet", "--json-out", reply_path, "--save", os.path.join(a.out, f"{name}.sc")], plugins)
 
         loose = False
@@ -122,6 +129,7 @@ def main():
                 loose = True
                 attempt(True)
             reply = json.load(open(reply_path, encoding="utf-8"))
+            reply = reply[-1:] if isinstance(reply, list) else reply
             result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
             with open(reply_path, "w", encoding="utf-8") as r:
                 json.dump(result, r, indent=1)

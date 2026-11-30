@@ -539,3 +539,7 @@ mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4
   triangles analyse in 3 s and rebuild in 8 s (decisions 63–67).
 - 41 plugin tests, 44 core unit tests, 4 fuzz tests, 7 fixture tests, 3 plugin unit tests.
 
+- 2026-12-01, version 0.8.0 (decisions 68–73): "Rebuild open STL", a Model ribbon button that
+  rebuilds an STL already open in SolidCraft (File › Open or File › Insert › Mesh…, which browse
+  anywhere). Up to 16,384 triangles (SolidCraft's cap on a plugin reading a mesh); finer meshes
+  go through "Rebuild STL file". Same results as the file route on every STL of the user's.
