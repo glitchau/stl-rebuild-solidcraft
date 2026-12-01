@@ -547,7 +547,13 @@ pub fn material_profiles_checked(sketch: &Value) -> Result<(Value, bool), String
     Ok((json!({"type": "curves", "loops": material}), complete))
 }
 
-pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
+/// Adds a feature (suppressed, then switched on) and returns its error if it reports one.
+///
+/// **Not a safe trial in a plugin run:** there, a feature that fails ends the whole run before
+/// this returns (tangency-labs/solidcraft#24815); the `Err` branch is only reached from scripts.
+/// Use it only for features already known to succeed. A safe trial is a size parameter tried in
+/// a copy with `inspect.parameter_variants` (decision 117).
+pub fn add_feature_checked(definition: Value) -> Result<Result<Value, String>, String> {
     let mut definition = definition;
     definition["suppressed"] = json!(true);
     let added = step("timeline.add", json!({"feature": definition}))?;
@@ -563,10 +569,11 @@ pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
     }
 }
 
-/// A feature whose size parameters (named in `sizes`, already added) are its real sizes, tried
-/// as [`try_feature`] does; on failure the feature and those parameters are taken out again.
-pub fn try_sized(definition: Value, sizes: &[(String, f64)], params: &mut Params) -> Result<Result<(), String>, String> {
-    match try_feature(definition)? {
+/// [`add_feature_checked`] for a feature whose size parameters (named in `sizes`, already added)
+/// are its real sizes; when it reports an error, the feature and those parameters are taken out
+/// again. The same caveat applies: in a plugin run a failure ends the run instead.
+pub fn add_sized_checked(definition: Value, sizes: &[(String, f64)], params: &mut Params) -> Result<Result<(), String>, String> {
+    match add_feature_checked(definition)? {
         Ok(_) => Ok(Ok(())),
         Err(why) => {
             for _ in sizes {
@@ -575,11 +582,6 @@ pub fn try_sized(definition: Value, sizes: &[(String, f64)], params: &mut Params
             Ok(Err(why))
         }
     }
-}
-
-/// The size a fillet or chamfer is made at: its own (the feature is tried safely).
-pub fn probe_size(real: f64) -> f64 {
-    real
 }
 
 pub struct Params(pub Vec<(String, f64)>);
@@ -685,7 +687,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
                 "extent": {"convention": "total_distance", "direction": "positive", "distance": height},
                 "profiles": chosen,
             });
-            match try_feature(def)? {
+            match add_feature_checked(def)? {
                 Ok(_) => json!({"name": name}),
                 Err(why) => {
                     params.drop_last()?;
@@ -913,11 +915,11 @@ pub fn build_fillets(
     features: &mut Vec<Value>,
 ) -> Result<(), String> {
     for (k, g) in groups.iter().enumerate() {
-        let radius = params.add(format!("fillet_{}_radius", k + 1), probe_size(g.r))?;
+        let radius = params.add(format!("fillet_{}_radius", k + 1), g.r)?;
         let edges: Vec<V3> = g.edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
         let name = format!("Fillet {}", k + 1);
         let def = json!({"type": "fillet", "name": name, "body": body, "edges": edges, "radius": radius});
-        match try_sized(def, &[(radius, g.r)], params)? {
+        match add_sized_checked(def, &[(radius, g.r)], params)? {
             Ok(()) => features.push(json!({"feature": name, "kind": "fillet", "radius_mm": round_len(g.r), "edges": edges.len()})),
             Err(why) => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": round_len(g.r), "why": why})),
         }

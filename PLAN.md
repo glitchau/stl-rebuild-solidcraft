@@ -477,7 +477,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
   - a decision names the target version;
   - `build.sh` and `golden/run.py` default to it, and the manifest's runtime version is updated if needed.
 
-**WP0.2 A safe trial for any feature: spikes** (M, depends on nothing)
+**WP0.2 A safe trial for any feature: spikes** (M, depends on nothing). **Done 2026-12-01:** mechanism A, with `fit: "reduce"` for fillets, is safe. B is not: a failing `config.preview` ends the run. See decision 117 and `tools/probe/spikes/`.
 - **Why:** without it, blends can't be tried, and the plugin stays conservative everywhere (B5).
 - **Do:** with `crates/probe-plugin` and `tools/probe`, on synthetic parts only, test three mechanisms and record exactly what ends a run:
   - **A. Small size first, then try the real size in a copy.**
@@ -964,7 +964,7 @@ Work on the faces the main reading leaves unexplained, grouped into connected se
   - Score each one: share beyond tolerance, then mean deviation, then the volume guard.
   - Keep the best that improves the score, and repeat until nothing improves or the budget is spent.
 - **Pruning:**
-  1. For each feature, a variant with it removed: suppressed by configuration (WP0.2's mechanism B), or for parked features, moved away.
+  1. For each feature, a variant with it removed: a sized feature set back to its tiny size, a parked feature moved away. Not by configurations: `config.preview` of a failing row ends the run (decision 117).
   2. Drop the feature if the score doesn't get worse.
   3. Merge adjacent extrudes with the same outline, and fold parameters with equal values and roles.
 - **Verify:** planted faults:
@@ -994,8 +994,7 @@ One API used by every builder:
 pub enum Trial { Kept { volume_delta: f64 }, Refused { error: String } }
 pub enum How {
     Parked { offset_param: String },                   // decision 89: sketch-based extrude/cut
-    Sized { size_param: String, safe: f64, real: f64 }, // WP0.2 mechanism A: fillet, chamfer, shell, draft
-    Suppressed,                                         // WP0.2 mechanism B: anything, via config.preview
+    Sized { size_param: String, safe: f64, real: f64 }, // WP0.2 mechanism A (decision 117): fillet, chamfer; shell, draft to be tested
 }
 pub fn trial(def: Value, how: How) -> Result<Trial, String>;
 pub fn trials(batch: Vec<(Value, How)>) -> Result<Vec<Trial>, String>; // up to 12 per variants call
@@ -1321,7 +1320,8 @@ Every new `stlr-core` module comes with tests on synthetic exact meshes, plus de
 - **A failed command ends the plugin run.** Before using a command in the plugin, try it from a script (`solidcraft-cli run`, where failures return errors) or with the probe plugin. In the plugin, send anything that can fail through the safe-trial layer (E13). Add every new command to `stl-rebuild/plugin.json`'s `commands`. Entry names can't contain underscores.
 - **Clean-room only.** No GPL code (CGAL among others). No code from FreeCAD, CadQuery or other CAD tools. No data from commercial CAD (Backflip, Fusion, Onshape datasets). Algorithms from published papers or first principles.
 - **The user's STLs are never committed** or uploaded anywhere. Their results may be summarised in FINDINGS.md.
-- **Ask the user first** before downloading anything (such as SolidCraft 0.53.0), pushing, or creating repositories.
+- **Always use the latest SolidCraft release** (decision 118): when a newer one is out, download its CLI and SHA256SUMS.txt from the official release, verify the checksum, unpack it next to the others, rerun the plugin tests, the golden set and the user's STLs, and switch the defaults. No need to ask first. Rerun `tools/probe/spikes/` on it too.
+- **Ask the user first** before any other download, before pushing, and before creating repositories.
 - **Commits:** author email `49355437+glitchau@users.noreply.github.com` (set in the repository's config). Push only when the user asks.
 - **SolidCraft's issue tracker:**
   - search the open and closed issues first;
@@ -1595,3 +1595,10 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - 0.53.0 is the target (decision 116), and the tools default to its CLI.
 - Details are in golden/reports/FINDINGS.md.
 - Next: WP0.2, the safe-trial spike.
+
+### 2026-12-01 (night): WP0.2 done
+
+- **The safe trial for fillets and chamfers** (decision 117), shown in real plugin runs: add the feature at a tiny size held in a parameter (with `fit: "reduce"` for fillets), then try the real size in copies with `inspect.parameter_variants`. A failure comes back as a report, and the run carries on.
+- **Rejected:** a suppressed feature checked with `config.preview`, which ends the run like the feature itself.
+- **Code:** the misleading helpers are renamed. The spike scripts are in `tools/probe/spikes/`, to rerun on each new release.
+- **Next:** WP0.3 (check v2), then WP0.7 (blends on every route through the new trial).

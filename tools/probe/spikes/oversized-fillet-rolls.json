@@ -1,0 +1,5 @@
+{"commands": [
+ {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 2, "body_name": "P"}},
+ {"command": "solid.fillet", "params": {"body": "P", "edges": [[20,0,2]], "radius": "40 mm", "tangent_chain": false, "name": "F1"}},
+ {"command": "inspect.measure", "params": {}}
+]}

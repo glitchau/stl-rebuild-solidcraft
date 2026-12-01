@@ -1,0 +1,10 @@
+{"commands": [
+ {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 2, "body_name": "P"}},
+ {"command": "solid.fillet", "params": {"body": "P", "edges": [[20,0,2]], "radius": "1 mm", "tangent_chain": false, "name": "F1"}},
+ {"command": "timeline.add", "params": {"feature": {"type": "fillet", "name": "F2", "body": "P", "edges": [[0,15,2]], "radius": "40 mm", "tangent_chain": false, "suppressed": true}}},
+ {"command": "config.configure", "params": {"features": ["F2"]}},
+ {"command": "config.table", "params": {}},
+ {"command": "config.row", "params": {"name": "probe", "values": {"suppress:F2": false}}},
+ {"command": "config.preview", "params": {"row": "probe"}},
+ {"command": "inspect.measure", "params": {}}
+]}

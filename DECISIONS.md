@@ -588,3 +588,26 @@ open.
     volume moves from −0.07% to +1.26%, with the same share of its surface off. 20mm is still
     refused. *Else:* stay on 0.52.0. *Why:* nothing got worse on the golden set, and its kernel
     fixes help. The plugin keeps working on 0.52.0, which stays installed for comparison.
+117. **The safe trial for fillets and chamfers (WP0.2): a size parameter, tried in a copy.**
+    Tested in real plugin runs with the probe plugin on SolidCraft 0.53.0. The scripts and
+    results are in `tools/probe/spikes/`.
+    1. Add the feature with its size in a parameter at 0.01 mm (0.001 mm for chamfers), and with
+       `fit: "reduce"` for fillets.
+    2. Try the real size in copies with `inspect.parameter_variants`, up to 12 at a time. A
+       failing copy reports `ok: false` and the kernel's error, and the run carries on.
+    3. Delete the feature on failure. Otherwise set the size and read `timeline.inspect`'s
+       warning for a reduced radius.
+
+    `fit: "reduce"` matters. Without it, even a 0.01 mm fillet next to a 5 µm face was refused,
+    and that ended the run. **Rejected:** adding the feature suppressed and checking a
+    configuration row with `config.preview`. The preview of a failing row ends the run just like
+    the feature does. Pruning (E11) must therefore remove features by size or by parking, not by
+    configurations.
+
+    `features::try_feature` and `try_sized`, which looked safe but aren't in a plugin run, are
+    renamed `add_feature_checked` and `add_sized_checked`, with that caveat in their doc
+    comments. The identity stub `probe_size` is removed. Behaviour is unchanged. WP0.7 puts
+    every fillet and chamfer through the new trial.
+118. **The latest SolidCraft release is used automatically**, as asked: its CLI is downloaded
+    (checksum verified), tested, and made the default without asking first. This replaces the
+    "ask before downloading SolidCraft" rule in PLAN.md Part H.

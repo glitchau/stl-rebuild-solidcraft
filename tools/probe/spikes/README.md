@@ -1,0 +1,21 @@
+# Safe-trial spike (WP0.2, decision 117)
+
+Each file is a command list for `python -I tools/probe/run_probe.py <file>`, which replays it inside a real plugin run. Rerun them on every new SolidCraft release: they say whether fillets and chamfers can still be tried safely.
+
+Results on SolidCraft 0.53.0:
+
+| File | What it shows |
+|---|---|
+| `sized-fillet-tangent-chain.json` | A fillet added at 0.01 mm, then tried at 1 mm and 40 mm in copies (`inspect.parameter_variants`). The 40 mm copy reports `ok: false` with the kernel's error (including the largest radius that fits), and **the run carries on**. |
+| `sized-fillet-reduce.json` | The same with `fit: "reduce"`: 40 mm comes back as a warning (reduced to 1.99 mm), and the radius actually used can be read with `timeline.inspect`. |
+| `sized-fillet-tiny-face.json` | `fit: "reduce"` lets even the 0.01 mm first size build next to a 5 µm face (it is reduced to 0.005 mm). |
+| `tiny-fillet-without-reduce-ends-run.json` | Without `fit: "reduce"`, that 0.01 mm fillet is refused, and **the run ends**. |
+| `sized-chamfer-tiny-face.json` | A 0.001 mm chamfer next to the 5 µm face builds; 2 mm is then tried in a copy. Chamfers have no `fit` option and didn't need it here. |
+| `config-preview-ends-run.json` | A feature added suppressed builds, and a configuration row with it switched on can be made, but `config.preview` of a failing row **ends the run**. Not a safe trial. |
+| `oversized-fillet-rolls.json` | 0.53.0 builds a 40 mm fillet on a 2 mm plate's edge (it rolls rather than failing), so oversized radii aren't a reliable way to make a failure. |
+
+The safe trial for a fillet or chamfer:
+1. Add it with its size in a parameter set to 0.01 mm (0.001 mm for chamfers), with `fit: "reduce"` for fillets.
+2. Try the real size with `inspect.parameter_variants`, up to 12 at a time.
+3. If a copy reports `failed`, delete the feature and its parameter: deleting is safe.
+4. Otherwise set the parameter, and read `timeline.inspect`'s `warning`. A radius reduced by more than the tolerance is treated as a failure, and the feature goes too.

@@ -1,0 +1,9 @@
+{"commands": [
+ {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 2, "body_name": "P"}},
+ {"command": "solid.fillet", "params": {"body": "P", "edges": [[20,0,2]], "radius": "1 mm", "tangent_chain": false, "name": "F1"}},
+ {"command": "parameters.add", "params": {"name": "r2", "expression": "0.01 mm"}},
+ {"command": "solid.fillet", "params": {"body": "P", "edges": [[0,15,2]], "radius": "r2", "tangent_chain": false, "fit": "reduce", "name": "F2"}},
+ {"command": "inspect.parameter_variants", "params": {"variants": [{"name": "r1", "set": {"r2": "1 mm"}}, {"name": "r40", "set": {"r2": "40 mm"}}]}},
+ {"command": "parameters.change", "params": {"name": "r2", "expression": "40 mm"}},
+ {"command": "timeline.inspect", "params": {"feature": "F2"}}
+]}
