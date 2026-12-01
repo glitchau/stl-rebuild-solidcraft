@@ -122,7 +122,7 @@ Searched first, as asked; nothing from your STLs went into them.
 - **[tangency-labs/solidcraft#24815](https://github.com/tangency-labs/solidcraft/issues/24815) (new):** in a plugin, `timeline.add` and `timeline.suppress` end the whole run when the feature fails, though from a script they return its `error`. It's reproduced with a probe plugin (`crates/probe-plugin`, `tools/probe`) on public scripts from #24777 and #21312. This is what makes rounds and chamfers risky, and it's why trims and additions are tried in a copy.
 - **[tangency-labs/solidcraft#24816](https://github.com/tangency-labs/solidcraft/issues/24816) (new):** a file field with Browse… for command plugins (what you asked for at the start).
 - **[Comment on #22706](https://github.com/tangency-labs/solidcraft/issues/22706#issuecomment-7298484484):** the `model.mesh` 16,384-triangle cap, with our two cases: the Rebuild open STL button, and the check's own mesh.
-- **Still pending your OK:** correcting the units in my earlier comment on #22139 (it says 16–20 µm where it should say 0.016–0.02 µm).
+- **Corrected** (2026-12-01): the units in my earlier comment on #22139, now 0.016–0.02 µm, with a note. The posts above were also reworded so they no longer name this plugin.
 
 ## Next steps, by expected gain
 

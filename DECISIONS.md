@@ -491,3 +491,7 @@ open.
     picker can explain a keyed shaft with its axis alone. A side with no face facing along it
     (cross holes) is read as one slab over the part's extent. Probe parameters are named
     `side_…`, since a name can't start with a digit.
+105. **GitHub posts no longer mention this plugin**, as asked. #24815 and #24816 and the comments on
+    #22706 and #22139 were rewritten in generic terms with the same meaning ("a plugin that builds
+    features from geometry it has measured"). #22139's units were corrected: every displacement
+    was 1,000 times too large in µm (0.02 µm, not 20 µm), with a note saying so.
