@@ -555,3 +555,28 @@ open.
     replaced by defining a corrected one under a new name. The main repo's `golden/` is now
     split into `definitions/`, `reports/` and `out/` (not committed). Both repositories are
     public and use the same licence as the code (MIT OR Apache-2.0).
+
+## Review and roadmap (2026-12-01)
+
+115. **PLAN.md is rewritten as a review and roadmap for other agents**, as asked; no code changed
+    in this step. It now has the current state (Part A), the review (B), the target architecture
+    (C), phases and work packages with acceptance tests (D), component specifications (E),
+    worked examples (F), the test plan (G), working rules (H) and SolidCraft issues (I). The
+    original plan is condensed into Appendix A (the full text is in git history), and the
+    progress log is kept as Appendix C. Choices made while writing it:
+    - **Faces before sections.** The next foundation is a face model of the STL (planes,
+      cylinders, cones, spheres, tori, edges labelled convex, concave or tangent). Slab outlines
+      and turned profiles then come from wall faces exactly, instead of from sampled sections.
+      *Else:* keep improving the section heuristics. *Why:* cross-drilled's tie, enclosure-lid's
+      49.65, keyed-pulley and the Dyson mount's unread side all come from sampling.
+    - **Blends get one builder for every route, ordered by the face graph** (rules R1–R7 in E3),
+      after a spike (WP0.2) on trying fillets safely: a small size first, tried at the real size
+      in a copy with `inspect.parameter_variants`, or added suppressed and checked with
+      `config.preview`. *Why:* #24815 is what keeps the plugin from making blends on the
+      several-sides route, which very likely accounts for much of the user STLs' residuals.
+    - **SolidCraft 0.53.0 is tried first** (WP0.1), with the user's OK for the download. Its
+      notes list many fillet, chamfer and boolean fixes.
+    - **A feature-level Program replaces the choices-only recipe** as the seam between
+      analysis, builder and agents, keeping `recipe/1` working.
+    - **New golden tiers** (blends, feature types, realistic parts) are appended as parts 61+,
+      through `golden/freeze.py`.

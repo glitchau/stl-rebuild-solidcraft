@@ -1,403 +1,1401 @@
-# STL Rebuild: a SolidCraft plugin that turns an STL into an editable feature tree
+# STL Rebuild: plan and roadmap
 
-Status: plan, 2026-11-30. Nothing is built yet.
-Target: SolidCraft 0.51.x (probed with 0.51.2, commit 23e6bdd8).
+**Status, 2026-12-01.**
+- Version 0.8.0, built against SolidCraft 0.52.0. SolidCraft 0.53.0 is out and not yet tried.
+- On the golden set, 52 of 60 parts match.
+- This document was rewritten after a deep review of the code and its results, so that other agents can carry on the work. The plan written before any code existed is condensed in Appendix A. Its full text is in git history (commit `01697c8` and earlier).
 
-The plugin reads an STL and rebuilds it as ordinary SolidCraft features: sketches on faces,
-extrudes, revolves, holes, patterns, fillets and chamfers. The tree is editable exactly as if a
-person had modelled it. It then checks the rebuild against the STL and reports what is still off.
+How to read it:
+
+- **Part A** describes what exists now: what the plugin does, where the code is, the mechanisms to know before changing anything, and today's numbers.
+- **Part B** is the review: what limits the plugin, with the evidence for each finding.
+- **Part C** is the target architecture.
+- **Part D** is the roadmap: phases and work packages (WP), each with what "done" means.
+- **Part E** specifies each new component:
+  - what it detects in the STL;
+  - how it is modelled;
+  - which SolidCraft commands build it;
+  - how it is tested.
+- **Part F** works through complex parts end to end, starting with fillets and chamfers on the same part.
+- **Part G** is the test and evaluation plan.
+- **Part H** gives the working rules for agents.
+- **Part I** lists the SolidCraft issues and requests that matter.
+- **Appendices:** the original plan's decisions, the sources, and the progress log.
+
+Every design decision is numbered, with its reason, in [DECISIONS.md](DECISIONS.md). The golden-set write-up is [golden/reports/FINDINGS.md](golden/reports/FINDINGS.md). How to run the golden set is in [golden/README.md](golden/README.md).
+
+**Glossary**
+
+| Term | Meaning |
+|---|---|
+| Direction | A unit vector the part is extruded along. A part may have several. |
+| Cap | A planar face facing along a direction. |
+| Level | The height of a cap along the direction. |
+| Wall | A face square to a direction: a plane parallel to it, or a cylinder whose axis is the direction. |
+| Slab | The part between two consecutive levels. Its cross-section is constant. |
+| Route | How a part is built: `extrusions`, `turned` or `sides`. |
+| Side | A secondary direction on a part built from several sides. |
+| Trim / addition | A cut or join from a side, made where that side's outline differs from the rebuild's. |
+| Parked probe | The safe-trial trick for trims and additions (decision 89; see A3). |
+| Blend | A fillet or chamfer face. |
+| Support faces | The two faces a blend joins. |
+| Virtual sharp edge | Where the support faces would meet without the blend. |
+| Sharp model | The part with every blend removed and its supports extended to their virtual sharp edges. |
+| Residual region | A connected patch of STL vertices beyond tolerance after a build. |
+| Program | The proposed feature-level intermediate representation (E14). |
 
 ---
 
-## 1. Decisions made
+## Part A. Where the plugin is now
+
+### A1. What it does
+
+STL Rebuild reads an STL exported from CAD and rebuilds it in the open design as ordinary SolidCraft features:
+- sketches, extrudes and revolves;
+- holes, patterns, fillets and chamfers;
+- named parameters.
+
+It keeps the STL as a hidden reference mesh body, checks the rebuild against it, runs a flex test (each named parameter +10% in a copy), and replies with:
+- the features and parameters;
+- the verdict and deviations;
+- notes;
+- a recipe that repeats the run.
+
+**Entries** (`stl-rebuild/plugin.json`):
+
+| Entry | Purpose |
+|---|---|
+| `rebuild-mesh` ("Rebuild open STL", Model ribbon) | Rebuilds a mesh body already in the design. SolidCraft's `model.mesh` caps it at 16,384 triangles. |
+| `rebuild` ("Rebuild STL file") | Rebuilds an STL read through a folder grant, up to 500,000 triangles. |
+| `analyse` | Lists the candidate readings (route, direction, share of the surface explained), each with the recipe that builds it. Changes nothing. |
+| `build` | Builds exactly the recipe given (`stl-rebuild.recipe/1`). |
+| `help` | The workflow and the recipe format, for people and agents. |
+
+**Routes** (`rebuild.rs::choose_auto`). The first that fits is used:
+
+1. **Extrusions.** At least 99.99% of the surface is walls or caps along one direction, or would be except for rounded or chamfered cap edges. The build:
+   - one sketch per run of slabs with the same outline, and extrudes (the biggest run is the base);
+   - outline corner fillets, pockets, pocket fillets;
+   - holes, with patterns and counterbores or countersinks;
+   - then cap-edge rounds and chamfers, measured on the rebuilt body's edges (`rounds.rs`).
+
+   If the tree misses the tolerance and has no rounds, the run goes back and builds one exact extrude per slab instead (`slabs`).
+2. **Turned.** At least 90% of the surface turns about one axis. The build:
+   - one revolve of the half profile that most of 8 section angles agree on;
+   - the profile's corner rounds as fillets;
+   - axial holes and bolt circles;
+   - bayonet lugs as a partial revolve and a pattern;
+   - then features from the two best sides square to the axis.
+3. **Several sides.** Up to 3 directions explain at least 70% of the surface, and the main one at least 50%. The build:
+   - the main side as in route 1, but **without rounds or fillet features**;
+   - then, for each other side, side additions, outline trims, then pockets and holes.
+
+   Each side's features are kept only if they bring the rebuild closer. When the first build misses the tolerance and has at most 20 features, each other side is tried as the main one.
+
+### A2. Code map
+
+About 8,000 lines of Rust in `src`, plus tests and examples.
+
+**`crates/stlr-core`** (pure Rust, no SolidCraft types, tested natively):
+
+| File | Job |
+|---|---|
+| `stl.rs` | Binary and ASCII STL parsing. Fuzzed and bounded. |
+| `mesh.rs` | Weld, edge adjacency, closed/manifold statistics. Caches the patches and the direction analysis. |
+| `segment.rs` | Flat faces (coplanar within 0.2°), then smooth patches across edges bending under 25°. |
+| `prism.rs` | Candidate directions (normal groups, cylinder axes). Wall/cap test per patch. `cover` for several sides. Levels and slabs. `fit_with_rounds`. `cap_point`. |
+| `profile.rs` | 2D curves (`Seg`, `Loop`), chaining, `remove_fillets`, and snapping: `snap`, `snap_loop`, `grid_loop`, `anchor_loop`. Tangencies are kept exact. |
+| `fit.rs` | Refits section arcs and lines to the STL's own vertices (Kåsa circle fit, two bands). |
+| `recipe.rs` | From slab sections to a `Recipe`: extrudes, pockets, holes with patterns (grid, circular, line), fillets. |
+| `revolve.rs` | Turned parts: axis, share turned, half profiles, majority vote, lugs, bumps. |
+| `deviation.rs` | Nearest-point tree over triangles, one-way deviation statistics, `split_long`. |
+| `surface.rs` | Exact distance to planes and cylinders, used by the check. |
+| `examples/compare.rs` | The golden runner's independent comparison (`dirs.rs`, `stages.rs` and `memory.rs` are debugging aids). |
+
+**`crates/stlr-plugin`** (the WASM component):
+
+| File | Job |
+|---|---|
+| `lib.rs`, `host.rs` | WIT bindings, entry dispatch, host calls, progress, cancel, chunked file reads. |
+| `entries.rs` | `help`, `analyse`, loading an STL file or a mesh body, size limits. |
+| `rebuild.rs` | Settings, route choice, `analyse` candidates, orchestration, the slab fallback, the check. |
+| `features.rs` | Reading sections through SolidCraft (`sketch.create` → `fit_curves_to_section` → `inspect` → `cancel`), drawing sketches, picking material profiles, placing sketches on faces, extrudes, pockets, holes, countersinks, fillets, the flex test. |
+| `multi.rs` | Several sides: `build`, `add_sides`, `build_trims` (parked probes), `new_openings`, the score and volume guard (`better`), the sliver filter (`thin`). |
+| `rounds.rs` | Cap-edge rounds and chamfers, measured at each rebuilt cap edge against the STL. |
+| `turned.rs` | The revolve route. |
+| `intent.rs` | `stl-rebuild.recipe/1`: route, direction and names, and applying the names after the build. |
+
+**Elsewhere:**
+
+| Path | What's there |
+|---|---|
+| `stl-rebuild/tests/*.json` | 48 plugin test cases (`solidcraft-cli plugin test`). |
+| `tools/rebuild.py` | Command-line rebuilds. It retries with unconstrained sketches after a kernel refusal. |
+| `tools/fixtures` | 18 fixture scripts. |
+| `tools/make_hostile.py`, `tools/make_mesh_designs.py` | Generate hostile files and mesh-body test designs. |
+| `crates/probe-plugin`, `tools/probe` | A small plugin for reproducing SolidCraft behaviour. |
+| `golden/` | Runner, freezer, definitions and reports. The originals are the submodule `golden/originals`. |
+| `agent/` | The Claude Code skill and the in-app Assistant prompt. |
+
+**Tests:** about 45 core unit tests, 19 fixture tests (12 need generated fixtures), 4 fuzz tests, 3 plugin unit tests and 48 plugin tests. Run them all with `./build.sh`.
+
+### A3. Mechanisms to know before changing anything
+
+- **A failed command ends the whole plugin run.** In a plugin, `timeline.add` and `timeline.suppress` of a feature that fails end the run, even when the plugin would handle the error (tangency-labs/solidcraft#24815). A refused `model.mesh` does the same. So every command must be known to succeed before it is sent. Today:
+  - Placements are checked first: `features::classify`, `on_body`, and `onto_surface`, which casts a ray with `view.pick` to put a hole's start exactly on the face.
+  - Side additions and trims are **parked probes** (decision 89):
+    1. The sketch is placed by a parameter that puts it far away, where the feature meets nothing.
+    2. `inspect.parameter_variants` rebuilds a copy with the parameter at 0.
+    3. The feature is moved in only if the copy has no failure, the same body count, and a changed volume.
+  - **Fillets and chamfers have no safe trial.** `features::try_feature` (add suppressed, then unsuppress) is only safe from scripts. So blends are made only where they were measured with confidence, and the several-sides route makes none at all. Solving this is WP0.2.
+- **Exact vertices.** A CAD export puts every vertex on the true surface (to float32 noise). Arcs are refitted to STL vertices, levels come from cap triangles, and the check measures STL vertices against the rebuild's exact faces.
+- **Snapping** (`profile::snap_loop`):
+  - Each value goes to the coarsest of 10, 5, 1, 0.5, 0.25 and 0.1 mm, then finer steps, provided it moves no more than a tenth of the tolerance (at most 5 µm) and no more than a fifth of the step.
+  - Tangencies are kept exact. Where an axis-aligned line meets an arc, the corner is where the snapped line crosses the snapped circle.
+  - Touching slabs share their values (`anchor_loop`). Levels along world axes snap too.
+  - What doesn't snap goes on a 0.1 µm grid, because near-coincident faces are what SolidCraft's booleans refuse.
+- **The check** (`rebuild::check`):
+  - STL vertices are measured against the rebuild's exact planes and cylinders from `model.faces`. Near any other face, the rebuild's mesh is used, allowing for its chord.
+  - The rebuild's mesh is measured against the STL, allowing for the STL's facet sag.
+  - Verdict: both maxima within tolerance. Volume is reported, not judged.
+  - The rebuild's mesh is refined in safe steps under the 16,384-triangle cap.
+- **Sides are accepted by score** (`multi::better`): a side's features must lower the mean deviation both ways, and must not move the volume further off by more than 0.5 percentage points.
+- **The recipe** (`intent.rs`) holds choices only: route, direction, names, round edges and loose sketches. Never geometry or tolerance. An agent can choose and name, but can't change features.
+- **Unconstrained sketches** are a second run, used only after the kernel refuses the constrained build (#22139). `tools/rebuild.py` does that retry. Inside the app, the user just sees the failure.
+- **The golden set** is 60 parts frozen in `stl-rebuild-goldens`, checked by SHA-256 and never rebuilt. The runner works in portions (`--batch`, `--index`, `--failing`) and snapshots the zip, so the plugin can be rebuilt while a run is going. A run started after a rebuild uses the new zip.
+
+### A4. SolidCraft facts that shape the design (0.52.0)
+
+**Plugin runtime:**
+- A command plugin calls any command its manifest lists. One run is one undo step.
+- Job entries get up to 10 minutes of the plugin's own compute; time spent in host calls isn't counted. The memory ceiling is 128 MiB, and there is no network.
+- Files can only be read through grants. A command entry has no file picker, only a folder field (#24816).
+- Entry names can't contain underscores.
+- `model.mesh` returns at most 8,192 vertices and 16,384 triangles, and refuses beyond that (#22706).
+- `inspect.parameter_variants` takes up to 12 variant sets, each changing up to 16 parameters, in copies, and reports failures **without** ending the run.
+
+**Commands the plugin uses:**
+- `sketch.fit_curves_to_section` fits lines, arcs and circles to a section of the reference mesh. Each sample costs 4 host calls.
+- `model.faces` reports each face's `surface_type` (plane, cylinder, cone, sphere, torus, spline, other), with `cylinder`, `cone` (apex, axis, half angle), `sphere` and `torus` (centre, axis, major, minor) parameters. **The check only uses planes and cylinders today.**
+- `model.edges` gives each edge's start, middle and end. Edges are picked for fillets and chamfers by their middle points.
+
+**Commands available but not used yet:**
+
+| Command | What it offers |
+|---|---|
+| `solid.fillet` | `corner: rolling` (sphere corners where three rounds meet, the default) or `g2` with `setbacks`; `type: variable` / `spline` / `chord` / `curvature`; `fit: reduce`, which shrinks a radius that doesn't fit instead of refusing it and reports `radii_applied`; `turn: mitre` / `swept`; `tangent_chain`. |
+| `solid.chamfer` | `distance`, `distance2` or `angle`, `flip`, `tangent_chain`. |
+| `solid.shell` | Faces to remove, `thickness`, `direction` (inside, outside, both). |
+| `solid.draft` | Faces, `angle`, `neutral` plane, `pull` direction. |
+| `solid.extrude` | `taper` and `taper2`, `corner` rule for tapers, `distance2` (two sides), `to` / `from` an object, `thin` walls. |
+| `solid.hole` | `clearance: "M6"` with a fit (ISO 273), tapped `thread` with `modeled`, `head` recesses (ISO 4762, 7380-1, 10642), `tip_angle`, types `drilled`, `counterbore`, `countersink`. |
+| `solid.thread` | Modelled or cosmetic, standard designations. |
+| `solid.pattern.circular` | `angle` for partial arcs. |
+| Others | `solid.pattern.path`, `solid.mirror` (features or bodies), `solid.rib`, `solid.web`, `solid.emboss`, `solid.sweep`, `solid.loft`, `solid.pipe`. |
+| `config.*` | Configuration tables with feature suppression columns, and `config.preview`, which validates a rebuild of a row without changing the design or its history. A candidate for safe trials (WP0.2). |
+| `sketch.dimension` | Accepts `value: "name = expression"`, creating a named parameter as it dimensions. |
+| `parameters.rename`, `parameters.change` with `changes` | Atomic multi-parameter changes. |
+
+**SolidCraft 0.53.0** (released 2026-11-30): its notes list many fillet, chamfer and boolean fixes, for example:
+- two cylinders overlapping by exactly the tolerance now join;
+- a vertex near an edge's end no longer stops a union;
+- fillets wider than their step roll onto the step's edge.
+
+Its notes also say part generators, agent scripts and plugins now share one sandboxed script runtime; check whether that affects WASM command plugins. Not yet tried (WP0.1).
+
+### A5. Results today (2026-12-01)
+
+**Golden set:**
+- 52 of 60 match: within 0.05 mm everywhere and 0.1% on volume. The plugin's own verdict agreed with the independent comparison on every part that built.
+- Matches are close: median largest deviation 0.009 mm. Runs are fast: median 2.2 s, at most 27 s.
+
+The 8 that don't match:
+
+| Part | Off by | Cause |
+|---|---|---|
+| enclosure-lid | 1.02 mm, +0.02% | One top edge is rounded, and the main sketch is read inside that round (49.65 instead of 50). The shell isn't recognised. |
+| arch-rack | 2.98 mm, +0.14% | Rails end inside curved posts. |
+| keyed-pulley | 0.60 mm | The keyway is cut into the bore and trimmed from the middle section. |
+| drafted-boss | refused | A drafted round boss: 90.8% of the surface is walls and caps, and the route needs 99.99%. |
+| chamfered-cube | 0.58 mm | Vertical chamfers are sketch lines, so the corners where three chamfers meet differ. |
+| filleted-cube | 1.25 mm, +1.6% | Rolling-ball corners where three rounds meet. |
+| round-top-plate | 0.84 mm | A round along arc edges isn't measured. |
+| rounded-slot | 0.63 mm | Rounds along a slot's edges aren't measured. |
+
+Other golden numbers:
+- **Named dimensions:** 128 of 321 design dimensions come back as named parameters. Those that don't are mostly lengths (43), diameters (36), widths (34) and heights (23); they sit unnamed in the sketches (`d1`, `d2`…).
+- **Face types:** 50 of the 59 rebuilt parts have the same counts as the original. The 9 that differ include rail-frame and slotted-disc, which match geometrically.
+- **rail-frame** matches only through the slab fallback: its feature tree was 26 mm off, so it got one unnamed extrude per slab.
+- **Flex test failures:** u-channel (`extrude_2_height`, `round_1_radius`) and chamfered-cube (`base_height`).
+
+**The user's own STLs**, kept out of the repository. The last column is the share of STL vertices outside the 0.05 mm tolerance:
+
+| STL | Route | Volume | Max deviation (STL→rebuild / rebuild→STL) | Outside tolerance |
+|---|---|---|---|---|
+| Extruder Cable Holder MK3 | extrusions | +0.01% | 0.004 / 0.011 mm | 0% |
+| HYDRO_5 | turned | −0.00% | 0.03 / 0.04 mm | 0% |
+| Dyson V7 wall mount | sides | +2.8% | 9.6 / 5.2 mm | 13% |
+| 18 DP | sides | +5.9% | 3.5 / 8.3 mm | 42% |
+| perno stond | sides | +2.5% | 0.8 / 1.2 mm | 63% |
+| second_box | sides (unconstrained) | −0.07% | 3.0 / 9.3 mm | 68% |
+| 20mm | refused by the kernel (#22139) | | | |
+
+**Volume is a poor guide on complex parts:** second_box is within 0.07% on volume, yet two thirds of its surface is off.
+
+---
+
+## Part B. Review findings
+
+### B1. Architecture
+
+1. **The STL is read through sampled sections, not through its faces.**
+
+   Every route slices the reference mesh with `sketch.fit_curves_to_section` at chosen heights or angles, and reasons about the curves it gets. This is fragile:
+   - A section that cuts a cross hole or another side's feature puts it in the outline. "Fullest section" heuristics and five sample heights only reduce this (decision 108: cross-drilled's three samples tied on area).
+   - A section through a blend band reads the outline short. enclosure-lid's 49.65 is the outline 1.4 mm under a round.
+   - A turned profile is a majority vote over 8 angles. HYDRO_5's axial section read 37.4917 for 37.5.
+   - Each sample costs 4 host calls. Sides sample 5 heights per slab, which is most of the time spent on big parts.
+
+   A CAD STL carries exact faces. Every wall of a 2.5D part is a plane or cylinder whose trace is the outline, so sections can be computed from faces exactly, with no sampling (E4).
+
+2. **Three hard-coded routes with thresholds create cliffs.**
+   - `MIN_FIT` 0.9999, `MIN_SIDES` 0.7, `MIN_MAIN` 0.5 and `MIN_TURNED` 0.9 decide everything.
+   - A drafted boss at 90.8% is refused outright.
+   - A 2.5D part with one cross hole goes to the several-sides route and loses its rounds.
+
+3. **The several-sides route switches blends off.** `rebuild.rs` builds the main side with `rounds: false, fillets: false`, and `add_sides` does the same. A part with a cross hole gets no fillet or chamfer anywhere.
+
+   This is very likely a large share of the user STLs' residuals: 42–68% of their vertices are outside tolerance while their volumes agree to a few percent. Whether it is the main cause is still to be confirmed (WP8.1).
+
+4. **There is no general build-and-check loop.** The plan's residual loop and pruning (Appendix A, loop 2), its editability loop (loop 3) and its time budget with Continue were never built. Each route makes fixed passes in a fixed order. Sides are accepted or rejected as a whole, by score.
+
+5. **The recipe can't express features.** `stl-rebuild.recipe/1` holds route, direction and names. An agent can't say:
+   - "this edge is a chamfer";
+   - "drop this trim";
+   - "this is a shell";
+   - "these bosses are a pattern".
+
+   So the agent layer can't fix what the analysis gets wrong.
+
+6. **The slab fallback can "match" without a design tree.** rail-frame's feature tree was 26 mm off, and the fallback hid the bug behind a match.
+
+### B2. Recognition gaps
+
+- **Blends** (`rounds.rs`, `recipe.rs`, `turned.rs`):
+  - Rounds and chamfers are found only on cap edges at prism levels, only at 90° between a cap and a wall, and only on straight or full-circle edges. They are measured after the part is built sharp, with a strict 0.1 µm on-face band.
+  - Missing:
+    - blends along arc edges (round-top-plate, rounded-slot);
+    - corners where three blends meet (filleted-cube, chamfered-cube);
+    - blends on sloped faces, variable radii, blends inside openings;
+    - any blend on the sides route;
+    - chamfers in turned profiles (they stay in the profile).
+  - Vertical-edge chamfers stay as sketch lines, so they never join the cap chamfers in one feature, and the corners come out wrong.
+  - There is no logic for the order of fillets and chamfers on the same part.
+- **Shells** aren't recognised (enclosure-lid's walls and inner rounds are rebuilt as extrudes and trims).
+- **Drafts and tapers** aren't recognised (drafted-boss).
+- **Ribs, webs, slots, keyways in bores, grooves, threads, text** aren't recognised.
+- **Holes:**
+  - They are drilled only along slab directions, from cap faces or a side's level.
+  - Counterbores come from stacked openings, and countersinks from a special vertex-ring heuristic.
+  - Missing: drill points, ISO clearance and tap sizes, threads, and holes on sloped faces.
+- **Patterns:**
+  - Only holes are patterned: grids along the sketch axes, full circles, and lines.
+  - Missing: partial circular patterns, patterns of pockets, bosses or slots, and mirror symmetry.
+- **Bars ending inside curved posts** (arch-rack): side additions are prisms over whole stretches of a slab, which can't end on a curved face.
+
+### B3. Design intent
+
+- 193 of 321 design dimensions aren't named. The base outline's length and width, hole positions, slot widths and the like sit in sketches as SolidCraft's `dN` parameters.
+- **No sketch constraints beyond those that make the sketch rigid.** No symmetry about the origin, no equal lengths, and no shared parameters for equal values (one wall thickness used three times is three numbers).
+- **Snapping only moves values up to a tenth of the tolerance.** The original plan wanted the coarsest round value that keeps the whole rebuild within tolerance.
+- **The flex test only tries +10% on the first 12 parameters**, and two golden parts fail it.
+- **The base is the run of slabs with the most volume.** That's usually right, but nothing compares alternatives.
+
+### B4. The check and the metrics
+
+- **Exact distances only to planes and cylinders.** Near cones, spheres and tori (countersinks, fillets on circular edges, domes) the check falls back to the rebuild's mesh. HYDRO_5 once showed a false 0.12 mm at a torus. `model.faces` now gives these surfaces' parameters.
+- **The verdict uses each maximum alone.** One outlier fails a part, and 63% of a part being off reads the same as a single vertex. There are no percentiles, no share beyond tolerance, and no **residual regions** (the original plan's §5.8: where, how big, missing or extra material).
+- **The golden "match" ignores tree quality:** feature kinds, named dimensions, sketch constraint state, slab fallback.
+- **The user STLs have no regression harness.** Their numbers are compared by hand.
+
+### B5. Robustness
+
+- **#24815 is the root of most conservatism.** Every risky feature needs a safe trial, and only sketch-based extrudes and cuts have one (the parked probe).
+- **Kernel refusals on near-coincident geometry decide what survives:**
+  - 18 DP has swung between +3.5% and +6.1% and outright failure with small changes;
+  - second_box needs unconstrained sketches;
+  - 20mm is refused (#22139).
+
+  The unconstrained retry exists only in `tools/rebuild.py`.
+- **The 16,384-triangle cap** (#22706) limits "Rebuild open STL" and the check's mesh.
+- **0.53.0's kernel fixes** haven't been tried.
+
+### B6. Code health
+
+- **Misleading names.** `features::try_feature` and `try_sized` read as safe but aren't in a plugin run. `probe_size` is an identity stub.
+- **Implicit global state.** `features::LOOSE` (an `AtomicBool`) sets the sketch mode for the whole run; it belongs in `Settings` or `Context`.
+- **Untyped errors.** `Result<_, String>` everywhere, so "unsupported", "kernel refused" and "bug" can't be told apart by the caller.
+- **About 25 threshold constants spread over five files** (`ANGLE_TOL`, `WALL_MEAN`, `WALL_SQUARE`, `MIN_*`, `MAX_FEATURES_*`, `SAMPLES`, the 25° patch angle, the 0.2° flatness, the 10·tol² sliver area). Each has a reason in DECISIONS.md, but there is no single place to read them.
+- **Full scans per query.** `prism::cap_point` scans every triangle per call, `features::countersink` does so per hole, and `multi::build_trims`' `clear` scans every vertex per slab. Fine at 10k triangles, but costly at 500k.
+- **`multi::build_trims` is about 200 lines of closures inside one function.** Its rules aren't unit-testable. The pure geometry belongs in `stlr-core`, with tests.
+- **The plugin crate has 3 unit tests.** The behaviour of `multi`, `rounds` and `turned` is covered only by plugin tests and the golden set, which take minutes.
+- **Small leftovers.** `rounds.rs` has an unused `let _ = h;`, and its `#[allow(clippy::too_many_arguments)]` sits in the middle of `cut_at`'s doc comment.
+
+### B7. What works well and should be kept
+
+- **The exact-vertex approach:** refits to STL vertices, snapping that keeps tangencies, shared values across touching slabs, levels snapped on world axes.
+- **The parked probe**, the volume guard, the sliver filter, and placement by ray.
+- **The check's design:** exact faces one way and the facet sag allowance the other. Extend it rather than replace it.
+- **The golden harness:** frozen originals, portions, independent comparison, per-part results.
+- **The recipe audit trail** saved in the design.
+- **Fuzzing and hostile-file tests**, which keep the plugin from trapping on bad input.
+- **The DECISIONS.md discipline.**
+
+---
+
+## Part C. Target architecture
+
+### C1. Pipeline
+
+```
+STL ─► Mesh (weld) ─► Face model (E1) ─► Blend recognition (E2) ─► Sharp model (blends suppressed)
+                        planes, cylinders,  fillets, chamfers,           │
+                        cones, spheres,     corners, chains, order       ▼
+                        tori, freeform;                           Feature recognition on the sharp model
+                        edges convex/                              - extrusion stacks per direction, sections
+                        concave/tangent                              from wall faces (E4)
+                                                                   - turned profile from coaxial faces (E4)
+                                                                   - holes and hole stacks on any axis (E7)
+                                                                   - shells (E6), drafts (E5), ribs, slots,
+                                                                     keyways, grooves, bosses on sides (E10)
+                                                                   - patterns, mirror, symmetry (E8)
+                                                                          │
+                                                                          ▼
+          ┌──────────────── Program (E14): ordered features, sketches, named parameters,
+          │                 constraints, provenance (which STL faces each explains), confidence
+          │                                         │                         ▲
+          │                         Intent pass (E9): snap, name, constrain    │ agent edits
+          │                                         ▼                         │ (build entry)
+          │                 Builder: SolidCraft commands; every risky feature
+          │                 through the safe-trial layer (E13)
+          │                                         ▼
+          │                 Check v2 (E12): exact distances to every surface type,
+          │                 percentiles, share beyond, residual regions (missing/extra)
+          │                                         ▼
+          └── Residual loop (E11): region → candidate features → batch trials → keep best
+                                   → prune → report (+ program saved in the design)
+```
+
+**Principles:**
+
+1. **Faces first, sections second.** Use the STL's exact faces wherever they give the answer. Slice the mesh only for what faces can't give, such as freeform walls.
+2. **Recognise on the sharp model; build blends last.** Blends are recognised once, suppressed for all other analysis, and built as Fillet or Chamfer features in the order the face graph implies.
+3. **Every feature that can fail goes through the safe-trial layer.** Nothing is sent that could end the run.
+4. **One builder for every route.** The analysers produce a Program and the builder executes it, so blends, patterns and naming work the same on extrusions, turned parts and several sides.
+5. **The check is never loosened.** Agents and recipes change intent, not tolerance. A program edit that makes the part worse is reported as worse.
+6. **The golden originals never change.** Parts are appended (Part G).
+
+### C2. Core data structures (new; Rust, in `stlr-core`)
+
+```rust
+/// The STL as faces, edges and vertices (E1).
+pub struct FaceModel { pub faces: Vec<Face>, pub edges: Vec<Edge>, pub corners: Vec<Corner> }
+pub struct Face { pub id: u32, pub surface: Surface3, pub triangles: Vec<u32>, pub area: f64,
+                  pub boundary: Vec<Vec<u32>> /* loops of edge ids */ }
+pub enum Surface3 {
+    Plane { point: V3, normal: V3 },
+    Cylinder { origin: V3, axis: V3, radius: f64 },
+    Cone { apex: V3, axis: V3, half_angle: f64 },
+    Sphere { centre: V3, radius: f64 },
+    Torus { centre: V3, axis: V3, major: f64, minor: f64 },
+    Freeform,
+}
+pub struct Edge { pub id: u32, pub faces: [u32; 2], pub polyline: Vec<V3>,
+                  pub kind: EdgeKind /* Convex, Concave, Tangent */, pub angle_deg: f64 }
+pub struct Corner { pub point: V3, pub edges: Vec<u32> }
+
+/// Blends (E2).
+pub struct Blend { pub face: u32, pub kind: BlendKind, pub supports: [u32; 2],
+                   pub sharp_edge: Vec<V3>, pub convex: bool }
+pub enum BlendKind { Fillet { r: f64 }, VariableFillet { r0: f64, r1: f64 },
+                     Chamfer { d1: f64, d2: f64 } }
+pub struct BlendChain { pub blends: Vec<u32>, pub closed: bool, pub after: Vec<u32> /* chains built first */,
+                        pub corners: Vec<CornerKind> /* Rolling, Setback(d), ChamferTriangle */ }
+```
+
+The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis, the builder, agents and tests share them.
+
+---
+
+## Part D. Roadmap
+
+### D1. Phases
+
+| Phase | Theme | Main work packages | Gate to pass |
+|---|---|---|---|
+| 0 | Foundations and quick wins | WP0.1–WP0.7 | ≥ 52/60; check v2 and metrics v2 in place; safe-trial decision made |
+| 1 | Face model | WP1.1–WP1.3 | Face types from the STL equal the originals' on ≥ 55/60 |
+| 2 | Exact sections and profiles from faces | WP2.1–WP2.4 | ≥ 54/60; rail-frame and keyed-pulley built as design trees; fewer host calls |
+| 3 | Blends, including fillets and chamfers on one part | WP3.1–WP3.5 | ≥ 57/60; tier B ≥ 16/20; blends on every route |
+| 4 | Program (feature IR) and one builder | WP4.1–WP4.3 | Goldens unchanged by the refactor; `build` takes a program; agent skill v2 |
+| 5 | Design intent v2 | WP5.1–WP5.3 | Named dimensions ≥ 70% (from 40%); flex ±10% and ±25% pass on every match |
+| 6 | New feature types | WP6.1–WP6.5 | drafted-boss and enclosure-lid match; tier C ≥ 75% |
+| 7 | Residual loop, pruning, budget | WP7.1–WP7.3 | User STLs: vertices outside tolerance halved; no new failures |
+| 8 | The user's STLs and the user interface | WP8.1–WP8.3 | Targets in WP8.1; a report panel |
+
+**Dependencies:**
+- Phase 1 needs nothing.
+- Phases 2, 3 and 6 need phase 1. Phase 3's builder also needs WP0.2's safe trial.
+- Phase 4 can start after phase 0, in parallel with phases 1–2. When it lands, phases 2, 3 and 6 emit Programs.
+- Phase 7 needs phase 4, WP0.2 and WP0.3.
+
+**Parallel tracks** for several agents:
+
+| Track | Work |
+|---|---|
+| A, geometry | 1 → 2 → 3 recognition → 6 recognition |
+| B, builder | WP0.2 → 4 → 3 builder → 7 |
+| C, evaluation | WP0.3, WP0.4, golden tiers B–D |
+| D, intent | 5, after WP4.1 |
+
+**Order for a single implementer:** WP0.1 → WP0.2 → WP0.3 → WP0.4 → WP0.5 → WP0.6 → WP0.7 → WP1.1 → WP2.1 → WP3.1–3.3 → WP4 → WP2.2–2.4 → WP5 → WP6 → WP7 → WP8.
+
+**Sizes:** S is about one session, M two or three, L four or more.
+
+### D2. Phase 0: foundations and quick wins
+
+**WP0.1 Try SolidCraft 0.53.0** (S, depends on nothing)
+- **Why:** 0.53.0 fixes fillet, chamfer and boolean cases of the kind behind 18 DP's swings, second_box's unconstrained sketches and 20mm's refusal.
+- **Do:**
+  1. Ask the user before downloading.
+  2. Install the portable build next to 0.52.0 and check its checksums.
+  3. Read its plugin notes, which mention one shared sandboxed script runtime, and confirm that WASM command plugins load unchanged.
+  4. Build with `SOLIDCRAFT_CLI=<0.53 cli> ./build.sh --zip`.
+  5. Run the golden set in portions and the user's STLs on both versions.
+- **Done when:**
+  - a per-part table for both versions is in FINDINGS.md;
+  - a decision names the target version;
+  - `build.sh` and `golden/run.py` default to it, and the manifest's runtime version is updated if needed.
+
+**WP0.2 A safe trial for any feature: spikes** (M, depends on nothing)
+- **Why:** without it, blends can't be tried, and the plugin stays conservative everywhere (B5).
+- **Do:** with `crates/probe-plugin` and `tools/probe`, on synthetic parts only, test three mechanisms and record exactly what ends a run:
+  - **A. Small size first, then try the real size in a copy.**
+    1. Add the fillet or chamfer with its size from a parameter set to a small, safe value (`min(0.01 mm, r/50)`).
+    2. Call `inspect.parameter_variants` with the real size.
+    3. Set the parameter only if the copy is clean; delete the feature if not.
+    4. Measure how often the small size itself fails on valid edges: a box, a slot, edges next to tiny faces, tangent chains.
+  - **B. Suppressed, then previewed.**
+    1. `timeline.add` with `suppressed: true`.
+    2. `config.configure {features: [F]}`, then `config.row` with F unsuppressed.
+    3. `config.preview`.
+    4. Unsuppress in the real design only if the preview is clean, then remove the row and column.
+
+    Confirm that `config.*` is allowed in a plugin manifest, and that a failing preview returns instead of ending the run.
+  - **C. `fit: reduce`.** Fillets with `fit: reduce` and `radii_applied`: which refusals does it remove (radius too large), and which remain?
+- **Done when:**
+  - a decision records the mechanism chosen and its limits;
+  - `features::try_feature` and `try_sized` are renamed so their names say what they guarantee;
+  - an API sketch for E13 is agreed.
+
+  If neither A nor B is safe, blends stay measured-only, and Phase 3 leans on `fit: reduce` and conservative grouping. Record that too.
+
+**WP0.3 Check v2, part 1** (M, depends on nothing)
+- **Why:** B4.
+- **Do (E12):**
+  - Exact distances to cones, spheres and tori from `model.faces`.
+  - p50, p95 and p99 each way; the share of STL vertices beyond tolerance.
+  - The top 10 **residual regions**: connected vertices beyond tolerance, each with:
+    - its size, centroid and bounding box;
+    - its largest deviation;
+    - its sign: missing material (STL outside the rebuild) or extra (inside).
+  - Put them in the reply and the report.
+  - Keep the verdict's definition, and add the new numbers beside it.
+- **Done when:** unit tests cover each surface's distance and the region clustering; the HYDRO_5 torus artifact is gone; the golden results are unchanged except for more accurate numbers.
+
+**WP0.4 Metrics v2 and a harness for the user's STLs** (S, depends on WP0.3)
+- **Do:**
+  - `golden/run.py` records:
+    - the share beyond tolerance and p95;
+    - **tree similarity**: the plugin's feature kinds mapped to design kinds (`edge round` → fillet, `outline trim` → cut and so on), compared with `design.json`'s kinds (Jaccard index of the multisets);
+    - named-dimension recall, counting named sketch dimensions too;
+    - the share of sketches at 0 degrees of freedom;
+    - flex pass rate;
+    - whether the slab fallback was used.
+  - REPORT.md gains those columns.
+  - A new `tools/user_runs.py` runs a list of STL paths and appends one row per run to a CSV outside the repository. The user's files are never committed.
+- **Done when:** both reports show the new columns, with today's baseline recorded in FINDINGS.md.
+
+**WP0.5 Code health, part 1** (S, depends on nothing)
+- **Do:**
+  - Replace `features::LOOSE` with a field in `Settings`.
+  - Add a typed error `PluginError::KernelRefused { command, detail }` where a refusal is recognisable, and keep strings for the rest.
+  - Move the thresholds into `stlr-core/src/thresholds.rs`, each with its decision number.
+  - Remove `probe_size`, or implement it per WP0.2.
+  - Fix the `rounds.rs` leftovers.
+  - Add a uniform-grid spatial index (`stlr-core/src/index.rs`) for vertex and triangle queries, and use it in `cap_point`, `countersink` and `build_trims`' `clear`.
+- **Done when:** behaviour is unchanged (goldens identical) and clippy is clean.
+
+**WP0.6 rail-frame's 26 mm feature tree** (S, depends on nothing)
+- **Do:**
+  1. Rebuild the golden with the slab fallback disabled for the run (a debug option, not shipped).
+  2. Find which extrude or join is wrong, then fix it or log it as a decision.
+  3. Add a plugin test from a smaller part with the same structure (walls with windows, joined by rails along X).
+- **Done when:** rail-frame matches through `features`, not `slabs`.
+
+**WP0.7 Blends on every route** (S–M, depends on WP0.2 succeeding)
+- **Do:**
+  - Build the several-sides and turned routes' main side with `rounds: true` and `fillets: true`, with every fillet and chamfer going through the safe trial.
+  - Measure the user's STLs before and after. Their residuals are expected to fall a lot if blends are the main cause.
+  - WP3 later replaces this with the general blend builder.
+- **Done when:** user STL metrics are recorded, with no golden regression.
+
+### D3. Phase 1: face model
+
+**WP1.1 Face segmentation and surface fitting** (L)
+- **Do:**
+  - E1 in `stlr-core/src/faces.rs`, with fits in `stlr-core/src/fit3d.rs`.
+  - A dev example, `examples/faces.rs`, that prints an STL's face graph.
+- **Done when:**
+  - unit tests pass on each surface type, tessellated with vertices staggered the way SolidCraft's exporter does, and with 1e-6 noise;
+  - fuzz tests find no panic;
+  - on the golden set, the distinct surfaces found in each STL equal the original body's (`model.faces` of `original.sc`: type and rounded parameters) on at least 55 of 60 parts, and every difference is explained.
+
+**WP1.2 The face model in `analyse`** (S)
+- **Do:** `analyse` reports faces by type, blends found (once WP3.1 exists), and candidate shells and drafts, for agents and debugging.
+
+**WP1.3 Performance and memory** (S)
+- **Done when:** 100,000 triangles segment in under 2 s natively, and 500,000 fit in the plugin's 128 MiB. Use flat arrays, as `mesh.rs` does.
+
+### D4. Phase 2: exact sections and profiles from faces
+
+**WP2.1 2.5D sections from wall faces** (M)
+- **Do:**
+  - E4: each slab's outline is the trace of the wall faces spanning it. Lines come from planes and arcs from cylinders, chained through the face graph, with cap-edge blends ignored.
+  - The result replaces `fit_curves_to_section` on the extrusions route and the main side.
+  - The old reader stays as a fallback and as a cross-check in debug builds.
+  - Levels come from caps and from blend supports (sharp levels).
+- **Done when:** enclosure-lid's base is 80 × 50; no golden regresses; there are fewer host calls (record the time per part).
+
+**WP2.2 Other sides from faces** (M)
+- **Do:** each side's outline comes from its own walls, so sample heights and "fullest section" heuristics go. Openings are the side's concave wall loops, and additions and trims the differences between the outlines.
+- **Done when:** keyed-pulley matches; cross-drilled, cable-clip and keyed-shaft still match; the Dyson mount's "the Z side was not read" note is gone.
+
+**WP2.3 Turned profile from coaxial faces** (M)
+- **Do:**
+  - Each face turning about the axis gives an exact profile segment in (radius, height):
+    - a coaxial cylinder gives a line at constant radius;
+    - a plane square to the axis gives a line at constant height;
+    - a coaxial cone gives a slanted line;
+    - a coaxial torus or a sphere centred on the axis gives an arc.
+  - The segments are chained through the face graph.
+  - Faces that don't turn about the axis become secondary features (holes, lugs, flats, keyways).
+  - The 8-angle vote stays as a fallback.
+- **Done when:** every turned golden still matches, and HYDRO_5 stays within tolerance.
+
+**WP2.4 Sharp levels** (S)
+- **Do:** levels are taken from caps and from where blend supports would meet. A round's band no longer splits a slab.
+
+### D5. Phase 3: blends, including fillets and chamfers on one part
+
+**WP3.1 Blend recognition** (L, depends on WP1.1)
+- **Do:** E2: fillets with rolling-ball radii, chamfers with setbacks or an angle, chains, corners, variable radii, convex and concave. Output BlendChains with supports and virtual sharp edges.
+- **Done when:** on goldens 51–60, chamfered-cube, filleted-cube, enclosure-lid and the turned parts, every blend in `build.json` is found with the right kind and size within 1 µm. Tests use synthetic meshes.
+
+**WP3.2 Blend order** (M, depends on WP3.1)
+- **Do:** E3's rules R1–R7 build a dependency graph. Where it's ambiguous, both orders are tried through safe trials.
+- **Done when:** tier B parts whose topology differs by order are each built in the right order.
+
+**WP3.3 Blend builder** (L, depends on WP3.1, WP3.2 and WP0.2)
+- **Do (E3):**
+  - Map each chain to the rebuilt body's edges after each step.
+  - Group the edges into features.
+  - Choose `tangent_chain`, `corner`, `setbacks`, `distance2`/`angle`/`flip` and `type: variable`.
+  - Work down a fallback ladder when a trial fails.
+  - Record provenance.
+- **Replaces** `rounds.rs` and the fillet half of `recipe.rs` (outline-corner fillets become part of the same mechanism).
+
+**WP3.4 One blend builder on every route** (S, depends on WP3.3)
+- **Do:** the turned and several-sides routes use it. Turned profiles drop their chamfers into features where E3's rules say so.
+
+**WP3.5 Golden tier B: 20 blend parts** (M, can start at once)
+- **Do:** define the parts in G1 tier B, check them with `check_parts.py`, and freeze them as parts 61–80.
+- **Done when:** frozen and run once. Targets after WP3.3: filleted-cube, chamfered-cube, round-top-plate and rounded-slot match, and tier B ≥ 16/20.
+
+### D6. Phase 4: Program and one builder
+
+**WP4.1 The Program schema** (M)
+- **Do:** `stl-rebuild.program/1` (E14) as Rust types with `serde` in `stlr-core/src/program.rs`. Every feature the plugin makes today has a Program form: extrude, pocket, hole with pattern, fillet, chamfer, revolve, partial revolve, side extrude, trim.
+- **Done when:** a JSON schema is written and round-trip tests pass.
+
+**WP4.2 The builder executes Programs** (L)
+- **Do:**
+  - `rebuild.rs`, `features.rs`, `multi.rs` and `turned.rs` produce Programs, and one builder (`stlr-plugin/src/builder.rs`) executes them.
+  - It records which SolidCraft feature and parameter came from which Program feature.
+  - It keeps one coordinate lattice across all features: every value snapped or anchored once, globally, so touching faces from different features share numbers exactly (the main defence against #22139-type refusals).
+- **Done when:** this is a pure refactor and the golden results are identical.
+
+**WP4.3 Programs in the entries and the agent skill** (M)
+- **Do:**
+  - `analyse` returns candidate Programs. `build` accepts a Program, and still accepts `recipe/1`.
+  - The Program is saved in the design.
+  - The skill and the Assistant prompt (`agent/`) explain the Program edits an agent may make: change a kind or size, drop a feature, add one for a residual region, set symmetry, rename. They also say how to compare checks.
+- **Done when:** the agent trial is repeated with Program edits on 5 parts, with each edit's effect on the check recorded.
+
+### D7. Phase 5: design intent v2
+
+**WP5.1 Named sketch dimensions and constraints** (L)
+- **Do:** E9: datum choice, dimension roles, names, symmetry, equal constraints, and parameter sharing.
+- **Done when:** named-dimension recall on the golden set is ≥ 70% (from 40%); every sketch is at 0 degrees of freedom; flex at ±10% and ±25% passes on every matching part.
+
+**WP5.2 Patterns, mirror and standard holes** (M)
+- **Do:** E8 and E7's sizing: patterns of any feature, including partial circular ones; mirror; ISO 273 clearance holes with their fit; tap drills when threads are present.
+
+**WP5.3 Snap policy v2** (S)
+- **Do:** a value may move to the coarsest preferred value (1, 0.5, then 0.1 mm) beyond the current tenth of the tolerance, but only if the **whole** rebuild's check stays within tolerance. Each snap is logged in the reply.
+
+### D8. Phase 6: new feature types
+
+| WP | Feature | Spec | Done when |
+|---|---|---|---|
+| WP6.1 (M) | Draft and taper | E5 | drafted-boss matches; tier C draft parts match |
+| WP6.2 (M) | Shell | E6 | enclosure-lid matches; inner rounds aren't built twice |
+| WP6.3 (M) | Hole stacks on any axis, drill points, threads | E7 | tier C hole parts match; a modelled M10 thread is recognised |
+| WP6.4 (L) | Face-graph features: slots, keyways, steps, grooves, ribs, bosses on side faces | E10 | arch-rack matches; tier C ≥ 75% |
+| WP6.5 (stretch) | Revolved cuts on prisms (a hex nut's cone chamfer), sweeps and pipes | E10 | tier D stretch parts |
+
+### D9. Phase 7: residual loop
+
+- **WP7.1 (L) Candidates from residual regions** (E11):
+  - Generate candidate features for each region and try up to 12 at a time in one `inspect.parameter_variants` call.
+  - Keep the best and repeat until nothing improves or the budget runs out.
+- **WP7.2 (M) Pruning:**
+  - Drop each feature whose removal doesn't make the check worse.
+  - Merge adjacent extrudes with the same outline.
+  - Fold duplicate parameters.
+- **WP7.3 (M) Budget and Continue:**
+  - A wall-clock budget field.
+  - Cancel keeps the best so far.
+  - The search state is saved in the design, and a `continue` entry resumes it.
+
+### D10. Phase 8: the user's STLs and the interface
+
+- **WP8.1 (M) The user's STLs:**
+  - Profile each one's residual regions with check v2, and classify them: blend, side feature, text, freeform, kernel refusal.
+  - Fix what the phases above should cover, and document the rest.
+  - Targets for the share of vertices outside tolerance:
+
+    | STL | Target |
+    |---|---|
+    | perno stond | < 10% |
+    | Dyson | < 5% |
+    | 18 DP | < 15% |
+    | second_box | < 20% |
+    | 20mm | builds, if 0.53.0's kernel allows |
+- **WP8.2 (M) Report panel:** a docked panel (0.53.0's UI-kit tree panels) showing:
+  - the verdict, residual regions (click to view) and features with their provenance;
+  - the flex results;
+  - buttons to rebuild with a different choice.
+- **WP8.3 (S) Leftovers:**
+  - Freeform and text regions stay in the hidden reference body and are listed with their area and location.
+  - An option to leave them out of the verdict, clearly labelled: the verdict then reads "within tolerance except N listed regions", never plain "within tolerance".
+
+---
+
+## Part E. Component specifications
+
+Each component has four parts:
+- **Detect:** what in the STL identifies it.
+- **Model:** how it's represented.
+- **Generate:** the SolidCraft commands that build it.
+- **Verify:** how it's tested.
+
+All algorithms must be written from first principles or from published papers. No code from other CAD tools; see Part H.
+
+### E1. Face model
+
+- **Detect:**
+  1. **Flat faces:** reuse `segment.rs`'s flat regions (coplanar within 0.2°).
+  2. **Curved faces:** within each smooth patch, grow faces by fitting.
+     - Seed at the largest unlabelled triangle and fit candidate surfaces to its neighbourhood's **vertices**. Vertices are exact on a CAD STL; facet normals lean by the chord angle.
+     - Grow breadth-first while each new triangle's three vertices lie within ε of the surface. Refit each time the face doubles.
+     - ε = max(2e-5 × the part's diagonal, 1e-4 mm), so float32 noise passes and a real change of surface does not.
+     - Prefer the simplest surface that fits: plane, then cylinder or sphere, then cone, then torus.
+  3. **Merge** adjacent faces on the same surface (parameters within ε). Exporters split periodic faces.
+  4. **Freeform:** whatever is left is grouped into connected faces marked `Freeform`.
+  5. **Edges** are the boundaries between faces, each with its polyline, angle and kind:
+     - `Tangent` under 2°;
+     - otherwise `Convex` or `Concave`, judged by whether the outward normals turn away from or towards each other across the edge.
+  6. **Corners** are points where three or more faces meet.
+- **Surface fits:**
+
+  | Surface | Fit |
+  |---|---|
+  | Plane | Least squares on the vertices. |
+  | Cylinder | Axis: the least eigenvector of Σ a·n nᵀ, as `prism::cylinder_axes` does. Then a circle fit of the vertices projected square to the axis (Kåsa, then geometric Gauss–Newton), then a joint refinement. |
+  | Cone | Its unit normals lie on a circle of the unit sphere. A plane fitted to the normals gives the axis (the plane's normal) and the half angle (from its offset). The apex and the axis position come from a line fit in the (radius, height) half-plane. |
+  | Sphere | Algebraic least squares, then geometric refinement. |
+  | Torus | Axis: the distinct eigenvector of the normals' scatter. Its position: the point nearest all normal lines. Then a circle fit in the (radius, height) half-plane gives the major and minor radii. |
+
+  Reject any fit whose largest vertex residual exceeds ε.
+- **Model:** `FaceModel` (C2).
+- **Generate:** nothing directly. E2–E12 use it.
+- **Verify:**
+  - Synthetic meshes of each surface, staggered and noised.
+  - Blends between planes, between a plane and a cylinder, and three blends at a corner.
+  - Golden face-type agreement (WP1.1).
+  - Fuzz: no panic, bounded time.
+
+### E2. Blend recognition
+
+- **Detect a fillet face:**
+  - It is a cylinder, torus or sphere (or freeform, for variable radii).
+  - It is a strip: long along one direction, narrow across it.
+  - It is **tangent** to both faces along its long sides; those are its supports.
+  - Its radius is small next to them. A boss's wall is a cylinder tangent to nothing along its length.
+- **Measure a fillet** by rolling ball:
+  1. Sample stations along the strip.
+  2. At each, take the face's vertices in a thin slab square to the strip and fit a circle. Its radius is r(s), and the circle must be tangent to both supports within ε.
+  3. r constant within ε gives a constant radius. r linear in s gives `VariableFillet(r0, r1)`. Anything else is reported as a residual, not guessed.
+  4. On a torus face, r is the minor radius, cross-checked by the stations.
+- **Detect a chamfer face:**
+  - It is a plane or cone strip, meeting both supports at a **non-tangent** angle, with its two long edges lying on the supports.
+  - Measure d1 and d2 as the distances from the virtual sharp edge along each support. Equal values give `distance`. Unequal values give `distance` and `distance2` (or `angle` when atan(d2/d1) is a round angle such as 30° or 60°).
+  - SolidCraft's first face is "the one facing up most"; use `flip` to match.
+- **Virtual sharp edge:** the intersection of the two supports, trimmed to the blend's extent.
+
+  | Supports | Intersection |
+  |---|---|
+  | Plane and plane | A line |
+  | Plane and cylinder (axis in the plane) | A line |
+  | Plane and cylinder (axis square to the plane) | A circle |
+  | Plane and coaxial cone | A circle |
+  | Anything else | A traced polyline |
+- **Chains:** blends joined end to end through tangent edges, with equal kind and size, form a `BlendChain` (closed when it loops).
+- **Corners** where three or more chains meet:
+  - a sphere patch of the same radius is `Rolling`;
+  - a freeform patch starting at a distance d along each edge is `Setback(d)`;
+  - a small planar triangle between three chamfers is `ChamferTriangle`.
+- **Made by another feature:** blends that are offsets of outer blends by a shell's thickness are marked as made by the shell (E6). Identical blends on each copy of a patterned feature are marked as part of the pattern (E8).
+- **Model:** `Blend`, `BlendChain` (C2). The sharp model is the face model with blend faces removed and supports extended to their sharp edges. The section readers (E4) and recognisers (E5–E10) use it.
+- **Verify:** see WP3.1, including the mixed cases in Part F.
+
+### E3. Blend building, with fillets and chamfers on the same part
+
+**Order rules.** These build the dependency graph between chains; a chain is built after everything it depends on.
+
+| Rule | Situation | Order |
+|---|---|---|
+| R1, support | Chain B's support face is a face of chain A. A round over the top edge of a part whose vertical edges are rounded rides on those rounds (golden round-top-plate). | A before B |
+| R2, wrap-around | Chain B contains cone or torus pieces coaxial with chain A's cylinders. A chamfer or round that runs round a filleted corner. | A before B |
+| R3, end trimming | Chains A and B end at the same corner, and A's face is bounded there by B's surface (A ends on B). | A before B |
+| R4, shared corner | Chains meeting in a `Rolling` or `Setback` corner were made together. | One feature (same size), or the same order level with `corner` and `setbacks` |
+| R5, shell and draft | Draft before blends. Outside blends before the shell (the shell offsets them). Blends made by the shell are not built. Blends inside after the shell. | As stated |
+| R6, holes, pockets, patterns | A hole's or pocket's rim blends come after the hole or pocket. Blends identical on every copy of a pattern are patterned with the feature (`features: [boss, foot fillet]`), unless the pattern was made first and blended after (blends then differ at copies touching each other). | As stated |
+| R7, ambiguity | When the rules leave an order open and the outcomes differ. | Try both through safe trials, and keep the lower residual |
+
+**Edge mapping.**
+1. After building the sharp body, and again after each blend feature, call `model.edges`.
+2. Match each virtual sharp edge to the rebuilt edges lying along it: the middle within tolerance of the curve, and the ends on it. One virtual edge may be several rebuilt edges.
+3. Pick by middle points. Never by indexes, which change.
+
+**Grouping.**
+- One feature per kind and size at each order level, as a designer would ("Fillet R2: 12 edges").
+- `tangent_chain: true` only when the rebuild's tangent chain from a picked edge is exactly the STL chain's edge set. Otherwise false, with every edge picked.
+
+**Options.**
+- `corner: rolling` (the default) for sphere corners.
+- `corner: g2` with `setbacks` for setback corners.
+- Chamfers: `distance2` or `angle`, with `flip` to choose the first face.
+- `type: variable` with `radius`, `radius2` and `start` for variable fillets.
+
+**Fallback ladder**, each step through the safe trial:
+1. The feature as grouped.
+2. The same with `fit: reduce`. Accept only if every `radii_applied` is within tolerance of the measured radius; otherwise the edge stays a residual.
+3. Split the group by chain.
+4. Split by edge.
+5. Leave the edge sharp, with a note naming it and its measured size.
+
+**Generate.** Example: the cover block of F1.
+
+```json
+{"command": "solid.fillet",  "params": {"body": "Cover", "edges": [[-40,-25,10],[40,-25,10],[40,25,10],[-40,25,10]], "radius": "corner_radius", "tangent_chain": false}}
+{"command": "solid.chamfer", "params": {"body": "Cover", "edges": [[0,-25,20]], "distance": "top_chamfer", "tangent_chain": true}}
+{"command": "solid.fillet",  "params": {"body": "Cover", "edges": [[0,-25,0]], "radius": "bottom_round", "tangent_chain": true}}
+```
+
+**Verify:** tier B (G1), and Part F's F1 as a golden part.
+
+### E4. Sections and profiles from faces
+
+- **2.5D, for direction d:**
+  1. The walls are the faces whose surface is a plane parallel to d or a cylinder with axis d. Sloped walls are E5's.
+  2. Each wall traces a line or circle in the sketch frame.
+  3. Its height range along d comes from its vertices. Where it ends at a cap-edge blend, the range extends to that blend's other support, the cap's level (the sharp level).
+  4. A slab's outline is the walls spanning it, trimmed and chained through the face graph:
+     - wall–wall edges are corners;
+     - vertical fillets are arcs between their supports, which `remove_fillets` turns into Fillet features as now;
+     - vertical chamfers are short lines between their supports, marked for E3 as chamfer chains on vertical edges.
+  5. Faces that aren't walls of d (a cross hole, another side's slot) don't affect the outline at all.
+  6. The result is `SlabSection` loops, fed to `recipe::build` unchanged.
+- **Turned, about axis a:** the faces turning about a give exact (radius, height) segments (WP2.3). They are chained in order, and the half profile is closed along the axis.
+- **Generate:** no new commands. The same sketches, from exact numbers, with no `fit_curves_to_section` calls.
+- **Verify:** for every golden part, the outline from faces equals the sharp model's true outline (from `build.json`'s dimensions) within 1 µm. In debug builds, compare it with the slice reader.
+
+### E5. Draft and taper
+
+- **Detect:**
+  - Planar faces whose normal n meets d at a constant angle: n·d = ±sin α, the same α for a set of faces around an outline.
+  - Cones coaxial with an axis parallel to d, with half angle α.
+  - The neutral level is where the outline equals the sketch's, usually the base cap.
+  - `prism::kind` must return `Draft(α)` for such patches instead of "neither".
+- **Generate:**
+  - When a whole extrude's outline is drafted uniformly: `solid.extrude` with `taper` (sign by direction), or `taper` and `taper2` for two sides.
+  - When some faces are drafted: build straight, then `solid.draft {faces, angle, neutral: {origin, normal}, pull}`.
+  - Draft before blends (E3, R5).
+- **Verify:** drafted-boss, and tier C drafted parts (a drafted pocket, a drafted boss with a hole, a box with 2° walls and a floor fillet).
+
+### E6. Shell
+
+- **Detect:**
+  - For each outer face, look for an inside offset at the same distance t: a parallel plane facing the other way, a coaxial cylinder at r ± t, a torus with minor radius ± t, a concentric sphere.
+  - If at least 80% of the outer area has offsets at one t, it's a shell.
+  - Outer faces with no offset are the **opening**, the removed faces.
+  - Inner faces that are offsets, including inner rounds, are made by the shell.
+  - What's left inside (bosses, ribs) is a feature after the shell.
+- **Generate:**
+  1. The outer solid, with its outside blends.
+  2. `solid.shell {faces: [a point on each opening face], thickness: "wall_thickness", direction: "inside"}`.
+  3. The inner features: bosses as extrudes from the inside face, holes, ribs.
+- **Verify:** enclosure-lid; tier C shelled box variants.
+
+### E7. Holes v2 and threads
+
+- **Detect:** a concave cylinder on any axis, through the face model rather than slabs. Then its **stack**, the coaxial faces in order from the mouth:
+
+  | Faces at the mouth or bottom | Hole |
+  |---|---|
+  | A cone (82°, 90°, 100° or 120°) at the mouth | Countersink |
+  | A larger cylinder, then a flat annulus | Counterbore |
+  | A cone at the bottom (118° or 120°) | Drilled blind hole (`tip_angle`) |
+  | A flat bottom | Blind |
+  | Open at both ends | Through |
+
+  The start face is found with a ray (`onto_surface`, already in place).
+- **Standard sizes:**
+  - A diameter equal to an ISO 273 clearance (fine, normal or loose) for an M size becomes `clearance: "Mx"` with that fit.
+  - A counterbore matching an ISO 4762 head becomes `head: "ISO 4762"`.
+  - A tap-drill diameter is only a suggestion in the reply ("may be an M8 tapped hole"), never built as a thread unless threads are seen.
+- **Threads:**
+  - **Detect:** a near-cylindrical region whose vertices' radius oscillates between a minor and a major diameter, with period p along the axis (helical faces).
+  - **Generate:**
+    - external: build the plain cylinder at the major diameter, then `solid.thread {face, designation: "M10x1.5", modeled: true}`;
+    - internal: `solid.hole {thread: "M10", modeled: true}`.
+- **Verify:** tier C hole parts.
+
+### E8. Patterns, mirror and symmetry
+
+- **Detect:**
+  - Group congruent Program features: same kind, the same sketch loop up to a rigid transform, the same depth and start type.
+  - Lattices of translations give a linear or 2D pattern, including slanted directions.
+  - Rotations about one axis give a circular pattern: `count`, plus `angle` for a partial arc ("partial arcs include both ends").
+  - Pairs related by a reflection give a mirror. Symmetry planes of the whole part, found by mapping faces onto faces under reflection, make sketches symmetric (E9) and pair features for `solid.mirror`.
+- **Generate:**
+  - `solid.pattern.rectangular {features, dir1, count1, spacing1, dir2?, count2?, spacing2?}`.
+  - `solid.pattern.circular {features, axis: {origin, dir}, count, angle?}`.
+  - `solid.mirror {features, plane}`.
+- **Verify:** tier C patterned slots and bosses, a partial bolt circle, a mirror-symmetric bracket. The goldens' patterned holes must stay patterned.
+
+### E9. Sketch intent v2
+
+- **Datum:**
+  - Put the sketch's origin where the designer probably did: on the part's symmetry axes when it has them, else at a corner of the base outline, else the world origin.
+  - Constrain the outline to it (coincident or symmetric).
+- **Dimension roles:**
+
+  | Role | Dimensioned as |
+  |---|---|
+  | Overall | The outline's length and width (`<feature>_length`, `<feature>_width`). |
+  | Openings | Width and length, position from the datum edges. |
+  | Round edges | Radii, unless they are Fillet features. |
+  | Slanted lines | Angles. |
+  | Walls | Thickness, for pairs of parallel lines bounding a wall. |
+  | Hole positions | From datum edges, or the pattern's first hole. |
+- **Constraints:** equal lengths and radii; symmetry about the datum axes when the outline is symmetric; concentric arcs.
+- **Names:**
+  - Create named parameters as dimensions are added (`sketch.dimension {value: "plate_length = 80"}`), or rename SolidCraft's `dN` parameters afterwards (`parameters.rename`).
+  - Equal values with the same role share one parameter, through `=` expressions.
+- **Keep:** degrees of freedom at 0 (`sketch.solve`), and the flex test at ±10% and ±25%.
+- **Verify:** named-dimension recall (WP0.4's metric) against each golden's `design.json`.
+
+### E10. Face-graph features
+
+Work on the faces the main reading leaves unexplained, grouped into connected sets. Each group is matched against patterns on the attributed adjacency graph (faces as nodes, edges labelled convex, concave or tangent):
+
+| Pattern in the face graph | Feature | Built with |
+|---|---|---|
+| Two parallel planar walls facing each other, a floor between them with concave edges, open at one or both ends, rounded ends optional | Slot or keyway | A sketch on the face it opens from; extrude cut to the floor (`distance`, or `to` the floor) |
+| A wall and a floor, open at the sides | Step | Extrude cut from the side |
+| A ring of coaxial concave faces on a turned part (rectangular or round section) | Groove: O-ring, circlip | In the revolve profile, or a revolve cut |
+| A thin slab between two parallel planes, joined by concave edges | Rib or web | `solid.rib {sketch, curves, thickness, depth}`, or an extrude of the rib's outline |
+| A convex cylinder with a cap on a face that isn't a cap of the main direction | Boss on a side | Extrude join from that face (sketch on it), through the safe trial |
+| A cone cutting a prism's top edges (a hex nut's chamfer) | Revolved cut | `solid.revolve` cut of a triangle about the axis |
+| Many small faces on a planar face | Text or embossing | Not built. Reported as a leftover (WP8.3) |
+
+- **Verify:** tier C slot, keyway, step, rib and groove parts; arch-rack's rails ending in posts (a bar along X ending on the posts' cylinders: extrude `to` the cylinder face, with `extend_to_face`).
+
+### E11. Residual loop and pruning
+
+- **Input:** check v2's residual regions, each with:
+  - its sign: missing material (the STL outside the rebuild) or extra;
+  - its dominant face types from E1;
+  - its area and largest deviation.
+- **Candidates per region:**
+
+  | Region | Candidates |
+  |---|---|
+  | Missing material on a convex patch | An addition from the region's dominant normal, or a boss |
+  | Extra material | A pocket, trim or hole from the dominant normal of the STL faces under it |
+  | A blend band | The measured fillet or chamfer (E2) |
+  | Freeform or text | None (a leftover) |
+- **Trials:**
+  - Each candidate becomes a Program feature, parked or sized per E13.
+  - Batch up to 12 candidates per `inspect.parameter_variants` call.
+  - Score each one: share beyond tolerance, then mean deviation, then the volume guard.
+  - Keep the best that improves the score, and repeat until nothing improves or the budget is spent.
+- **Pruning:**
+  1. For each feature, a variant with it removed: suppressed by configuration (WP0.2's mechanism B), or for parked features, moved away.
+  2. Drop the feature if the score doesn't get worse.
+  3. Merge adjacent extrudes with the same outline, and fold parameters with equal values and roles.
+- **Verify:** planted faults:
+  - a missing boss;
+  - an extra pocket;
+  - a blend left sharp.
+
+  Each must be found and fixed, or reported, by the loop.
+
+### E12. Check v2
+
+- **Exact surfaces:** plane, cylinder, cone, sphere and torus from `model.faces`. Only splines and "other" faces use the mesh with the chord allowance, and the reply counts how many points were measured that way.
+- **Statistics each way:** max, mean, p50, p95, p99, and the count and share beyond tolerance.
+- **Residual regions:**
+  1. Cluster the STL vertices beyond tolerance through the mesh's edge adjacency.
+  2. For each region, record: vertex count, area, centroid, bounding box, largest deviation and where it is, the faces it lies on (E1, when available), and its **sign**.
+  3. The sign comes from (STL point − nearest rebuilt point) · the rebuilt face's outward normal. Where that is unclear, use `inspect.classify_points`, up to 256 points per call.
+- **Volume:** reported with the expected faceting bias (each curved face's chord sag), so a difference beyond it is flagged.
+- **Verdict:** unchanged: both maxima within tolerance. The new numbers sit beside it, and the leftovers option (WP8.3) is labelled separately.
+- **Verify:** unit tests for each surface type's distance and projection, for the clustering, and for the sign.
+
+### E13. The safe-trial layer
+
+One API used by every builder:
+
+```rust
+pub enum Trial { Kept { volume_delta: f64 }, Refused { error: String } }
+pub enum How {
+    Parked { offset_param: String },                   // decision 89: sketch-based extrude/cut
+    Sized { size_param: String, safe: f64, real: f64 }, // WP0.2 mechanism A: fillet, chamfer, shell, draft
+    Suppressed,                                         // WP0.2 mechanism B: anything, via config.preview
+}
+pub fn trial(def: Value, how: How) -> Result<Trial, String>;
+pub fn trials(batch: Vec<(Value, How)>) -> Result<Vec<Trial>, String>; // up to 12 per variants call
+```
+
+**Rules:**
+- No feature is added to the design except through `trial`.
+- Base extrudes count as safe only after validating their sketch's profile (closed, unambiguous, not a sliver).
+- After a `Refused`, the design must be exactly as before: the feature, its sketch and its parameters are deleted.
+- Each refusal is logged with its error, in the notes and in the Program's provenance.
+
+### E14. Program, entries and agent workflow v2
+
+**Schema `stl-rebuild.program/1`:**
+
+```json
+{
+  "schema": "stl-rebuild.program/1",
+  "units": "mm",
+  "body_name": "Cover",
+  "parameters": [
+    {"name": "plate_length", "value": 80, "role": "outline.length", "comment": ""},
+    {"name": "corner_radius", "value": 6, "role": "fillet.radius"}
+  ],
+  "features": [
+    {"id": "f1", "kind": "extrude", "name": "Base",
+     "sketch": {"plane": {"world": "XY", "offset": 0},
+                "loops": [[{"line": [[0, 0], [80, 0]]}, "..."]],
+                "dimensions": [{"name": "plate_length", "type": "length", "curve": 0}],
+                "constraints": [{"symmetric": ["l1", "l3"], "about": "y_axis"}]},
+     "extent": {"distance": "plate_height", "direction": "positive"}, "operation": "new",
+     "explains": {"faces": [1, 2, 3, 4, 5, 6], "area_mm2": 9400.0}, "confidence": 1.0},
+    {"id": "f2", "kind": "fillet", "after": ["f1"],
+     "edges": [{"sharp_edge": [[0, 0, 0], [0, 0, 20]]}],
+     "radius": "corner_radius", "tangent_chain": false, "corner": "rolling"}
+  ],
+  "leftovers": [{"region": 3, "kind": "text", "area_mm2": 42.0}]
+}
+```
+
+**Rules:**
+- Edges and faces are referred to by geometry (sharp-edge endpoints, points on faces), resolved at build time. Never by SolidCraft indexes or names.
+- `analyse` returns candidate Programs. `build` takes a Program or a `recipe/1`. The last Program is saved in the design (`storage@0.1`).
+- **Agent workflow v2:**
+  1. analyse;
+  2. choose;
+  3. build;
+  4. read the check's residual regions;
+  5. edit the Program: change a kind or size, drop or add a feature, set symmetry, rename;
+  6. build again;
+  7. compare checks, reporting both;
+  8. name.
+
+  The check stays the user's tolerance, and an edit that makes the part worse is reported as worse.
+
+---
+
+## Part F. Worked examples
+
+### F1. A cover block with fillets and chamfers on the same part
+
+**The part:** an 80 × 50 × 20 block.
+- Vertical edges R6.
+- The top outline chamfered 1.5, running round the R6 corners.
+- The bottom outline rounded R1.
+- Four Ø6.6 through holes on a 60 × 30 grid, each top edge chamfered 0.5.
+
+**What the face model shows:**
+
+| Faces | Meaning |
+|---|---|
+| 1 top and 1 bottom plane | Caps |
+| 4 side planes, each narrowed at both ends | Walls |
+| 4 vertical cylinders R6, tangent to the side planes | Fillets on the vertical edges |
+| Top band: 4 planes at 45° and 4 cone pieces coaxial with the R6 cylinders, one tangent loop, meeting the walls and the top at an angle | One chamfer chain, 1.5 × 1.5. Its cones wrap the R6 fillets (R2), so the R6 fillets came first. |
+| Bottom band: 4 cylinders R1 and 4 torus pieces round the R6 axes | One fillet chain, also after the R6 fillets |
+| 4 cylinders R3.3 open at both ends | Through holes. Their centres form a 2 × 2 grid. |
+| A small 45° cone at each hole's top, 0.5 wide | A chamfer, not a countersink: much narrower than the hole, so the size rule says chamfer |
+
+**The Program,** in order (the order follows E3's rules):
+1. Base: a rectangle 80 × 50, symmetric about the origin; extrude 20. Parameters `plate_length`, `plate_width`, `plate_height`.
+2. Fillet R6 on the 4 vertical edges (`corner_radius`).
+3. Hole Ø6.6 through from the top, then a 2 × 2 rectangular pattern, 60 × 30 (`hole_diameter`, `hole_pitch_x`, `hole_pitch_y`). Ø6.6 is ISO 273's normal clearance for M6, so it becomes `clearance: "M6", fit: "normal"`.
+4. Chamfer 1.5 on the top outline (`top_chamfer`): one pick, `tangent_chain: true`.
+5. Fillet R1 on the bottom outline (`bottom_round`): one pick, `tangent_chain: true`.
+6. Chamfer 0.5 on the 4 holes' top edges (`hole_chamfer`).
+
+Steps 4 and 5 depend on 2. Step 6 depends on 3. Steps 4–6 are independent of each other.
+
+**Commands.** Each runs through a safe trial. Picks are re-read from `model.edges` after each step:
+
+```json
+{"command": "solid.box", "params": {"length": "plate_length", "width": "plate_width", "height": "plate_height", "corner": [-40, -25, 0], "body_name": "Cover"}}
+{"command": "solid.fillet", "params": {"body": "Cover", "edges": [[-40,-25,10],[40,-25,10],[40,25,10],[-40,25,10]], "radius": "corner_radius", "tangent_chain": false}}
+{"command": "solid.hole", "params": {"position": [-30,-15,20], "clearance": "M6", "fit": "normal", "targets": ["Cover"]}}
+{"command": "solid.pattern.rectangular", "params": {"features": ["Hole1"], "dir1": [1,0,0], "count1": 2, "spacing1": "hole_pitch_x", "dir2": [0,1,0], "count2": 2, "spacing2": "hole_pitch_y"}}
+{"command": "solid.chamfer", "params": {"body": "Cover", "edges": [[0,-25,20]], "distance": "top_chamfer", "tangent_chain": true}}
+{"command": "solid.fillet", "params": {"body": "Cover", "edges": [[0,-25,0]], "radius": "bottom_round", "tangent_chain": true}}
+{"command": "solid.chamfer", "params": {"body": "Cover", "edges": [[-26.7,-15,20],[33.3,-15,20],[-26.7,15,20],[33.3,15,20]], "distance": "hole_chamfer", "tangent_chain": false}}
+```
+
+(The base would really be a sketch with an extrude, as the plugin builds it. `solid.box` keeps the example short.)
+
+**What would tell the other order:** had the chamfer been made before the R6 fillets, the STL would have mitred chamfer corners (no cones), and the R6 cylinders would end on the chamfer planes. R3 then puts the chamfer first. The golden tier B includes both versions (B1 and B2).
+
+### F2. A drafted, shelled enclosure with bosses
+
+**The part:**
+- 100 × 60 × 30 outside, open at the bottom.
+- Side walls drafted 2° (outward towards the base); outside vertical edges R5; top edges R3.
+- Shelled 2 mm.
+- Four Ø7 screw bosses inside with Ø2.5 × 10 holes; R1 at the bosses' feet.
+
+**What the face model shows:**
+- Drafted planes and cones at 2° to Z: a draft (E5).
+- Outside blends R5 and R3: E2. Inside blends of R3 and R1, the outside ones offset by 2: made by the shell.
+- Offset pairs at t = 2 over 95% of the outer area: a shell (E6), with the bottom face as the opening.
+- Four coaxial cylinder stacks inside: bosses (E10) with blind holes (E7).
+- R1 tori at the boss feet: fillets after the bosses.
+
+**The Program:**
+1. Base: an extrude of 30 with a 2° taper (one taper for the whole outline).
+2. Fillet R5 on the vertical edges, then R3 on the top edges (R1).
+3. Shell 2 mm, removing the bottom face.
+4. Bosses: extrude Ø7 from the inside top face down to the base plane.
+5. Holes Ø2.5 × 10 on the bosses, as a 2 × 2 pattern.
+6. Fillet R1 at the bosses' feet, patterned with the bosses (R6).
+
+**Pitfalls:**
+- Building the inner R3 and R1 as separate features doubles them, and the shell then fails or leaves slivers.
+- Draft after the fillets changes the radii. R5 says draft first.
+
+### F3. A flange: turned, with holes, a groove and blends
+
+**The part:**
+- A hub Ø40 × 30 and a flange Ø120 × 12, a Ø25 bore with a 6 mm keyway.
+- An O-ring groove in the flange face.
+- C1 chamfers on the outer edges, R2 at the hub–flange junction.
+- Six Ø9 holes, counterbored Ø15 × 9, on a Ø90 bolt circle.
+
+**What the face model shows:**
+- Coaxial planes, cylinders, cones and a torus: the turned profile (E4). The groove is part of it. A small cone between two faces at 45°, non-tangent, is a C1 chamfer; a torus R2 tangent to both supports is the junction fillet.
+- Six identical hole stacks (a cylinder Ø9 under a cylinder Ø15 with an annulus) on a circle: counterbored holes (E7) and a circular pattern of 6 (E8).
+  - Ø9 is ISO 273's normal clearance for M8.
+  - The recess becomes `head: "ISO 4762"` only if its sizes equal what SolidCraft would make: dk + 2 × head_gap, and k + head_gap. Otherwise it stays a counterbore with explicit `cb_diameter` and `cb_depth`.
+- Two parallel planes and a floor in the bore: a keyway (E10), a cut from the bore's end along the axis.
+
+**The Program:**
+1. Revolve the profile (with the groove, without the chamfers and the fillet).
+2. Chamfers C1 on the circular edges, then fillet R2 (R1/R3 by topology).
+3. A counterbored hole, then a circular pattern of 6.
+4. The keyway cut.
+
+**Design choice:** profile corner blends become features when they are small next to their neighbours (under 20% of the shorter adjacent profile segment). Otherwise they stay in the profile. A recipe or Program can choose either way.
+
+### F4. A shaft with a keyway, a thread, a cross hole and grooves
+
+**The part:**
+- A Ø20 shaft, 120 long, C1 at both ends.
+- A circlip groove (1.3 wide, Ø19 at its bottom).
+- A 6 × 3.5 × 30 keyway with round ends.
+- A modelled M20 × 2.5 thread on the last 25 mm.
+- A Ø5 cross hole through the middle.
+
+**Recognition:**
+- The coaxial faces give the profile, including the groove and the end chamfers.
+- The helical faces give a thread: the diameter oscillates between about 16.9 and 20 mm with a 2.5 mm period, so M20 × 2.5 modelled (E7).
+- The keyway is a slot with round ends on the top (E10): a sketch on a plane tangent to the shaft at the top, then a cut 3.5 deep.
+- The cross hole is a concave cylinder square to the axis (E7). Its start comes from a ray onto the shaft's surface.
+
+**Order:**
+1. Revolve, with the chamfers as features.
+2. Thread: on the plain Ø20 face, with `tip: start` if the chamfer is the thread's.
+3. Keyway.
+4. Cross hole.
+
+### F5. A bent bracket from two sides
+
+**The part:**
+- An L profile 4 mm thick, inside bend R4, outside R8, 30 wide.
+- Two countersunk holes in each leg.
+- Both free corners of each leg chamfered 5 × 5.
+
+**Recognition:**
+- The main side (the L's profile) gives one extrude. The bend radii are fillets (E2): concave R4, convex R8, both tangent to their legs.
+- Each leg's holes come from that leg's own normal, as hole stacks with a 90° cone at the mouth: countersinks (E7).
+- The corner chamfers are plane strips on edges parallel to the leg's normal. Their chains belong to that side, and they are built after the extrude.
+
+**Order:**
+1. Extrude.
+2. Bend fillets.
+3. Corner chamfers.
+4. Holes.
+
+Corner chamfers before holes doesn't matter here, so R7 isn't needed.
+
+---
+
+## Part G. Testing and evaluation
+
+### G1. The golden set v2
+
+The 60 frozen parts stay as tier A. New parts are defined in `golden/definitions/`:
+1. Check each with `python -I golden/check_parts.py <name>`.
+2. Freeze it with `golden/freeze.py`, which appends it as the next number.
+3. Commit and push in `golden/originals`.
+4. Commit the submodule's new commit in this repository.
+
+Frozen parts never change. A wrong part is replaced by a corrected one under a new name.
+
+**Tier B: blends (parts 61–80)**
+
+| # | Part |
+|---|---|
+| B1 | Block 60 × 40 × 20: vertical edges R5 first, then the top outline chamfered 2 (`tangent_chain`) |
+| B2 | The same block with the top chamfer first, then the vertical edges R5 (a different topology from B1) |
+| B3 | Block with every edge R3 (rolling corners) |
+| B4 | Block with every edge chamfered 2 (three-chamfer corners) |
+| B5 | Block: vertical edges R6, top edges R3, bottom edges chamfered 1.5 |
+| B6 | Block with every edge R3 and `corner: g2` with setbacks of 6 |
+| B7 | Block with one top edge variable R2 → R6 |
+| B8 | Plate with a rounded-rectangle pocket: floor fillet R2, rim chamfer 1 (concave and convex along arcs) |
+| B9 | Plate with a Ø20 boss: foot fillet R3, top chamfer 1 |
+| B10 | Turned pin: both ends chamfered 1, shoulder fillet R1, a groove with R0.5 at its bottom |
+| B11 | L bracket: inside bend R4, outside R8, holes with 0.5 chamfers |
+| B12 | Plate with a through slot: top edge R1.5, bottom edge chamfered 0.5 |
+| B13 | Star plate: alternating convex and concave vertical corners R2, top edge R1 with a tangent chain |
+| B14 | Block with a 30° chamfer given by distance and angle |
+| B15 | Hex prism with a 30° cone chamfer at the top (a revolve cut, not `solid.chamfer`) |
+| B16 | Wedge: fillet R2 on a 120° edge between sloped planes |
+| B17 | T-slot block with R1 in the inside corners |
+| B18 | Plate with 4 bosses, each with a foot fillet R1, patterned together with the fillet |
+| B19 | Block whose top edges alternate: fillet, chamfer, fillet, chamfer |
+| B20 | F1's cover block, exactly as in Part F |
+
+**Tier C: feature types (parts 81–96)**
+
+| # | Part |
+|---|---|
+| C1 | Box with 2° draft and a floor fillet |
+| C2 | Drafted pocket |
+| C3 | Box shelled 2 mm from its top, filleted outside |
+| C4 | C3 with two ribs |
+| C5 | C3 with four bosses and holes |
+| C6 | Hole stacks: counterbore, countersink, drilled blind with a 118° tip, spot face, M6 clearance (normal) |
+| C7 | A plate with a modelled M6 tapped hole |
+| C8 | A modelled M10 external thread |
+| C9 | A partial bolt circle: 5 holes over 120° |
+| C10 | A row of 6 slots at 15 mm pitch |
+| C11 | A mirror-symmetric bracket |
+| C12 | A flange face with an O-ring groove |
+| C13 | A shaft with a circlip groove |
+| C14 | A bore with a keyway, both ends chamfered |
+| C15 | A step on a side face |
+| C16 | A boss on a sloped face |
+
+**Tier D: realistic parts (parts 97–104)**
+
+| # | Part |
+|---|---|
+| D1 | F2's enclosure |
+| D2 | F3's flange |
+| D3 | F4's shaft |
+| D4 | F5's bracket |
+| D5 | A motor mount: slotted holes, a gusset, chamfers |
+| D6 | A pillow block with a tapped grease hole |
+| D7 | A gear blank (no teeth): hub keyway, lightening holes, fillets |
+| D8 | (Stretch) A swept handle |
+
+Tier D's targets are looser, at first: report and track them, and aim for match as the phases land.
+
+### G2. Metrics and gates
+
+Every golden run reports, per part and per tier:
+
+| Kind | Metrics |
+|---|---|
+| Geometry | Match (0.05 mm and 0.1% volume); max and p95 each way; share beyond tolerance |
+| Tree | Tree similarity (WP0.4); slab fallback yes/no; feature count against the original's |
+| Intent | Named-dimension recall; share of sketches at 0 degrees of freedom; flex pass rate at ±10% and ±25% |
+| Blends | For tiers B–D, the fillet and chamfer edges reproduced with the right kind and size |
+| Time | Seconds per part |
+
+**Gates before committing a change:**
+1. `./build.sh` passes.
+2. The golden set was rerun in portions, or for an analysis-only change, the parts it can affect plus `--failing`.
+3. No part goes from match to differs.
+4. No tier's tree similarity or named-dimension recall drops by more than 2 points without a decision explaining why.
+5. The user's STLs are rerun when the change touches the sides route, the check or blends, and the CSV row is added.
+
+### G3. The user's STLs
+
+They stay outside the repository. `tools/user_runs.py` (WP0.4) runs them and appends to a local CSV. Their numbers go into FINDINGS.md as a table, never the files themselves.
+
+### G4. Unit tests
+
+Every new `stlr-core` module comes with tests on synthetic exact meshes, plus degenerate inputs. Move pure logic out of the plugin crate (`build_trims`' geometry, `rounds::cut_at`, order rules, edge mapping) into `stlr-core` so it can be tested natively.
+
+### G5. Performance budgets
+
+**Native:**
+- Analysis of 100,000 triangles under 3 s.
+- The face model under 2 s.
+
+**Plugin:**
+- A golden part's median under 5 s.
+- second_box-sized parts under 120 s, from about 150 s today.
+- Every new step gives progress messages and honours cancel.
+
+---
+
+## Part H. Working rules for agents
+
+- **Read first:**
+  - this plan;
+  - DECISIONS.md (at least the decisions your area touches);
+  - golden/README.md;
+  - golden/reports/FINDINGS.md.
+- **Log decisions.** Every decision you'd otherwise ask the user about goes into DECISIONS.md as the next number: what was chosen, the alternatives, and why. Work on without asking, unless the step needs the user (below).
+- **One build or test at a time.** Never run two `cargo` builds or tests at once. Use `./build.sh` (tests, clippy, WASM, `plugin check`, plugin tests). Run `./build.sh --zip` before golden runs: the runner refuses a stale zip.
+- **Run the golden set in portions:** `--batch 10 --index K`, and `--failing` for those that don't match. Fix bugs while a portion runs. A new zip is picked up by portions started after it is built.
+- **The golden originals never change.** Only `golden/freeze.py` adds parts. Commit and push in `golden/originals`, then bump the submodule.
+- **A failed command ends the plugin run.** Before using a command in the plugin, try it from a script (`solidcraft-cli run`, where failures return errors) or with the probe plugin. In the plugin, send anything that can fail through the safe-trial layer (E13). Add every new command to `stl-rebuild/plugin.json`'s `commands`. Entry names can't contain underscores.
+- **Clean-room only.** No GPL code (CGAL among others). No code from FreeCAD, CadQuery or other CAD tools. No data from commercial CAD (Backflip, Fusion, Onshape datasets). Algorithms from published papers or first principles.
+- **The user's STLs are never committed** or uploaded anywhere. Their results may be summarised in FINDINGS.md.
+- **Ask the user first** before downloading anything (such as SolidCraft 0.53.0), pushing, or creating repositories.
+- **Commits:** author email `49355437+glitchau@users.noreply.github.com` (set in the repository's config). Push only when the user asks.
+- **SolidCraft's issue tracker:**
+  - search the open and closed issues first;
+  - comment on an existing issue rather than opening a duplicate;
+  - describe the need generically: don't name this plugin or what it does ("a command plugin that builds features from geometry it has measured");
+  - use only public or synthetic reproductions;
+  - sign with "Written with help from Claude Code."
+- **Definition of done for a work package:**
+  - code and unit tests;
+  - `./build.sh` passing;
+  - the golden set rerun, with no regression;
+  - the user's STLs rerun when relevant;
+  - a decision in DECISIONS.md;
+  - FINDINGS.md and REPORT.md updated;
+  - an entry in this plan's progress log (Appendix C).
+
+---
+
+## Part I. SolidCraft issues and requests
+
+**Watch:**
+
+| Issue | What it is | When fixed |
+|---|---|---|
+| tangency-labs/solidcraft#24815 | A failing feature ends a plugin run. | E13 becomes a thin wrapper, and blends can be tried directly. |
+| tangency-labs/solidcraft#22706 | `model.mesh`'s 16,384-triangle cap. | "Rebuild open STL" takes any mesh, and the check samples finer. |
+| tangency-labs/solidcraft#24816 | A file field for command plugins. | One Browse… in the file entry. |
+| tangency-labs/solidcraft#22139 | Coplanar joins refused (`certified_vertex_gaps`). | 20mm and constrained second_box. |
+
+**Requests worth filing**, each after searching first and worded generically:
+1. A dry-run command that evaluates a feature definition and returns its error without adding it.
+2. A section of a body at a plane returned as curves, without creating a sketch. Today each sample is 4 calls.
+3. Distances from many points to a body's exact surface. That would replace the check's mesh sampling.
+4. `inspect.parameter_variants` accepting suppression switches, as configuration rows do.
+
+---
+
+## Appendix A. The original plan (2026-11-30), condensed
+
+These decisions from before any code was written still hold, unless Part B or a numbered decision says otherwise.
 
 | Topic | Decision |
 |---|---|
 | Input | STLs exported from CAD first (clean, exact facets). Scans later. |
-| Part types in v1 | Prismatic / 2.5D, turned / revolved, multi-direction machined. Not freeform. |
+| Part types | Prismatic or 2.5D, turned, machined from several directions. Not freeform. |
 | AI | Hybrid. The plugin does all the geometry and works without AI. An agent can review, choose between candidates, name parameters and fix leftovers. |
-| Where | Own plugin, outside the SolidCraft repo (like the Shared Interfaces plugin). Only existing commands. |
-| Match tolerance | Set by the user per run (a field with a default). The report always shows the measured deviation. |
-| Design intent | Snapped + constrained: round values, equal/symmetric/concentric constraints, holes as Hole features, repeats as patterns, main sizes as named parameters. A snap is kept only if the result stays within tolerance. |
-| Leftovers | Build every feature it can. Keep the STL as a hidden reference mesh body. Report each region still off: where, how big, how far. |
+| Where | Its own plugin, outside the SolidCraft repository, using only existing commands. |
+| Match tolerance | Set by the user per run (default 0.05 mm). The report always shows the measured deviation. |
+| Design intent | Snapped and constrained: round values, equal, symmetric and concentric constraints, holes as Hole features, repeats as patterns, main sizes as named parameters. |
+| Leftovers | Build every feature it can. Keep the STL as a hidden reference body. Report each region still off. |
 | Tests | Parts generated in SolidCraft (exact known answer), plus the user's own STLs. |
-| Fillets / chamfers | Separate Fillet and Chamfer features, not arcs in the sketches. |
+| Fillets and chamfers | Separate Fillet and Chamfer features, not arcs in sketches. |
 | Sketch placement | On model faces, as a person would draw them. |
-| Run time | User-set budget. Plugin compute is capped at 10 min per job (see 3.3); longer runs continue in a second job. |
-| Agents | Both: Claude Code over the SolidCraft MCP server, and the in-app Assistant panel. |
+| Run time | User-set budget; a Continue entry past the 10-minute compute cap (not built yet: WP7.3). |
+| Agents | Claude Code over SolidCraft's MCP server, and the in-app Assistant. |
+
+**The three questions, answered then and still true:**
+- **Does it need an AI agent?** Not for the geometry: a CAD STL is exact where it matters. It helps optionally with intent: which reading, what names, how to treat leftovers. The best recent results all share the same loop: propose an operation, run it in a real CAD kernel, measure against the mesh, then keep, fix or drop it. This plugin builds that loop around SolidCraft's kernel.
+- **Does the volume match?** Within a small, predictable faceting bias. But volume alone can't see a moved hole or a missing round, so the pass test is two-sided surface deviation, with volume, face counts and the flex test beside it. Part A5's user STLs show why.
+- **Does it need to be iterative?** Yes, in three loops:
+  - fit per surface;
+  - build and check per part, with pruning;
+  - editability (the flex test, re-attaching sketches that break).
+
+  Only the first and part of the third exist today: Phases 4 and 7 add the rest.
 
 ---
 
-## 2. What was found
+## Appendix B. Sources
 
-### 2.1 What SolidCraft already has
-
-| Tool | What it does | Verdict |
-|---|---|---|
-| `file.insert_mesh` | Inserts STL/3MF/OBJ/PLY/glTF as a mesh body in its own component; `units` for unitless files | Use as the input and the hidden reference |
-| `mesh.convert` | Rebuilds a closed mesh as one "Convert Mesh" feature. Exact planes and cylinders only for certified straight extrusions with planar shoulders; anything else becomes a faceted solid | **Not the route.** On a plain plate + boss + holes test part it fell back to 15,621 flat facets (11.6 s). It also produces one feature, not a tree |
-| `sketch.fit_curves_to_section`, `mesh.section_stack` | Cut the mesh with a plane and fit lines, arcs and circles into a sketch | **Core building block.** On the test part every curve came back within 0.0001 mm (R6 corners, Ø6 holes, Ø12 bore, Ø24 boss), 2 sections in 0.12 s |
-| `sketch.auto_constrain` (and `_from_datum`) | Infers horizontal/vertical/tangent/coincident, then dimensions to 0 degrees of freedom | Works (dof 0 on both test sketches), but values are raw (`67.999986 mm`), four separate R6 dimensions, no symmetry, no patterns. The plugin adds the intent layer |
-| `inspect.compare` | Two bodies: volume difference, two-sided deviation, regions that differ | Correct deviation (0.019 mm = the STL's chord error) but **248 s** against a faceted body, and both region booleans failed. Too slow for a loop; fine for an optional final check between two exact bodies |
-| `inspect.classify_points` | Inside / outside / on (with face and normal) for up to 256 points per call, exact geometry; allowed in read entries | Use to tell "material missing" from "extra material" in residual regions |
-| `model.mesh` | A body's tessellation: at most 8,192 vertices / 16,384 triangles, chord tolerance settable | Use to sample the rebuilt body for deviation. A full-size reply is close to the 1 MiB host-result limit |
-| `inspect.parameter_variants` | Rebuilds up to 12 parameter sets in copies, reports rebuild regressions; keeps nothing | Use to prove the tree is really editable (flex test) |
-| `edit.checkpoint` / `edit.restore_checkpoint` | Exact go-back points | Use for try-and-roll-back of candidate features |
-| `solid.extrude/revolve/hole/fillet/chamfer/mirror`, `solid.pattern.rectangular/circular`, `parameters.add/change`, `browser.visibility` | The feature vocabulary | All present |
-| Kernel `mesh_reconstruction/parts.rs` | Already splits a mesh at planar shoulders into certified straight extrusions with fitted line/arc loops, then throws that structure away and outputs one solid | Possible later upstream PR: expose it as a recipe (out of scope for v1, see 9) |
-
-### 2.2 What a plugin can and cannot do (SolidCraft plugin runtime)
-
-- A **command plugin** calls any command its manifest lists, with the same schemas as MCP. One run
-  is one undo step. A failed run rolls back.
-- `"job": true` entries: up to **10 minutes of the plugin's own compute**; time SolidCraft spends
-  answering host calls (booleans, rebuilds, compares) is not counted. At least 1,048,576 host
-  calls. Progress bar and cancel in the operations panel.
-- Memory 64 MiB by default, 128 MiB ceiling (raisable in Preferences > Plugins). Fuel ceiling 1e11.
-- **No network** (`net` is refused). So no cloud AI and no remote model inside the plugin.
-- Files only through approved folder grants (`files.read-file`, or `folders@0.1` for a folder the
-  user picks in the dialog). `file.insert_mesh` needs the `file` command group.
-- Every entry is automatically a **tool** for the in-app Assistant and for MCP clients, named
-  `stl-rebuild.<entry>`, with its input schema as arguments. A `read` entry may not edit.
-- An importer plugin is the wrong shape: it writes a design file directly and may only run
-  read-only commands (`evaluate@0.2`), so it cannot build with sketch and extrude commands.
-  SolidCraft also keeps its own STL reader ahead of any plugin importer.
-
-### 2.3 The user's real STLs (Downloads)
-
-| File | Triangles | Size (mm) | Notes |
-|---|---|---|---|
-| Extruder Cable Holder MK3 | 832 | 54 × 41.7 × 8 | **Rebuilt as 1 sketch + 1 extrude** (43 faces). Bounding box matches to 0.000001 mm, volume +0.015% |
-| HYDRO_5 | 6,906 | 115 × 40 × 115 | Flanged tube on the Y axis: revolve + 6-hole bolt circle + inner bayonet lugs + 1 mm chamfer + R2 fillet. The two halves of one axial section differ (one cuts a lug) |
-| 18 DP | 14,294 | 79 × 79 × 33 | |
-| 20mm | 28,616 | 114.8 × 75.2 × 33 | |
-| perno stond | 8,952 | 13.6 × 30 × 8 | |
-| main_box / second_box / third_box | 5,104–7,920 | ~70–100 × 160–180 × 105–120 | |
-| roller_1 / roller_2 | 952 | 11.6 × 31 × 10.8 | Probably turned |
-| Dyson V7 wall mount | ASCII, 1.1 MB | | ASCII parser test |
-
-All are far inside every limit (`mesh.convert` takes 50,000 triangles; the plugin parses the file itself).
-
----
-
-## 3. The three questions
-
-### 3.1 Does it need an AI agent?
-
-**Not for the geometry. Optionally for the intent.**
-
-- A CAD-exported STL is exact where it matters: every **vertex lies on the true surface** and
-  every facet is a chord. Planes come out exact, and circles fitted through vertices come out
-  exact. Section fitting proved this: Ø24.000, R6.000, 0.0001 mm. A deterministic plugin gets
-  the shape right and gives the same answer every run, offline.
-- What rules cannot always decide is **intent**. Is a stepped part a plate plus a boss, or a block
-  with pockets? Is 30 mm a pattern spacing or a distance from an edge? Which sizes deserve names?
-  That is where an agent helps: it picks between candidate recipes, renames parameters, and
-  models a leftover feature by hand with ordinary commands.
-- Learned models (CAD-Recode, cadrille, Point2Cyl and others) predict a program directly. On
-  benchmarks they reach roughly 0.9 IoU, which is good but not exact. They need Python and a GPU
-  outside SolidCraft, and their output (CadQuery code) would need translating. CadQuery is also
-  on the SolidCraft repo's do-not-read list. Not worth it for CAD-export input.
-- The recent best results (CADFit, CADFather, CADReasoner, 2026) all share one loop: **propose an
-  operation → run it in a real CAD kernel → measure against the mesh → keep, fix or drop it.**
-  This plan builds that loop around SolidCraft's kernel, with geometry-based proposals instead of
-  a neural net, and leaves room for an agent on top.
-- Commercial comparison: Backflip AI builds Fusion/SOLIDWORKS feature trees from scans with a
-  trained model. Reviewers found it close, but not exact even on simple parts; it is best on
-  3-axis milled and turned parts. Geomagic Design X is human-guided: region segmentation, auto
-  sketch on sections, then Live Transfer of the tree.
-
-### 3.2 Does the volume match?
-
-**It should, within a small predictable bias. But volume alone is not proof.**
-
-- Test part: true volume 42,518.41 mm³, STL 42,520.30 mm³ (+0.0045%). Cable holder: rebuild
-  2,585.66 vs STL 2,585.27 (+0.015%).
-- The bias has a known cause. Facets are chords, so convex curved faces (bosses, outer fillets)
-  lose a sliver of material and concave ones (holes) gain one. A correct rebuild therefore does
-  **not** match the STL volume exactly. The plugin predicts the bias from each fitted circle's
-  radius and facet count, and compares the measured difference with that prediction.
-- **Volume cannot see a moved hole**, a mirrored feature or swapped sizes that cancel out. So the
-  pass test is:
-  1. **two-sided surface deviation** (largest gap, mean, 95th percentile) within the user's
-     tolerance, allowing for the STL's own chord error;
-  2. volume within the predicted bias;
-  3. one closed body, and a face count near the number of segmented STL regions;
-  4. the **flex test**: the named parameters change by ±5% and the tree still rebuilds.
-
-### 3.3 Does it need to be iterative?
-
-**Yes, in three nested loops.**
-
-1. **Fit loop, per surface.** Robust fit, refine by least squares, try a snap, and keep the snap
-   only if the fit stays within tolerance.
-2. **Build-and-check loop, whole part.** Build the base. Measure the residual regions. Add the
-   feature that best explains the largest one (join, cut, hole). Wrap each try in
-   `edit.checkpoint`. Keep it if deviation drops, roll back if not. Stop when nothing is over
-   tolerance, or the budget runs out. Then **prune**: drop any feature whose removal doesn't
-   make deviation worse (CADFit's backward pruning).
-3. **Editability loop.** Run the flex test. If a parameter change breaks the rebuild (often a
-   face-attached sketch losing its face), re-attach that sketch to a sturdier face, or to an
-   offset plane as a last resort, and test again.
-
-An optional **agent loop** sits on top: review the report, edit the recipe, build again.
-
-The time budget is a wall-clock field, checked with `clock.now`. Only the plugin's own compute
-counts towards the 10-minute job cap, so a 10+ minute wall-clock run is possible. If the cap is
-reached, the search state goes into design storage and a **Continue** entry carries on.
-
----
-
-## 4. Architecture
-
-```
- STL file ──► Parse + weld ──► Segment ──► Directions ──► Decompose ──► Recipe (JSON)
- (or mesh body)                (plane,     (plane       (levels,        │   ▲
-                               cylinder,    normals,     revolves,      │   │ agent may edit
-                               cone,        cylinder     residual       ▼   │
-                               torus)       axes)        features)   Intent: snap, constrain,
-                                                                     patterns, holes, params
-                                                                            │
-          Report ◄── Prune ◄── Residual loop ◄── Check (deviation, ◄── Build with SolidCraft
-          (+ hidden                              volume, flex)          commands, checkpoints
-           reference mesh)
-```
-
-### 4.1 Code layout (Rust)
-
-| Crate | Job | Notes |
-|---|---|---|
-| `stlr-core` | STL parse (binary + ASCII), weld, BVH, segmentation, primitive fits, directions, mesh slicing for analysis, decomposition, snapping, pattern detection, deviation maths | Pure Rust, no SolidCraft types. Unit-tested natively with `cargo test`. Every algorithm written clean-room from papers (no CGAL, FreeCAD or CadQuery code) |
-| `stlr-recipe` | The recipe: an ordered list of features with sketches, snapped values, parameters, picks and a reason per feature | The seam between analysis, agent and builder. Versioned JSON schema |
-| `stlr-plugin` | The WASM component: entries, host-command wrappers, progress, cancel, budget, storage, report | Follows `docs/book/src/dev/plugins.md` in the SolidCraft repo |
-
-### 4.2 Entries (each also an agent tool)
-
-| Entry | Effect | Inputs | Does |
-|---|---|---|---|
-| `rebuild` | edit, job | STL file (folder grant) or a mesh body; units; tolerance; time budget; options | The whole pipeline. Inserts the STL as a hidden reference body, builds the tree, checks it, reports |
-| `analyse` | read | STL file or mesh body; tolerance | Segmentation, directions and **ranked candidate recipes** with scores. Changes nothing |
-| `build` | edit, job | a recipe (from `analyse`, or edited by an agent); reference body; tolerance | Builds and checks exactly that recipe, with the residual loop off or on |
-| `check` | read | reference mesh body; bodies to check; tolerance | Deviation, volume, regions (missing / extra material, by `classify_points`), flex test |
-| `continue` | edit, job | none | Resumes a search saved in design storage |
-| `help` | read | none | Short usage text for people and agents |
-
-### 4.3 Manifest outline
-
-- `capabilities`: `commands@0.2`, `folders@0.1` (pick the STL's folder in the dialog),
-  `storage@0.1` (recipe, report and search state saved in the design), `user-storage@0.1`
-  (remember tolerance, budget and units).
-- `command_groups`: `file` (for `file.insert_mesh`).
-- `commands`: the exact ids used, for example `file.insert_mesh`, `model.mesh`, `model.faces`,
-  `model.edges`, `mesh.section_stack`, `sketch.create`, `sketch.edit`,
-  `sketch.fit_curves_to_section`, `sketch.inspect`, `sketch.line`, `sketch.arc.*`,
-  `sketch.circle.center`, `sketch.auto_constrain_from_datum`, `sketch.dimension`,
-  `sketch.constraint.*`, `sketch.solve`, `sketch.finish`, `sketch.delete`, `solid.extrude`,
-  `solid.revolve`, `solid.hole`, `solid.fillet`, `solid.chamfer`, `solid.mirror`,
-  `solid.pattern.rectangular`, `solid.pattern.circular`, `parameters.add`,
-  `parameters.change`, `browser.visibility`, `edit.checkpoint`, `edit.restore_checkpoint`,
-  `inspect.measure`, `inspect.classify_points`, `inspect.compare`,
-  `inspect.parameter_variants`. (Exact sketch command ids to be confirmed with `list_commands`
-  during M0.)
-- `limits`: memory 128 MiB and a high fuel budget. This needs the user's approval at install.
-
----
-
-## 5. The algorithm, stage by stage
-
-### 5.1 Input
-- Parse binary and ASCII STL. Hostile input is assumed: bounded counts, no panics, fuzzed.
-- `units` field (default mm). Hint "inches?" when the part is under ~5 mm overall or the
-  values cluster on 1/16 in.
-- Weld vertices (1e-6 × size). Check closed and manifold. If not, report and continue on a best
-  effort basis, since a CAD export is normally closed.
-- Insert the STL with `file.insert_mesh` as the reference body, then hide it at the end.
-- Keep the file's coordinates by default; the origin usually means something (HYDRO_5's axis
-  is the Y axis). Option: centre on the origin.
-
-### 5.2 Segmentation (CAD-export version)
-- **Planes:** grow regions over triangles with the same normal (< 0.01°) and the same offset.
-- **Cylinders:** a strip of facets whose normals all lie on one great circle. The axis is the
-  smallest eigenvector of the normals' scatter matrix. The circle is fitted to the **vertices**
-  (on the true surface), first algebraically, then by geometric least squares.
-- **Cones** (chamfers on turned parts, countersinks, drill points), **tori** (fillets on circular
-  edges) and **spheres** use the same vertex-fitting idea.
-- Edges between regions are tagged convex or concave (dihedral angle), and whether they are
-  tangent. That gives a face graph.
-- Anything left over is marked freeform, and is reported, not guessed.
-
-### 5.3 Directions
-- Extrusion candidates: normals of large planar regions, clustered, plus cylinder axes.
-- Revolve candidates: an axis shared by at least two coaxial cylinders, cones or tori.
-- Rank each candidate by the surface area it explains.
-
-### 5.4 Fillets and chamfers first (they become separate features)
-- A **fillet** is a cylinder or torus strip, tangent to both neighbours, small next to the part.
-- A **chamfer** is a narrow plane or cone strip between two faces.
-- Record each one for later, then analyse the part as if the edge were sharp: replace fillet
-  arcs in fitted sections by the corner where their neighbouring lines meet.
-
-### 5.5 Decomposition
-- **Prismatic (2.5D) along one direction.** The levels are the exact heights of the planar faces
-  normal to the direction, taken from segmentation, not by sampling. Between two levels the
-  section is constant, so take one section in the middle of each band. Compare neighbouring
-  bands: added material is a join from the shoulder face, removed material is a cut. A circle
-  present through several bands becomes one Hole feature, not a cut per band. This mirrors what
-  the kernel's shoulder decomposition already does internally.
-- **Turned (revolve).** Take axial sections at several angles (12 or more, and angles that avoid
-  holes and lugs). The material present at every angle is the **base revolve profile**. What
-  differs between angles (lugs, slots, flats, cross holes) is a feature of its own. **Radii come
-  from cross-sections square to the axis** (circles through vertices). An axial section through
-  a facet reads short: HYDRO_5 gave 37.4917 instead of 37.5.
-- **Multi-direction.** Build the main direction or revolve first. Then work through the residual
-  regions: each gets its direction from its own faces, a section, and a join or cut up to the
-  existing faces. Cross holes and angled faces come this way.
-- **Holes.** A concave full cylinder is a `solid.hole`, through or blind (a cone at the bottom
-  gives the tip angle). A coaxial stack gives a counterbore or countersink. Standard sizes are
-  recognised (ISO 273 clearance, tap drills), so an Ø6.6 hole becomes `clearance: "M6"`.
-- **Patterns and mirror.** Identical features on a grid become a rectangular pattern; on a circle
-  at equal angles, a circular pattern (HYDRO_5's 6 bolt holes). Pairs symmetric about a main
-  plane become a mirror.
-
-### 5.6 Intent: snap, constrain, name
-- Pick the unit system from how the values cluster (whole mm, or fractions of an inch).
-- For each value, try snaps from coarse to fine: whole mm, 0.5, 0.1, 0.05, then standard sizes.
-  Keep the coarsest one that keeps the **whole rebuild** within tolerance. Log every snap, so
-  the user or agent can review it.
-- Drawing a sketch: take the curve structure from SolidCraft's own fit, snap it in the plugin,
-  redraw the snapped curves in a fresh sketch, then run `sketch.auto_constrain_from_datum`. The
-  dimensions then come out round (`68 mm`, not `67.999986 mm`). Add equal, symmetric and
-  concentric constraints where the geometry supports them. Every sketch must end at dof 0.
-- Name the main sizes as parameters (`plate_length`, `boss_dia`, `hole_pitch`) and write the
-  dimensions as expressions of them. An agent can rename them later.
-
-### 5.7 Build
-- Order: base feature, joins, cuts, holes, patterns and mirrors, then fillets, then chamfers.
-- Each sketch sits **on the model face** the feature starts from (`plane: {face: [x,y,z]}`),
-  picked by a point that follows the face as parameters change.
-- Fillet and chamfer edges are picked by edge midpoints.
-- Every step runs inside a checkpoint. A step that fails or makes things worse is rolled back
-  and logged.
-
-### 5.8 Check
-- **Deviation, computed in the plugin**, because `inspect.compare` is too slow for a loop:
-  - STL → rebuild: STL vertices and facet centres against the rebuild's tessellation from
-    `model.mesh` with a fine chord, through a BVH;
-  - rebuild → STL: points sampled on that tessellation against the STL's BVH;
-  - the tessellation's own chord error is subtracted from the tolerance budget, and the chord
-    is coarsened if `model.mesh` would exceed its vertex limit.
-- Regions = connected groups of STL facets over tolerance. `inspect.classify_points` says
-  whether each one is missing material or extra material.
-- Volume against the predicted chord bias (3.2).
-- Flex test with `inspect.parameter_variants` (each named parameter ±5%, 12 sets per call).
-- Optional "thorough" check at the end: `inspect.compare` (slow; off by default).
-
-### 5.9 Report
-- Saved in the design (storage) and returned to the caller:
-  - features built, with the reason for each;
-  - snaps applied;
-  - parameters created;
-  - deviation (max, mean, 95th percentile), volume against the predicted value;
-  - regions still off;
-  - flex-test result, time used, and whether Continue is possible.
-- Later: a docked panel (`ui@0.1`) showing the same report.
-
----
-
-## 6. The agent layer (hybrid)
-
-- **Tools:** `analyse`, `build`, `check`, `continue`, `rebuild`, plus every ordinary SolidCraft
-  command.
-- **Workflow** (one skill file for Claude Code over MCP, and the same steps as a prompt for the
-  in-app Assistant):
-  1. `analyse`, then look at screenshots and sections of the top candidates.
-  2. Choose one, adjust the intent in the recipe (names, symmetry, hole or cut, pattern or not).
-  3. `build`, then `check`.
-  4. Fix leftovers by hand with normal commands.
-  5. Run the flex test.
-  6. Summarise for the user.
-- **Determinism:** the plugin alone always gives the same tree. The agent only changes the
-  recipe, which is saved in the design so every run can be audited and repeated.
-- Plugin tool calls need the user's go in the in-app Assistant every time (SolidCraft's rule).
-  The skill says so up front.
-
----
-
-## 7. Milestones
-
-| # | Milestone | Exit criteria |
-|---|---|---|
-| M0 | Skeleton: plugin folder, manifest, build script, install, `help` entry, `plugin check` and `plugin test --require-cases` green | Installs in the user's SolidCraft. Agent sees the tools |
-| M1 | One-direction 2.5D: parse, segment, levels, sections, extrude / cut / hole, deviation check, report | Generated 2.5D parts within 0.01 mm of their source. The cable holder rebuilds in one sketch + one extrude, as in the probe |
-| M2 | Intent: snapping, constraints, parameters, patterns, mirror, standard holes, fillets and chamfers as features, flex test | Generated parts: same feature types and counts as the source tree (± fillet split), all flex tests pass |
-| M3 | Revolve: axis, multi-angle sections, base profile, radii from cross-sections, circular patterns, non-axisymmetric features | HYDRO_5: revolve + chamfer + fillet + 6-hole pattern + lugs, within tolerance |
-| M4 | Multi-direction: residual loop, side features, cross holes, angled faces, checkpoints, pruning, time budget, Continue | Generated multi-side brackets within tolerance. A run stopped by its budget resumes and finishes |
-| M5 | Agent layer: `analyse` / `build` split, recipe schema, skill file and in-app prompt, agent trial on the corpus | Agent improves intent (names, choices) without loosening any check |
-| M6 | Hardening: STL fuzzing, broken / open / non-manifold / huge / inch files, speed, the user's other STLs | No crash on hostile input. Clear report on every failure |
-
----
-
-## 8. Test plan
-
-- **Generated corpus (known right answer).** A script builds families of parametric parts through
-  MCP `batch` or `solidcraft-cli run`:
-  - plates with holes, pockets and patterns;
-  - stepped blocks;
-  - shafts and flanges;
-  - multi-side brackets;
-  - each with and without fillets and chamfers.
-
-  Each part is exported as STL at standard, fine and finest quality and rebuilt. The rebuild is
-  then compared with the **original exact body** using `inspect.compare` (B-rep against B-rep,
-  fast and reliable). Feature types and counts are compared with the original tree.
-- **User's STLs** (2.3): pass = within the tolerance, the flex test passes, and the report names
-  whatever is left.
-- **Unit tests** of `stlr-core` natively. **Plugin test cases** in `tests/*.json` through
-  `solidcraft-cli plugin test --require-cases`.
-- **Planted faults:** off-by-one level, wrong snap, missing pattern member. Each must be caught by
-  the deviation check, not only by volume.
-
----
-
-## 9. Risks, limits and follow-ups
-
-- **Face-attached sketches can break on big edits** (the chosen style). Mitigation: attach to
-  base faces where possible, run the flex test, re-attach on failure, fall back to an offset
-  plane only as a last resort, and report it.
-- **A fillet feature can fail** where an arc in the sketch would work. Fallback: keep that round
-  in the sketch and say so in the report.
-- **`model.mesh` limits** (8,192 vertices, about 1 MiB reply) cap how finely a large rebuild is
-  sampled. Adaptive chord for now. Possible upstream request: a command giving distances from
-  points to a body, or `inspect.compare` accepting a mesh body directly.
-- **10-minute plugin compute cap per job:** budget checks plus the Continue entry.
-- **Possible upstream bugs from the probe (to check, then report if confirmed):**
-  - `mesh.convert` fell back to facets on a plain plate + boss + holes, a part its docs say it
-    handles (straight extrusions with planar shoulders);
-  - `inspect.compare` against that faceted body took 248 s and both booleans failed.
-- **Later upstream PR (optional):** expose the kernel's shoulder decomposition
-  (`mesh_reconstruction/parts.rs`) as a recipe, so plugins get certified extrusion parts directly.
-- **Licences:** all algorithms clean-room from published papers (efficient RANSAC, region
-  growing). No CGAL (GPL), no CadQuery or FreeCAD code, no data from commercial CAD (Backflip,
-  Fusion, Onshape datasets).
-- **Scans and freeform** are out of scope for v1. The segmentation would need RANSAC and noise
-  handling; freeform would need lofts or surfaces.
-- Memory note: the Shared Interfaces plugin source was expected at
-  `C:\dev-ai\shared-interfaces-plugin` but isn't there now. M0 starts from the plugin guide in
-  the SolidCraft repo instead, unless that folder turns up.
-
----
-
-## 10. Sources
-
-- Backflip AI: [Autodesk Fusion add-in](https://www.autodesk.com/products/fusion-360/blog/backflip-add-in-autodesk-fusion/),
-  [engineering.com review](https://www.engineering.com/backflips-back-is-the-mesh-to-cad-ai-real-this-time/),
-  [DEVELOP3D](https://develop3d.com/cad/backflip-introduces-mesh-to-cad/)
-- Fusion mesh conversion and face groups:
-  [Autodesk blog](https://www.autodesk.com/products/fusion-360/blog/generate-face-groups-fusion/),
-  [help](https://help.autodesk.com/cloudhelp/ENU/Fusion-Mesh/files/MESH-CONVERT-TO-SOLID.htm)
-- Geomagic Design X (regions, auto sketch, Live Transfer):
-  [GoEngineer](https://www.goengineer.com/blog/geomagic-design-x-features-and-tutorials),
-  [CATI on regions](https://www.cati.com/?p=126341)
+**Products and research on mesh-to-CAD** (from the original plan):
+- Backflip AI: [Autodesk Fusion add-in](https://www.autodesk.com/products/fusion-360/blog/backflip-add-in-autodesk-fusion/), [engineering.com review](https://www.engineering.com/backflips-back-is-the-mesh-to-cad-ai-real-this-time/), [DEVELOP3D](https://develop3d.com/cad/backflip-introduces-mesh-to-cad/)
+- Fusion mesh conversion and face groups: [Autodesk blog](https://www.autodesk.com/products/fusion-360/blog/generate-face-groups-fusion/), [help](https://help.autodesk.com/cloudhelp/ENU/Fusion-Mesh/files/MESH-CONVERT-TO-SOLID.htm)
+- Geomagic Design X (regions, auto sketch, Live Transfer): [GoEngineer](https://www.goengineer.com/blog/geomagic-design-x-features-and-tutorials), [CATI on regions](https://www.cati.com/?p=126341)
 - CAD-Recode (point cloud → CadQuery, ICCV 2025): [project](https://cad-recode.github.io), [arXiv 2412.14042](https://arxiv.org/abs/2412.14042v2)
 - cadrille (multimodal, RL, ICLR 2026): [arXiv 2505.22914](https://arxiv.org/abs/2505.22914)
 - CADFit (mesh → CAD program by hybrid optimisation, ICML 2026): [project](https://ghadinehme.github.io/cadfit.github.io/), [arXiv 2605.01171](https://arxiv.org/pdf/2605.01171)
@@ -405,15 +1403,21 @@ reached, the search state goes into design storage and a **Continue** entry carr
 - CADReasoner (iterative program editing for scans): [arXiv 2603.29847](https://arxiv.org/html/2603.29847v1)
 - StepCAD (LLM policy + geometry-guided search): [arXiv 2610.03799](https://arxiv.org/pdf/2610.03799)
 - Fusion 360 Gallery reconstruction environment: [arXiv 2010.02392](https://ar5iv.labs.arxiv.org/html/2010.02392)
-- Point2Cyl / ExtrudeNet / SECAD-Net / Point2Primitive:
-  [Point2Cyl](https://arxiv.org/pdf/2112.09329), [ExtrudeNet](https://arxiv.org/pdf/2209.15632),
-  [SECAD-Net](https://ar5iv.labs.arxiv.org/html/2303.10613), [Point2Primitive](https://arxiv.org/html/2505.02043v3)
-- Efficient RANSAC shape detection (paper by Schnabel et al.; the CGAL docs describe it, but CGAL's code is GPL and not to be used):
-  [CGAL shape detection docs](https://doc.cgal.org/5.6/Shape_detection/Shape_detection_2efficient_RANSAC_with_parameters_8cpp-example.html)
+- Point2Cyl, ExtrudeNet, SECAD-Net, Point2Primitive: [Point2Cyl](https://arxiv.org/pdf/2112.09329), [ExtrudeNet](https://arxiv.org/pdf/2209.15632), [SECAD-Net](https://ar5iv.labs.arxiv.org/html/2303.10613), [Point2Primitive](https://arxiv.org/html/2505.02043v3)
+- Efficient RANSAC shape detection (Schnabel, Wahl and Klein, 2007; the CGAL docs describe it, but CGAL's code is GPL and must not be used): [CGAL shape detection docs](https://doc.cgal.org/5.6/Shape_detection/Shape_detection_2efficient_RANSAC_with_parameters_8cpp-example.html)
+
+**Classic papers for the new components** (find and read the papers themselves; don't use code from implementations):
+- I. Kåsa (1976), a circle fitting procedure and its error analysis. Already used in `fit.rs`.
+- G. Taubin (1991), estimation of planar curves, surfaces and nonplanar space curves defined by implicit equations. Robust algebraic fits.
+- G. Lukács, R. Martin, D. Marshall (1998), faithful least-squares fitting of spheres, cylinders, cones and tori for reliable segmentation (ECCV). For E1.
+- S. Joshi, T. C. Chang (1988), graph-based heuristics for recognition of machined features from a 3D solid model (Computer-Aided Design). The attributed adjacency graph, for E10.
+- J. H. Vandenbrande, A. A. G. Requicha (1993), spatial reasoning for the automatic recognition of machinable features in solid models (IEEE PAMI). Hint-based recognition, for E10.
+- T. C. Woo (1982), feature extraction by volume decomposition. Background for removal volumes from other sides.
+- Search terms for E2/E3: "blend recognition rolling ball", "defeaturing blend suppression", "fillet chain vertex blend recognition".
 
 ---
 
-## 11. Progress log
+## Appendix C. Progress log
 
 ### 2026-11-30: M0 done, M1 first version
 
@@ -543,3 +1547,42 @@ mount, perno stond, second_box (multi-direction, edge fillets, embossed text: M4
   rebuilds an STL already open in SolidCraft (File › Open or File › Insert › Mesh…, which browse
   anywhere). Up to 16,384 triangles (SolidCraft's cap on a plugin reading a mesh); finer meshes
   go through "Rebuild STL file". Same results as the file route on every STL of the user's.
+
+### 2026-12-01 (later): the golden set (decisions 74–114)
+
+- **Golden set:** 60 parts designed in SolidCraft. Each is exported as an STL, rebuilt, and compared with its original by a separate tool. It grew from 10 to 60 parts, the last 10 on fillets and chamfers.
+- **Fixes, each driven by a golden part:**
+  - turned arcs and arcs through the axis;
+  - holes lying across the build direction;
+  - candidate directions named by the normal with the most area;
+  - joined extrudes taking only material regions;
+  - several sides tried as the main one;
+  - outline trims and side additions tried in a copy (parked probes, decision 89);
+  - countersinks;
+  - cylinder axes as directions;
+  - features from the sides after a revolve;
+  - chamfers and rounds on full-circle edges;
+  - holes across round bars, by sampling more heights and starting holes with a ray;
+  - exact snapping where a line meets an arc;
+  - the volume guard for sides;
+  - sliver regions skipped.
+- **Result:** 52 of 60 match, from 6 of the first 10.
+- **SolidCraft issues:** #24815 and #24816 filed, comments on #22706 and #22139.
+- **Repositories:**
+  - the plugin at glitchau/stl-rebuild-solidcraft;
+  - the frozen originals at glitchau/stl-rebuild-goldens, a submodule at `golden/originals`.
+
+### 2026-12-01 (evening): review and this plan
+
+A deep review of the code (`stlr-core`, `stlr-plugin`), the golden results and the user's STL
+results. It found that:
+- the analysis reads sampled sections rather than the STL's exact faces;
+- the several-sides route makes no blends;
+- fillets and chamfers have no safe trial (#24815);
+- the recipe can't express features;
+- the check measures only planes and cylinders exactly, and reports no residual regions.
+
+This document now holds the current state (Part A), the review (B), the target architecture (C),
+a phased roadmap with work packages (D), component specifications (E), worked examples
+including fillets and chamfers on one part (F), the test plan (G), the working rules (H) and
+the SolidCraft issues to watch (I). No code changed in this step.
