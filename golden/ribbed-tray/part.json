@@ -1,0 +1,142 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tray_length",
+    "expression": "100",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tray_width",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "rib_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "rib_height",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "notch_depth",
+    "expression": "18",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tray_length",
+    "width": "tray_width",
+    "height": "base_thickness",
+    "body_name": "Ribbed tray"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tray_length",
+    "width": "rib_thickness",
+    "height": "rib_height",
+    "corner": [
+     0,
+     8,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tray_length",
+    "width": "rib_thickness",
+    "height": "rib_height",
+    "corner": [
+     0,
+     28,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tray_length",
+    "width": "rib_thickness",
+    "height": "rib_height",
+    "corner": [
+     0,
+     48,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XZ",
+    "name": "Notch"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      35,
+      -30
+     ],
+     [
+      65,
+      -30
+     ],
+     [
+      50,
+      -12
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": 200,
+    "direction": "symmetric",
+    "operation": "cut"
+   }
+  }
+ ]
+}

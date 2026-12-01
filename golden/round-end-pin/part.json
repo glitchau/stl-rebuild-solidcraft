@@ -1,0 +1,138 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "pin_diameter",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "pin_length",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "groove_width",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "groove_depth",
+    "expression": "1",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Pin profile"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      50
+     ]
+    ],
+    "closed": false
+   }
+  },
+  {
+   "command": "sketch.arc.center_point",
+   "params": {
+    "center": [
+     0,
+     45
+    ],
+    "start": [
+     0,
+     50
+    ],
+    "end": [
+     5,
+     45
+    ],
+    "clockwise": true
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      5,
+      45
+     ],
+     [
+      5,
+      40
+     ],
+     [
+      4,
+      40
+     ],
+     [
+      4,
+      38
+     ],
+     [
+      5,
+      38
+     ],
+     [
+      5,
+      5
+     ]
+    ],
+    "closed": false
+   }
+  },
+  {
+   "command": "sketch.arc.center_point",
+   "params": {
+    "center": [
+     0,
+     5
+    ],
+    "start": [
+     5,
+     5
+    ],
+    "end": [
+     0,
+     0
+    ],
+    "clockwise": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.revolve",
+   "params": {
+    "axis": "Y",
+    "body_name": "Round end pin"
+   }
+  }
+ ]
+}

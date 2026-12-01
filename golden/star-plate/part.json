@@ -1,0 +1,122 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "star_thickness",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "outer_radius",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "inner_radius",
+    "expression": "22",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "hole_diameter",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Star"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      40.0,
+      0.0
+     ],
+     [
+      19.052559,
+      11.0
+     ],
+     [
+      20.0,
+      34.641016
+     ],
+     [
+      0.0,
+      22.0
+     ],
+     [
+      -20.0,
+      34.641016
+     ],
+     [
+      -19.052559,
+      11.0
+     ],
+     [
+      -40.0,
+      0.0
+     ],
+     [
+      -19.052559,
+      -11.0
+     ],
+     [
+      -20.0,
+      -34.641016
+     ],
+     [
+      -0.0,
+      -22.0
+     ],
+     [
+      20.0,
+      -34.641016
+     ],
+     [
+      19.052559,
+      -11.0
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": "star_thickness",
+    "body_name": "Star plate"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     0,
+     0,
+     6
+    ],
+    "diameter": "hole_diameter",
+    "extent": "through_all"
+   }
+  }
+ ]
+}

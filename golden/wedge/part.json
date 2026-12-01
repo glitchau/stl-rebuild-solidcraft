@@ -1,0 +1,98 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wedge_length",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wedge_width",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "low_height",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "high_height",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "hole_diameter",
+    "expression": "8",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XZ",
+    "name": "Wedge profile"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      60,
+      0
+     ],
+     [
+      60,
+      -10
+     ],
+     [
+      0,
+      -30
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": "wedge_width",
+    "body_name": "Wedge"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     45,
+     15,
+     0
+    ],
+    "diameter": "hole_diameter",
+    "depth": 8
+   }
+  }
+ ]
+}

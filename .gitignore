@@ -5,3 +5,4 @@
 *.sc.bak
 golden/*/out/
 __pycache__/
+tools/probe/package/*.wasm

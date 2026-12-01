@@ -1,0 +1,103 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "leaf_length",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "leaf_width",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "leaf_thickness",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "knuckle_diameter",
+    "expression": "8",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "pin_diameter",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "gap_width",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "leaf_length",
+    "width": "leaf_width",
+    "height": "leaf_thickness",
+    "body_name": "Hinge leaf"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "knuckle_diameter",
+    "height": "leaf_length",
+    "base": [
+     0,
+     0,
+     4
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "gap_width",
+    "width": 10,
+    "height": 10,
+    "corner": [
+     20,
+     -5,
+     -1
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "pin_diameter",
+    "height": 60,
+    "base": [
+     -5,
+     0,
+     4
+    ],
+    "axis": "X",
+    "operation": "cut"
+   }
+  }
+ ]
+}

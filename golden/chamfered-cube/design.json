@@ -1,0 +1,11 @@
+{
+ "what": "cube with all twelve edges chamfered",
+ "dims": {
+  "cube_size": 30,
+  "edge_chamfer": 2
+ },
+ "features": {
+  "extrude": 1,
+  "chamfer": 1
+ }
+}

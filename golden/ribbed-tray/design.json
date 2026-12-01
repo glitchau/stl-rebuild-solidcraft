@@ -1,0 +1,15 @@
+{
+ "what": "base plate with three cross ribs, each with a V notch cut from the top",
+ "dims": {
+  "tray_length": 100,
+  "tray_width": 60,
+  "base_thickness": 4,
+  "rib_thickness": 4,
+  "rib_height": 30,
+  "notch_depth": 18
+ },
+ "features": {
+  "extrude": 4,
+  "cut": 1
+ }
+}

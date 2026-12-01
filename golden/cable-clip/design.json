@@ -1,0 +1,17 @@
+{
+ "what": "cable clip: a split ring standing on a flat tab with a screw hole",
+ "dims": {
+  "clip_inner_diameter": 10,
+  "clip_outer_diameter": 14,
+  "clip_width": 10,
+  "tab_length": 30,
+  "tab_thickness": 2,
+  "gap": 4,
+  "screw_hole": 4
+ },
+ "features": {
+  "extrude": 2,
+  "cut": 2,
+  "hole": 1
+ }
+}

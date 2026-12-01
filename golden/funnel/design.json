@@ -1,0 +1,13 @@
+{
+ "what": "thin-walled turned funnel: a cone of 2 mm wall running into a spout",
+ "dims": {
+  "mouth_diameter": 60,
+  "spout_diameter": 12,
+  "wall": 2,
+  "cone_height": 30,
+  "spout_length": 20
+ },
+ "features": {
+  "revolve": 1
+ }
+}

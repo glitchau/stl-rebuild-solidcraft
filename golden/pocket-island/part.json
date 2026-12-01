@@ -1,0 +1,80 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_length",
+    "expression": "70",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_width",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_height",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "pocket_depth",
+    "expression": "12",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "island_diameter",
+    "expression": "14",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "block_length",
+    "width": "block_width",
+    "height": "block_height",
+    "body_name": "Pocket island"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 50,
+    "width": 30,
+    "height": "pocket_depth",
+    "corner": [
+     10,
+     10,
+     8
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "island_diameter",
+    "height": "pocket_depth",
+    "base": [
+     35,
+     25,
+     8
+    ],
+    "operation": "join"
+   }
+  }
+ ]
+}

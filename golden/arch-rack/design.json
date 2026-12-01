@@ -1,0 +1,17 @@
+{
+ "what": "U channel with three arches of round bars (posts and a top rail) standing on its walls",
+ "dims": {
+  "channel_width": 80,
+  "channel_length": 100,
+  "base_thickness": 4,
+  "wall_thickness": 6,
+  "wall_height": 20,
+  "bar_diameter": 6,
+  "arch_height": 60
+ },
+ "features": {
+  "extrude": 3,
+  "post": 6,
+  "rail": 3
+ }
+}

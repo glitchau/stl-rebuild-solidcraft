@@ -1,0 +1,222 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "channel_width",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "channel_length",
+    "expression": "100",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_thickness",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_height",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bar_diameter",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "arch_height",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "channel_width",
+    "width": "channel_length",
+    "height": "base_thickness",
+    "corner": [
+     -40,
+     0,
+     0
+    ],
+    "body_name": "Arch rack"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "channel_length",
+    "height": "wall_height",
+    "corner": [
+     -40,
+     0,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "channel_length",
+    "height": "wall_height",
+    "corner": [
+     34,
+     0,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     -37,
+     20,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     37,
+     20,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 74,
+    "base": [
+     -37,
+     20,
+     60
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     -37,
+     50,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     37,
+     50,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 74,
+    "base": [
+     -37,
+     50,
+     60
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     -37,
+     80,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 40,
+    "base": [
+     37,
+     80,
+     20
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "bar_diameter",
+    "height": 74,
+    "base": [
+     -37,
+     80,
+     60
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  }
+ ]
+}

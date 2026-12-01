@@ -206,6 +206,29 @@ pub fn one_way(points: &[V3], tree: &Tree, tolerance: f64) -> OneWay {
     OneWay::of(points.iter().filter_map(|&p| Some((p, tree.nearest(p)?.0))), tolerance)
 }
 
+/// The triangles split until no edge is longer than `max_len` (each split halves the longest
+/// edge). A long thin facet (a cylinder's strip along a bar) has a box that overlaps everything,
+/// and a [`Tree`] of them answers each nearest-point question by looking at nearly all of them:
+/// golden arch-rack's rails ran a plugin out of fuel that way. At most `limit` triangles.
+pub fn split_long(tris: &[[V3; 3]], max_len: f64, limit: usize) -> Vec<[V3; 3]> {
+    let mut out: Vec<[V3; 3]> = Vec::with_capacity(tris.len());
+    let mut todo: Vec<[V3; 3]> = tris.to_vec();
+    while let Some(t) = todo.pop() {
+        let len = |a: V3, b: V3| geom::norm(geom::sub(a, b));
+        let edges = [len(t[0], t[1]), len(t[1], t[2]), len(t[2], t[0])];
+        let (k, longest) = edges.iter().copied().enumerate().fold((0, 0.0), |m, (i, e)| if e > m.1 { (i, e) } else { m });
+        if longest <= max_len || out.len() + todo.len() + 2 > limit {
+            out.push(t);
+            continue;
+        }
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let m = geom::scale(geom::add(a, b), 0.5);
+        todo.push([a, m, c]);
+        todo.push([m, b, c]);
+    }
+    out
+}
+
 /// The distinct corners of a triangle list.
 pub fn vertices(tris: &[[V3; 3]]) -> Vec<V3> {
     let mut out: Vec<V3> = tris.iter().flatten().copied().collect();

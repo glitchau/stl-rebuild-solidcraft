@@ -25,6 +25,7 @@
       "model.mesh",
       "parameters.add",
       "parameters.change",
+      "parameters.delete",
       "parameters.list",
       "sketch.arc.center_point",
       "sketch.auto_constrain_from_datum",

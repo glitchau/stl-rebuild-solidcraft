@@ -1,0 +1,15 @@
+{
+ "what": "block with a large 45 degree chamfer along one top edge and a pocket in one side",
+ "dims": {
+  "block_length": 60,
+  "block_width": 40,
+  "block_height": 30,
+  "slope": 12,
+  "pocket_depth": 6
+ },
+ "features": {
+  "extrude": 1,
+  "chamfer": 1,
+  "pocket": 1
+ }
+}

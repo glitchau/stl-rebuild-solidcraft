@@ -1,0 +1,12 @@
+{
+ "what": "turned pin with hemispherical ends and a retaining groove",
+ "dims": {
+  "pin_diameter": 10,
+  "pin_length": 50,
+  "groove_width": 2,
+  "groove_depth": 1
+ },
+ "features": {
+  "revolve": 1
+ }
+}

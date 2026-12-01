@@ -1,0 +1,12 @@
+{
+ "what": "three square plates meeting at a corner, a hole in each",
+ "dims": {
+  "plate_size": 40,
+  "plate_thickness": 4,
+  "hole_diameter": 6
+ },
+ "features": {
+  "extrude": 3,
+  "hole": 3
+ }
+}

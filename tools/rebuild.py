@@ -68,7 +68,9 @@ def main():
     recipe = json.load(open(a.recipe, encoding="utf-8")) if a.recipe else None
 
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
-    zip_path = os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
+    # STLR_ZIP: a fixed copy of the plugin to install (golden/run.py takes one when it starts, so
+    # the plugin can be rebuilt while a run is going).
+    zip_path = os.environ.get("STLR_ZIP") or os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
     if not os.path.exists(zip_path):
         sys.exit(f"{zip_path} is missing: run ./build.sh --zip first")
     os.makedirs(a.out, exist_ok=True)

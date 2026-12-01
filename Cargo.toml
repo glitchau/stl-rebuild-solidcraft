@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/stlr-core", "crates/stlr-plugin"]
+members = ["crates/stlr-core", "crates/stlr-plugin", "crates/probe-plugin"]
 # The plugin crate links SolidCraft host imports and builds only for wasm32-unknown-unknown.
 default-members = ["crates/stlr-core"]
 

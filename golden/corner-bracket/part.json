@@ -1,0 +1,91 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "plate_size",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "plate_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "hole_diameter",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "plate_size",
+    "width": "plate_size",
+    "height": "plate_thickness",
+    "body_name": "Corner bracket"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "plate_size",
+    "width": "plate_thickness",
+    "height": "plate_size",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "plate_thickness",
+    "width": "plate_size",
+    "height": "plate_size",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     24,
+     24,
+     4
+    ],
+    "diameter": "hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     24,
+     4,
+     24
+    ],
+    "diameter": "hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     4,
+     24,
+     24
+    ],
+    "diameter": "hole_diameter",
+    "extent": "through_all"
+   }
+  }
+ ]
+}

@@ -19,6 +19,7 @@ Writes golden/results.json and golden/REPORT.md.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -32,11 +33,14 @@ CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
     ROOT, "..", "solidcraft-0.52.0", "app", "solidcraft-0.52.0-windows-x64-portable", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
 TOL = 0.05
-FINE = 0.002
+FINE = 0.01
 
 
-def cli(*args):
-    done = subprocess.run([CLI, *args], capture_output=True, text=True, encoding="utf-8")
+def cli(*args, timeout=None):
+    try:
+        done = subprocess.run([CLI, *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"solidcraft-cli {' '.join(args[:2])}: no answer in {timeout} s")
     if done.returncode != 0:
         raise RuntimeError(f"solidcraft-cli {' '.join(args[:2])}: {done.stderr.strip()[-800:]}")
     return done.stdout
@@ -106,10 +110,23 @@ def run_part(name, spec):
     body = reply["body"]
     rebuilt = measure(rebuilt_sc, os.path.join(out, "rebuilt-measure.json"))[body]
     fine_b = os.path.join(out, "rebuilt-fine.stl")
-    cli("run", script(os.path.join(out, "export.json"),
-                      [{"command": "file.export_stl", "params": {"path": fine_b.replace("\\", "/"), "bodies": [body], "chord": FINE}}]),
-        "--in", rebuilt_sc, "--quiet")
-    cmp = json.loads(subprocess.run([COMPARE, fine_a, fine_b, str(TOL)], capture_output=True, text=True, check=True).stdout)
+    # SolidCraft can't tessellate every face at any chord, and can take very long over some
+    # (golden rail-frame): then its own "fine" quality, and failing that the plugin's own check.
+    exported = False
+    for how in ({"chord": FINE}, {"quality": "fine"}):
+        try:
+            cli("run", script(os.path.join(out, "export.json"),
+                              [{"command": "file.export_stl", "params": {"path": fine_b.replace("\\", "/"), "bodies": [body], **how}}]),
+                "--in", rebuilt_sc, "--quiet", timeout=180)
+            exported = True
+            break
+        except RuntimeError:
+            continue
+    if exported:
+        cmp = json.loads(subprocess.run([COMPARE, fine_a, fine_b, str(TOL)], capture_output=True, text=True, check=True).stdout)
+    else:
+        dv = reply["check"]["deviation"]
+        cmp = {"a_to_b": dv["stl_to_rebuilt"], "b_to_a": dv["rebuilt_to_stl"], "by": "the plugin's own check: the rebuilt body could not be exported"}
     params = reply.get("parameters", [])
     found = dims_found(spec["dims"], params)
     vol_pct = 100.0 * (rebuilt["volume_mm3"] - orig["volume_mm3"]) / orig["volume_mm3"]
@@ -124,7 +141,7 @@ def run_part(name, spec):
                     "faces": faces(rebuilt), "features": kinds(reply.get("features", [])),
                     "feature_names": [f.get("feature") or f.get("kind", "?") for f in reply.get("features", [])],
                     "parameters": [{"name": p["name"], "value": p["value"]} for p in params]},
-        "geometry": {"max_deviation_mm": dev, "original_to_rebuilt": cmp["a_to_b"], "rebuilt_to_original": cmp["b_to_a"],
+        "geometry": {"max_deviation_mm": dev, "measured_by": cmp.get("by", "the compare tool"), "original_to_rebuilt": cmp["a_to_b"], "rebuilt_to_original": cmp["b_to_a"],
                      "volume_difference_percent": vol_pct,
                      "area_difference_percent": 100.0 * (rebuilt["area_mm2"] - orig["area_mm2"]) / orig["area_mm2"],
                      "bbox_error_mm": bbox_err},
@@ -189,30 +206,68 @@ def report(results):
     return "\n".join(lines) + "\n"
 
 
+def saved(name):
+    """A part's last result, kept in its own folder, or None."""
+    path = os.path.join(HERE, name, "out", "result.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def main():
-    names = sys.argv[1:] or list(golden_parts.PARTS)
+    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K]`
+
+    Each part's result is kept in golden/<part>/out/result.json, so parts can be run in small
+    portions and only the ones with problems run again; the report is put together from every
+    part's latest result each time. With no part named, every part runs. --failing runs the
+    parts whose last result is not a match (or that have none). --batch N --index K runs the
+    K-th portion (from 0) of N parts of that list.
+    """
+    args = sys.argv[1:]
+    flag = lambda f: f in args and (args.remove(f) or True)
+    value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
+    failing = flag("--failing")
+    batch, index = value("--batch"), value("--index")
+    names = args or list(golden_parts.PARTS)
+    if failing:
+        names = [n for n in names if (saved(n) or {}).get("golden") != "match"]
+    if batch:
+        names = names[(index or 0) * batch:((index or 0) + 1) * batch]
     # The plugin rebuild.py installs is the zip: a build whose tests failed leaves an older one.
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     zip_path = os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
     wasm = os.path.join(ROOT, "stl-rebuild", "stl-rebuild.wasm")
     if not os.path.exists(zip_path) or os.path.getmtime(zip_path) < os.path.getmtime(wasm):
         sys.exit(f"{zip_path} is older than the built plugin: run ./build.sh --zip (and see that its tests pass)")
+    # This run's own copy of the plugin, so a rebuild while it runs changes nothing here.
+    snapshot = os.path.join(ROOT, "out", f"golden-plugin-{os.getpid()}.zip")
+    os.makedirs(os.path.dirname(snapshot), exist_ok=True)
+    shutil.copyfile(zip_path, snapshot)
+    os.environ["STLR_ZIP"] = snapshot
     golden_parts.main()
-    results = []
-    for n in names:
-        print(f"{n} ...", flush=True)
-        try:
-            r = run_part(n, golden_parts.PARTS[n])
-        except Exception as e:  # one part's trouble is reported, the rest still run
-            r = {"part": n, "what": golden_parts.PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
-                 "stl_triangles": 0, "plugin_summary": ""}
-        print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
-        results.append(r)
-    if len(names) == len(golden_parts.PARTS):
-        with open(os.path.join(HERE, "results.json"), "w", encoding="utf-8", newline="\n") as f:
-            json.dump(results, f, indent=1)
-        with open(os.path.join(HERE, "REPORT.md"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(report(results))
+    try:
+        for n in names:
+            print(f"{n} ...", flush=True)
+            try:
+                r = run_part(n, golden_parts.PARTS[n])
+            except Exception as e:  # one part's trouble is reported, the rest still run
+                r = {"part": n, "what": golden_parts.PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
+                     "stl_triangles": 0, "plugin_summary": ""}
+            r["plugin_zip_time"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(zip_path)))
+            os.makedirs(os.path.join(HERE, n, "out"), exist_ok=True)
+            with open(os.path.join(HERE, n, "out", "result.json"), "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(r, f, indent=1)
+            print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
+    finally:
+        os.remove(snapshot)
+    results = [r for r in (saved(n) for n in golden_parts.PARTS) if r]
+    with open(os.path.join(HERE, "results.json"), "w", encoding="utf-8", newline=chr(10)) as f:
+        json.dump(results, f, indent=1)
+    with open(os.path.join(HERE, "REPORT.md"), "w", encoding="utf-8", newline=chr(10)) as f:
+        f.write(report(results))
+    done = sum(1 for r in results if r.get("golden") == "match")
+    print(f"{done} of {len(golden_parts.PARTS)} match ({len(results)} with a result)")
 
 
 if __name__ == "__main__":

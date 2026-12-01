@@ -333,6 +333,18 @@ fn base_plane(ctx: &Context, level: f64) -> Value {
 /// sketch's regions: a sketch on a face also holds the face's outline, which overlaps and splits
 /// the drawn loops. Each material loop is named by its curves; SolidCraft takes the region whose
 /// outer loop is those curves "or pieces of them", with the loops inside it as its holes.
+/// Whether `curves` (a region's outer curves, as `sketch.inspect` lists them) bound only one of
+/// the sketch's regions: SolidCraft refuses a `{"type": "curves"}` pick that fits several.
+pub fn unique_curves(inspected: &Value, curves: &Value) -> bool {
+    let key = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        k.sort();
+        k
+    };
+    let want = key(curves);
+    inspected["profiles"].as_array().is_some_and(|ps| ps.iter().filter(|p| key(&p["curves"]) == want).count() == 1)
+}
+
 /// A sketch curve's shape, to tell a face outline's copy of a drawn curve from another curve.
 enum Geo {
     Line(P2, P2),
@@ -499,26 +511,14 @@ pub fn material_profiles_checked(sketch: &Value) -> Result<(Value, bool), String
                 (!cs.is_empty() && cs.iter().all(|c| ids.iter().any(|i| same_curve(&geo, c, i)))).then(|| json!(cs))
             })
         })
+        // A set of curves that bounds two regions is refused as ambiguous, ending the run.
+        .filter(|cs| unique_curves(&inspected, cs))
         .collect();
     let complete = material.len() == wanted;
     if material.is_empty() {
         return Ok((json!({"type": "all"}), false));
     }
     Ok((json!({"type": "curves", "loops": material}), complete))
-}
-
-/// As [`try_feature`], added computed in one step: `timeline.add` reports a feature that fails
-/// in its `error`, where switching a suppressed one on can be refused outright when the kernel
-/// throws (an outline trim on 18 DP, second_box), which ends the run.
-pub fn try_feature_direct(definition: Value) -> Result<Result<Value, String>, String> {
-    let added = step("timeline.add", json!({"feature": definition}))?;
-    match added["error"].as_str() {
-        None => Ok(Ok(added)),
-        Some(why) => {
-            step("timeline.delete", json!({"feature": added["feature"].clone()}))?;
-            Ok(Err(why.to_string()))
-        }
-    }
 }
 
 pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
@@ -711,6 +711,55 @@ pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, par
     Ok(())
 }
 
+/// A 90° countersink round a hole of radius `r` whose mouth is at `c` on the face at `level`: its
+/// diameter on the face, when the STL has a circle of corners there larger than the hole and the
+/// cone meets the hole as deep as a 90° countersink would.
+fn countersink(ctx: &Context, c: P2, level: f64, down: bool, r: f64) -> Option<f64> {
+    let tol = ctx.settings.tolerance.max(1e-3);
+    let mouth = world(ctx, c, level);
+    let into = geom::scale(ctx.prism.direction.d, if down { -1.0 } else { 1.0 });
+    // Each corner near the hole: its depth below the face and its distance from the axis.
+    let near: Vec<(f64, f64)> = ctx
+        .mesh
+        .vertices
+        .iter()
+        .filter_map(|v| {
+            let w = geom::sub(*v, mouth);
+            let h = geom::dot(w, into);
+            let rad = geom::norm(geom::sub(w, geom::scale(into, h)));
+            (h > -tol && h < 3.0 * r && rad < 3.0 * r).then_some((h, rad))
+        })
+        .collect();
+    // The widest circle on the face round the hole: enough corners at one radius.
+    let mut on_face: Vec<f64> = near.iter().filter(|(h, rad)| h.abs() <= tol && *rad > r + 2.0 * tol).map(|(_, rad)| *rad).collect();
+    on_face.sort_by(f64::total_cmp);
+    // The countersink's rim is the first ring of corners out from the hole; a face's own corners
+    // round it lie at every radius, so a run of radii that spreads is not a ring.
+    let top = on_face
+        .chunk_by(|a, b| (b - a).abs() <= tol)
+        .find(|g| g.len() >= 6 && g.last().zip(g.first()).is_some_and(|(hi, lo)| hi - lo <= 2.0 * tol))
+        .and_then(|g| g.get(g.len() / 2).copied())?;
+    // The cone itself: facets between that circle and the hole, sloping at 45° to the axis, with
+    // most of the area a 90° cone there has. A circle alone is not enough: a boss round the hole
+    // puts one on the face too (the flange and plate-boss tests).
+    let depth = top - r;
+    let mut sloped = 0.0;
+    for t in 0..ctx.mesh.triangles.len() {
+        let (Some((n, area)), Some(corners)) = (ctx.mesh.normal_area(t), ctx.mesh.corners(t)) else { continue };
+        if (geom::dot(n, into).abs() - std::f64::consts::FRAC_1_SQRT_2).abs() > 0.05 {
+            continue;
+        }
+        let w = geom::sub(geom::scale(geom::add(geom::add(corners[0], corners[1]), corners[2]), 1.0 / 3.0), mouth);
+        let h = geom::dot(w, into);
+        let rad = geom::norm(geom::sub(w, geom::scale(into, h)));
+        if h > -tol && h < depth + tol && rad > r - tol && rad < top + tol && (rad - (top - h)).abs() <= 2.0 * tol + 0.02 * top {
+            sloped += area;
+        }
+    }
+    let cone = std::f64::consts::PI * (top * top - r * r) * std::f64::consts::SQRT_2;
+    (depth > tol && sloped >= 0.8 * cone).then_some(crate::rebuild::round_len(profile::snap(2.0 * top, 1e-3)))
+}
+
 /// Hole features for each group, with their patterns.
 pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
     for (k, g) in groups.iter().enumerate() {
@@ -745,12 +794,28 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": "the face it starts on is not in the rebuild there"}));
             continue;
         }
+        // A countersink the sections can't see (its cone is neither wall nor cap): read from the
+        // STL round each hole's mouth, the same at every hole of the group (golden
+        // countersunk-strip).
+        let cs = if g.cb.is_none() {
+            let found: Vec<Option<f64>> = g.centers.iter().map(|c| countersink(ctx, *c, g.level, g.down, g.r)).collect();
+            match found.first().copied().flatten() {
+                Some(d) if found.iter().all(|f| f.is_some_and(|x| (x - d).abs() < 2.0 * ctx.settings.tolerance)) => Some(d),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let diameter = params.add(format!("hole_{n}_diameter"), 2.0 * g.r)?;
         let depth = match g.depth {
             Some(d) => Some(params.add(format!("hole_{n}_depth"), d)?),
             None => None,
         };
         let mut hole = json!({"diameter": diameter, "targets": [body]});
+        if let Some(cs_d) = cs {
+            hole["type"] = json!("countersink");
+            hole["cs_diameter"] = json!(params.add(format!("hole_{n}_cs_diameter"), cs_d)?);
+        }
         if let Some((cb_r, cb_depth)) = g.cb {
             hole["type"] = json!("counterbore");
             hole["cb_diameter"] = json!(params.add(format!("hole_{n}_cb_diameter"), 2.0 * cb_r)?);
@@ -785,7 +850,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
         };
         let hole_name = made["name"].clone();
-        features.push(json!({"feature": hole_name, "kind": if g.cb.is_some() { "counterbored hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
+        features.push(json!({"feature": hole_name, "kind": if g.cb.is_some() { "counterbored hole" } else if cs.is_some() { "countersunk hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
         match &g.pattern {
             Pattern::Grid { dir1, count1, spacing1, dir2, .. } => {
                 let s1 = params.add(format!("hole_{n}_spacing_1"), *spacing1)?;

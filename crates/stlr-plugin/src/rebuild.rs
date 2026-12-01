@@ -555,7 +555,15 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     }
 
     if let Some(axis) = &axis {
-        let built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
+        let mut built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
+        // What isn't turned (a keyway, a flat, a cross hole) from the other sides, as on a part
+        // made from sides: golden keyed-shaft and keyed-pulley. Kept only if closer to the STL.
+        let others: Vec<prism::Direction> = prism::cover(&mesh, 3).0.into_iter().filter(|d| geom::dot(d.d, axis.d).abs() < 0.99).collect();
+        if !others.is_empty() {
+            let main_prism = prism::slabs(&mesh, prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 }, merge);
+            let side_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+            multi::add_sides(&side_ctx, &mut built, &others).map_err(PluginError::Unsupported)?;
+        }
         used.route = Route::Turned;
         used.direction = Some(axis.d);
         let extra = json!({"axis": {"origin": round3(axis.origin), "direction": axis.d, "turned_share": axis.fit}});
@@ -727,6 +735,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
+    let rebuilt_tris = deviation::split_long(&rebuilt_tris, size / 40.0, 200_000);
     let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
     let rebuilt_tree = Tree::new(rebuilt_tris.clone());
 
@@ -806,13 +815,22 @@ fn surfaces(reply: &Value) -> Vec<Surface> {
 /// from the face beside it) and how densely the rebuilt-to-STL direction is sampled.
 fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
     const AIM: f64 = 12_000.0;
+    // SolidCraft refuses a mesh over 16,384 triangles, and that refusal ends the run (perno
+    // stond: one jump to the chord a straight-line guess asked for gave 23,838). So the chord is
+    // halved at most each step, and only while twice the count still fits: halving a chord at
+    // most doubles a curved face's triangles.
     let coarse = (size * 2e-3).max(tolerance).clamp(0.001, 1.0);
-    let first = mesh_reply(body, coarse)?;
-    let fine = (coarse * first.len() as f64 / AIM).max(0.02 * tolerance).max(0.001);
-    if fine < 0.9 * coarse {
-        return Ok((mesh_reply(body, fine)?, fine));
+    let target = (0.02 * tolerance).max(0.001);
+    let mut chord = coarse;
+    let mut tris = mesh_reply(body, chord)?;
+    while chord > 1.01 * target && (2 * tris.len()) as f64 <= AIM {
+        // Where the straight-line guess already fits, go there; never more than halve.
+        let guess = (chord * tris.len() as f64 / AIM).max(target);
+        let next = guess.max(0.5 * chord);
+        tris = mesh_reply(body, next)?;
+        chord = next;
     }
-    Ok((first, coarse))
+    Ok((tris, chord))
 }
 
 fn mesh_reply(body: &str, chord: f64) -> Result<Vec<[V3; 3]>, PluginError> {

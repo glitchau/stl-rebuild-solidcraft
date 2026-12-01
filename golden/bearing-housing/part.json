@@ -1,0 +1,138 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_length",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_width",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_height",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "boss_diameter",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bore_diameter",
+    "expression": "22",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "axis_height",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "bolt_hole_diameter",
+    "expression": "8",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "base_length",
+    "width": "base_width",
+    "height": "base_height",
+    "corner": [
+     -40,
+     0,
+     0
+    ],
+    "body_name": "Bearing housing"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 40,
+    "width": "base_width",
+    "height": 20,
+    "corner": [
+     -20,
+     0,
+     10
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "boss_diameter",
+    "height": "base_width",
+    "base": [
+     0,
+     0,
+     30
+    ],
+    "axis": "Y",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     0,
+     0,
+     30
+    ],
+    "diameter": "bore_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     -32,
+     15,
+     10
+    ],
+    "diameter": "bolt_hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     32,
+     15,
+     10
+    ],
+    "diameter": "bolt_hole_diameter",
+    "extent": "through_all"
+   }
+  }
+ ]
+}

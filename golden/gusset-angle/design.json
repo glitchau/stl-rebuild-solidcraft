@@ -1,0 +1,12 @@
+{
+ "what": "L angle stiffened by a triangular gusset in the middle",
+ "dims": {
+  "angle_length": 60,
+  "leg": 40,
+  "thickness": 5,
+  "gusset_thickness": 5
+ },
+ "features": {
+  "extrude": 2
+ }
+}

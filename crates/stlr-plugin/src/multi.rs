@@ -62,76 +62,272 @@ fn outline(s: &SlabSection) -> Vec<&Loop> {
         .collect()
 }
 
+/// The segments of `loops` with no edge twice: lines are cut where another line's end lies on
+/// them, and pieces or arcs that repeat are dropped.
+fn distinct_segments<'a>(loops: impl Iterator<Item = &'a Loop>) -> Vec<Seg> {
+    let all: Vec<Seg> = loops.flat_map(|l| l.segs.iter().cloned()).collect();
+    let ends: Vec<P2> = all.iter().flat_map(|s| [s.start(), s.end()]).collect();
+    let q = |p: P2| ((p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for s in &all {
+        match s {
+            Seg::Line { a, b } => {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len2 = dx * dx + dy * dy;
+                if len2 <= 0.0 {
+                    continue;
+                }
+                // The ends of other segments lying on this line, inside it: where it is cut.
+                let mut ts: Vec<f64> = ends
+                    .iter()
+                    .filter_map(|p| {
+                        let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+                        let off = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len2.sqrt();
+                        (off < 1e-6 && t > 1e-9 && t < 1.0 - 1e-9).then_some(t)
+                    })
+                    .collect();
+                ts.sort_by(f64::total_cmp);
+                ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+                let mut cuts = vec![0.0];
+                cuts.extend(ts);
+                cuts.push(1.0);
+                for w in cuts.windows(2) {
+                    let (p, r) = ([a[0] + w[0] * dx, a[1] + w[0] * dy], [a[0] + w[1] * dx, a[1] + w[1] * dy]);
+                    // A sliver piece is refused as a zero-length line, ending the run (second_box).
+                    if (w[1] - w[0]) * len2.sqrt() < 1e-5 {
+                        continue;
+                    }
+                    let key = if q(p) <= q(r) { (0, q(p), q(r)) } else { (0, q(r), q(p)) };
+                    if seen.insert((key.0, key.1, key.2, (0, 0))) {
+                        out.push(Seg::Line { a: p, b: r });
+                    }
+                }
+            }
+            Seg::Arc { c, r, a, b, .. } => {
+                let (ka, kb) = (q(*a), q(*b));
+                let ends = if ka <= kb { (ka, kb) } else { (kb, ka) };
+                if seen.insert((1, ends.0, ends.1, (q(*c).0, ((r * 1e6).round()) as i64))) {
+                    out.push(s.clone());
+                }
+            }
+            Seg::Circle { c, r } => {
+                if seen.insert((2, q(*c), (0, 0), (((r * 1e6).round()) as i64, 0))) {
+                    out.push(s.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A short name for a side direction, for parameter names.
+fn side_tag(d: [f64; 3]) -> String {
+    axis_name(d).to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect()
+}
+
+/// A loop as a polygon with its bounding box, for many point-in-loop questions.
+struct Poly {
+    pts: Vec<P2>,
+    lo: P2,
+    hi: P2,
+}
+
+impl Poly {
+    fn of(l: &Loop) -> Poly {
+        // Coarse on purpose: the vertex checks ask it about every STL corner in a slab, within a
+        // tolerance it is far finer than.
+        let mut pts: Vec<P2> = Vec::new();
+        for seg in &l.segs {
+            match seg {
+                Seg::Line { a, .. } => pts.push(*a),
+                Seg::Arc { c, r, a, b, ccw } => {
+                    let t0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+                    let t1 = (b[1] - c[1]).atan2(b[0] - c[0]);
+                    let mut sweep = t1 - t0;
+                    if *ccw && sweep <= 0.0 {
+                        sweep += std::f64::consts::TAU;
+                    } else if !*ccw && sweep >= 0.0 {
+                        sweep -= std::f64::consts::TAU;
+                    }
+                    for k in 0..8 {
+                        let t = t0 + sweep * f64::from(k) / 8.0;
+                        pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                    }
+                }
+                Seg::Circle { c, r } => {
+                    for k in 0..24 {
+                        let t = std::f64::consts::TAU * f64::from(k) / 24.0;
+                        pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                    }
+                }
+            }
+        }
+        let lo = pts.iter().fold([f64::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = pts.iter().fold([f64::NEG_INFINITY; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        Poly { pts, lo, hi }
+    }
+
+    fn contains(&self, p: P2) -> bool {
+        if p[0] < self.lo[0] || p[0] > self.hi[0] || p[1] < self.lo[1] || p[1] > self.hi[1] {
+            return false;
+        }
+        let mut inside = false;
+        for (a, b) in self.pts.iter().zip(self.pts.iter().cycle().skip(1)) {
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+}
+
 /// Where a side's outline differs from the rebuild's, cut away what the rebuild has outside the
 /// STL's outline over those slabs: one sketch of both outlines, cut through the run of slabs
 /// with the regions inside the rebuild's outline and outside the STL's. This is how an edge
 /// chamfered or rounded along this side (seen from the main side, it is not there) is put back:
 /// golden clamp-block's top chamfers, enclosure-lid's rounded edge. The side's features are kept
 /// only if they bring the rebuild closer.
-fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same: f64, body: &str, features_out: &mut Vec<Value>) -> Result<usize, String> {
+///
+/// With `add`, the other way round: the regions inside the STL's outline and outside the
+/// rebuild's are joined on. A bar running along this side, crossing the main side's slabs
+/// between its levels, is missed by the main side's readings (golden arch-rack's rails, the
+/// user's second_box): only a region solid all through the slab is added (no STL corner inside
+/// it), and only within the slab.
+fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same: f64, body: &str, add: bool, out: (&mut Vec<Value>, &mut Vec<String>)) -> Result<usize, String> {
+    let (features_out, notes) = out;
+    let stats = ctx.mesh.stats();
+    let far = 10.0 * geom::norm(geom::sub(stats.bbox_max, stats.bbox_min)) + 1000.0;
     let alike = |a: &[&Loop], b: &[&Loop]| -> bool { a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same(y, same))) };
     let pr = ctx.prism;
     let tol = ctx.settings.tolerance.max(0.02);
     let within = |loops: &[&Loop], p: P2, by: f64| -> bool {
         [[0.0, 0.0], [by, 0.0], [-by, 0.0], [0.0, by], [0.0, -by]].iter().any(|o| loops.iter().any(|l| l.contains([p[0] + o[0], p[1] + o[1]])))
     };
-    // Slab `i` can be trimmed: the outlines differ, and the cut (inside the rebuild's outline,
-    // outside the STL's) holds none of the STL's corners inside the slab. A slab's one reading
-    // can miss a boss elsewhere in it, and the cut must not reach it (golden enclosure-lid).
-    let trimmable = |i: usize| -> bool {
-        let (Some(s), Some(r)) = (stl.get(i), rebuilt.get(i)) else { return false };
+    // The same tests on outlines made into polygons once: the vertex check below asks them for
+    // every STL corner in a slab, and a loop's polygon is worked out again on each `contains`.
+    let polys = |loops: &[&Loop]| -> Vec<Poly> { loops.iter().map(|l| Poly::of(l)).collect() };
+    let near = |ps: &[Poly], p: P2, by: f64| -> bool {
+        if by == 0.0 {
+            return ps.iter().any(|q| q.contains(p));
+        }
+        [[0.0, 0.0], [by, 0.0], [-by, 0.0], [0.0, by], [0.0, -by]].iter().any(|o| ps.iter().any(|q| q.contains([p[0] + o[0], p[1] + o[1]])))
+    };
+    // Inside by more than `by`: every point around it inside too.
+    let deep = |ps: &[Poly], p: P2, by: f64| -> bool {
+        [[0.0, 0.0], [by, 0.0], [-by, 0.0], [0.0, by], [0.0, -by]].iter().all(|o| ps.iter().any(|q| q.contains([p[0] + o[0], p[1] + o[1]])))
+    };
+    // Where in slab `i` the change can be made: the outlines differ, and the region changed
+    // (cut: inside the rebuild's outline, outside the STL's; added: the other way) holds none of
+    // the STL's corners. Each corner in it rules out the heights round it, and the stretches
+    // between are kept: a slab's one reading can miss a boss elsewhere in it (golden
+    // enclosure-lid), and a bar along this side can end inside a post that fills part of the slab
+    // (golden arch-rack: the rail runs on into the post, and only the post's own surface is in
+    // the way).
+    let clear = |i: usize| -> Vec<(f64, f64)> {
+        let (Some(s), Some(r)) = (stl.get(i), rebuilt.get(i)) else { return Vec::new() };
         let (keep, have) = (outline(s), outline(r));
         if keep.is_empty() || alike(&keep, &have) {
-            return false;
+            return Vec::new();
         }
-        let (lo, hi) = (s.from + tol, s.to - tol);
-        ctx.mesh.vertices.iter().all(|v| {
-            let h = geom::dot(*v, pr.direction.d);
-            if h <= lo || h >= hi {
-                return true;
+        let (keep, have) = (polys(&keep), polys(&have));
+        // The corners inside the slab, seen along the side: each 2D point once, with the heights
+        // it has corners at (a bar along this side puts all its corners on a few points).
+        let mut seen: Vec<((i64, i64), f64)> = ctx
+            .mesh
+            .vertices
+            .iter()
+            .filter_map(|v| {
+                let h = geom::dot(*v, pr.direction.d);
+                (h > s.from + tol && h < s.to - tol)
+                    .then(|| (((geom::dot(*v, pr.x_dir) * 1e4).round() as i64, (geom::dot(*v, pr.y_dir) * 1e4).round() as i64), h))
+            })
+            .collect();
+        seen.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut blocked: Vec<(f64, f64)> = Vec::new();
+        for group in seen.chunk_by(|a, b| a.0 == b.0) {
+            let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+            let p = [first.0.0 as f64 * 1e-4, first.0.1 as f64 * 1e-4];
+            // The cheap test first: most corners lie on the rebuild's own outline.
+            let fine = if add { near(&have, p, tol) || !deep(&keep, p, tol) } else { !near(&have, p, 0.0) || near(&keep, p, tol) };
+            if !fine {
+                blocked.push((first.1 - tol, last.1 + tol));
             }
-            let p = [geom::dot(*v, pr.x_dir), geom::dot(*v, pr.y_dir)];
-            !(within(&have, p, 0.0) && !within(&keep, p, tol))
-        })
-    };
-    // Runs of trimmable slabs with the same outlines.
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..stl.len() {
-        if !trimmable(i) {
-            continue;
         }
-        let joins = runs.last().is_some_and(|&(_, b)| {
-            b + 1 == i
-                && match (stl.get(b), stl.get(i), rebuilt.get(b), rebuilt.get(i)) {
-                    (Some(s0), Some(s1), Some(r0), Some(r1)) => alike(&outline(s0), &outline(s1)) && alike(&outline(r0), &outline(r1)),
-                    _ => false,
-                }
-        });
-        match runs.last_mut() {
-            Some(run) if joins => run.1 = i,
-            _ => runs.push((i, i)),
+        blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let min_len = (4.0 * tol).max(1.0);
+        let mut out = Vec::new();
+        let mut at = s.from;
+        for (b0, b1) in blocked {
+            if b0 - at >= min_len {
+                out.push((at, b0));
+            }
+            at = at.max(b1);
+        }
+        if s.to - at >= min_len {
+            out.push((at, s.to));
+        }
+        out
+    };
+    // Each clear stretch, by slab; whole slabs in a row with the same outlines are one.
+    let mut runs: Vec<(usize, f64, f64)> = Vec::new();
+    for i in 0..stl.len() {
+        for (from, to) in clear(i) {
+            let whole = |k: usize, f: f64, t: f64| stl.get(k).is_some_and(|s| (s.from - f).abs() < 1e-9 && (s.to - t).abs() < 1e-9);
+            let joins = runs.last().is_some_and(|&(k, f, t)| {
+                // The run so far ends at the end of slab i - 1, and this stretch is all of slab i.
+                whole(i, from, to)
+                    && stl.get(i.wrapping_sub(1)).is_some_and(|p| (p.to - t).abs() < 1e-9)
+                    && stl.get(k).is_some_and(|s| (s.from - f).abs() < 1e-9)
+                    && match (stl.get(k), stl.get(i), rebuilt.get(k), rebuilt.get(i)) {
+                        (Some(s0), Some(s1), Some(r0), Some(r1)) => alike(&outline(s0), &outline(s1)) && alike(&outline(r0), &outline(r1)),
+                        _ => false,
+                    }
+            });
+            match runs.last_mut() {
+                Some(run) if joins => run.2 = to,
+                _ => runs.push((i, from, to)),
+            }
         }
     }
     let levels = &pr.levels;
     let (first, last) = (levels.first().copied().unwrap_or(0.0), levels.last().copied().unwrap_or(0.0));
     let mut made = 0;
-    for (k, &(i, j)) in runs.iter().enumerate() {
+    for (k, &(i, from, to)) in runs.iter().enumerate() {
         let (Some(s), Some(r)) = (stl.get(i), rebuilt.get(i)) else { continue };
-        let (Some(from), Some(to)) = (stl.get(i).map(|s| s.from), stl.get(j).map(|s| s.to)) else { continue };
         // Past the part's ends, so the cut has no face lying on the part's own end faces.
-        let from = if (from - first).abs() < 1e-9 { from - 1.0 } else { from };
-        let to = if (to - last).abs() < 1e-9 { to + 1.0 } else { to };
+        let from = if !add && (from - first).abs() < 1e-9 { from - 1.0 } else { from };
+        let to = if !add && (to - last).abs() < 1e-9 { to + 1.0 } else { to };
         let mid = 0.5 * (from + to);
-        let plane = json!({"origin": crate::rebuild::round3(geom::scale(pr.direction.d, mid)), "x_dir": pr.x_dir, "y_dir": pr.y_dir});
-        let name = format!("{} trim {}", axis_name(pr.direction.d), k + 1);
+        let name = format!("{} {} {}", axis_name(pr.direction.d), if add { "addition" } else { "trim" }, k + 1);
+        // Tried first in a copy (decision 89): the sketch is placed by a parameter, parked far
+        // along the side where the feature meets nothing, and `inspect.parameter_variants`
+        // rebuilds a copy with it at 0. A kernel failure there is reported, where adding the
+        // feature in place would end the whole run (perno stond, 18 DP, second_box).
+        let offset = format!("{}_{}_{}_offset", side_tag(pr.direction.d), if add { "addition" } else { "trim" }, k + 1);
+        step("parameters.add", json!({"name": offset, "expression": format!("{}", far.round()), "comment": format!("{name}: kept at 0; it moves the sketch along the side")}))?;
+        let o = crate::rebuild::round3(geom::scale(pr.direction.d, mid));
+        let origin: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], pr.direction.d[i])).collect();
+        let plane = json!({"origin": origin, "x_dir": pr.x_dir, "y_dir": pr.y_dir});
         let sketch = features::Sketch::open(plane, &format!("{name} sketch"))?;
         let (keep, have) = (outline(s), outline(r));
-        for l in keep.iter().chain(&have) {
-            sketch.draw(ctx, l, mid)?;
+        // Each edge once: where the two outlines share one, drawing it twice makes the tool's
+        // faces have coincident edges, which the kernel refuses even with the tool parked
+        // (second_box). A refusal there ends the run.
+        for seg in distinct_segments(keep.iter().chain(&have).copied()) {
+            sketch.draw(ctx, &Loop { segs: vec![seg] }, mid)?;
         }
         let (sketch_id, _, profiles) = sketch.finish_counted()?;
-        if profiles == 0 {
+        let give_up = |feature: Option<&Value>| -> Result<(), String> {
+            if let Some(f) = feature {
+                step("timeline.delete", json!({"feature": f}))?;
+            }
             step("timeline.delete", json!({"feature": sketch_id}))?;
+            step("parameters.delete", json!({"name": offset}))?;
+            Ok(())
+        };
+        if profiles == 0 {
+            give_up(None)?;
             continue;
         }
         // The regions to cut, by a point inside each: its centroid (the sketch's frame is the
@@ -147,27 +343,54 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
                         // No slivers: two readings a few microns apart make regions the kernel
                         // can't cut (18 DP: an edge 0.4 µm long), and its refusal ends the run.
                         let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol);
-                        big && within(&have, c, 0.0) && !within(&keep, c, 0.0)
+                        let (inside, outside) = if add { (&keep, &have) } else { (&have, &keep) };
+                        big && within(inside, c, 0.0) && !within(outside, c, 0.0)
                     })
                     .map(|p| p["curves"].clone())
+                    // A region is named by its curves, and SolidCraft refuses a name that fits two
+                    // regions (second_box), which ends the run: such a region is left out.
+                    .filter(|c| features::unique_curves(&inspected, c))
                     .collect()
             })
             .unwrap_or_default();
         if cut.is_empty() {
-            step("timeline.delete", json!({"feature": sketch_id}))?;
+            give_up(None)?;
             continue;
         }
         let def = json!({
-            "type": "extrude", "name": name, "sketch": sketch_id, "operation": "cut", "targets": [body],
+            "type": "extrude", "name": name, "sketch": sketch_id, "operation": if add { "join" } else { "cut" }, "targets": [body],
             "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", crate::rebuild::round_len(to - from))},
             "profiles": {"type": "curves", "loops": cut},
         });
-        if features::try_feature_direct(def)?.is_ok() {
-            features_out.push(json!({"feature": name, "kind": "outline trim", "length_mm": crate::rebuild::round_len(to - from)}));
-            made += 1;
-        } else {
-            step("timeline.delete", json!({"feature": sketch_id}))?;
+        // The part before, to judge the change by: parked, a join is a piece of its own far
+        // away, which the copy's baseline already counts.
+        let pre = step("inspect.measure", json!({}))?;
+        // Parked, it meets nothing: no boolean with the part, so nothing for the kernel to refuse.
+        let added = step("timeline.add", json!({"feature": def}))?;
+        if !added["error"].is_null() {
+            give_up(Some(&added["feature"]))?;
+            continue;
         }
+        let probe = step("inspect.parameter_variants", json!({"variants": [{"name": "in place", "set": {offset.clone(): 0}}]}))?;
+        let result = &probe["results"][0];
+        let clean = result["ok"].as_bool() == Some(true)
+            && result["diagnostics"]["failed"].as_array().is_some_and(Vec::is_empty)
+            && result["metrics"]["bodies"] == pre["body_count"];
+        // And it changes the part (a cut that removes nothing, a join that adds nothing, is no use).
+        let before = pre["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+        let after = result["metrics"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+        let changes = (after - before).abs() > 1e-6 * before.abs().max(1.0);
+        if !(clean && changes) {
+            notes.push(format!(
+                "{name} was tried in a copy and left out: {}",
+                if !clean { format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"]) } else { "it changes nothing".to_string() }
+            ));
+            give_up(Some(&added["feature"]))?;
+            continue;
+        }
+        step("parameters.change", json!({"name": offset, "expression": "0"}))?;
+        features_out.push(json!({"feature": name, "kind": if add { "side extrude" } else { "outline trim" }, "length_mm": crate::rebuild::round_len(to - from)}));
+        made += 1;
     }
     Ok(made)
 }
@@ -175,7 +398,7 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
 /// Outline trims are tried only on a body of at most this many features so far. A trim the
 /// kernel refuses ends the whole run, however it is added (decision 85): on 18 DP (11 extrudes)
 /// and second_box the cuts met near-coincident edges and did. A heuristic, not a guarantee.
-const MAX_FEATURES_TO_TRIM: usize = 8;
+const MAX_FEATURES_TO_TRIM: usize = 60;
 
 /// Mean deviation both ways: the score each side must improve.
 fn score(check: &Value) -> f64 {
@@ -184,20 +407,34 @@ fn score(check: &Value) -> f64 {
 }
 
 pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
-    let tol = ctx.settings.tolerance;
+
     let all = vec![SAMPLES.to_vec(); ctx.prism.slabs.len()];
     let sections: Vec<SlabSection> = features::read_sections_open(ctx, ctx.reference, &all, true, true)?.into_iter().map(|(s, _)| s).collect();
     let open = sections.iter().filter(|s| s.loops.is_empty()).count();
     let main = features::build_from(ctx, &sections)?;
     let body = main.body.clone();
-    let mut features_out = main.features;
+    let features_out = main.features;
     let mut notes = main.notes;
-    let mut params = Params(main.parameters);
+    let params = Params(main.parameters);
     notes.push(format!("built from the {} side first", axis_name(ctx.prism.direction.d)));
     if open > 0 {
         notes.push(format!("{open} slab(s) of the main side had sections that would not close and were left out"));
     }
 
+    let mut built = Built { body, features: features_out, parameters: params.0, notes };
+    add_sides(ctx, &mut built, others)?;
+    Ok(built)
+}
+
+/// Features from other sides on a part already built (by the main side's extrusions, or by a
+/// revolve): pockets and holes, material added along a side, outlines trimmed. Each side's
+/// features are kept only if they bring the part closer to the STL.
+pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Result<(), String> {
+    let tol = ctx.settings.tolerance;
+    let body = built.body.clone();
+    let mut features_out = std::mem::take(&mut built.features);
+    let mut notes = std::mem::take(&mut built.notes);
+    let mut params = Params(std::mem::take(&mut built.parameters));
     let mut current = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
     for dir in others {
         let name = axis_name(dir.d);
@@ -231,25 +468,29 @@ pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
         let options = Options { windows: false, ..Options::for_tolerance(tol, world) };
         let same = (5.0 * options.same).max(0.05);
 
-        // The outline first: an edge chamfered or rounded along this side. Small parts only: a
-        // cut the kernel refuses ends the whole run, and on a complex body that is likelier
+        // The outline first: material this side's outline has and the rebuild lacks (a bar along
+        // this side), then an edge chamfered or rounded along it. Small bodies only: a cut or
+        // join the kernel refuses ends the whole run, and on a complex body that is likelier
         // (second_box, 18 DP).
-        let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-        let kept_features = features_out.len();
-        let trims = if features_out.len() <= MAX_FEATURES_TO_TRIM {
-            build_trims(&side_ctx, &stl, &rebuilt, same, &body, &mut features_out)?
-        } else {
-            0
-        };
-        if trims > 0 {
+        for add in [true, false] {
+            if features_out.len() > MAX_FEATURES_TO_TRIM {
+                break;
+            }
+            let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+            let kept_features = features_out.len();
+            let made = build_trims(&side_ctx, &stl, &rebuilt, same, &body, add, (&mut features_out, &mut notes))?;
+            if made == 0 {
+                continue;
+            }
+            let what = if add { "side extrusion(s)" } else { "outline trim(s)" };
             let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             if score(&after) < score(&current) {
-                notes.push(format!("{trims} outline trim(s) from the {name} side"));
+                notes.push(format!("{made} {what} from the {name} side"));
                 current = after;
             } else {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 features_out.truncate(kept_features);
-                notes.push(format!("outline trims from the {name} side were tried and taken out again: they made the rebuild no closer to the STL"));
+                notes.push(format!("{what} from the {name} side were tried and taken out again: they made the rebuild no closer to the STL"));
             }
         }
 
@@ -272,5 +513,6 @@ pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
             notes.push(format!("openings from the {name} side were tried and taken out again: they made the rebuild no closer to the STL"));
         }
     }
-    Ok(Built { body, features: features_out, parameters: params.0, notes })
+    *built = Built { body, features: features_out, parameters: params.0, notes };
+    Ok(())
 }

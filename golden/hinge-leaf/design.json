@@ -1,0 +1,16 @@
+{
+ "what": "hinge leaf: a plate with a gapped knuckle along one edge and a pin hole through it",
+ "dims": {
+  "leaf_length": 50,
+  "leaf_width": 30,
+  "leaf_thickness": 3,
+  "knuckle_diameter": 8,
+  "pin_diameter": 3,
+  "gap_width": 10
+ },
+ "features": {
+  "extrude": 2,
+  "cut": 1,
+  "hole": 1
+ }
+}

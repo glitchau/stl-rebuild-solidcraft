@@ -143,10 +143,79 @@ pub(crate) struct Shared {
 
 /// The mesh's [`Shared`], computed on first use.
 fn shared(mesh: &Mesh) -> &Shared {
-    mesh.directions_cache.get_or_init(|| Shared {
-        sums: patch_sums(mesh, mesh.sharp_patches()),
-        candidates: candidates(mesh, CANDIDATE_COUNT),
+    mesh.directions_cache.get_or_init(|| {
+        let sums = patch_sums(mesh, mesh.sharp_patches());
+        let mut candidates = candidates(mesh, CANDIDATE_COUNT);
+        for axis in cylinder_axes(mesh, &sums) {
+            if candidates.iter().all(|c| geom::dot(*c, axis).abs() < 1.0 - ANGLE_TOL) {
+                candidates.push(axis);
+            }
+        }
+        Shared { sums, candidates }
     })
+}
+
+/// The unit eigenvector of the least eigenvalue of a symmetric 3 × 3 matrix (row major).
+fn least_eigenvector(m: &[f64; 9]) -> Option<V3> {
+    let (a, b, c, d, e, f) = (m[0], m[4], m[8], m[1], m[5], m[2]);
+    // Eigenvalues by the trigonometric method for symmetric matrices.
+    let q = (a + b + c) / 3.0;
+    let p1 = d * d + e * e + f * f;
+    let p2 = (a - q).powi(2) + (b - q).powi(2) + (c - q).powi(2) + 2.0 * p1;
+    let p = (p2 / 6.0).sqrt();
+    if p < 1e-15 {
+        return None;
+    }
+    let bm = [(a - q) / p, d / p, f / p, d / p, (b - q) / p, e / p, f / p, e / p, (c - q) / p];
+    let det = bm[0] * (bm[4] * bm[8] - bm[5] * bm[7]) - bm[1] * (bm[3] * bm[8] - bm[5] * bm[6]) + bm[2] * (bm[3] * bm[7] - bm[4] * bm[6]);
+    let phi = (det / 2.0).clamp(-1.0, 1.0).acos() / 3.0;
+    let least = q + 2.0 * p * (phi + 2.0 * std::f64::consts::PI / 3.0).cos();
+    // The eigenvector: the largest cross product of two rows of (M - λI).
+    let r = [[a - least, d, f], [d, b - least, e], [f, e, c - least]];
+    let v = [geom::cross(r[0], r[1]), geom::cross(r[1], r[2]), geom::cross(r[0], r[2])]
+        .into_iter()
+        .max_by(|x, y| geom::norm(*x).total_cmp(&geom::norm(*y)))?;
+    let len = geom::norm(v);
+    (len > 1e-12).then(|| geom::scale(v, 1.0 / len))
+}
+
+/// The axes of the part's larger cylinders, as directions to try. A hole drilled across a round
+/// bar has no flat face facing along it, so the facet normals never offer its direction (golden
+/// cross-drilled). At most four, the largest first; snapped onto a world axis within 1e-3.
+fn cylinder_axes(mesh: &Mesh, sums: &[PatchSums]) -> Vec<V3> {
+    let total: f64 = sums.iter().map(|p| p.area).sum();
+    let members = mesh.sharp_patches().members();
+    let mut found: Vec<(f64, V3)> = Vec::new();
+    for (p, tris) in sums.iter().zip(&members) {
+        if p.flat || p.area < 0.005 * total {
+            continue;
+        }
+        // The axis is the direction the normals leave out: the least eigenvector of Σ a·n nᵀ.
+        let Some(mut axis) = least_eigenvector(&p.nn) else { continue };
+        // A cylinder: on average its normals are square to that axis (a facet's stagger leans
+        // a little, both ways).
+        let lean: f64 = tris
+            .iter()
+            .filter_map(|&t| mesh.normal_area(t as usize))
+            .map(|(n, a)| a * geom::dot(n, axis).abs())
+            .sum::<f64>()
+            / p.area;
+        if lean > 0.02 {
+            continue;
+        }
+        for e in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            if geom::dot(axis, e).abs() > 1.0 - 1e-6 {
+                axis = e;
+            }
+        }
+        let axis = canonical(axis);
+        match found.iter_mut().find(|(_, a)| geom::dot(*a, axis).abs() > 1.0 - ANGLE_TOL) {
+            Some(f) => f.0 += p.area,
+            None => found.push((p.area, axis)),
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.into_iter().take(4).map(|(_, a)| a).collect()
 }
 
 /// How many candidate directions are scored.

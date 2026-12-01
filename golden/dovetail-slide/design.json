@@ -1,0 +1,14 @@
+{
+ "what": "dovetail-section bar with two through holes",
+ "dims": {
+  "slide_length": 80,
+  "base_width": 40,
+  "top_width": 28,
+  "slide_height": 12,
+  "hole_diameter": 5
+ },
+ "features": {
+  "extrude": 1,
+  "hole": 2
+ }
+}

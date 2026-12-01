@@ -1,0 +1,13 @@
+{
+ "what": "flat washer with a chamfered outer top edge",
+ "dims": {
+  "outer_diameter": 30,
+  "inner_diameter": 13,
+  "washer_thickness": 3,
+  "edge_chamfer": 0.5
+ },
+ "features": {
+  "revolve": 1,
+  "chamfer": 1
+ }
+}

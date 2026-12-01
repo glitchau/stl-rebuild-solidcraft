@@ -1,0 +1,15 @@
+{
+ "what": "plate with a 5 degree drafted round boss and a hole through it",
+ "dims": {
+  "plate_size": 60,
+  "plate_thickness": 5,
+  "boss_diameter": 20,
+  "boss_height": 15,
+  "draft_angle": 5,
+  "hole_diameter": 8
+ },
+ "features": {
+  "extrude": 2,
+  "hole": 1
+ }
+}

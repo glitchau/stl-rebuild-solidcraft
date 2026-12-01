@@ -1,0 +1,100 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tube_width",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tube_height",
+    "expression": "25",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tube_length",
+    "expression": "70",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "outer_radius",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tube_width",
+    "width": "tube_height",
+    "height": "tube_length",
+    "body_name": "Rect tube"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      0,
+      0,
+      35
+     ],
+     [
+      40,
+      0,
+      35
+     ],
+     [
+      40,
+      25,
+      35
+     ],
+     [
+      0,
+      25,
+      35
+     ]
+    ],
+    "radius": "outer_radius",
+    "tangent_chain": false
+   }
+  },
+  {
+   "command": "solid.shell",
+   "params": {
+    "faces": [
+     [
+      20,
+      12.5,
+      70
+     ],
+     [
+      20,
+      12.5,
+      0
+     ]
+    ],
+    "thickness": "wall"
+   }
+  }
+ ]
+}

@@ -1,0 +1,169 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "arm_length",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "arm_width",
+    "expression": "24",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "plate_thickness",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "inner_radius",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "hole_diameter",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Cross"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      -12,
+      -40
+     ],
+     [
+      12,
+      -40
+     ],
+     [
+      12,
+      -12
+     ],
+     [
+      40,
+      -12
+     ],
+     [
+      40,
+      12
+     ],
+     [
+      12,
+      12
+     ],
+     [
+      12,
+      40
+     ],
+     [
+      -12,
+      40
+     ],
+     [
+      -12,
+      12
+     ],
+     [
+      -40,
+      12
+     ],
+     [
+      -40,
+      -12
+     ],
+     [
+      -12,
+      -12
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": "plate_thickness",
+    "body_name": "Cross plate"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      12,
+      12,
+      3
+     ],
+     [
+      -12,
+      12,
+      3
+     ],
+     [
+      -12,
+      -12,
+      3
+     ],
+     [
+      12,
+      -12,
+      3
+     ]
+    ],
+    "radius": "inner_radius",
+    "tangent_chain": false
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     30,
+     0,
+     6
+    ],
+    "diameter": "hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.pattern.circular",
+   "params": {
+    "features": [
+     "Hole1"
+    ],
+    "axis": "Z",
+    "count": 4
+   }
+  }
+ ]
+}

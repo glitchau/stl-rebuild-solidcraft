@@ -1,0 +1,128 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "clip_inner_diameter",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "clip_outer_diameter",
+    "expression": "14",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "clip_width",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tab_length",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "tab_thickness",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "gap",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "screw_hole",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "tab_length",
+    "width": "clip_width",
+    "height": "tab_thickness",
+    "corner": [
+     -15,
+     0,
+     0
+    ],
+    "body_name": "Cable clip"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "clip_outer_diameter",
+    "height": "clip_width",
+    "base": [
+     0,
+     0,
+     8
+    ],
+    "axis": "Y",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "clip_inner_diameter",
+    "height": "clip_width",
+    "base": [
+     0,
+     0,
+     8
+    ],
+    "axis": "Y",
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "gap",
+    "width": 12,
+    "height": 4,
+    "corner": [
+     -2,
+     -1,
+     12
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     10,
+     5,
+     2
+    ],
+    "diameter": "screw_hole",
+    "extent": "through_all"
+   }
+  }
+ ]
+}

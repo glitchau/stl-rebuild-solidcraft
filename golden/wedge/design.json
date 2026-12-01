@@ -1,0 +1,14 @@
+{
+ "what": "wedge block with a sloped top and a hole through its base",
+ "dims": {
+  "wedge_length": 60,
+  "wedge_width": 30,
+  "low_height": 10,
+  "high_height": 30,
+  "hole_diameter": 8
+ },
+ "features": {
+  "extrude": 1,
+  "hole": 1
+ }
+}

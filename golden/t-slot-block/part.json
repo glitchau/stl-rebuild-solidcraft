@@ -1,0 +1,144 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_length",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_width",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_height",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "slot_width",
+    "expression": "8",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "slot_head_width",
+    "expression": "16",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "hole_diameter",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "block_length",
+    "width": "block_width",
+    "height": "block_height",
+    "body_name": "T-slot block"
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "YZ",
+    "name": "T slot"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      16,
+      30
+     ],
+     [
+      24,
+      30
+     ],
+     [
+      24,
+      22
+     ],
+     [
+      28,
+      22
+     ],
+     [
+      28,
+      14
+     ],
+     [
+      12,
+      14
+     ],
+     [
+      12,
+      22
+     ],
+     [
+      16,
+      22
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": 200,
+    "direction": "symmetric",
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     10,
+     5,
+     30
+    ],
+    "diameter": "hole_diameter",
+    "depth": 12
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     70,
+     35,
+     30
+    ],
+    "diameter": "hole_diameter",
+    "depth": 12
+   }
+  }
+ ]
+}

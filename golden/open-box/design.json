@@ -1,0 +1,15 @@
+{
+ "what": "open-topped box with rounded vertical corners and 2 mm walls",
+ "dims": {
+  "box_length": 60,
+  "box_width": 40,
+  "box_height": 30,
+  "corner_radius": 6,
+  "wall": 2
+ },
+ "features": {
+  "extrude": 1,
+  "fillet": 1,
+  "shell": 1
+ }
+}

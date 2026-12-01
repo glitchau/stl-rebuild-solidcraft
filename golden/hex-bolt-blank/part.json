@@ -1,0 +1,120 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "across_flats",
+    "expression": "17",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "head_height",
+    "expression": "7",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "shank_diameter",
+    "expression": "10",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "shank_length",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "end_chamfer",
+    "expression": "1",
+    "comment": ""
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "XY",
+    "name": "Head"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      9.814955,
+      0
+     ],
+     [
+      4.907477,
+      8.5
+     ],
+     [
+      -4.907477,
+      8.5
+     ],
+     [
+      -9.814955,
+      0
+     ],
+     [
+      -4.907477,
+      -8.5
+     ],
+     [
+      4.907477,
+      -8.5
+     ]
+    ],
+    "closed": true
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": "head_height",
+    "body_name": "Hex bolt blank"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "shank_diameter",
+    "height": "shank_length",
+    "base": [
+     0,
+     0,
+     7
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      5,
+      0,
+      37
+     ]
+    ],
+    "distance": "end_chamfer"
+   }
+  }
+ ]
+}

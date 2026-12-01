@@ -1,0 +1,16 @@
+{
+ "what": "turned standoff with a relief groove, chamfered ends and a tapping hole each end",
+ "dims": {
+  "standoff_diameter": 12,
+  "standoff_length": 30,
+  "groove_width": 2,
+  "groove_depth": 1,
+  "tap_hole": 4.2,
+  "end_chamfer": 0.8
+ },
+ "features": {
+  "revolve": 1,
+  "chamfer": 2,
+  "hole": 2
+ }
+}

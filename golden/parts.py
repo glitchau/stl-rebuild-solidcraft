@@ -6,6 +6,7 @@ golden/<part>/design.json (what the part is: its dimensions and features).
 """
 import json
 import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -179,6 +180,90 @@ part("enclosure-lid", "shelled lid, 2 mm walls, filleted top edges, two screw bo
          {"command": "solid.hole", "params": {"position": [10, 25, 0], "diameter": "boss_hole_diameter", "depth": 10}},
          {"command": "solid.hole", "params": {"position": [70, 25, 0], "diameter": "boss_hole_diameter", "depth": 10}},
      ])
+
+
+# 11-13: parts like the user's second_box (an open rack: walls with rounded top edges and long
+# slots, ribs with V notches, round rails across the top).
+
+# 11. A U channel: base plate, two walls with rounded top edges, a slot through both walls.
+part("u-channel", "U channel with rounded wall tops, a long slot through both walls and four base holes",
+     {"channel_width": 80, "channel_length": 120, "base_thickness": 4, "wall_thickness": 4, "wall_height": 40,
+      "top_radius": 1.5, "slot_width": 6, "slot_length": 80, "base_hole_diameter": 4},
+     {"extrude": 3, "fillet": 1, "slot": 1, "hole": 1, "pattern": 1},
+     [
+         {"command": "solid.box", "params": {"length": "channel_width", "width": "channel_length", "height": "base_thickness", "corner": [-40, 0, 0], "body_name": "U channel"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "channel_length", "height": "wall_height", "corner": [-40, 0, 0], "operation": "join"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "channel_length", "height": "wall_height", "corner": [36, 0, 0], "operation": "join"}},
+         {"command": "solid.fillet", "params": {"edges": [[-40, 60, 40], [-36, 60, 40], [36, 60, 40], [40, 60, 40]], "radius": "top_radius", "tangent_chain": False}},
+         {"command": "sketch.create", "params": {"plane": "YZ", "name": "Slot"}},
+         {"command": "sketch.line", "params": {"points": [[20, 15], [100, 15]], "closed": False}},
+         {"command": "sketch.arc.center_point", "params": {"center": [100, 18], "start": [100, 15], "end": [100, 21]}},
+         {"command": "sketch.line", "params": {"points": [[100, 21], [20, 21]], "closed": False}},
+         {"command": "sketch.arc.center_point", "params": {"center": [20, 18], "start": [20, 21], "end": [20, 15]}},
+         {"command": "sketch.finish", "params": {}},
+         {"command": "solid.extrude", "params": {"distance": 100, "direction": "symmetric", "operation": "cut"}},
+         {"command": "solid.hole", "params": {"position": [-20, 20, 4], "diameter": "base_hole_diameter", "extent": "through_all"}},
+         {"command": "solid.pattern.rectangular", "params": {"features": ["Hole1"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 40,
+                                                            "dir2": [0, 1, 0], "count2": 2, "spacing2": 80}},
+     ])
+
+# 12. A ribbed tray: base plate with three cross ribs, each with a V notch from the top.
+part("ribbed-tray", "base plate with three cross ribs, each with a V notch cut from the top",
+     {"tray_length": 100, "tray_width": 60, "base_thickness": 4, "rib_thickness": 4, "rib_height": 30, "notch_depth": 18},
+     {"extrude": 4, "cut": 1},
+     [
+         {"command": "solid.box", "params": {"length": "tray_length", "width": "tray_width", "height": "base_thickness", "body_name": "Ribbed tray"}},
+         {"command": "solid.box", "params": {"length": "tray_length", "width": "rib_thickness", "height": "rib_height", "corner": [0, 8, 0], "operation": "join"}},
+         {"command": "solid.box", "params": {"length": "tray_length", "width": "rib_thickness", "height": "rib_height", "corner": [0, 28, 0], "operation": "join"}},
+         {"command": "solid.box", "params": {"length": "tray_length", "width": "rib_thickness", "height": "rib_height", "corner": [0, 48, 0], "operation": "join"}},
+         {"command": "sketch.create", "params": {"plane": "XZ", "name": "Notch"}},
+         {"command": "sketch.line", "params": {"points": [[35, -30], [65, -30], [50, -12]], "closed": True}},
+         {"command": "sketch.finish", "params": {}},
+         {"command": "solid.extrude", "params": {"distance": 200, "direction": "symmetric", "operation": "cut"}},
+     ])
+
+# 13. A rail frame: base plate, two walls with windows, round rails across their tops.
+part("rail-frame", "base plate and two walls with windows, joined by three round rails across their tops",
+     {"frame_width": 60, "frame_length": 100, "base_thickness": 5, "wall_thickness": 4, "wall_height": 40,
+      "rail_diameter": 6, "window_length": 20, "window_height": 18},
+     {"extrude": 3, "rail": 3, "window": 1},
+     [
+         {"command": "solid.box", "params": {"length": "frame_width", "width": "frame_length", "height": "base_thickness", "body_name": "Rail frame"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "frame_length", "height": "wall_height", "operation": "join"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "frame_length", "height": "wall_height", "corner": [56, 0, 0], "operation": "join"}},
+         {"command": "solid.cylinder", "params": {"diameter": "rail_diameter", "height": "frame_width", "base": [0, 20, 40], "axis": "X", "operation": "join"}},
+         {"command": "solid.cylinder", "params": {"diameter": "rail_diameter", "height": "frame_width", "base": [0, 50, 40], "axis": "X", "operation": "join"}},
+         {"command": "solid.cylinder", "params": {"diameter": "rail_diameter", "height": "frame_width", "base": [0, 80, 40], "axis": "X", "operation": "join"}},
+         {"command": "solid.box", "params": {"length": 80, "width": "window_length", "height": "window_height", "corner": [-10, 25, 12], "operation": "cut"}},
+         {"command": "solid.box", "params": {"length": 80, "width": "window_length", "height": "window_height", "corner": [-10, 55, 12], "operation": "cut"}},
+     ])
+
+
+# 14. An arch rack: a U channel with three arches of round bars standing on its walls.
+part("arch-rack", "U channel with three arches of round bars (posts and a top rail) standing on its walls",
+     {"channel_width": 80, "channel_length": 100, "base_thickness": 4, "wall_thickness": 6, "wall_height": 20,
+      "bar_diameter": 6, "arch_height": 60},
+     {"extrude": 3, "post": 6, "rail": 3},
+     [
+         {"command": "solid.box", "params": {"length": "channel_width", "width": "channel_length", "height": "base_thickness", "corner": [-40, 0, 0], "body_name": "Arch rack"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "channel_length", "height": "wall_height", "corner": [-40, 0, 0], "operation": "join"}},
+         {"command": "solid.box", "params": {"length": "wall_thickness", "width": "channel_length", "height": "wall_height", "corner": [34, 0, 0], "operation": "join"}},
+     ] + [step for y in (20, 50, 80) for step in [
+         {"command": "solid.cylinder", "params": {"diameter": "bar_diameter", "height": 40, "base": [-37, y, 20], "operation": "join"}},
+         {"command": "solid.cylinder", "params": {"diameter": "bar_diameter", "height": 40, "base": [37, y, 20], "operation": "join"}},
+         {"command": "solid.cylinder", "params": {"diameter": "bar_diameter", "height": 74, "base": [-37, y, 60], "axis": "X", "operation": "join"}},
+     ]])
+
+
+# Later batches, each in a file of its own.
+sys.path.insert(0, HERE)
+import batch2  # noqa: E402
+import batch3  # noqa: E402
+import batch4  # noqa: E402
+
+batch2.add(part)
+batch3.add(part)
+batch4.add(part)
 
 
 def main():

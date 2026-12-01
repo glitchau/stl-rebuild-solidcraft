@@ -1,0 +1,266 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "channel_width",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "channel_length",
+    "expression": "120",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_height",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "top_radius",
+    "expression": "1.5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "slot_width",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "slot_length",
+    "expression": "80",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_hole_diameter",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "channel_width",
+    "width": "channel_length",
+    "height": "base_thickness",
+    "corner": [
+     -40,
+     0,
+     0
+    ],
+    "body_name": "U channel"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "channel_length",
+    "height": "wall_height",
+    "corner": [
+     -40,
+     0,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "channel_length",
+    "height": "wall_height",
+    "corner": [
+     36,
+     0,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      -40,
+      60,
+      40
+     ],
+     [
+      -36,
+      60,
+      40
+     ],
+     [
+      36,
+      60,
+      40
+     ],
+     [
+      40,
+      60,
+      40
+     ]
+    ],
+    "radius": "top_radius",
+    "tangent_chain": false
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": "YZ",
+    "name": "Slot"
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      20,
+      15
+     ],
+     [
+      100,
+      15
+     ]
+    ],
+    "closed": false
+   }
+  },
+  {
+   "command": "sketch.arc.center_point",
+   "params": {
+    "center": [
+     100,
+     18
+    ],
+    "start": [
+     100,
+     15
+    ],
+    "end": [
+     100,
+     21
+    ]
+   }
+  },
+  {
+   "command": "sketch.line",
+   "params": {
+    "points": [
+     [
+      100,
+      21
+     ],
+     [
+      20,
+      21
+     ]
+    ],
+    "closed": false
+   }
+  },
+  {
+   "command": "sketch.arc.center_point",
+   "params": {
+    "center": [
+     20,
+     18
+    ],
+    "start": [
+     20,
+     21
+    ],
+    "end": [
+     20,
+     15
+    ]
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.extrude",
+   "params": {
+    "distance": 100,
+    "direction": "symmetric",
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     -20,
+     20,
+     4
+    ],
+    "diameter": "base_hole_diameter",
+    "extent": "through_all"
+   }
+  },
+  {
+   "command": "solid.pattern.rectangular",
+   "params": {
+    "features": [
+     "Hole1"
+    ],
+    "dir1": [
+     1,
+     0,
+     0
+    ],
+    "count1": 2,
+    "spacing1": 40,
+    "dir2": [
+     0,
+     1,
+     0
+    ],
+    "count2": 2,
+    "spacing2": 80
+   }
+  }
+ ]
+}

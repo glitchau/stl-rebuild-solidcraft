@@ -1,0 +1,6 @@
+// A command plugin with no extras: it replays commands and reports each reply or error.
+package craft:plugin@0.2.0;
+
+world probe {
+    include command-plugin;
+}

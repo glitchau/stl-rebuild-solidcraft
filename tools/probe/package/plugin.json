@@ -1,0 +1,55 @@
+{
+  "id": "probe",
+  "name": "Command probe",
+  "version": "0.1.0",
+  "description": "Replays a list of commands inside a plugin run and reports each reply or error.",
+  "capabilities": [
+    "commands@0.2"
+  ],
+  "runtime": {
+    "module": "probe.wasm",
+    "commands": [
+      "inspect.measure",
+      "sketch.arc.center_point",
+      "sketch.circle.center",
+      "sketch.create",
+      "sketch.finish",
+      "sketch.line",
+      "sketch.rectangle.rounded",
+      "solid.box",
+      "solid.cylinder",
+      "solid.extrude",
+      "solid.loft",
+      "solid.shell",
+      "solid.sweep",
+      "timeline.add",
+      "timeline.inspect",
+      "timeline.suppress"
+    ],
+    "entries": [
+      {
+        "name": "steps",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "steps"
+          ],
+          "properties": {
+            "steps": {
+              "type": "string",
+              "title": "Steps (JSON)",
+              "default": "[]"
+            }
+          }
+        }
+      }
+    ],
+    "limits": {
+      "fuel": 10000000000,
+      "memory_mib": 64,
+      "deadline_ms": 30000
+    }
+  }
+}

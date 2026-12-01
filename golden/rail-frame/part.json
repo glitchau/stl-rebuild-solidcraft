@@ -1,0 +1,170 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "frame_width",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "frame_length",
+    "expression": "100",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_thickness",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_height",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "rail_diameter",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "window_length",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "window_height",
+    "expression": "18",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "frame_width",
+    "width": "frame_length",
+    "height": "base_thickness",
+    "body_name": "Rail frame"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "frame_length",
+    "height": "wall_height",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "wall_thickness",
+    "width": "frame_length",
+    "height": "wall_height",
+    "corner": [
+     56,
+     0,
+     0
+    ],
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "rail_diameter",
+    "height": "frame_width",
+    "base": [
+     0,
+     20,
+     40
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "rail_diameter",
+    "height": "frame_width",
+    "base": [
+     0,
+     50,
+     40
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "rail_diameter",
+    "height": "frame_width",
+    "base": [
+     0,
+     80,
+     40
+    ],
+    "axis": "X",
+    "operation": "join"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 80,
+    "width": "window_length",
+    "height": "window_height",
+    "corner": [
+     -10,
+     25,
+     12
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 80,
+    "width": "window_length",
+    "height": "window_height",
+    "corner": [
+     -10,
+     55,
+     12
+    ],
+    "operation": "cut"
+   }
+  }
+ ]
+}

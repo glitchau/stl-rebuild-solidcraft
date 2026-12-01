@@ -1,0 +1,14 @@
+{
+ "what": "round spacer with two flats across it and a bore",
+ "dims": {
+  "spacer_diameter": 20,
+  "spacer_length": 30,
+  "across_flats": 16,
+  "bore_diameter": 8
+ },
+ "features": {
+  "extrude": 1,
+  "cut": 2,
+  "hole": 1
+ }
+}

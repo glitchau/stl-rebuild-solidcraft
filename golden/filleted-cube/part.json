@@ -1,0 +1,98 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "cube_size",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "edge_radius",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "cube_size",
+    "width": "cube_size",
+    "height": "cube_size",
+    "body_name": "Filleted cube"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      15,
+      0,
+      0
+     ],
+     [
+      15,
+      30,
+      0
+     ],
+     [
+      15,
+      0,
+      30
+     ],
+     [
+      15,
+      30,
+      30
+     ],
+     [
+      0,
+      15,
+      0
+     ],
+     [
+      30,
+      15,
+      0
+     ],
+     [
+      0,
+      15,
+      30
+     ],
+     [
+      30,
+      15,
+      30
+     ],
+     [
+      0,
+      0,
+      15
+     ],
+     [
+      30,
+      0,
+      15
+     ],
+     [
+      0,
+      30,
+      15
+     ],
+     [
+      30,
+      30,
+      15
+     ]
+    ],
+    "radius": "edge_radius",
+    "tangent_chain": false
+   }
+  }
+ ]
+}

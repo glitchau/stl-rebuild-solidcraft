@@ -1,0 +1,98 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "cube_size",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "edge_chamfer",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "cube_size",
+    "width": "cube_size",
+    "height": "cube_size",
+    "body_name": "Chamfered cube"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      15,
+      0,
+      0
+     ],
+     [
+      15,
+      30,
+      0
+     ],
+     [
+      15,
+      0,
+      30
+     ],
+     [
+      15,
+      30,
+      30
+     ],
+     [
+      0,
+      15,
+      0
+     ],
+     [
+      30,
+      15,
+      0
+     ],
+     [
+      0,
+      15,
+      30
+     ],
+     [
+      30,
+      15,
+      30
+     ],
+     [
+      0,
+      0,
+      15
+     ],
+     [
+      30,
+      0,
+      15
+     ],
+     [
+      0,
+      30,
+      15
+     ],
+     [
+      30,
+      30,
+      15
+     ]
+    ],
+    "distance": "edge_chamfer",
+    "tangent_chain": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,101 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "shaft_diameter",
+    "expression": "16",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "shaft_length",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "key_width",
+    "expression": "5",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "key_depth",
+    "expression": "3",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "key_length",
+    "expression": "30",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "end_chamfer",
+    "expression": "1",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "diameter": "shaft_diameter",
+    "height": "shaft_length",
+    "axis": "X",
+    "body_name": "Keyed shaft"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      0,
+      0,
+      8
+     ]
+    ],
+    "distance": "end_chamfer"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      60,
+      0,
+      8
+     ]
+    ],
+    "distance": "end_chamfer"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "key_length",
+    "width": "key_width",
+    "height": 10,
+    "corner": [
+     15,
+     -2.5,
+     5
+    ],
+    "operation": "cut"
+   }
+  }
+ ]
+}

@@ -109,8 +109,9 @@ pub fn half(loops: &[Loop], tol: f64) -> Option<Vec<Loop>> {
     Some(out)
 }
 
-/// The part of a loop with x ≥ 0, closed along x = 0: only for loops made of lines where they
-/// cross the axis.
+/// The part of a loop with x ≥ 0, closed along x = 0. Where a line or an arc crosses the axis
+/// it is cut there: a dome or a rounded end meets the axis on an arc (golden domed-knob and
+/// round-end-pin, refused before).
 fn clip(lp: &Loop, tol: f64) -> Option<Loop> {
     let mut segs: Vec<Seg> = Vec::new();
     let mut on_axis: Option<P2> = None;
@@ -125,21 +126,52 @@ fn clip(lp: &Loop, tol: f64) -> Option<Loop> {
             (true, true) => segs.push(s.clone()),
             (false, false) => {}
             _ => {
-                let Seg::Line { .. } = s else { return None };
-                let t = a[0] / (a[0] - b[0]);
-                let m = [0.0, a[1] + t * (b[1] - a[1])];
+                let m = match s {
+                    Seg::Line { .. } => {
+                        let t = a[0] / (a[0] - b[0]);
+                        [0.0, a[1] + t * (b[1] - a[1])]
+                    }
+                    Seg::Arc { c, r, ccw, .. } => arc_on_axis(*c, *r, a, b, *ccw)?,
+                    Seg::Circle { .. } => return None,
+                };
+                // The piece of `s` on the kept side: from its start to the axis, or from the axis on.
+                let piece = |from: P2, to: P2| match s {
+                    Seg::Arc { c, r, ccw, .. } => Seg::Arc { c: *c, r: *r, a: from, b: to, ccw: *ccw },
+                    _ => Seg::Line { a: from, b: to },
+                };
                 if ina {
-                    segs.push(Seg::Line { a, b: m });
+                    segs.push(piece(a, m));
                     on_axis = Some(m);
                 } else {
                     let from = on_axis.take()?;
-                    segs.push(Seg::Line { a: from, b: m });
-                    segs.push(Seg::Line { a: m, b });
+                    if (from[1] - m[1]).abs() > tol {
+                        segs.push(Seg::Line { a: from, b: m });
+                    }
+                    segs.push(piece(m, b));
                 }
             }
         }
     }
     (segs.len() >= 3).then_some(Loop { segs })
+}
+
+/// Where an arc from `a` to `b` about `c` (counter-clockwise when `ccw`) crosses x = 0.
+fn arc_on_axis(c: P2, r: f64, a: P2, b: P2, ccw: bool) -> Option<P2> {
+    if r <= 0.0 || c[0].abs() > r {
+        return None;
+    }
+    let tau = std::f64::consts::TAU;
+    let angle = |p: P2| (p[1] - c[1]).atan2(p[0] - c[0]);
+    let (ta, tb) = (angle(a), angle(b));
+    // How far along the arc (in its own turning sense) an angle is, from its start.
+    let along = |t: f64| -> f64 { if ccw { (t - ta).rem_euclid(tau) } else { (ta - t).rem_euclid(tau) } };
+    let sweep = along(tb);
+    let base = (-c[0] / r).clamp(-1.0, 1.0).acos();
+    [base, -base]
+        .into_iter()
+        .filter(|t| along(*t) > 1e-12 && along(*t) < sweep - 1e-12)
+        .min_by(|x, y| along(*x).total_cmp(&along(*y)))
+        .map(|t| [0.0, c[1] + r * t.sin()])
 }
 
 /// The half profile most of the angles agree on: for each candidate, how many others have the

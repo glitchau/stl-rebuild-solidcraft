@@ -1,0 +1,91 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_length",
+    "expression": "50",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_width",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "base_thickness",
+    "expression": "4",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "fin_thickness",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "fin_height",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "fin_pitch",
+    "expression": "6",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "base_length",
+    "width": "base_width",
+    "height": "base_thickness",
+    "body_name": "Heat sink"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "fin_thickness",
+    "width": "base_width",
+    "height": "fin_height",
+    "corner": [
+     4,
+     0,
+     4
+    ],
+    "operation": "join",
+    "name": "Fin"
+   }
+  },
+  {
+   "command": "solid.pattern.rectangular",
+   "params": {
+    "features": [
+     "Fin"
+    ],
+    "dir1": [
+     1,
+     0,
+     0
+    ],
+    "count1": 8,
+    "spacing1": "fin_pitch"
+   }
+  }
+ ]
+}

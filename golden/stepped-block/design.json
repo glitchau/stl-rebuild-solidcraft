@@ -1,0 +1,11 @@
+{
+ "what": "block with three steps down its length",
+ "dims": {
+  "block_width": 30,
+  "step_length": 20,
+  "step_rise": 10
+ },
+ "features": {
+  "extrude": 1
+ }
+}

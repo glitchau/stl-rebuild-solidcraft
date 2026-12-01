@@ -411,3 +411,31 @@ open.
     shell's inner R1 round adds material a cut can't. On your STLs nothing breaks. perno stond
     gains an outline trim, with the same deviation. second_box's flex test drops from 10/12 to
     9/12 (kernel boolean failures on +10% height changes); its check is unchanged at 14.5 mm.
+
+## Safe side features, and SolidCraft issues (2026-12-01)
+
+89. **Side additions and trims are tried in a copy first.** Each is added with its sketch placed
+    by a parameter (`<side>_<addition|trim>_<n>_offset`), parked far along the side where it
+    meets nothing. `inspect.parameter_variants` then rebuilds a copy with the parameter at 0,
+    and it is set to 0 only if the copy has no failed feature, the same body count, and a
+    volume that changed. Otherwise the feature, its sketch and the parameter are deleted, with
+    a note. This replaces decision 85's 8-feature limit (now 60): perno stond, 18 DP and
+    second_box no longer fail. The parameters stay in the design at 0, with a comment saying so.
+90. **Material added from other sides** (`build_trims` with `add`): regions inside the STL's
+    outline and outside the rebuild's are joined on, over the stretches of a slab where no STL
+    corner falls inside them. This puts back bars that cross the main side's slabs between its
+    levels (golden arch-rack's rails, which were never built: −4.4% → +0.14% volume).
+91. **The check splits long triangles** before building its nearest-point tree (`split_long`).
+    Long thin facets made each lookup visit nearly all of them, and arch-rack ran out of fuel.
+    It also samples the middle of big faces now, so rebuilt-to-STL deviations are more honest:
+    second_box's went from 1.5 to 7.7 mm with the rebuild unchanged.
+92. **The check's mesh is refined in steps of at most half the chord**, while twice the count
+    still fits. A refused `model.mesh` (over 16,384 triangles) ends the run, and one jump gave
+    23,838 on perno stond.
+93. **Issues filed on SolidCraft**, as asked, after searching the open and closed ones:
+    tangency-labs/solidcraft#24815 (in a plugin, `timeline.add` and `timeline.suppress` end the
+    run when the feature fails; from a script they return its `error`; shown with a probe plugin,
+    `crates/probe-plugin` and `tools/probe`, on #24777's sweep and #21312's shell);
+    tangency-labs/solidcraft#24816 (a file field with Browse… for command plugins); and a
+    comment on tangency-labs/solidcraft#22706 (`model.mesh` cap: our two cases). Nothing from
+    the user's own STLs went into them.

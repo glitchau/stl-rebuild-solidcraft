@@ -1,0 +1,16 @@
+{
+ "what": "plus-shaped plate with rounded inside corners and a hole in each arm",
+ "dims": {
+  "arm_length": 80,
+  "arm_width": 24,
+  "plate_thickness": 6,
+  "inner_radius": 5,
+  "hole_diameter": 6
+ },
+ "features": {
+  "extrude": 1,
+  "fillet": 1,
+  "hole": 1,
+  "pattern": 1
+ }
+}

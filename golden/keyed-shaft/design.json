@@ -1,0 +1,16 @@
+{
+ "what": "round shaft with a keyway milled along its top and chamfered ends",
+ "dims": {
+  "shaft_diameter": 16,
+  "shaft_length": 60,
+  "key_width": 5,
+  "key_depth": 3,
+  "key_length": 30,
+  "end_chamfer": 1
+ },
+ "features": {
+  "extrude": 1,
+  "pocket": 1,
+  "chamfer": 2
+ }
+}

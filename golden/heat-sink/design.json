@@ -1,0 +1,15 @@
+{
+ "what": "heat sink: a base plate with eight thin fins",
+ "dims": {
+  "base_length": 50,
+  "base_width": 40,
+  "base_thickness": 4,
+  "fin_thickness": 2,
+  "fin_height": 20,
+  "fin_pitch": 6
+ },
+ "features": {
+  "extrude": 2,
+  "pattern": 1
+ }
+}
