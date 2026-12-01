@@ -16,7 +16,7 @@ On the [golden set](golden/README.md), 60 parts designed in SolidCraft, 52 rebui
 
 ## Using it
 
-Install `dist/stl-rebuild-<version>.zip` in SolidCraft (0.52.0). It adds:
+Install `dist/stl-rebuild-<version>.zip` in SolidCraft (0.53.0; 0.52.0 also works). It adds:
 
 | Entry | Where | What it does |
 |---|---|---|
@@ -36,7 +36,7 @@ python -I tools/rebuild.py part.stl --tolerance 0.05 --out out/runs
 
 ## Building
 
-You need Rust with the `wasm32-unknown-unknown` target, [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools), Python 3 and a SolidCraft 0.52.0 CLI. By default `build.sh` uses the portable build at `../solidcraft-0.52.0/`; set `SOLIDCRAFT_CLI` to use another.
+You need Rust with the `wasm32-unknown-unknown` target, [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools), Python 3 and a SolidCraft 0.53.0 CLI. By default `build.sh` uses the CLI at `../solidcraft-0.53.0/cli/`; set `SOLIDCRAFT_CLI` to use another.
 
 ```
 ./build.sh            # test, lint, build, check the package, run the plugin's own tests
@@ -61,7 +61,7 @@ Clone with `--recurse-submodules` to get the golden originals too.
 
 ## Known limits
 
-- SolidCraft 0.52.0 ends a plugin's whole run when a feature it adds fails, even when the plugin would handle the error ([tangency-labs/solidcraft#24815](https://github.com/tangency-labs/solidcraft/issues/24815)). The plugin tries cuts and additions in a copy first, but it can't do that for fillets and chamfers. So it only adds a round or chamfer it has measured with confidence, and complex parts can still fail.
+- SolidCraft (0.52.0 and 0.53.0) ends a plugin's whole run when a feature it adds fails, even when the plugin would handle the error ([tangency-labs/solidcraft#24815](https://github.com/tangency-labs/solidcraft/issues/24815)). The plugin tries cuts and additions in a copy first, but it can't do that for fillets and chamfers. So it only adds a round or chamfer it has measured with confidence, and complex parts can still fail.
 - A plugin can read at most 16,384 triangles of an open mesh body, so Rebuild open STL refuses larger meshes. Use Rebuild STL file for those.
 - Not supported yet: tapered (drafted) round walls, corners where three rounds or chamfers meet, and rounds along curved edges.
 

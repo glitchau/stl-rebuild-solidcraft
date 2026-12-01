@@ -1,7 +1,7 @@
 # STL Rebuild: plan and roadmap
 
 **Status, 2026-12-01.**
-- Version 0.8.0, built against SolidCraft 0.52.0. SolidCraft 0.53.0 is out and not yet tried.
+- Version 0.8.0. It now targets SolidCraft 0.53.0 (WP0.1, decision 116) and still works on 0.52.0.
 - On the golden set, 52 of 60 parts match.
 - This document was rewritten after a deep review of the code and its results, so that other agents can carry on the work. The plan written before any code existed is condensed in Appendix A. Its full text is in git history (commit `01697c8` and earlier).
 
@@ -464,7 +464,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 
 ### D2. Phase 0: foundations and quick wins
 
-**WP0.1 Try SolidCraft 0.53.0** (S, depends on nothing)
+**WP0.1 Try SolidCraft 0.53.0** (S, depends on nothing). **Done 2026-12-01:** see the progress log and decision 116.
 - **Why:** 0.53.0 fixes fillet, chamfer and boolean cases of the kind behind 18 DP's swings, second_box's unconstrained sketches and 20mm's refusal.
 - **Do:**
   1. Ask the user before downloading.
@@ -1586,3 +1586,12 @@ This document now holds the current state (Part A), the review (B), the target a
 a phased roadmap with work packages (D), component specifications (E), worked examples
 including fillets and chamfers on one part (F), the test plan (G), the working rules (H) and
 the SolidCraft issues to watch (I). No code changed in this step.
+
+### 2026-12-01 (night): WP0.1 done
+
+- The plugin runs on SolidCraft 0.53.0's CLI unchanged; all 48 plugin tests pass.
+- The golden set stays at 52 of 60. filleted-cube improves from 1.25 to 0.68 mm: two trims the old kernel refused now build. Nothing is worse.
+- On the user's STLs, 18 DP is identical and 26% faster. second_box's volume moves from −0.07% to +1.26%, with the same share of its surface off. 20mm is still refused, with a different kernel error.
+- 0.53.0 is the target (decision 116), and the tools default to its CLI.
+- Details are in golden/reports/FINDINGS.md.
+- Next: WP0.2, the safe-trial spike.

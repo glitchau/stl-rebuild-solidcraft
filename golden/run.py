@@ -55,7 +55,7 @@ def load_parts():
 PARTS = load_parts()
 
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
-    ROOT, "..", "solidcraft-0.52.0", "app", "solidcraft-0.52.0-windows-x64-portable", "solidcraft-cli.exe"))
+    ROOT, "..", "solidcraft-0.53.0", "cli", "solidcraft-cli-0.53.0-windows-x64", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
 TOL = 0.05
 FINE = 0.01

@@ -580,3 +580,11 @@ open.
       analysis, builder and agents, keeping `recipe/1` working.
     - **New golden tiers** (blends, feature types, realistic parts) are appended as parts 61+,
       through `golden/freeze.py`.
+116. **SolidCraft 0.53.0 is the target (WP0.1).** Only its command-line build was downloaded,
+    with your OK (104.5 MB, SHA-256 checked against the release's SHA256SUMS.txt), into
+    `C:\dev-ai\solidcraft-0.53.0\cli`. The 0.8.0 plugin loads unchanged and passes all 48 plugin
+    tests. The golden set stays at 52 of 60, with filleted-cube much closer (1.25 → 0.68 mm) and
+    nothing worse. On the user's STLs, 18 DP is 26% faster with identical results. second_box's
+    volume moves from −0.07% to +1.26%, with the same share of its surface off. 20mm is still
+    refused. *Else:* stay on 0.52.0. *Why:* nothing got worse on the golden set, and its kernel
+    fixes help. The plugin keeps working on 0.52.0, which stays installed for comparison.

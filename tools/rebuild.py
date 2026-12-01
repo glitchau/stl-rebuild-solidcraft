@@ -27,7 +27,7 @@ KERNEL_REFUSAL = "certified_vertex_gaps"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.52.0", "app", "solidcraft-0.52.0-windows-x64-portable", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.53.0", "cli", "solidcraft-cli-0.53.0-windows-x64", "solidcraft-cli.exe"
 )
 
 

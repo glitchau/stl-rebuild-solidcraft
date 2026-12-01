@@ -132,6 +132,28 @@ Searched first, as asked; nothing from your STLs went into them.
 
 Designers mostly work to whole millimetres or one decimal place, and the plugin already prefers those: each value snaps to the coarsest of 10, 5, 1, 0.5, 0.25 and 0.1 mm (then finer steps) that's within a tenth of the tolerance. In the golden rebuilds, 228 of 1,017 sketch values aren't a multiple of 0.1 mm, down from 249. Most of those are right as they are (√2 lengths of 45° chamfers, hexagon sides, slanted lines). The ones that aren't come from trims and additions read from other sides, and from rounds that aren't recognised. enclosure-lid's 49.65 mm is one of those: its main sketch is read inside a round on one top edge, where the outline really is 0.35 mm narrower (decision 111).
 
+## SolidCraft 0.53.0 (WP0.1, 2026-12-01)
+
+The same plugin (0.8.0) on SolidCraft 0.53.0's CLI: it loads unchanged, all 48 plugin tests pass, and **52 of 60 golden parts still match**. Only two parts changed, and both improved:
+
+| Part | 0.52.0 | 0.53.0 |
+|---|---|---|
+| filleted-cube | 1.25 mm, +1.62% | **0.68 mm, +0.05%**: two outline trims the 0.52.0 kernel refused now build |
+| enclosure-lid | 1.008 mm, −0.004% | 1.006 mm, −0.013% (one more side extrusion and trim) |
+
+Every other golden part is identical. Median time is 2.05 s, against 2.2 s.
+
+The user's STLs:
+
+| STL | 0.52.0 | 0.53.0 |
+|---|---|---|
+| Cable holder, HYDRO_5, perno stond, Dyson | as before | identical |
+| 18 DP | +5.9%, 3,022 of 7,143 vertices outside tolerance, 138 s | identical, **102 s** |
+| second_box | −0.07%, 2,676 of 3,950 outside, unconstrained | +1.26%, 2,664 of 3,950 outside, unconstrained |
+| 20mm | refused (vertex/face gap) | still refused, now "not a closed solid" |
+
+0.53.0 is now the target (decision 116): `build.sh`, `golden/run.py` and `tools/rebuild.py` default to its CLI in `../solidcraft-0.53.0/cli/`. The plugin still works on 0.52.0.
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).
