@@ -383,3 +383,31 @@ open.
     has a rounded edge along a secondary side, and the sides route can only cut holes and
     pockets, not round an outline. Both need the sides route to read intersecting features
     and outline changes, which is a bigger change than these fixes.
+
+## Intersecting features (2026-12-01)
+
+84. **Outline trims from secondary sides.** Where a side's outline differs from the rebuild's
+    (an edge chamfered or rounded along that side), one cut per run of slabs takes away the
+    regions inside the rebuild's outline and outside the STL's. Both outlines are drawn, and the
+    cut regions are picked by their centroids. A slab is trimmed only if no STL vertex inside it
+    falls in the cut, because a slab's one reading can miss a boss elsewhere in it. Slivers
+    (area ≤ 10 × tolerance²) are not cut. Fixes golden clamp-block (top chamfers) and puts most
+    of enclosure-lid's rounded edge back.
+85. **Trims only on bodies of at most 8 features.** On 18 DP and second_box the trim cuts met
+    near-coincident edges, and the kernel refused them. That refusal ends the whole run, whether
+    the feature is added suppressed and switched on, or added computed (`timeline.add` throws
+    rather than reporting it in `error`). There is no way to try a cut first, so this is a
+    heuristic: it keeps both of those parts building as before.
+86. **A hole piece already drilled is skipped silently**: empty at its centre, material all
+    round it. A hole that crosses a slot is read as two pieces, and the first is drilled through.
+87. **Joined extrudes name their material loops by the region curves they bound**, matched to
+    the drawn curves by geometry: the same circle, or a line lying along a drawn line. A face's
+    outline can be the drawn curve itself (a boss's end face). When a face's outline splits a
+    drawn loop so that no region matches it, the sketch is drawn again on a plain plane
+    (enclosure-lid's slab with the rounded edge running through it). Replaces decision 80's
+    nesting by regions, which broke on face sketches.
+88. **Results:** the golden set is at 9 of 10. The enclosure lid is within 0.05% on volume but 1.0
+    mm off at its rounded edge, where the round passes the boss slabs (no trim there) and the
+    shell's inner R1 round adds material a cut can't. On your STLs nothing breaks. perno stond
+    gains an outline trim, with the same deviation. second_box's flex test drops from 10/12 to
+    9/12 (kernel boolean failures on +10% height changes); its check is unchanged at 14.5 mm.

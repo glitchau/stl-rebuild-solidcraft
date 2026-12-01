@@ -182,7 +182,7 @@ impl Sketch {
         [round9(geom::dot(v, self.x)), round9(geom::dot(v, self.y))]
     }
 
-    fn draw(&self, ctx: &Context, lp: &Loop, h: f64) -> Result<(), String> {
+    pub fn draw(&self, ctx: &Context, lp: &Loop, h: f64) -> Result<(), String> {
         self.draw_mapped(lp, &|p| world(ctx, p, h))
     }
 
@@ -291,11 +291,15 @@ pub fn face_or_plane(ctx: &Context, body: Option<&str>, level: f64, up: bool) ->
     });
     match face {
         Some(p) => (json!({"face": round3(p)}), true),
-        None => {
-            let (x, y) = if up { (pr.x_dir, pr.y_dir) } else { (pr.y_dir, pr.x_dir) };
-            (json!({"origin": round3(geom::scale(pr.direction.d, level)), "x_dir": x, "y_dir": y}), false)
-        }
+        None => (level_plane(ctx, level, up), false),
     }
+}
+
+/// A plane at `level` along the prism's direction, its normal along it (`up`) or against it.
+fn level_plane(ctx: &Context, level: f64, up: bool) -> Value {
+    let pr = ctx.prism;
+    let (x, y) = if up { (pr.x_dir, pr.y_dir) } else { (pr.y_dir, pr.x_dir) };
+    json!({"origin": round3(geom::scale(pr.direction.d, level)), "x_dir": x, "y_dir": y})
 }
 
 /// The base sketch's plane: the world plane through the origin when the part sits on it.
@@ -322,54 +326,199 @@ fn base_plane(ctx: &Context, level: f64) -> Value {
 /// one is deleted again, with SolidCraft's reason.
 /// The regions of a finished sketch that are material, as an extrude's `profiles`: a loop inside
 /// another is its hole, and a loop inside that hole is material again (an island: a boss inside a
-/// shell's cavity, golden enclosure-lid). `{"type": "all"}` would fill the holes too. This is what
-/// SolidCraft does for an extrude made without `profiles`, which `timeline.add` won't take.
+/// shell's cavity, golden enclosure-lid). `{"type": "all"}` would fill the holes too, and
+/// `timeline.add` won't take an extrude without `profiles`.
+///
+/// The nesting is worked out from the loops the plugin drew (by geometry), never from the
+/// sketch's regions: a sketch on a face also holds the face's outline, which overlaps and splits
+/// the drawn loops. Each material loop is named by its curves; SolidCraft takes the region whose
+/// outer loop is those curves "or pieces of them", with the loops inside it as its holes.
+/// A sketch curve's shape, to tell a face outline's copy of a drawn curve from another curve.
+enum Geo {
+    Line(P2, P2),
+    /// An arc or a circle: centre and radius.
+    Round(P2, f64),
+}
+
+/// Whether region curve `c` is drawn curve `d`, or the face outline's copy of it, or a piece of
+/// it (a line lying along it).
+fn same_curve(geo: &[(String, Geo)], c: &str, d: &str) -> bool {
+    if c == d {
+        return true;
+    }
+    let find = |id: &str| geo.iter().find(|(i, _)| i == id).map(|(_, g)| g);
+    let close = |a: P2, b: P2| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
+    match (find(c), find(d)) {
+        (Some(Geo::Round(c1, r1)), Some(Geo::Round(c2, r2))) => close(*c1, *c2) && (r1 - r2).abs() < 1e-6,
+        (Some(Geo::Line(a, b)), Some(Geo::Line(p, q))) => {
+            // Both of c's ends on segment d.
+            let on = |x: P2| {
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let len2 = dx * dx + dy * dy;
+                if len2 <= 0.0 {
+                    return false;
+                }
+                let t = ((x[0] - p[0]) * dx + (x[1] - p[1]) * dy) / len2;
+                let off = ((x[0] - p[0]) * dy - (x[1] - p[1]) * dx).abs() / len2.sqrt();
+                off < 1e-6 && (-1e-9..=1.0 + 1e-9).contains(&t)
+            };
+            on(*a) && on(*b)
+        }
+        _ => false,
+    }
+}
+
 pub fn material_profiles(sketch: &Value) -> Result<Value, String> {
+    Ok(material_profiles_checked(sketch)?.0)
+}
+
+/// As [`material_profiles`], also saying whether every material loop drawn was found as a region
+/// (false when a face's outline splits one: the extrude would then miss part of it).
+pub fn material_profiles_checked(sketch: &Value) -> Result<(Value, bool), String> {
     let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
-    // Only the loops the plugin drew: a sketch on a face also holds the face's outline (curves
-    // with a `link`), which would make everything drawn on the face look like a hole in it.
-    let linked: Vec<&str> = inspected["curves"]
-        .as_array()
-        .map(|cs| cs.iter().filter(|c| !c["link"].is_null()).filter_map(|c| c["id"].as_str()).collect())
-        .unwrap_or_default();
-    let profiles: Vec<Value> = inspected["profiles"]
-        .as_array()
-        .map(|ps| {
-            ps.iter()
-                .filter(|p| p["curves"].as_array().is_some_and(|cs| cs.iter().all(|c| c.as_str().is_some_and(|id| !linked.contains(&id)))))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let set = |v: &Value| -> Vec<String> {
-        let mut c: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        c.sort();
-        c
-    };
-    // Each profile's parent: the profile with a hole made of its outer curves.
-    let parent: Vec<Option<usize>> = profiles
-        .iter()
-        .map(|p| {
-            let outer = set(&p["curves"]);
-            profiles.iter().position(|q| q["holes"].as_array().is_some_and(|hs| hs.iter().any(|h| set(h) == outer)))
-        })
-        .collect();
-    let depth = |mut i: usize| -> usize {
-        let mut d = 0;
-        while let Some(Some(p)) = parent.get(i) {
-            d += 1;
-            i = *p;
-            if d > profiles.len() {
-                break;
+    let p2 = |v: &Value| -> Option<P2> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    // The drawn curves: id, ends (none for a circle), and points along it for containment.
+    struct Curve {
+        id: String,
+        ends: Option<(P2, P2)>,
+        points: Vec<P2>,
+    }
+    let mut geo: Vec<(String, Geo)> = Vec::new();
+    for c in inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let Some(id) = c["id"].as_str() else { continue };
+        let g = match c["type"].as_str() {
+            Some("line") => p2(&c["start_at"]).zip(p2(&c["end_at"])).map(|(a, b)| Geo::Line(a, b)),
+            Some("arc" | "circle") => p2(&c["center_at"]).zip(c["radius"].as_f64()).map(|(ctr, r)| Geo::Round(ctr, r)),
+            _ => None,
+        };
+        if let Some(g) = g {
+            geo.push((id.to_string(), g));
+        }
+    }
+    let mut curves: Vec<Curve> = Vec::new();
+    for c in inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        if !c["link"].is_null() || c["construction"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let Some(id) = c["id"].as_str().map(str::to_string) else { continue };
+        match c["type"].as_str() {
+            Some("line") => {
+                let (Some(a), Some(b)) = (p2(&c["start_at"]), p2(&c["end_at"])) else { continue };
+                curves.push(Curve { id, ends: Some((a, b)), points: vec![a, b] });
+            }
+            Some("arc") => {
+                let (Some(ctr), Some(r), Some(a), Some(b)) = (p2(&c["center_at"]), c["radius"].as_f64(), p2(&c["start_at"]), p2(&c["end_at"])) else { continue };
+                // Counter-clockwise from start to end, as SolidCraft's arcs run.
+                let t0 = (a[1] - ctr[1]).atan2(a[0] - ctr[0]);
+                let mut t1 = (b[1] - ctr[1]).atan2(b[0] - ctr[0]);
+                if t1 <= t0 {
+                    t1 += std::f64::consts::TAU;
+                }
+                let points = (0..=8).map(|k| t0 + (t1 - t0) * f64::from(k) / 8.0).map(|t| [ctr[0] + r * t.cos(), ctr[1] + r * t.sin()]).collect();
+                curves.push(Curve { id, ends: Some((a, b)), points });
+            }
+            Some("circle") => {
+                let (Some(ctr), Some(r)) = (p2(&c["center_at"]), c["radius"].as_f64()) else { continue };
+                let points = (0..16).map(|k| f64::from(k) * std::f64::consts::TAU / 16.0).map(|t| [ctr[0] + r * t.cos(), ctr[1] + r * t.sin()]).collect();
+                curves.push(Curve { id, ends: None, points });
+            }
+            _ => {}
+        }
+    }
+    // Chain the curves into loops by their shared ends.
+    let near = |a: P2, b: P2| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
+    let mut used = vec![false; curves.len()];
+    let mut loops: Vec<(Vec<String>, Vec<P2>)> = Vec::new();
+    for i in 0..curves.len() {
+        if used.get(i).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Some(u) = used.get_mut(i) {
+            *u = true;
+        }
+        let Some(first) = curves.get(i) else { continue };
+        let mut ids = vec![first.id.clone()];
+        let mut pts = first.points.clone();
+        if let Some((start, mut end)) = first.ends {
+            while !near(end, start) {
+                let next = (0..curves.len()).find(|&j| {
+                    !used.get(j).copied().unwrap_or(true) && curves.get(j).and_then(|c| c.ends).is_some_and(|(a, b)| near(a, end) || near(b, end))
+                });
+                let Some(j) = next else { break };
+                if let Some(u) = used.get_mut(j) {
+                    *u = true;
+                }
+                let Some(c) = curves.get(j) else { break };
+                let Some((a, b)) = c.ends else { break };
+                ids.push(c.id.clone());
+                if near(a, end) {
+                    pts.extend(c.points.iter().copied());
+                    end = b;
+                } else {
+                    pts.extend(c.points.iter().rev().copied());
+                    end = a;
+                }
             }
         }
-        d
-    };
-    let loops: Vec<Value> = (0..profiles.len()).filter(|&i| depth(i) % 2 == 0).filter_map(|i| profiles.get(i).map(|p| p["curves"].clone())).collect();
-    if loops.is_empty() {
-        return Ok(json!({"type": "all"}));
+        loops.push((ids, pts));
     }
-    Ok(json!({"type": "curves", "loops": loops}))
+    let inside = |p: P2, poly: &[P2]| -> bool {
+        let mut odd = false;
+        for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+            let (a, b) = (*a, *b);
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+    let wanted = loops
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, pts))| {
+            let Some(&on) = pts.first() else { return false };
+            loops.iter().enumerate().filter(|(j, (_, other))| j != i && inside(on, other)).count() % 2 == 0
+        })
+        .count();
+    let material: Vec<Value> = loops
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, pts))| {
+            let Some(&on) = pts.first() else { return false };
+            let depth = loops.iter().enumerate().filter(|(j, (_, other))| j != i && inside(on, other)).count();
+            depth % 2 == 0
+        })
+        .map(|(_, (ids, _))| ids)
+        // Named by the region of the sketch it bounds, with that region's own curves: on a face,
+        // the face's outline can be the very curve drawn (a boss's end face), and then the region
+        // is bounded by the face's copy. A loop no region is bounded by is left out: SolidCraft
+        // refuses it, and a refusal ends the whole run.
+        .filter_map(|ids| {
+            inspected["profiles"].as_array()?.iter().find_map(|p| {
+                let cs: Vec<&str> = p["curves"].as_array()?.iter().filter_map(Value::as_str).collect();
+                (!cs.is_empty() && cs.iter().all(|c| ids.iter().any(|i| same_curve(&geo, c, i)))).then(|| json!(cs))
+            })
+        })
+        .collect();
+    let complete = material.len() == wanted;
+    if material.is_empty() {
+        return Ok((json!({"type": "all"}), false));
+    }
+    Ok((json!({"type": "curves", "loops": material}), complete))
+}
+
+/// As [`try_feature`], added computed in one step: `timeline.add` reports a feature that fails
+/// in its `error`, where switching a suppressed one on can be refused outright when the kernel
+/// throws (an outline trim on 18 DP, second_box), which ends the run.
+pub fn try_feature_direct(definition: Value) -> Result<Result<Value, String>, String> {
+    let added = step("timeline.add", json!({"feature": definition}))?;
+    match added["error"].as_str() {
+        None => Ok(Ok(added)),
+        Some(why) => {
+            step("timeline.delete", json!({"feature": added["feature"].clone()}))?;
+            Ok(Err(why.to_string()))
+        }
+    }
 }
 
 pub fn try_feature(definition: Value) -> Result<Result<Value, String>, String> {
@@ -460,7 +609,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
 
     host::progress(0.45, "Building the feature tree");
     for (k, ex) in recipe.extrudes.iter().enumerate() {
-        let (plane, on_face, name, param) = match ex.side {
+        let (plane, mut on_face, name, param) = match ex.side {
             Side::Base => (base_plane(ctx, ex.from), false, "Base".to_string(), "base_height".to_string()),
             side => {
                 let (plane, on_face) = face_or_plane(ctx, Some(&body), ex.sketch_level(), side == Side::Up);
@@ -471,7 +620,24 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
         for lp in &ex.loops {
             sketch.draw(ctx, lp, ex.sketch_level())?;
         }
-        let (sketch_id, dof, profiles) = sketch.finish_counted()?;
+        let (mut sketch_id, mut dof, mut profiles) = sketch.finish_counted()?;
+        let mut chosen = Value::Null;
+        if ex.side != Side::Base && profiles > 0 {
+            let (sel, complete) = material_profiles_checked(&sketch_id)?;
+            chosen = sel;
+            // The face's outline splits what was drawn (it is not quite the section here: a
+            // round runs through the slab, golden enclosure-lid): sketch on a plane instead.
+            if !complete && on_face {
+                step("timeline.delete", json!({"feature": sketch_id}))?;
+                on_face = false;
+                let sketch = Sketch::open(level_plane(ctx, ex.sketch_level(), ex.side == Side::Up), &format!("{name} sketch"))?;
+                for lp in &ex.loops {
+                    sketch.draw(ctx, lp, ex.sketch_level())?;
+                }
+                (sketch_id, dof, profiles) = sketch.finish_counted()?;
+                chosen = if profiles > 0 { material_profiles(&sketch_id)? } else { Value::Null };
+            }
+        }
         if profiles == 0 {
             if ex.side == Side::Base {
                 return Err(format!("{name}'s sketch has no closed profile"));
@@ -491,7 +657,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
             let def = json!({
                 "type": "extrude", "name": name, "sketch": sketch_id, "operation": "join", "targets": [body],
                 "extent": {"convention": "total_distance", "direction": "positive", "distance": height},
-                "profiles": material_profiles(&sketch_id)?,
+                "profiles": chosen,
             });
             match try_feature(def)? {
                 Ok(_) => json!({"name": name}),
@@ -559,6 +725,22 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         let into = if g.down { -1.0 } else { 1.0 };
         let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(ctx.prism.direction.d, into * 0.01))).collect();
         let inside = classify(body, &behind)?;
+        // Already drilled: no material at the centre, material all round it. A hole read on both
+        // sides of a slot it crosses is one hole, and the first piece drills through (golden
+        // clamp-block); the second is not a hole that failed.
+        if inside.iter().all(|c| c == "outside") {
+            let ring: Vec<V3> = behind
+                .iter()
+                .flat_map(|p| {
+                    let (x, y) = (ctx.prism.x_dir, ctx.prism.y_dir);
+                    let r = 1.3 * g.r;
+                    [geom::scale(x, r), geom::scale(x, -r), geom::scale(y, r), geom::scale(y, -r)].map(|v| geom::add(*p, v))
+                })
+                .collect();
+            if classify(body, &ring)?.iter().all(|c| c == "inside") {
+                continue;
+            }
+        }
         if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
             features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": "the face it starts on is not in the rebuild there"}));
             continue;
