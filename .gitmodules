@@ -1,0 +1,3 @@
+[submodule "golden/originals"]
+	path = golden/originals
+	url = https://github.com/glitchau/stl-rebuild-goldens.git

@@ -1,4 +1,6 @@
-"""Build golden parts and print what each made: `python -I golden/check_parts.py [part ...]`.
+"""Build golden parts from their definitions and print what each made:
+`python -I golden/check_parts.py [part ...]`. For checking a new definition before it is frozen
+with golden/freeze.py; the tests themselves use the frozen originals.
 
 Each must make exactly one closed body; its volume and box are printed for checking against the
 numbers worked out by hand.
@@ -10,14 +12,18 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "definitions"))
 import parts  # noqa: E402
-from run import CLI  # noqa: E402
+from run import CLI, OUT  # noqa: E402
 
 names = sys.argv[1:] or list(parts.PARTS)
-parts.main()
 bad = 0
 for n in names:
-    done = subprocess.run([CLI, "eval", os.path.join(HERE, n, "part.json")], capture_output=True, text=True, encoding="utf-8")
+    script = os.path.join(OUT, n, "build.json")
+    os.makedirs(os.path.dirname(script), exist_ok=True)
+    with open(script, "w", encoding="utf-8") as f:
+        json.dump({"commands": parts.PARTS[n]["steps"]}, f)
+    done = subprocess.run([CLI, "eval", script], capture_output=True, text=True, encoding="utf-8")
     try:
         d = json.loads(done.stdout)
         b = d["bodies"]

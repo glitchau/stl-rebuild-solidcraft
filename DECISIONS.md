@@ -545,3 +545,13 @@ open.
     addition whose profile the kernel couldn't extrude even on its own ("not a closed solid"),
     and that ended the run. With slivers skipped it builds again, at +5.9% with constrained
     sketches (it was refused and rebuilt unconstrained before), in 138 s.
+114. **The golden originals are frozen in their own repository** (stl-rebuild-goldens, a submodule
+    at `golden/originals`), as asked: each part's `original.sc` is stored once, with a SHA-256 in
+    `manifest.json`. The runner checks the hash, copies the file and never rebuilds it, so a
+    change in SolidCraft or in a definition can't quietly change what results are measured
+    against. Parts are numbered 01–60 in definition order. Each folder also keeps the build
+    script, the design dimensions and the original's measurement. New parts are only ever
+    appended (`golden/freeze.py` refuses a name that's already frozen). A wrong part is
+    replaced by defining a corrected one under a new name. The main repo's `golden/` is now
+    split into `definitions/`, `reports/` and `out/` (not committed). Both repositories are
+    public and use the same licence as the code (MIT OR Apache-2.0).

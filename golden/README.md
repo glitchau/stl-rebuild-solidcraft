@@ -1,0 +1,47 @@
+# The golden set
+
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. The results are in [reports/](reports/): [FINDINGS.md](reports/FINDINGS.md) is the write-up and [REPORT.md](reports/REPORT.md) has every part's numbers.
+
+## Layout
+
+| Path | What's there |
+|---|---|
+| `originals/` | The frozen parts: a submodule of [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens). Each part's `original.sc`, the script it was built from, its design dimensions and its measurement, listed with a SHA-256 in `manifest.json`. These never change. |
+| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch5.py`. Only used to add new parts. |
+| `reports/` | `FINDINGS.md`, `REPORT.md` and `results.json`. The runner rewrites the last two. |
+| `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
+| `freeze.py` | Adds newly defined parts to the frozen set. |
+| `check_parts.py` | Builds definitions and checks that each makes one closed body, before freezing. |
+| `out/<part>/` | Each run's files and the part's latest `result.json` (not committed). |
+
+## Running
+
+```
+git submodule update --init          # once, for golden/originals
+./build.sh --zip                     # the runner installs dist/stl-rebuild-<version>.zip
+cargo build --release -p stlr-core --example compare
+python -I golden/run.py                          # every part
+python -I golden/run.py cross-drilled wedge      # some parts
+python -I golden/run.py --failing                # the parts that didn't match last time
+python -I golden/run.py --batch 10 --index 2     # the third portion of 10
+```
+
+Each run takes its own copy of the plugin's zip, so you can rebuild the plugin while one is going. A run that starts after the rebuild uses the new zip. Each part's result is kept separately, and the report is put together from the latest result for every part.
+
+For each part, the runner:
+
+1. checks `original.sc` against the manifest's SHA-256 and copies it to `out/<part>/`. Originals are never rebuilt.
+2. exports it as an STL at SolidCraft's standard quality, as a user would.
+3. rebuilds that STL with the plugin's file route at a 0.05 mm tolerance.
+4. compares the rebuild with the original on fine exports (0.01 mm chord), using `crates/stlr-core/examples/compare.rs`, separately from the plugin's own check.
+
+A part **matches** when it is within 0.05 mm everywhere and its volume is within 0.1%.
+
+## Adding parts
+
+1. Define the part in a file under `definitions/`, with its design dimensions and the features it is made from.
+2. `python -I golden/check_parts.py <name>` builds it and checks it.
+3. `python -I golden/freeze.py <name>` saves it into `originals/` as the next number.
+4. Commit and push in `golden/originals`, then commit the submodule's new commit here.
+
+Frozen parts never change, because a result is only comparable while its part stays the same. To correct a part, define it again under a new name, and freeze that.

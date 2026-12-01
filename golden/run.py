@@ -1,12 +1,15 @@
 """Run the golden parts through the plugin and compare each rebuild with the part it came from.
 
-    python -I golden/run.py [part ...]      (default: every part in golden/parts.py)
+    python -I golden/run.py [part ...]      (default: every part in the goldens' manifest)
 
-Needs dist/stl-rebuild-<version>.zip (./build.sh --zip) and the compare example
-(cargo build --release -p stlr-core --example compare). For each part, in golden/<part>/out:
+Needs dist/stl-rebuild-<version>.zip (./build.sh --zip), the compare example
+(cargo build --release -p stlr-core --example compare), and the frozen originals: the
+stl-rebuild-goldens repository, a submodule at golden/originals (or STLR_GOLDENS set to a
+checkout of it). For each part, in golden/out/<part>:
 
-1. part.json is built and saved as original.sc; it is exported as <part>.stl at SolidCraft's
-   standard quality (what a user would export), and finely (chord 0.002 mm) for the comparison.
+1. The part's original.sc is checked against the manifest's SHA-256 and copied here; it is never
+   rebuilt. It is exported as <part>.stl at SolidCraft's standard quality (what a user would
+   export), and finely (chord 0.01 mm) for the comparison.
 2. <part>.stl goes through tools/rebuild.py, the plugin's file route, as a user would run it.
 3. The rebuilt body is measured and exported finely, and compared with the original:
    - geometry: how far each surface is from the other (stlr-core's compare example, sampled on
@@ -15,8 +18,9 @@ Needs dist/stl-rebuild-<version>.zip (./build.sh --zip) and the compare example
    - features: the kinds the part was made from against the kinds the plugin made;
    - dimensions: which of the design's dimensions come back as a parameter value.
 
-Writes golden/results.json and golden/REPORT.md.
+Writes golden/reports/results.json and golden/reports/REPORT.md.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -26,8 +30,29 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, HERE)
-import parts as golden_parts  # noqa: E402
+OUT = os.path.join(HERE, "out")
+REPORTS = os.path.join(HERE, "reports")
+GOLDENS = os.environ.get("STLR_GOLDENS", os.path.join(HERE, "originals"))
+
+
+def load_parts():
+    """The frozen parts, in the manifest's order: name -> design (what, dims, features) and where
+    its original is, with the SHA-256 it must have."""
+    path = os.path.join(GOLDENS, "manifest.json")
+    if not os.path.exists(path):
+        sys.exit(f"no golden originals at {GOLDENS}: run `git submodule update --init` (or set STLR_GOLDENS)")
+    with open(path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    parts = {}
+    for p in manifest["parts"]:
+        folder = os.path.join(GOLDENS, *p["folder"].split("/"))
+        with open(os.path.join(folder, "design.json"), encoding="utf-8") as f:
+            design = json.load(f)
+        parts[p["name"]] = {**design, "original": os.path.join(folder, "original.sc"), "sha256": p["original_sha256"]}
+    return parts
+
+
+PARTS = load_parts()
 
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
     ROOT, "..", "solidcraft-0.52.0", "app", "solidcraft-0.52.0-windows-x64-portable", "solidcraft-cli.exe"))
@@ -80,13 +105,19 @@ def dims_found(dims, params):
 
 
 def run_part(name, spec):
-    d = os.path.join(HERE, name)
-    out = os.path.join(d, "out")
+    out = os.path.join(OUT, name)
     os.makedirs(out, exist_ok=True)
     original = os.path.join(out, "original.sc")
     stl = os.path.join(out, f"{name}.stl")
     fine_a = os.path.join(out, "original-fine.stl")
-    cli("run", os.path.join(d, "part.json"), "--quiet", "--save", original, "--out", stl)
+    # The frozen original, exactly: a part that changed would make every result against it moot.
+    with open(spec["original"], "rb") as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != spec["sha256"]:
+        raise RuntimeError(f"{spec['original']} does not match the manifest's SHA-256: the goldens must never change")
+    with open(original, "wb") as f:
+        f.write(data)
+    cli("run", "--in", original, "--quiet", "--out", stl)
     cli("run", "--in", original, "--quiet", "--chord", str(FINE), "--out", fine_a)
     orig = next(iter(measure(original, os.path.join(out, "original-measure.json")).values()))
 
@@ -161,7 +192,7 @@ def fmt_faces(f):
 
 def report(results):
     lines = ["# Golden parts: rebuilt against the original", "",
-             "Ten parts drawn in SolidCraft with named design dimensions (`golden/parts.py`), exported as STL at",
+             f"{len(PARTS)} parts drawn in SolidCraft with named design dimensions (frozen in stl-rebuild-goldens), exported as STL at",
              "SolidCraft's standard quality, rebuilt by the plugin's file route at 0.05 mm, and compared with",
              f"the original solid. Deviation is measured both ways on fine exports (chord {FINE} mm), with",
              "stlr-core's own nearest-point search, apart from the plugin's check. **Match** means within",
@@ -208,7 +239,7 @@ def report(results):
 
 def saved(name):
     """A part's last result, kept in its own folder, or None."""
-    path = os.path.join(HERE, name, "out", "result.json")
+    path = os.path.join(OUT, name, "result.json")
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -218,7 +249,7 @@ def saved(name):
 def main():
     """`python -I golden/run.py [part ...] [--failing] [--batch N --index K]`
 
-    Each part's result is kept in golden/<part>/out/result.json, so parts can be run in small
+    Each part's result is kept in golden/out/<part>/result.json, so parts can be run in small
     portions and only the ones with problems run again; the report is put together from every
     part's latest result each time. With no part named, every part runs. --failing runs the
     parts whose last result is not a match (or that have none). --batch N --index K runs the
@@ -229,7 +260,10 @@ def main():
     value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
     failing = flag("--failing")
     batch, index = value("--batch"), value("--index")
-    names = args or list(golden_parts.PARTS)
+    unknown = [n for n in args if n not in PARTS]
+    if unknown:
+        sys.exit(f"no golden part named {', '.join(unknown)}")
+    names = args or list(PARTS)
     if failing:
         names = [n for n in names if (saved(n) or {}).get("golden") != "match"]
     if batch:
@@ -245,29 +279,28 @@ def main():
     os.makedirs(os.path.dirname(snapshot), exist_ok=True)
     shutil.copyfile(zip_path, snapshot)
     os.environ["STLR_ZIP"] = snapshot
-    golden_parts.main()
     try:
         for n in names:
             print(f"{n} ...", flush=True)
             try:
-                r = run_part(n, golden_parts.PARTS[n])
+                r = run_part(n, PARTS[n])
             except Exception as e:  # one part's trouble is reported, the rest still run
-                r = {"part": n, "what": golden_parts.PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
+                r = {"part": n, "what": PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
                      "stl_triangles": 0, "plugin_summary": ""}
             r["plugin_zip_time"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(zip_path)))
-            os.makedirs(os.path.join(HERE, n, "out"), exist_ok=True)
-            with open(os.path.join(HERE, n, "out", "result.json"), "w", encoding="utf-8", newline=chr(10)) as f:
+            os.makedirs(os.path.join(OUT, n), exist_ok=True)
+            with open(os.path.join(OUT, n, "result.json"), "w", encoding="utf-8", newline=chr(10)) as f:
                 json.dump(r, f, indent=1)
             print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
     finally:
         os.remove(snapshot)
-    results = [r for r in (saved(n) for n in golden_parts.PARTS) if r]
-    with open(os.path.join(HERE, "results.json"), "w", encoding="utf-8", newline=chr(10)) as f:
+    results = [r for r in (saved(n) for n in PARTS) if r]
+    with open(os.path.join(REPORTS, "results.json"), "w", encoding="utf-8", newline=chr(10)) as f:
         json.dump(results, f, indent=1)
-    with open(os.path.join(HERE, "REPORT.md"), "w", encoding="utf-8", newline=chr(10)) as f:
+    with open(os.path.join(REPORTS, "REPORT.md"), "w", encoding="utf-8", newline=chr(10)) as f:
         f.write(report(results))
     done = sum(1 for r in results if r.get("golden") == "match")
-    print(f"{done} of {len(golden_parts.PARTS)} match ({len(results)} with a result)")
+    print(f"{done} of {len(PARTS)} match ({len(results)} with a result)")
 
 
 if __name__ == "__main__":

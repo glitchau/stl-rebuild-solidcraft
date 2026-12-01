@@ -3,6 +3,6 @@
 /dist
 /out
 *.sc.bak
-golden/*/out/
+golden/out/
 __pycache__/
 tools/probe/package/*.wasm
