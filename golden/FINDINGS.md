@@ -1,15 +1,15 @@
 # STL Rebuild: golden set report
 
-2026-12-01, STL Rebuild 0.8.0 on SolidCraft 0.52.0. Commits `ee0a299` to `3d43307` (local only).
+2026-12-01, STL Rebuild 0.8.0 on SolidCraft 0.52.0. Commits `ee0a299` onwards (local only).
 
 ## Summary
 
 - **60 golden parts**, each drawn in SolidCraft with named design dimensions. Each was exported as an STL at standard quality, rebuilt by the plugin at 0.05 mm, and compared with the original solid by a separate tool.
-- **49 of 60 rebuild to match** the original: within 0.05 mm everywhere and within 0.1% on volume. **10 differ** and **1 is refused** (the drafted boss).
+- **52 of 60 rebuild to match** the original: within 0.05 mm everywhere and within 0.1% on volume. **7 differ** and **1 is refused** (the drafted boss).
 - The **plugin's own verdict agreed** with the independent comparison on all 59 parts that built. It never reported a pass that wasn't one, or the other way round.
 - **The matches are close.** The median largest deviation is 0.009 mm and the worst is 0.023 mm, against a 0.05 mm tolerance. Volumes are equal to rounding.
 - **They're fast**: a median of 2.2 s per part, 19 s at most.
-- **Your STLs:** second_box went from +7.1% volume and 14.5 mm off to −0.4% and 3.0 mm. perno stond went from −49% to +3.3%. The Dyson mount got worse on volume (+2.9% → +4.9%). Nothing that built before fails now. 20mm is still refused by SolidCraft's kernel (#22139).
+- **Your STLs:** second_box went from +7.1% volume and 14.5 mm off to −0.07% and 3.0 mm. perno stond went from −49% to +2.5%. The Dyson mount is back to +2.8% (from +4.9% mid-session). 18 DP is back where it started (+5.9%): it reached +3.5% mid-session, but it swings with what the kernel refuses. 20mm is still refused by SolidCraft's kernel (#22139).
 - **Two SolidCraft issues filed and one comment posted**, after searching the existing issues (see [SolidCraft issues](#solidcraft-issues)).
 
 Progress over the session:
@@ -23,7 +23,8 @@ Progress over the session:
 | 36 more parts added (first run) | 50 | 37 |
 | Turned arcs, countersinks, cylinder axes, sides after a revolve | 50 | 40 |
 | 10 fillet and chamfer parts added | 60 | 46 |
-| Circle-edge chamfers, rounded upright cylinders | 60 | **49** |
+| Circle-edge chamfers, rounded upright cylinders | 60 | 49 |
+| Holes across round bars, other sides read more carefully | 60 | **52** |
 
 ## How it was measured
 
@@ -45,8 +46,8 @@ The route is how the plugin chose to build each part.
 | Route the plugin took | Parts | Match | Not yet |
 |---|---|---|---|
 | Extrusions along one direction, with rounds and chamfers on the caps | 36 | 33 | chamfered-cube, round-top-plate, rounded-slot |
-| Made from several sides | 12 | 7 | enclosure-lid, arch-rack, filleted-cube, cable-clip, cross-drilled |
-| Turned (a revolve) | 10 | 8 | keyed-pulley, keyed-shaft |
+| Made from several sides | 12 | 9 | enclosure-lid, arch-rack, filleted-cube |
+| Turned (a revolve) | 10 | 9 | keyed-pulley |
 | One exact extrude per slab (the fallback) | 1 | 1 | |
 | Refused | 1 | 0 | drafted-boss |
 
@@ -80,20 +81,23 @@ Each fix was driven by a golden part, and added only after all 48 plugin tests p
 | Chamfers and rounds on full-circle cap edges, measured from the cylinder | hex-bolt-blank, round-puck | 100, 103 |
 | Trim sketches draw each edge once and never name an ambiguous region | second_box (stopped failing) | 101 |
 | An upright cylinder joined smoothly to its rounds is a wall with rounds, not a hole | filleted-boss, round-puck | 103 |
+| Other sides get the part's own ends as levels (a round bar has no flat face across) | keyed-shaft | 106 |
+| On other sides, holes are read before trims, and more heights are sampled so a cross hole doesn't win a tie | arch-rack (−1.37% → +0.14%) | 107, 108 |
+| A hole starts where a ray meets the rebuilt face: levels from the STL can be a fraction of a micrometre off it, and SolidCraft drills only from a face | cross-drilled, cable-clip | 109 |
+| Corners where an axis-aligned line meets an arc snap exactly, so profiles get round values (cable-clip: 1.999869 → 2, R 6.999977 → 7) | (dimensions) | 111 |
+| A side's features must not move the volume further off by more than 0.5% | second_box, Dyson, perno stond | 112 |
+| Trims and additions skip sliver regions, which the kernel can fail to extrude even parked | 18 DP (stopped failing) | 113 |
 
 Two attempted fixes were reverted (decision 103). Measuring arc edges from their circle broke a plugin test. A looser on-face band misread rounded-slot's rounds as an oversized chamfer, and SolidCraft's refusal of that chamfer ended the run.
 
-## The 11 that don't match yet
+## The 8 that don't match yet
 
 | Part | Off by | Why | What would fix it |
 |---|---|---|---|
-| keyed-shaft | 3.0 mm, +3.7% | The turned route is chosen (91% of the surface turns). The keyway's side, Z, is tried after the revolve, but no trim or pocket is found for it. | Prefer the extrusion along the axis when it explains 100% (it does here), or read the keyway as a pocket from Z. |
-| cross-drilled | 3.8 mm, +4.8% | Its sides are found now, and one cross hole is made. The other crosses the first and isn't read. | Read holes that intersect other holes from their own side. |
-| arch-rack | 3.0 mm, −1.5% | The rails end inside the posts, where round meets round. | Additions that reach into a slab past a curved post. |
-| cable-clip | 1.8 mm, +2.1% | The ring's gap and the tab's screw hole cross each other's sides. | As for cross-drilled. |
+| arch-rack | 3.0 mm, +0.14% | The rails end inside the posts, where round meets round (the STL-to-rebuild gap is down from 3.0 to 0.85 mm). | Additions that reach into a slab past a curved post. |
 | filleted-cube | 1.2 mm | Corners where three rounds meet (spherical blends) | Blend corners: round all the edges of an outline in one feature. |
 | enclosure-lid | 1.0 mm | The shell's rounded inside top edge adds material that a cut can't make. | Additions for rounds, or recognising shells. |
-| keyed-pulley | 1.0 mm | The keyway is trimmed from one side but is still 1 mm short at its end. | As for keyed-shaft. |
+| keyed-pulley | 0.6 mm | The keyway is cut into the bore, so its floor is partly in empty space. The trim is read from the middle section, where the bore is highest (z = 5), and the bore drops to 4.77 at the keyway's edges, leaving a sliver. | Read a trim's region from several sections across its slab, and check the union against all of them. |
 | round-top-plate | 0.84 mm | The round's corner pieces, where it runs over the plate's rounded corners, aren't measured. | Measure rounds on arc edges (tried; it broke a test and was reverted). |
 | rounded-slot | 0.63 mm | The slot's top-edge rounds aren't measured: the rebuilt slot is 1.3 µm off the STL's. | A looser on-face band (tried; it misread the rounds as a chamfer and was reverted). |
 | chamfered-cube | 0.58 mm | Three-way chamfer corners: the vertical chamfers come from the outline, the top and bottom ones from cap chamfers, and the corners differ. | As for filleted-cube. |
@@ -107,10 +111,10 @@ Rounds and chamfers have a particular risk. SolidCraft gives a plugin no safe wa
 |---|---|---|
 | Cable holder | within tolerance | within tolerance |
 | HYDRO_5 | within tolerance | within tolerance |
-| perno stond | −49% volume; 9.4 mm and 2.6 mm | +3.3%; 1.9 mm and 2.8 mm (side additions and trims) |
-| Dyson V7 mount | +2.9%; 9.6 mm and 4.6 mm | +4.9%; 9.6 mm and 6.2 mm (worse on volume) |
-| 18 DP | +5.9%; 3.5 mm from the STL to the rebuild, 8.2 mm back | +3.5%; 3.5 mm and 8.3 mm |
-| second_box | +7.1% (−4.6% mid-session); 14.5 mm and 1.5 mm | −0.4%; 3.0 mm and 9.3 mm. It needed unconstrained sketches (the kernel refused the constrained build) |
+| perno stond | −49% volume; 9.4 mm and 2.6 mm | +2.5%; 0.82 mm and 1.22 mm |
+| Dyson V7 mount | +2.9%; 9.6 mm and 4.6 mm | +2.8%; 9.6 mm and 5.2 mm |
+| 18 DP | +5.9%; 3.5 mm from the STL to the rebuild, 8.2 mm back | +5.9%; 3.5 mm and 8.3 mm. It was +3.5% mid-session; it swings with what the kernel refuses (decision 110) |
+| second_box | +7.1% (−4.6% mid-session); 14.5 mm and 1.5 mm | −0.07%; 3.0 mm and 9.3 mm, in 190 s. It needed unconstrained sketches (the kernel refused the constrained build) |
 | 20mm | refused by the kernel | refused by the kernel (#22139) |
 
 The two distances are the largest gap from the STL to the rebuild, then from the rebuild back to the STL. Since decision 91, the check samples the middle of large faces, so the second distance is more honest than before and can read worse for the same rebuild. second_box now takes 321 s (it was 237 s), because of the stricter check and the trims tried in a copy. That's still within your 10-minute limit.
@@ -124,10 +128,14 @@ Searched first, as asked; nothing from your STLs went into them.
 - **[Comment on #22706](https://github.com/tangency-labs/solidcraft/issues/22706#issuecomment-7298484484):** the `model.mesh` 16,384-triangle cap, with our two cases: the Rebuild open STL button, and the check's own mesh.
 - **Corrected** (2026-12-01): the units in my earlier comment on #22139, now 0.016–0.02 µm, with a note. The posts above were also reworded so they no longer name this plugin.
 
+## Round values
+
+Designers mostly work to whole millimetres or one decimal place, and the plugin already prefers those: each value snaps to the coarsest of 10, 5, 1, 0.5, 0.25 and 0.1 mm (then finer steps) that's within a tenth of the tolerance. In the golden rebuilds, 228 of 1,017 sketch values aren't a multiple of 0.1 mm, down from 249. Most of those are right as they are (√2 lengths of 45° chamfers, hexagon sides, slanted lines). The ones that aren't come from trims and additions read from other sides, and from rounds that aren't recognised. enclosure-lid's 49.65 mm is one of those: its main sketch is read inside a round on one top edge, where the outline really is 0.35 mm narrower (decision 111).
+
 ## Next steps, by expected gain
 
-1. **Intersecting holes and openings from several sides** (cross-drilled, cable-clip, keyed parts): 4 parts, and probably part of what's left on second_box and 18 DP.
-2. **Prefer the extrusion over a partly turned reading when it explains 100%**: keyed-shaft, and parts like it.
+1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).
+2. **Trims read across their slab** (keyed-pulley, and keyways in bores generally).
 3. **Corner blends where three rounds or chamfers meet**: the two cube parts, and common on real parts.
 4. **Measuring rounds on arc edges, safely**: round-top-plate and rounded-slot. This needs a measurement that can't misread a round as a chamfer, since a wrong one ends the run until #24815 is fixed.
-5. **Drafted round walls.**
+5. **Drafted round walls**: an extrude with taper, read from cone faces (drafted-boss).

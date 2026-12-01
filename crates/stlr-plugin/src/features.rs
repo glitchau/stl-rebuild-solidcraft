@@ -258,6 +258,32 @@ pub fn on_body(body: &str, points: &[V3]) -> Result<Vec<bool>, String> {
     Ok(classify(body, points)?.iter().map(|c| c == "on").collect())
 }
 
+/// Each point moved along `into` onto the face of `body` it should lie on, where that face is
+/// within `limit` of it: a ray from just outside the point, along `into`, gives the exact point.
+/// Levels are read from the STL, and the rebuilt face can be a fraction of a micrometre away:
+/// a level from the STL's extent (a hole across a round bar) is the outermost mesh vertex,
+/// 0.025 µm inside the rebuilt cylinder (golden cross-drilled), and a fitted tab top sat
+/// 0.13 µm below the STL's (golden cable-clip). SolidCraft drills only from a point on a face.
+pub fn onto_surface(body: &str, points: &[V3], into: V3, limit: f64) -> Result<Vec<V3>, String> {
+    let reach = 2.0 * limit;
+    let rays: Vec<Value> = points.iter().map(|p| json!({"origin": round3(geom::add(*p, geom::scale(into, -reach))), "dir": into})).collect();
+    let reply = step("view.pick", json!({"rays": rays}))?;
+    let hits = reply["hits"].as_array().cloned().unwrap_or_default();
+    Ok(points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let hit = hits.get(i).filter(|h| h["body"].as_str() == Some(body));
+            let depth = hit.and_then(|h| h["depth"].as_f64());
+            let point = hit.and_then(|h| serde_json::from_value::<V3>(h["point"].clone()).ok());
+            match (depth, point) {
+                (Some(d), Some(q)) if (d - reach).abs() <= limit => q,
+                _ => *p,
+            }
+        })
+        .collect())
+}
+
 /// `inside`, `outside` or `on` for each point, against `body`'s exact faces.
 pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
     let mut out = Vec::with_capacity(points.len());
@@ -768,10 +794,11 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         if g.r < 1e-3 {
             continue;
         }
+        let into = if g.down { -1.0 } else { 1.0 };
         let starts: Vec<V3> = g.centers.iter().map(|c| world(ctx, *c, g.level)).collect();
+        let starts = onto_surface(body, &starts, geom::scale(ctx.prism.direction.d, into), (0.5 * ctx.settings.tolerance).max(1e-3))?;
         // On a face of the rebuild, and with material just behind it (a point on an edge is
         // "on" too, and SolidCraft drills only from inside a face).
-        let into = if g.down { -1.0 } else { 1.0 };
         let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(ctx.prism.direction.d, into * 0.01))).collect();
         let inside = classify(body, &behind)?;
         // Already drilled: no material at the centre, material all round it. A hole read on both
@@ -791,7 +818,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
         }
         if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
-            features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": "the face it starts on is not in the rebuild there"}));
+            features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": format!("the face it starts on is not in the rebuild there, at {:?}", round3(starts[0]))}));
             continue;
         }
         // A countersink the sections can't see (its cone is neither wall nor cap): read from the

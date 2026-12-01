@@ -495,3 +495,53 @@ open.
     #22706 and #22139 were rewritten in generic terms with the same meaning ("a plugin that builds
     features from geometry it has measured"). #22139's units were corrected: every displacement
     was 1,000 times too large in µm (0.02 µm, not 20 µm), with a note saying so.
+106. **Every other side gets the part's own ends as levels**, where no face faces along it
+    there. A round bar seen across has no flat face at its top, so a keyway in it had no slab to
+    show in. keyed-shaft now builds as a revolve and a pocket, and matches.
+107. **A slab whose rebuilt section doesn't close is left out of that side, not the whole side**
+    (its STL section is emptied too, so nothing is read from it). On 18 DP one such slab cost the
+    whole Z side. Reading holes before trims was tried and reverted: on 18 DP the X side's side
+    extrusions stopped helping when they came after the holes.
+108. **Other sides sample five heights (0.5, 0.35, 0.65, 0.2, 0.8), not three.** Across a round
+    bar, the sections at 0.5, 0.2 and 0.8 had the same area. The middle one won the tie, and it
+    cut through the hole from the third side. arch-rack: volume −1.37% → +0.14%, largest gap
+    3.0 → 0.85 mm.
+109. **A hole's start is moved onto the rebuilt face with a ray** (`view.pick` along the drill
+    direction, accepted within half the tolerance). Levels come from the STL, and the rebuilt
+    face can be a fraction of a micrometre away: 0.025 µm inside a round bar (cross-drilled),
+    0.13 µm below a fitted tab (cable-clip). SolidCraft drills only from a point on a face, so
+    both holes were refused. `view.pick` was added to the manifest's commands. When a side's
+    openings are taken out again, the note now names what was tried and the scores before and
+    after. cross-drilled and cable-clip now match.
+110. **18 DP swings with small changes**, because what the kernel refuses decides which of its
+    features survive. Through this round it went from +3.5% (committed) to +6.1%, then to a
+    failed run, then to +5.9% with constrained sketches (decision 113). Reverting 106, 108 or 109
+    one at a time didn't bring back +3.5%, and three samples made it fail outright. The changes
+    stay, since they fix three golden parts and improve your other STLs. Making 18 DP robust
+    needs a refused feature that can be caught (#24815), not more tuning.
+111. **Round values (the user's suggestion: designers work to whole millimetres or one decimal
+    place).** Snapping already prefers 10, 5, 1, 0.5, 0.25 and 0.1 mm, then finer steps, within a
+    tenth of the tolerance. Of 1,018 sketch values in the golden rebuilds, 249 aren't a multiple of
+    0.1 mm. Most are right as they are (√2 lengths of 45° chamfers, a hexagon's 5.773502 side,
+    slanted lines). The rest come from a few causes:
+    - **Corners where an axis-aligned line meets an arc** were pushed onto the circle along its
+      radius, which left the line slanted by a fraction of a micrometre. Now the line keeps its
+      snapped coordinate and the corner is where it crosses the circle (unit test
+      `a_ring_cut_by_axis_lines_snaps_exactly`, from cable-clip: 1.999869 → 2, R 6.999977 → 7).
+    - **Trims and additions from other sides** are drawn from the STL's raw loops. Snapping them
+      was tried and taken out: it brought enclosure-lid from 1.0 to 0.84 mm, but on arch-rack
+      the snapped post outlines no longer showed the rails reaching into them, and its side
+      extrusion was lost (+0.14% → −3.25%).
+    - **enclosure-lid's 49.65 mm** isn't a rounding miss. Only one top edge of the lid is rounded,
+      and the main sketch is read 1.4 mm below the top, inside that round, where the outline
+      really is 0.35 mm narrower. The fix is to recognise that edge round on a slab's outline
+      (the base would then be 80 × 50 with R 3 on one edge). Snapping 49.65 to 50 alone would
+      move a wall 0.35 mm.
+112. **A side's features must not move the volume further off by more than half a percent**, as
+    well as lowering the mean deviation. On the mean alone, second_box's X side added 18 pockets
+    that took its volume from −0.4% to −7.5%.
+113. **Trims and additions skip sliver regions:** a line under 1 µm, or a mean thickness (area
+    over longest extent) under half the tolerance. With the volume guard, 18 DP reached a parked
+    addition whose profile the kernel couldn't extrude even on its own ("not a closed solid"),
+    and that ended the run. With slivers skipped it builds again, at +5.9% with constrained
+    sketches (it was refused and rebuilt unconstrained before), in 138 s.

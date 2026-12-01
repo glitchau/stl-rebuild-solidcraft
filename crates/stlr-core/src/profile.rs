@@ -619,6 +619,41 @@ pub fn loop_values(lp: &Loop) -> Vec<f64> {
     out
 }
 
+/// A line that runs along an axis: `(0, x)` for a vertical line at `x`, `(1, y)` for a
+/// horizontal one at `y`. Within 1e-5 of its length, as fitted lines are.
+fn axis_line(a: P2, b: P2) -> Option<(usize, f64)> {
+    let len = dist(a, b);
+    if len < 1e-9 {
+        return None;
+    }
+    if (a[0] - b[0]).abs() <= 1e-5 * len {
+        Some((0, 0.5 * (a[0] + b[0])))
+    } else if (a[1] - b[1]).abs() <= 1e-5 * len {
+        Some((1, 0.5 * (a[1] + b[1])))
+    } else {
+        None
+    }
+}
+
+/// Where the line `coordinate[axis] = k` crosses the circle, the crossing nearest `near`.
+fn line_circle_nearest(axis: usize, k: f64, c: P2, r: f64, near: P2) -> Option<P2> {
+    let other = 1 - axis;
+    let d = k - c[axis];
+    let h2 = r * r - d * d;
+    if h2 < 0.0 {
+        return None;
+    }
+    let h = h2.sqrt();
+    let point = |t: f64| {
+        let mut p = [0.0; 2];
+        p[axis] = k;
+        p[other] = c[other] + t;
+        p
+    };
+    let (p, q) = (point(h), point(-h));
+    Some(if dist(p, near) <= dist(q, near) { p } else { q })
+}
+
 fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, positions: bool) -> Option<Loop> {
     let snap = |v: f64, _tol: f64| value(v);
     let snap2 = |p: P2, _tol: f64| if positions { [value(p[0]), value(p[1])] } else { p };
@@ -654,10 +689,24 @@ fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, position
         let (cs, ct) = (circles.get(j).copied().flatten(), circles.get((j + 1) % n).copied().flatten());
         *point = match (cs, ct) {
             (Some((c1, r1)), Some((c2, r2))) => circles_cross(c1, r1, c2, r2, *point).unwrap_or(*point),
-            (Some((c, r)), None) | (None, Some((c, r))) => match unit(sub(*point, c)) {
-                Some(u) => add(c, mul(u, r)),
-                None => *point,
-            },
+            (Some((c, r)), None) | (None, Some((c, r))) => {
+                // The other side is a line: an axis-aligned one keeps its snapped coordinate, and
+                // the corner is where it crosses the circle (golden cable-clip: the tab's top at
+                // y = 2 meets the ring). Pushed along the radius instead, the corner left the line
+                // slanted by a fraction of a micron, and the loop was refused and kept unsnapped.
+                let other = if cs.is_some() { lp.segs.get((j + 1) % n) } else { lp.segs.get(j) };
+                let on_axis = match other {
+                    Some(Seg::Line { a, b }) => axis_line(*a, *b).map(|(axis, k)| (axis, snap2(if axis == 0 { [k, 0.0] } else { [0.0, k] }, tol)[axis])),
+                    _ => None,
+                };
+                match on_axis.and_then(|(axis, k)| line_circle_nearest(axis, k, c, r, *point)) {
+                    Some(q) => q,
+                    None => match unit(sub(*point, c)) {
+                        Some(u) => add(c, mul(u, r)),
+                        None => *point,
+                    },
+                }
+            }
             (None, None) => *point,
         };
     }
@@ -773,6 +822,33 @@ mod tests {
             Seg::Arc { c: [r, r], r, a: [e, r], b: [r + e, 0.0], ccw: true },
         ];
         Loop { segs }
+    }
+
+    #[test]
+    fn a_ring_cut_by_axis_lines_snaps_exactly() {
+        // Golden cable-clip's section as fitted: a split ring standing on a tab. The corners where
+        // the tab's top and the gap's sides meet the ring must stay on those lines.
+        let c = [0.0, -8.000079];
+        let (ro, ri) = (6.999977, 4.999822);
+        let segs = vec![
+            Seg::Line { a: [-15.0, 0.0], b: [-15.0, -1.999869] },
+            Seg::Line { a: [-15.0, -1.999869], b: [-3.605157, -1.999869] },
+            Seg::Arc { c, r: ro, a: [-3.605157, -1.999869], b: [-1.999765, -14.708329], ccw: true },
+            Seg::Line { a: [-1.999765, -14.708329], b: [-1.999765, -12.582563] },
+            Seg::Arc { c, r: ri, a: [-1.999765, -12.582563], b: [1.999765, -12.582563], ccw: false },
+            Seg::Line { a: [1.999765, -12.582563], b: [1.999765, -14.708329] },
+            Seg::Arc { c, r: ro, a: [1.999765, -14.708329], b: [3.605157, -1.999869], ccw: true },
+            Seg::Line { a: [3.605157, -1.999869], b: [15.0, -1.999869] },
+            Seg::Line { a: [15.0, -1.999869], b: [15.0, 0.0] },
+            Seg::Line { a: [15.0, 0.0], b: [-15.0, 0.0] },
+        ];
+        let s = snap_loop(&Loop { segs }, 0.005, 0.025, true).expect("the ring snaps");
+        let Seg::Line { a, b } = s.segs[1] else { panic!("segment 1 is the tab's top") };
+        assert!((a[1] + 2.0).abs() < 1e-9 && (b[1] + 2.0).abs() < 1e-9, "tab top at y = -2: {a:?} {b:?}");
+        let Seg::Line { a, b } = s.segs[3] else { panic!("segment 3 is a side of the gap") };
+        assert!((a[0] + 2.0).abs() < 1e-9 && (b[0] + 2.0).abs() < 1e-9, "gap side at x = -2: {a:?} {b:?}");
+        let Seg::Arc { c, r, .. } = s.segs[2] else { panic!("segment 2 is the ring") };
+        assert!((r - 7.0).abs() < 1e-12 && (c[1] + 8.0).abs() < 1e-12);
     }
 
     #[test]

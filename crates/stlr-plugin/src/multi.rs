@@ -16,6 +16,10 @@ use crate::rebuild::{self, Built, Context};
 
 /// The heights (fractions of a slab) its section is read at in the main direction.
 const SAMPLES: [f64; 3] = [0.5, 0.2, 0.8];
+/// Heights read along the other sides. More than the main side's: across a round bar the
+/// sections at 0.5, 0.2 and 0.8 can have the same area (golden cross-drilled, 910 mm² each),
+/// and the middle one, which a cross hole from another side cuts, won the tie.
+const SIDE_SAMPLES: [f64; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 
 fn axis_name(d: [f64; 3]) -> String {
     match d {
@@ -342,7 +346,7 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
                         let c = [p["centroid_sketch"][0].as_f64().unwrap_or(f64::NAN), p["centroid_sketch"][1].as_f64().unwrap_or(f64::NAN)];
                         // No slivers: two readings a few microns apart make regions the kernel
                         // can't cut (18 DP: an edge 0.4 µm long), and its refusal ends the run.
-                        let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol);
+                        let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol) && !thin(&inspected, p, tol);
                         let (inside, outside) = if add { (&keep, &have) } else { (&have, &keep) };
                         big && within(inside, c, 0.0) && !within(outside, c, 0.0)
                     })
@@ -400,6 +404,62 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
 /// and second_box the cuts met near-coincident edges and did. A heuristic, not a guarantee.
 const MAX_FEATURES_TO_TRIM: usize = 60;
 
+/// The rebuild's sections at the heights the STL's were read at. A slab whose rebuilt section
+/// doesn't close is left out on both sides (its STL section is emptied too, so nothing is read
+/// from it) rather than the whole side: on 18 DP one such slab, after the X side's holes, cost
+/// the X side's trims and the whole Z side.
+fn read_rebuilt(ctx: &Context, body: &str, used: &[Vec<f64>], stl: &mut [SlabSection]) -> Result<Vec<SlabSection>, String> {
+    let rebuilt: Vec<SlabSection> = features::read_sections_open(ctx, body, used, false, true)?.into_iter().map(|(s, _)| s).collect();
+    for (s, r) in stl.iter_mut().zip(&rebuilt) {
+        if r.loops.is_empty() {
+            s.loops.clear();
+        }
+    }
+    Ok(rebuilt)
+}
+
+/// A sliver region of a sketch: a line in it under 1 µm, or a mean thickness (its area over its
+/// longest extent) under half the tolerance. Even parked away from the part, the kernel can fail
+/// to extrude such a region on its own (18 DP: "SMLib's result is not a closed solid"), and that
+/// ends the whole run (tangency-labs/solidcraft#24815). A sliver adds nothing worth the risk.
+fn thin(inspected: &Value, profile: &Value, tol: f64) -> bool {
+    let ids: Vec<&str> = profile["curves"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let curves = inspected["curves"].as_array().cloned().unwrap_or_default();
+    let at = |v: &Value| -> Option<P2> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    let mut grow = |p: P2| {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    };
+    for c in curves.iter().filter(|c| c["id"].as_str().is_some_and(|id| ids.contains(&id))) {
+        let (a, b) = (at(&c["start_at"]), at(&c["end_at"]));
+        if c["type"].as_str() == Some("line")
+            && let (Some(a), Some(b)) = (a, b)
+            && ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() < 1e-3
+        {
+            return true;
+        }
+        if let (Some(m), Some(r)) = (at(&c["center_at"]), c["radius"].as_f64()) {
+            grow([m[0] - r, m[1] - r]);
+            grow([m[0] + r, m[1] + r]);
+        }
+        a.into_iter().chain(b).for_each(&mut grow);
+    }
+    let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let area = profile["area_mm2"].as_f64().unwrap_or(0.0);
+    extent.is_finite() && extent > 0.0 && area / extent < 0.5 * tol
+}
+
+/// Whether `after` is closer to the STL than `current`: a lower mean deviation both ways, without
+/// the volume moving further off by more than half a percent. The mean alone let second_box's
+/// X side add 18 pockets that took it from −0.4% to −7.5%.
+fn better(after: &Value, current: &Value) -> bool {
+    let off = |c: &Value| c["volume_mm3"]["difference_percent"].as_f64().map_or(f64::INFINITY, f64::abs);
+    score(after) < score(current) && off(after) <= off(current) + 0.5
+}
+
 /// Mean deviation both ways: the score each side must improve.
 fn score(check: &Value) -> f64 {
     let dv = &check["deviation"];
@@ -441,20 +501,29 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
         host::progress(0.6, &format!("Features from the {name} side"));
         let merge = (0.1 * tol).max(1e-5);
         let mut side = prism::slabs(ctx.mesh, dir.clone(), merge);
-        // A side with no face facing along it (holes drilled across a round bar, golden
-        // cross-drilled) has no levels: read it as one slab over the part's whole extent.
-        if side.slabs.is_empty() {
-            let (lo, hi) = ctx.mesh.vertices.iter().map(|v| geom::dot(*v, dir.d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
-            if !(lo.is_finite() && hi > lo) {
-                continue;
-            }
-            side.levels = vec![lo, hi];
-            side.slabs = vec![prism::Slab { from: lo, to: hi }];
+        // The part's own ends along this side are levels too, where no face faces along it there:
+        // a round bar seen across has no flat face at its top, so a keyway in it (golden
+        // keyed-shaft, floor at z = 5 of a bar to z = 8) had no slab to show in, and holes drilled
+        // across a bar (cross-drilled) had no slab at all.
+        let (lo, hi) = ctx.mesh.vertices.iter().map(|v| geom::dot(*v, dir.d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
+        if !(lo.is_finite() && hi > lo) {
+            continue;
+        }
+        let mut levels = side.levels.clone();
+        if levels.first().is_none_or(|f| *f > lo + 10.0 * merge) {
+            levels.insert(0, lo);
+        }
+        if levels.last().is_none_or(|l| *l < hi - 10.0 * merge) {
+            levels.push(hi);
+        }
+        if levels.len() != side.levels.len() {
+            side.slabs = levels.windows(2).map(|w| prism::Slab { from: w[0], to: w[1] }).collect();
+            side.levels = levels;
         }
         let side_ctx = Context { rounds: false, fillets: false, mesh: ctx.mesh, prism: &side, reference: ctx.reference, settings: ctx.settings };
         // The STL's fullest section in each slab (a hole from another side can cut a section
         // in two), and the rebuild cut at the same height.
-        let all = vec![SAMPLES.to_vec(); side.slabs.len()];
+        let all = vec![SIDE_SAMPLES.to_vec(); side.slabs.len()];
         let read = match features::read_sections_at(&side_ctx, ctx.reference, &all, true) {
             Ok(r) => r,
             Err(why) => {
@@ -463,16 +532,16 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             }
         };
         let used: Vec<Vec<f64>> = read.iter().map(|(_, f)| vec![*f]).collect();
-        let stl: Vec<SlabSection> = read.into_iter().map(|(s, _)| s).collect();
-        let rebuilt: Vec<SlabSection> = match features::read_sections_at(&side_ctx, &body, &used, false) {
-            Ok(r) => r.into_iter().map(|(s, _)| s).collect(),
+        let world = dir.d.iter().filter(|v| **v == 0.0).count() == 2;
+        let options = Options { windows: false, ..Options::for_tolerance(tol, world) };
+        let mut stl: Vec<SlabSection> = read.into_iter().map(|(s, _)| s).collect();
+        let rebuilt: Vec<SlabSection> = match read_rebuilt(&side_ctx, &body, &used, &mut stl) {
+            Ok(r) => r,
             Err(why) => {
                 notes.push(format!("the rebuild's {name} side was not read: {why}"));
                 continue;
             }
         };
-        let world = dir.d.iter().filter(|v| **v == 0.0).count() == 2;
-        let options = Options { windows: false, ..Options::for_tolerance(tol, world) };
         let same = (5.0 * options.same).max(0.05);
 
         // The outline first: material this side's outline has and the rebuild lacks (a bar along
@@ -491,7 +560,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             }
             let what = if add { "side extrusion(s)" } else { "outline trim(s)" };
             let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
-            if score(&after) < score(&current) {
+            if better(&after, &current) {
                 notes.push(format!("{made} {what} from the {name} side"));
                 current = after;
             } else {
@@ -501,23 +570,30 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             }
         }
 
+        // Then openings (holes and pockets). The outline goes first: on 18 DP, side extrusions
+        // made after the holes no longer brought it closer, and the result was worse.
         let found = recipe::build(&new_openings(&stl, &rebuilt, same), options);
-        if found.holes.is_empty() && found.pockets.is_empty() {
-            continue;
-        }
-        let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-        let (kept_features, kept_params) = (features_out.len(), params.0.len());
-        features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;
-        features::build_holes(&side_ctx, &found.holes, &mut params, &body, &mut features_out)?;
-        let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
-        if score(&after) < score(&current) {
-            notes.push(format!("{} feature(s) from the {name} side", features_out.len() - kept_features));
-            current = after;
-        } else {
-            step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
-            features_out.truncate(kept_features);
-            params.0.truncate(kept_params);
-            notes.push(format!("openings from the {name} side were tried and taken out again: they made the rebuild no closer to the STL"));
+        if !(found.holes.is_empty() && found.pockets.is_empty()) {
+            let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+            let (kept_features, kept_params) = (features_out.len(), params.0.len());
+            features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;
+            features::build_holes(&side_ctx, &found.holes, &mut params, &body, &mut features_out)?;
+            let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            if better(&after, &current) {
+                notes.push(format!("{} feature(s) from the {name} side", features_out.len() - kept_features));
+                current = after;
+            } else {
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                let tried: Vec<String> = features_out[kept_features..].iter().map(|f| f["kind"].as_str().unwrap_or("feature").to_string() + f["why"].as_str().map(|w| format!(" ({w})")).unwrap_or_default().as_str()).collect();
+                features_out.truncate(kept_features);
+                params.0.truncate(kept_params);
+                notes.push(format!(
+                    "openings from the {name} side ({}) were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways {:.3} mm before, {:.3} mm after)",
+                    if tried.is_empty() { "none made".to_string() } else { tried.join(", ") },
+                    score(&current),
+                    score(&after)
+                ));
+            }
         }
     }
     *built = Built { body, features: features_out, parameters: params.0, notes };

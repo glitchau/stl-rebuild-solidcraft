@@ -18,6 +18,7 @@
       "edit.restore_checkpoint",
       "file.insert_mesh",
       "inspect.classify_points",
+      "view.pick",
       "inspect.measure",
       "inspect.parameter_variants",
       "model.edges",
