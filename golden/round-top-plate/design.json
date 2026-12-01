@@ -1,0 +1,14 @@
+{
+ "what": "plate with rounded corners and its whole top edge rounded",
+ "dims": {
+  "plate_length": 80,
+  "plate_width": 50,
+  "plate_thickness": 8,
+  "corner_radius": 8,
+  "top_radius": 2
+ },
+ "features": {
+  "extrude": 1,
+  "fillet": 2
+ }
+}

@@ -26,9 +26,11 @@ enum Cut {
 /// `straight`: the edge is straight, so the faces' boundary lines run along all of it and their
 /// vertices anywhere along it count; a curved edge's only near its middle.
 #[allow(clippy::too_many_arguments)]
-fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f64, straight: bool, gap: f64) -> Option<Cut> {
-    let flat = 1e-4;
-    let reach_t = if straight { half_length + 1e-6 } else { 2.0 * gap / (std::f64::consts::SQRT_2 - 1.0) };
+/// `circle`: the edge is a whole circle (its centre and radius): then the side face is a cylinder,
+/// distances from it are measured as differences from the radius, and the corners all round it
+/// count (golden hex-bolt-blank's chamfered shank end read as a round from the flat plane).
+fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f64, straight: bool, gap: f64, circle: Option<(V3, f64)>, flat: f64) -> Option<Cut> {
+    let reach_t = if straight || circle.is_some() { half_length + 1e-6 } else { 2.0 * gap / (std::f64::consts::SQRT_2 - 1.0) };
     // The deepest a cut of this gap can reach into either face: a round's radius is 2.41 times
     // its gap, more than any chamfer's sides.
     let depth = 2.6 * gap;
@@ -36,7 +38,14 @@ fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f
     let mut inside: Vec<[f64; 2]> = Vec::new();
     for p in points {
         let w = geom::sub(*p, corner);
-        let (t, u, v) = (geom::dot(w, along).abs(), geom::dot(w, up).abs(), geom::dot(w, side).abs());
+        let (t, u, v) = match circle {
+            Some((centre, radius)) => {
+                let c = geom::sub(*p, centre);
+                let radial = geom::norm(geom::sub(c, geom::scale(up, geom::dot(c, up))));
+                (geom::dot(w, along).abs(), geom::dot(w, up).abs(), (radius - radial).abs())
+            }
+            None => (geom::dot(w, along).abs(), geom::dot(w, up).abs(), geom::dot(w, side).abs()),
+        };
         if t > reach_t || u > depth || v > depth {
             continue;
         }
@@ -100,14 +109,29 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         // The edge's direction at its middle (an arc's chord is parallel to its middle tangent),
         // and the side face's normal: square to the edge and to the direction.
         let chord = geom::sub(b, a);
-        let along = match geom::unit(chord) {
-            Some(t) => t,
-            None => continue, // a closed edge (a full circle): its middle is its start
+        let mut circle = None;
+        let (along, straight_edge, half) = match geom::unit(chord) {
+            Some(t) => {
+                let straight = geom::norm(geom::cross(geom::sub(m, a), t)) <= 1e-6 * (1.0 + geom::norm(chord));
+                (t, straight, 0.5 * geom::norm(chord))
+            }
+            // A closed edge (a full circle on a cap: a round bar's chamfered or rounded end, golden
+            // hex-bolt-blank): its middle is opposite its start, so the centre is halfway between,
+            // and the edge runs square to the radius there. Measured over a short arc round it.
+            None => {
+                let centre = geom::scale(geom::add(a, m), 0.5);
+                let Some(t) = geom::unit(geom::cross(d, geom::sub(m, centre))) else { continue };
+                circle = Some((centre, geom::norm(geom::sub(m, centre))));
+                (t, false, f64::INFINITY)
+            }
         };
         let Some(side) = geom::unit(geom::cross(along, d)) else { continue };
-        let straight_edge = geom::norm(geom::cross(geom::sub(m, a), along)) <= 1e-6 * (1.0 + geom::norm(chord));
-        let half = 0.5 * geom::norm(chord);
-        let Some(cut) = cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap) else {
+        // On a face: within 0.1 µm. Looser (a twentieth of the tolerance, for rebuilt edges a few
+        // microns off the STL's faces) misread golden rounded-slot's rounds as an oversized
+        // chamfer, which SolidCraft refused, ending the run (#24815); arcs measured from their
+        // circle broke the rounded-plate test. Both are left for later (decision 103).
+        let flat = 1e-4;
+        let Some(cut) = cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, circle, flat) else {
             notes.push(format!("the rounded edge at {:?} could not be measured", round3(m)));
             continue;
         };

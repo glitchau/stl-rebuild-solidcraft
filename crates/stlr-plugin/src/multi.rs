@@ -304,7 +304,7 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
         // along the side where the feature meets nothing, and `inspect.parameter_variants`
         // rebuilds a copy with it at 0. A kernel failure there is reported, where adding the
         // feature in place would end the whole run (perno stond, 18 DP, second_box).
-        let offset = format!("{}_{}_{}_offset", side_tag(pr.direction.d), if add { "addition" } else { "trim" }, k + 1);
+        let offset = format!("side_{}_{}_{}_offset", side_tag(pr.direction.d), if add { "addition" } else { "trim" }, k + 1);
         step("parameters.add", json!({"name": offset, "expression": format!("{}", far.round()), "comment": format!("{name}: kept at 0; it moves the sketch along the side")}))?;
         let o = crate::rebuild::round3(geom::scale(pr.direction.d, mid));
         let origin: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], pr.direction.d[i])).collect();
@@ -440,9 +440,16 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
         let name = axis_name(dir.d);
         host::progress(0.6, &format!("Features from the {name} side"));
         let merge = (0.1 * tol).max(1e-5);
-        let side = prism::slabs(ctx.mesh, dir.clone(), merge);
+        let mut side = prism::slabs(ctx.mesh, dir.clone(), merge);
+        // A side with no face facing along it (holes drilled across a round bar, golden
+        // cross-drilled) has no levels: read it as one slab over the part's whole extent.
         if side.slabs.is_empty() {
-            continue;
+            let (lo, hi) = ctx.mesh.vertices.iter().map(|v| geom::dot(*v, dir.d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
+            if !(lo.is_finite() && hi > lo) {
+                continue;
+            }
+            side.levels = vec![lo, hi];
+            side.slabs = vec![prism::Slab { from: lo, to: hi }];
         }
         let side_ctx = Context { rounds: false, fillets: false, mesh: ctx.mesh, prism: &side, reference: ctx.reference, settings: ctx.settings };
         // The STL's fullest section in each slab (a hole from another side can cut a section

@@ -1,0 +1,16 @@
+{
+ "what": "plate with four holes, each with its top edge chamfered",
+ "dims": {
+  "plate_length": 70,
+  "plate_width": 40,
+  "plate_thickness": 8,
+  "hole_diameter": 8,
+  "hole_chamfer": 1
+ },
+ "features": {
+  "extrude": 1,
+  "hole": 1,
+  "pattern": 1,
+  "chamfer": 1
+ }
+}

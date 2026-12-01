@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used)]
-//! The candidate directions of an STL and how each scores: `cargo run --example dirs -- FILE.stl`.
+//! The candidate directions of an STL and how each scores, with and without rounded cap edges:
+//! `cargo run --example dirs -- FILE.stl`.
 use stlr_core::{mesh::Mesh, prism, stl};
 
 fn main() {
@@ -7,7 +8,8 @@ fn main() {
     let soup = stl::parse(&std::fs::read(&path).expect("read")).expect("parse");
     let mesh = Mesh::weld(&soup, 1e-9);
     for d in prism::directions(&mesh) {
-        println!("{:?} fit {:.4} caps {:.1}", d.d, d.fit, d.cap_area);
+        let p = prism::slabs(&mesh, d.clone(), 1e-5);
+        println!("{:?} fit {:.4} caps {:.1} | with rounds {:.4} ({} levels)", d.d, d.fit, d.cap_area, prism::fit_with_rounds(&mesh, &p), p.levels.len());
     }
     let (dirs, share) = prism::cover(&mesh, 3);
     println!("cover {:.4}: {:?}", share, dirs.iter().map(|d| d.d).collect::<Vec<_>>());

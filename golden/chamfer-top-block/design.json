@@ -1,0 +1,13 @@
+{
+ "what": "block with all four top edges chamfered, the vertical edges left sharp",
+ "dims": {
+  "block_length": 60,
+  "block_width": 40,
+  "block_height": 20,
+  "top_chamfer": 2
+ },
+ "features": {
+  "extrude": 1,
+  "chamfer": 1
+ }
+}

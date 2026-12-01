@@ -439,3 +439,55 @@ open.
     tangency-labs/solidcraft#24816 (a file field with Browse… for command plugins); and a
     comment on tangency-labs/solidcraft#22706 (`model.mesh` cap: our two cases). Nothing from
     the user's own STLs went into them.
+94. **36 more golden parts (15–50)**, in `golden/batch2.py` to `batch4.py`, each built and
+    checked with `golden/check_parts.py`: one closed body, and volumes checked by hand on a sample
+    (T-slot 79,961, lattice 16,384, heat sink 20,800 mm³, all exact). They cover: star and
+    keyhole outlines, countersinks, a pocket with an island, steps, T slot, dovetail, gusset,
+    rounded inside corners, washer, flats on a round bar, a domed knob, a keyed pulley and
+    shaft, a hex bolt blank, a flanged pipe, a funnel, a round-end pin, an open box, a drafted
+    boss, all-edge chamfers and rounds on a cube, a hinge leaf, a bearing housing, a window
+    lattice, a slotted disc, a cable clip, a three-way corner, cross holes, a wedge, a rounded
+    tube, a grooved standoff, a U handle, a snap hook, a heat sink and a sloped block.
+95. **Golden runs in portions**, as asked. Each part's result is kept in
+    `golden/<part>/out/result.json`, and the report is put together from the latest of each.
+    `--failing` reruns only parts that don't match, and `--batch N --index K` runs a portion.
+    Each run installs its own copy of the plugin, so the plugin can be rebuilt while it runs.
+96. **Turned sections are halved through arcs too**: a dome or a rounded end crosses the axis on
+    an arc, and such sections were refused (domed-knob, round-end-pin: now match).
+97. **Countersinks**: a hole whose mouth has a ring of STL corners on the face, and 45° facets
+    with at least 80% of a 90° cone's area between that ring and the hole, is made as a
+    countersunk hole. A ring alone isn't enough, since a boss round a hole makes one too: that
+    first version broke 6 plugin tests (countersunk-strip: now matches).
+98. **Cylinder axes are candidate directions**: the least eigenvector of each large curved
+    patch's Σ a·n nᵀ, if its normals average under 0.02 off square to it, snapped to a world axis
+    within 1e-6. A hole across a round bar has no flat face along it, so it was never offered
+    (cross-drilled).
+99. **After a revolve, features from the other sides** (`multi::add_sides`, the step parts made
+    from sides use): holes, pockets, additions and trims, kept only if closer to the STL. This
+    is for keyways and cross holes on turned parts.
+100. **Closed circular cap edges are measured for chamfers and rounds**: the centre is halfway
+    between the edge's start and its middle. They were skipped, so a round bar's chamfered end
+    was missed (hex-bolt-blank).
+101. **Trim and addition sketches draw each edge once**, with lines split where another line's
+    end lies on them and pieces under 1e-5 mm dropped. Drawing a shared edge twice gave the
+    tool coincident edges, which the kernel refuses even with the tool parked (second_box), and
+    a near-zero piece is refused as a zero-length line. Regions that two loops' curves would
+    both name are left out, since SolidCraft refuses an ambiguous pick.
+102. **10 fillet and chamfer parts (51–60)**, as asked (`golden/batch5.py`): a whole-top-edge
+    round over rounded corners, top-edge chamfers, a boss with a foot fillet and a rounded top,
+    chamfered holes, a two-distance chamfer, a pocket with floor fillets, a round beside a
+    chamfer, a bent bracket (inside and outside radius), a slot with rounded top edges, and a
+    puck (top rounded, bottom chamfered).
+103. **Fixed from them:** an upright cylinder joined smoothly to its rounds is no longer taken
+    for a hole lying across the direction (decision 78's rule now also needs the mean (n·d)²
+    above 0.25), so filleted-boss and round-puck build. A chamfer on a closed circular edge is
+    measured from the cylinder, not the tangent plane: hex-bolt-blank was read as a round.
+    **Tried and reverted:** measuring arcs from their circle broke the rounded-plate test, and a
+    looser on-face band misread rounded-slot's rounds as an oversized chamfer. SolidCraft
+    refused that chamfer, and the refusal ended the run (tangency-labs/solidcraft#24815), so a
+    wrong reading of rounds and chamfers costs the whole run. rounded-slot and round-top-plate
+    stay outside tolerance rather than risk that.
+104. **After a revolve, the other sides are the best directions square to the axis.** The side
+    picker can explain a keyed shaft with its axis alone. A side with no face facing along it
+    (cross holes) is read as one slab over the part's extent. Probe parameters are named
+    `side_…`, since a name can't start with a digit.

@@ -1,0 +1,74 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_length",
+    "expression": "60",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_width",
+    "expression": "40",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "block_height",
+    "expression": "20",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "top_chamfer",
+    "expression": "2",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": "block_length",
+    "width": "block_width",
+    "height": "block_height",
+    "body_name": "Chamfer top block"
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "edges": [
+     [
+      30,
+      0,
+      20
+     ],
+     [
+      60,
+      20,
+      20
+     ],
+     [
+      30,
+      40,
+      20
+     ],
+     [
+      0,
+      20,
+      20
+     ]
+    ],
+    "distance": "top_chamfer",
+    "tangent_chain": false
+   }
+  }
+ ]
+}

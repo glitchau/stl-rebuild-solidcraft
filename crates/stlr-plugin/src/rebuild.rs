@@ -558,7 +558,9 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let mut built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
         // What isn't turned (a keyway, a flat, a cross hole) from the other sides, as on a part
         // made from sides: golden keyed-shaft and keyed-pulley. Kept only if closer to the STL.
-        let others: Vec<prism::Direction> = prism::cover(&mesh, 3).0.into_iter().filter(|d| geom::dot(d.d, axis.d).abs() < 0.99).collect();
+        // The best directions square to the axis (the side picker can take the axis alone: a
+        // keyed shaft extrudes along its axis whole).
+        let others: Vec<prism::Direction> = prism::directions(&mesh).into_iter().filter(|d| geom::dot(d.d, axis.d).abs() < 0.01).take(2).collect();
         if !others.is_empty() {
             let main_prism = prism::slabs(&mesh, prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 }, merge);
             let side_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };

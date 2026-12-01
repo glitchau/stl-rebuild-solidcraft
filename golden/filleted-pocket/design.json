@@ -1,0 +1,16 @@
+{
+ "what": "block with a pocket whose vertical corners are rounded and whose floor edges are filleted",
+ "dims": {
+  "block_length": 70,
+  "block_width": 50,
+  "block_height": 20,
+  "pocket_depth": 10,
+  "corner_radius": 6,
+  "floor_radius": 2
+ },
+ "features": {
+  "extrude": 1,
+  "pocket": 1,
+  "fillet": 2
+ }
+}

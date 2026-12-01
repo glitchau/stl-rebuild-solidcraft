@@ -1,0 +1,16 @@
+{
+ "what": "plate with a through slot whose top edges are rounded",
+ "dims": {
+  "plate_length": 70,
+  "plate_width": 40,
+  "plate_thickness": 8,
+  "slot_length": 40,
+  "slot_width": 10,
+  "slot_edge_radius": 1.5
+ },
+ "features": {
+  "extrude": 1,
+  "cut": 1,
+  "fillet": 1
+ }
+}

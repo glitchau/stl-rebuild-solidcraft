@@ -437,7 +437,12 @@ pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
         // lying across the direction, not a rounded cap edge, however near a cap it lies: a
         // round turns a quarter or at most a half (mean normal 0.9 or 0.64 of its area; a full
         // tube 0). Golden l-bracket: the upright's holes were read as rounds and never drilled.
-        if geom::norm(p.n) < 0.3 * p.area {
+        // ...but only one lying across the direction, whose normals swing through ±d (mean
+        // (n·d)² about 0.5). An upright cylinder joined smoothly to the rounds at its ends is a
+        // full ring too, with normals mostly square to d: that is a wall with rounds (golden
+        // filleted-boss and round-puck, refused by the first version of this rule).
+        let square = (0..3).map(|i| (0..3).map(|j| d[i] * p.nn[3 * i + j] * d[j]).sum::<f64>()).sum::<f64>() / p.area;
+        if geom::norm(p.n) < 0.3 * p.area && square > 0.25 {
             continue;
         }
         if in_band(tris) {

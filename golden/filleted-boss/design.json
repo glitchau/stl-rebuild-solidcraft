@@ -1,0 +1,15 @@
+{
+ "what": "plate with a round boss, a concave fillet round its foot and its top edge rounded",
+ "dims": {
+  "plate_size": 60,
+  "plate_thickness": 6,
+  "boss_diameter": 20,
+  "boss_height": 15,
+  "foot_radius": 3,
+  "top_radius": 1.5
+ },
+ "features": {
+  "extrude": 2,
+  "fillet": 2
+ }
+}
