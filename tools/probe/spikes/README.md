@@ -30,3 +30,5 @@ All of the above behave the same on 0.54.0. Two new spikes show what tangency-la
 | `timeline-add-failing-fillet-kept.json` | Left in the timeline, the failing feature makes the run refuse **when it commits** ("feature `F` fails"). |
 
 So on 0.54.0 `features::add_feature_checked` is a real safe trial for any feature kind, as long as it goes through `timeline.add`. A feature command such as `solid.fillet` that SolidCraft refuses outright (`tiny-fillet-without-reduce-ends-run.json`) still ends the run, as does `config.preview` of a failing row.
+
+`checkpoint-after-20-box-commands.json` and `checkpoint-after-20-timeline-adds.json` (0.54.0): a checkpoint taken before 20 feature commands, or 20 `timeline.add`s, can still be restored. SolidCraft keeps the last 16 checkpoints, but only those `edit.checkpoint` makes; restoring one uses it up (decision 123). The probe plugin's manifest now grants `edit.checkpoint` and `edit.restore_checkpoint`.
