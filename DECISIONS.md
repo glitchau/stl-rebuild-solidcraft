@@ -785,9 +785,22 @@ open.
     the neighbours it refused; a free fit is refined only when its start is within 5% of the
     feature's radius (cylinder, sphere), 25% (cone) or one tube radius (torus), and a fit about
     a known axis only when the facets' normal lines pass within a tenth of the neighbourhood's
-    size of that axis. *Result:* the golden set's face models in 16.8 s (from 150 s), the
+    size of that axis (the median over facets whose normals are not within 18° of the axis, and
+    half the neighbourhood's size: a mean with a tenth dropped the right axes on the user's
+    HYDRO_5, which split into 397 faces instead of 28). *Result:* the golden set's face models in 16.8 s (from 150 s), the
     largest (filleted-cube, 43,798 triangles) in 0.83 s, about 1.9 s per 100,000 triangles (the
     target); second_box 43 → 6.2 s. Still 56 of 60. *Left:* the user's STLs split into hundreds
     of real faces (second_box: R1 blends everywhere), each seed costing its own fits; memory in
     the plugin's 128 MiB is measured when the face model goes into `analyse` (WP1.2).
+133. **WP1.2: `analyse` reports the face model, within a work budget; the fits build each surface
+    once per parameter vector.** *(2026-12-03)* `analyse`'s reply gains `faces`: counts by
+    type, edges by kind, corners, the 200 largest faces with their surfaces, and `complete`.
+    In the plugin a fit residual costs 500-1,600 fuel, and second_box's and 20mm's face models
+    ran out of the 10^11 a run may use; so `faces::faces_within` stops splitting curved patches
+    after 55 million residuals (`fit3d::work`), leaves the rest whole as freeform, and says so.
+    The refinement now builds a surface once per parameter vector instead of once per point (a
+    frame for the axis' tilt and another for its shift cost more than the distances): the
+    goldens' face models in 6 s (from 17), HYDRO_5 1.1 s, second_box 3.2 s, the same faces.
+    *Result:* `analyse` finishes on every golden and user STL; 20mm's face model is partial
+    (it needs 124 million residuals). *Else:* raise the fuel request (decision 130 keeps it).
 

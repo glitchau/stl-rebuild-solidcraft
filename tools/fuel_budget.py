@@ -52,14 +52,15 @@ def variant(zip_path, fuel):
     return path, limits
 
 
-def run(stl, zip_path, limits):
+def run(stl, zip_path, limits, analyse=False):
     env = dict(os.environ, STLR_ZIP=zip_path, STLR_PLUGIN_LIMITS=limits)
     out = os.path.join(OUT, "runs")
     start = time.time()
-    done = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "rebuild.py"), stl, "--out", out],
+    done = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "rebuild.py"), stl, "--out", out, *(["--analyse"] if analyse else [])],
                           capture_output=True, text=True, encoding="utf-8", env=env)
-    line = ((done.stdout or "").strip().splitlines() or [(done.stderr or "").strip()[-300:]])[0]
-    outcome = "ok" if "FAILED" not in line and done.returncode == 0 else ("out of fuel" if "fuel" in line else "failed")
+    err = (done.stderr or "").strip()
+    line = ((done.stdout or "").strip().splitlines() or [err[-300:]])[0]
+    outcome = "ok" if "FAILED" not in line and done.returncode == 0 else ("out of fuel" if "fuel" in line or "fuel" in err else "failed")
     return outcome, time.time() - start, line
 
 
@@ -68,6 +69,7 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--fuel", nargs="+", type=float, required=True)
     ap.add_argument("--golden", action="store_true", help="every golden part's STL (golden/out/<part>/<part>.stl)")
+    ap.add_argument("--analyse", action="store_true", help="run the analyse entry instead of rebuild")
     ap.add_argument("--csv", default=os.path.join(OUT, "fuel.csv"))
     a = ap.parse_args()
     files = list(a.files)
@@ -86,8 +88,8 @@ def main():
         for stl in files:
             name = os.path.basename(stl)
             for fuel, z, limits in budgets:
-                outcome, seconds, line = run(stl, z, limits)
-                w.writerow([time.strftime("%Y-%m-%d %H:%M"), name, f"{fuel:.3g}", outcome, f"{seconds:.1f}", line])
+                outcome, seconds, line = run(stl, z, limits, a.analyse)
+                w.writerow([time.strftime("%Y-%m-%d %H:%M"), name + (" (analyse)" if a.analyse else ""), f"{fuel:.3g}", outcome, f"{seconds:.1f}", line])
                 f.flush()
                 print(f"{name}: {fuel:.3g} {outcome} {seconds:.1f} s", flush=True)
                 if outcome != "out of fuel":

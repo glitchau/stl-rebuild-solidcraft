@@ -230,10 +230,13 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
         Err(why) => json!({"kind": "not supported yet", "why": why}),
     };
     let candidates = if s.closed() { crate::rebuild::candidates(&mesh, tolerance) } else { Vec::new() };
+    host::progress(0.6, "Finding the faces");
+    let faces = if s.closed() { faces_json(&stlr_core::faces::faces_within(&mesh, FACE_WORK)) } else { Value::Null };
     Ok(json!({
         "file": params.get("file"),
         "plan": plan,
         "candidates": candidates,
+        "faces": faces,
         "format": if ascii { "ascii" } else { "binary" },
         "triangles": s.triangles,
         "vertices": s.vertices,
@@ -244,3 +247,47 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
         "notes": notes,
     }))
 }
+
+/// The face model's work budget in `analyse` (fit residuals, `stlr_core::fit3d::work`): a unit
+/// costs 500 to 1,600 fuel in the plugin (measured on the user's STLs), so 55 million keeps the
+/// face model under about 9 × 10^10 of the 10^11 a run may use; HYDRO_5 needs 53 million, 20mm
+/// 124 million (decision 133).
+const FACE_WORK: u64 = 55_000_000;
+
+/// The face model for `analyse` (WP1.2): counts by kind, edges by kind, corners, and the biggest
+/// faces (200 at most) with their surfaces.
+fn faces_json(model: &stlr_core::faces::FaceModel) -> Value {
+    use stlr_core::faces::EdgeKind;
+    use stlr_core::surface::Surface;
+    let r = |v: f64| (v * 1e4).round() / 1e4;
+    let v3 = |v: [f64; 3]| v.map(r);
+    let surface = |s: &Option<Surface>| match s {
+        None => json!({"type": "freeform"}),
+        Some(Surface::Plane { point, normal }) => json!({"type": "plane", "point": v3(*point), "normal": v3(*normal)}),
+        Some(Surface::Cylinder { origin, axis, radius }) => json!({"type": "cylinder", "origin": v3(*origin), "axis": v3(*axis), "radius_mm": r(*radius)}),
+        Some(Surface::Cone { apex, axis, half_angle }) => json!({"type": "cone", "apex": v3(*apex), "axis": v3(*axis), "half_angle_deg": r(half_angle.to_degrees())}),
+        Some(Surface::Sphere { centre, radius }) => json!({"type": "sphere", "centre": v3(*centre), "radius_mm": r(*radius)}),
+        Some(Surface::Torus { centre, axis, major, minor }) => json!({"type": "torus", "centre": v3(*centre), "axis": v3(*axis), "major_mm": r(*major), "minor_mm": r(*minor)}),
+    };
+    let mut order: Vec<usize> = (0..model.faces.len()).collect();
+    order.sort_by(|&a, &b| model.faces[b].area.total_cmp(&model.faces[a].area));
+    let listed: Vec<Value> = order
+        .iter()
+        .take(200)
+        .map(|&i| {
+            let f = &model.faces[i];
+            json!({"id": i, "surface": surface(&f.surface), "triangles": f.triangles.len(), "area_mm2": r(f.area)})
+        })
+        .collect();
+    let kind = |k: EdgeKind| model.edges.iter().filter(|e| e.kind == k).count();
+    json!({
+        "count": model.faces.len(),
+        "complete": model.complete,
+        "note": if model.complete { Value::Null } else { json!("the face model stopped at its work budget: some curved regions are left whole, as freeform faces") },
+        "by_type": model.counts().into_iter().map(|(k, n)| (k.to_string(), json!(n))).collect::<serde_json::Map<String, Value>>(),
+        "edges": {"tangent": kind(EdgeKind::Tangent), "convex": kind(EdgeKind::Convex), "concave": kind(EdgeKind::Concave)},
+        "corners": model.corners.len(),
+        "largest": listed,
+    })
+}
+

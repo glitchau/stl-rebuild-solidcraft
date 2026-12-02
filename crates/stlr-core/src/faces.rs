@@ -66,6 +66,9 @@ pub struct FaceModel {
     pub of: Vec<u32>,
     pub edges: Vec<Edge>,
     pub corners: Vec<Corner>,
+    /// False when the work budget ran out ([`faces_within`]): some curved patches are left whole
+    /// as freeform faces.
+    pub complete: bool,
 }
 
 impl FaceModel {
@@ -105,10 +108,18 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn vertices(&self, tris: &[u32]) -> Vec<V3> {
-        let mut ids: Vec<u32> = tris.iter().filter_map(|&t| self.mesh.triangles.get(t as usize)).flatten().copied().collect();
-        ids.sort_unstable();
-        ids.dedup();
-        ids.iter().filter_map(|&v| self.mesh.vertices.get(v as usize).copied()).collect()
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &t in tris {
+            for &v in self.mesh.triangles.get(t as usize).map(|t| t.as_slice()).unwrap_or(&[]) {
+                if seen.insert(v)
+                    && let Some(p) = self.mesh.vertices.get(v as usize)
+                {
+                    out.push(*p);
+                }
+            }
+        }
+        out
     }
 
     /// The vertices of `tris`, all of them, and an even sample of them and of their facets for
@@ -129,10 +140,17 @@ impl Ctx<'_> {
         // Only axes the facets' normal lines pass near (every normal line of a surface of
         // revolution crosses its axis): the rest are not this face's, and each try refines a fit.
         let (lo, hi) = geom::bounds(sample.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
-        let reach = 0.1 * geom::norm(geom::sub(hi, lo)) + 10.0 * self.eps;
+        let reach = 0.5 * geom::norm(geom::sub(hi, lo)) + 10.0 * self.eps;
+        // The median over facets whose normals are not nearly parallel to the axis (those lie
+        // the radius away from it, as on the flat top of a torus or a shallow cone, and in a mean
+        // they dropped the right axis: the user's HYDRO_5 split into 397 faces; decision 132).
         let near = |p: V3, a: V3| {
-            let n = facets.len().max(1) as f64;
-            facets.iter().map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).sum::<f64>() / n <= reach
+            let mut d: Vec<f64> = facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
+            if d.is_empty() {
+                return true;
+            }
+            d.sort_by(f64::total_cmp);
+            d[d.len() / 2] <= reach
         };
         let axes: Vec<(V3, V3)> = self.axes.borrow().iter().copied().filter(|(p, a)| near(*p, *a)).collect();
         axes.iter()
@@ -206,6 +224,15 @@ fn lines_apart(p: V3, u: V3, q: V3, v: V3) -> f64 {
 
 /// The faces of `mesh`.
 pub fn faces(mesh: &Mesh) -> FaceModel {
+    faces_within(mesh, u64::MAX)
+}
+
+/// [`faces`] with a work budget, in residual evaluations of the fits ([`fit3d::work`]): once it is
+/// spent, the curved patches not yet split are left as freeform faces and `FaceModel::complete`
+/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright.
+pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
+    let start = fit3d::work();
+    let spent = || fit3d::work().saturating_sub(start) > budget;
     let ctx = Ctx {
         mesh,
         axes: std::cell::RefCell::new(Vec::new()),
@@ -219,9 +246,14 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
             .collect(),
         eps: eps(mesh),
     };
-    let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+    let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     for members in smooth_patches(&ctx) {
         if members.is_empty() {
+            continue;
+        }
+        if spent() {
+            model.complete = false;
+            push(&mut model, &ctx, None, members);
             continue;
         }
         // A flat patch: one plane face.
@@ -230,6 +262,12 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
             continue;
         }
         grow_patch(&ctx, &members, &mut model);
+    }
+    if spent() {
+        // The tidying passes refit too: skipped, with what was found so far reported as is.
+        model.complete = false;
+        edges_and_corners(&ctx, &mut model);
+        return model;
     }
     merge(&ctx, &mut model);
     absorb(&ctx, &mut model);
@@ -650,9 +688,9 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
     }
 }
 
-/// The face grown from `seed` on `surface`: free neighbours whose corners all lie on it. When it
-/// stalls, the surface is refitted to the face and the neighbours that failed are tried again,
-/// until a refit takes none of them in.
+/// The face grown from `seed` on `surface`: free neighbours whose corners all lie on it, refitted
+/// as the face doubles. When it stalls, the surface is refitted to the face and the neighbours
+/// that failed are tried again, until a refit takes none of them in.
 fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<u32>) {
     let mut surface = surface;
     let mut face = vec![seed];
@@ -661,6 +699,7 @@ fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<
     state[seed as usize] = 1;
     let mut queue = VecDeque::from([seed]);
     let mut refused: Vec<u32> = Vec::new();
+    let mut next_refit = 32usize;
     loop {
         while let Some(t) = queue.pop_front() {
             for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
@@ -674,6 +713,15 @@ fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<
                 } else {
                     state[u as usize] = 2;
                     refused.push(u);
+                }
+            }
+            // Refitted as the face doubles too: a surface fitted on the seed's few vertices can
+            // take in the next face's triangles before a stall corrects it (the user's HYDRO_5:
+            // 28 faces with these refits, 397 without; decision 132).
+            if face.len() >= next_refit {
+                next_refit *= 2;
+                if let Some(s) = ctx.refit(&surface, &face) {
+                    surface = s;
                 }
             }
         }

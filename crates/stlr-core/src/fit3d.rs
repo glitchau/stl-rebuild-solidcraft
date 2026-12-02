@@ -13,6 +13,16 @@ use crate::fit;
 use crate::geom::{self, V3};
 use crate::surface::Surface;
 
+thread_local! {
+    /// How many residuals the refinements have evaluated (for a caller's work budget).
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The fitting work done on this thread so far, in residual evaluations.
+pub fn work() -> u64 {
+    WORK.with(std::cell::Cell::get)
+}
+
 /// A facet: its centroid, unit normal and area.
 pub type Facet = (V3, V3, f64);
 
@@ -81,6 +91,7 @@ fn scatter(items: impl Iterator<Item = (V3, f64)>, c: V3) -> [[f64; 3]; 3] {
 
 /// The largest distance from `points` to `s`.
 pub fn max_residual(s: &Surface, points: &[V3]) -> f64 {
+    WORK.with(|w| w.set(w.get() + points.len() as u64));
     points.iter().map(|p| s.distance(*p)).fold(0.0, f64::max)
 }
 
@@ -188,34 +199,46 @@ fn close_start(start: &Surface, points: &[V3], slack: f64) -> bool {
 
 /// Levenberg–Marquardt on `residual(params, point)` over `points`, with forward-difference
 /// derivatives. Returns the parameters with the smallest sum of squares found.
-fn refine(params: Vec<f64>, points: &[V3], residual: &dyn Fn(&[f64], V3) -> f64) -> Vec<f64> {
-    refine_n(params, points, residual, 40)
+fn refine(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface) -> Vec<f64> {
+    refine_n(params, points, make, 40)
 }
 
-/// [`refine`] with at most `iterations` steps (a warm start needs few).
-fn refine_n(params: Vec<f64>, points: &[V3], residual: &dyn Fn(&[f64], V3) -> f64, iterations: usize) -> Vec<f64> {
-    let cost = |p: &[f64]| points.iter().map(|x| residual(p, *x).powi(2)).sum::<f64>();
+/// [`refine`] with at most `iterations` steps (a warm start needs few). `make` builds the surface
+/// from a parameter vector, once per vector: building it per point (a frame for the axis' tilt
+/// and another for its shift) cost more than the distances (decision 132).
+fn refine_n(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface, iterations: usize) -> Vec<f64> {
+    let residuals = |p: &[f64]| -> Vec<f64> {
+        let s = make(p);
+        points.iter().map(|x| signed(&s, *x)).collect()
+    };
+    let cost = |p: &[f64]| {
+        let s = make(p);
+        points.iter().map(|x| signed(&s, *x).powi(2)).sum::<f64>()
+    };
     let n = params.len();
     let mut p = params;
     let mut c = cost(&p);
     let mut lambda = 1e-3;
     for _ in 0..iterations {
-        // Jᵀ J and Jᵀ r.
-        let mut jtj = vec![vec![0.0; n]; n];
-        let mut jtr = vec![0.0; n];
+        // The work done: a Jacobian is (parameters + 1) residuals per point.
+        WORK.with(|w| w.set(w.get() + (points.len() * (n + 1)) as u64));
+        // Jᵀ J and Jᵀ r, by forward differences, one surface per column.
+        let r0 = residuals(&p);
         let steps: Vec<f64> = p.iter().map(|v| 1e-7 * (1.0 + v.abs())).collect();
-        for x in points {
-            let r0 = residual(&p, *x);
-            let mut row = vec![0.0; n];
-            for k in 0..n {
+        let cols: Vec<Vec<f64>> = (0..n)
+            .map(|k| {
                 let mut q = p.clone();
                 q[k] += steps[k];
-                row[k] = (residual(&q, *x) - r0) / steps[k];
-            }
+                residuals(&q).iter().zip(&r0).map(|(a, b)| (a - b) / steps[k]).collect()
+            })
+            .collect();
+        let mut jtj = vec![vec![0.0; n]; n];
+        let mut jtr = vec![0.0; n];
+        for (m, r) in r0.iter().enumerate() {
             for i in 0..n {
-                jtr[i] += row[i] * r0;
+                jtr[i] += cols[i][m] * r;
                 for j in 0..n {
-                    jtj[i][j] += row[i] * row[j];
+                    jtj[i][j] += cols[i][m] * cols[j][m];
                 }
             }
         }
@@ -309,7 +332,7 @@ pub fn cylinder(s: &Sample) -> Vec<Surface> {
         if !close_start(&make(&start), s.points, 0.05 * r0) {
             continue;
         }
-        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
+        let q = refine(start, s.points, &make);
         out.push(make(&q));
     }
     out
@@ -337,7 +360,7 @@ pub fn cone(s: &Sample) -> Vec<Surface> {
         if !close_start(&make(&start), s.points, 0.25 * mean_rho) {
             continue;
         }
-        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
+        let q = refine(start, s.points, &make);
         out.push(make(&[q[0], q[1], q[2], q[3], q[4], q[5].abs()]));
     }
     out
@@ -371,7 +394,7 @@ pub fn sphere(s: &Sample) -> Vec<Surface> {
     if !close_start(&make(&start), s.points, 0.05 * r0) {
         return Vec::new();
     }
-    let q = refine(start, s.points, &|q, x| signed(&make(q), x));
+    let q = refine(start, s.points, &make);
     vec![make(&q)]
 }
 
@@ -396,7 +419,7 @@ pub fn torus(s: &Sample) -> Vec<Surface> {
         if !close_start(&make(&start), s.points, r) {
             continue;
         }
-        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
+        let q = refine(start, s.points, &make);
         if q[5] > 0.0 && q[6] > 0.0 {
             out.push(make(&q));
         }
@@ -443,7 +466,7 @@ pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(S
         let r = prof.iter().map(|q| q[0]).sum::<f64>() / n;
         let make_cyl = |q: &[f64]| Surface::Cylinder { origin: shift(p, a, q[2], q[3]), axis: tilt(a, q[0], q[1]), radius: q[4] };
         if near(&make_cyl(&[0.0, 0.0, 0.0, 0.0, r])) {
-            out.push(make_cyl(&refine(vec![0.0, 0.0, 0.0, 0.0, r], s.points, &|q, x| signed(&make_cyl(q), x))));
+            out.push(make_cyl(&refine(vec![0.0, 0.0, 0.0, 0.0, r], s.points, &make_cyl)));
         }
     }
     // Cone: a line in the profile.
@@ -457,7 +480,7 @@ pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(S
         };
         let start = vec![0.0, 0.0, 0.0, 0.0, h0, k.abs()];
         if near(&make(&start)) {
-            out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
+            out.push(make(&refine(start, s.points, &make)));
         }
     }
     // Torus: a circle off the axis in the profile.
@@ -474,7 +497,7 @@ pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(S
         // radius still rules out the axes that are not the blend's.
         let start = vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], rr];
         if max_residual(&make(&start), s.points) <= (50.0 * eps).max(0.1 * rr) {
-            out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
+            out.push(make(&refine(start, s.points, &make)));
         }
     }
     out.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| r.is_finite() && *r <= eps).map(|(r, c)| (c, r)).collect()
@@ -535,7 +558,7 @@ pub fn polish(like: &Surface, points: &[V3]) -> Surface {
         Surface::Cylinder { origin, axis, radius } => {
             let (p0, a0) = (*origin, *axis);
             let make = |q: &[f64]| Surface::Cylinder { origin: shift(p0, a0, q[2], q[3]), axis: tilt(a0, q[0], q[1]), radius: q[4] };
-            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, *radius], points, &|q, x| signed(&make(q), x), 8))
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, *radius], points, &make, 8))
         }
         Surface::Cone { apex, axis, half_angle } => {
             let (p0, a0) = (*apex, *axis);
@@ -543,11 +566,11 @@ pub fn polish(like: &Surface, points: &[V3]) -> Surface {
                 let a = tilt(a0, q[0], q[1]);
                 Surface::Cone { apex: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, half_angle: q[5].abs().atan() }
             };
-            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, half_angle.tan()], points, &|q, x| signed(&make(q), x), 8))
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, half_angle.tan()], points, &make, 8))
         }
         Surface::Sphere { centre, radius } => {
             let make = |q: &[f64]| Surface::Sphere { centre: [q[0], q[1], q[2]], radius: q[3] };
-            make(&refine_n(vec![centre[0], centre[1], centre[2], *radius], points, &|q, x| signed(&make(q), x), 8))
+            make(&refine_n(vec![centre[0], centre[1], centre[2], *radius], points, &make, 8))
         }
         Surface::Torus { centre, axis, major, minor } => {
             let (p0, a0) = (*centre, *axis);
@@ -555,7 +578,7 @@ pub fn polish(like: &Surface, points: &[V3]) -> Surface {
                 let a = tilt(a0, q[0], q[1]);
                 Surface::Torus { centre: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, major: q[5], minor: q[6] }
             };
-            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, *major, *minor], points, &|q, x| signed(&make(q), x), 8))
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, *major, *minor], points, &make, 8))
         }
     }
 }

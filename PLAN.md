@@ -1640,3 +1640,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP1.1 done** (decisions 129, 131): 56 of 60 goldens' faces (gate 55), edges with tangent/convex/concave kinds, corners, noise and fuzz tests.
 - **Next:** WP1.3 (speed and memory: the user's STLs take 20 s and come out over-split), then WP1.2 (the face model in `analyse`).
 
+### 2026-12-03 (late morning): WP1.2 done, WP1.3 mostly
+
+- **WP1.2** (decision 133): `analyse` reports the face model (`faces`: counts, edges, corners, largest faces with surfaces), within a work budget so it never runs out of fuel.
+- **WP1.3** (decisions 132-133): goldens' face models in 6 s (filleted-cube 43,798 triangles well under 2 s); user STLs 1-3 s natively. Memory in 128 MiB not yet measured on a 500,000-triangle file.
+- **Next:** Phase 1's gate is met (56/60). Phase 2 (sections and profiles from faces, WP2.1-2.4), or WP3.1 blend recognition from the face model, which the edges' tangent/convex/concave kinds now allow.
+

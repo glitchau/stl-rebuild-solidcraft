@@ -12,6 +12,7 @@ fn main() {
     let t = Instant::now();
     let model = faces::faces(&mesh);
     let ms = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!("work {}", stlr_core::fit3d::work());
     if args.iter().any(|a| a == "--json") {
         let counts: Vec<String> = model.counts().iter().map(|(k, n)| format!("\"{k}\": {n}")).collect();
         let kind = |k: faces::EdgeKind| model.edges.iter().filter(|e| e.kind == k).count();
