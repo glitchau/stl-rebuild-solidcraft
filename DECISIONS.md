@@ -803,4 +803,29 @@ open.
     goldens' face models in 6 s (from 17), HYDRO_5 1.1 s, second_box 3.2 s, the same faces.
     *Result:* `analyse` finishes on every golden and user STL; 20mm's face model is partial
     (it needs 124 million residuals). *Else:* raise the fuel request (decision 130 keeps it).
+134. **WP3.1: blends are recognised from the face model; all 30 golden parts with fillets or
+    chamfers have every one found, and the golden faces now all match (60/60).** *(2026-12-03)*
+    `stlr-core/src/blends.rs`:
+    - a fillet is a cylinder, torus or sphere face tangent to two faces along its length (a
+      cylinder along lines parallel to its axis, a torus along circles about it; 80% of the
+      shared edge's points, as a few stray near corners); not when those supports are parallel
+      (a slot's round end); radius from the fit; convex when the facets face away from its
+      centre;
+    - a chamfer is a plane or cone strip whose two longest bends, each under 85°, carry 60% of
+      its boundary, with both distances at least max(0.05 mm, 20 ε) and within 10:1 (the user's
+      STLs had dozens of sliver "chamfers" of 0-0.2 mm);
+    - the sharp edge is traced by projecting the blend's edge points onto one support and the
+      other until they settle on both; a chamfer's distances are its edges' distances from it;
+    - spheres tangent to three or more fillets of their radius are rolling-ball corners;
+      chains join blends of one kind and size that touch.
+    Also in `faces.rs`: a coplanar group of triangles clearly wider (3×) than those around it is
+    a plane face outright (two-triangle faces beside a blend, and u-channel's 1 mm wall top,
+    which had been fitted as a 7.67 mm cylinder) — this made the face check 60 of 60.
+    `golden/blends_check.py` matches every pick of every `solid.fillet`/`solid.chamfer` in each
+    golden's build.json (a straight sharp edge counts along its whole line: clamp-block's picks
+    lie where a later slot cut the edge away). `analyse` reports the blends. *Left:* five blends
+    found where the builds made none: countersinks read as hole-edge chamfers (countersunk-strip;
+    holes v2 should claim them), and large sloped faces (dovetail-slide, funnel) that look like
+    sloped-block's 30 mm chamfer; perno stond's R2.2 round is not found; chains don't pass
+    through rolling corners; variable radii and setback corners are not recognised yet.
 

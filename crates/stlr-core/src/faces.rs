@@ -647,6 +647,17 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
         if !free[seed as usize] {
             continue;
         }
+        // A flat face of few triangles beside a blend (an export with two triangles to a face):
+        // the coplanar triangles round the seed, when clearly wider than the triangles around
+        // them, are a plane face outright. A cylinder's facets are coplanar strips too, but no
+        // wider than the strips beside them.
+        if let Some((plane, tris)) = flat_face(ctx, seed, &free) {
+            for &t in &tris {
+                free[t as usize] = false;
+            }
+            push(model, ctx, Some(plane), tris);
+            continue;
+        }
         // The neighbourhood: free triangles round the seed, breadth first, until it has enough
         // vertices; fewer when no surface fits that many (it may straddle two faces).
         let mut cands: Vec<Surface> = Vec::new();
@@ -748,6 +759,50 @@ fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<
         }
     }
     (surface, face)
+}
+
+/// The free triangles coplanar with `seed` and joined to it (normals within 0.05°), as a plane
+/// face, when they are at least two and clearly wider (three times) than the free triangles
+/// bordering them, and every vertex lies on the plane.
+fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)> {
+    let cos = 0.05f64.to_radians().cos();
+    let normal = |t: u32| ctx.facets.get(t as usize).copied().flatten().map(|f| f.1);
+    let n0 = normal(seed)?;
+    let mut region = vec![seed];
+    let mut seen: HashSet<u32> = HashSet::from([seed]);
+    let mut border: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while let Some(&t) = region.get(i) {
+        i += 1;
+        for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+            if !seen.insert(u) || free.get(u as usize) != Some(&true) {
+                continue;
+            }
+            if normal(u).is_some_and(|n| geom::dot(n, n0) >= cos) {
+                region.push(u);
+            } else {
+                border.push(u);
+            }
+        }
+    }
+    if region.len() < 2 || border.is_empty() {
+        return None;
+    }
+    let width = |tris: &[u32]| -> f64 {
+        let area: f64 = tris.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|f| f.2).sum();
+        let pts = ctx.vertices(tris);
+        let (lo, hi) = geom::bounds(pts.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let long = geom::norm(geom::sub(hi, lo));
+        if long > 0.0 { area / long } else { 0.0 }
+    };
+    let mut around: Vec<f64> = border.iter().map(|&t| width(&[t])).collect();
+    around.sort_by(f64::total_cmp);
+    let median = around[around.len() / 2];
+    if width(&region) < 3.0 * median {
+        return None;
+    }
+    let plane = fit3d::plane(&ctx.vertices(&region))?;
+    (fit3d::max_residual(&plane, &ctx.vertices(&region)) <= ctx.eps).then_some((plane, region))
 }
 
 /// Free triangles round `seed` within its patch, breadth first, until they hold `want` vertices.

@@ -231,12 +231,19 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     };
     let candidates = if s.closed() { crate::rebuild::candidates(&mesh, tolerance) } else { Vec::new() };
     host::progress(0.6, "Finding the faces");
-    let faces = if s.closed() { faces_json(&stlr_core::faces::faces_within(&mesh, FACE_WORK)) } else { Value::Null };
+    let (faces, blends) = if s.closed() {
+        let model = stlr_core::faces::faces_within(&mesh, FACE_WORK);
+        let found = stlr_core::blends::blends(&mesh, &model);
+        (faces_json(&model), blends_json(&found))
+    } else {
+        (Value::Null, Value::Null)
+    };
     Ok(json!({
         "file": params.get("file"),
         "plan": plan,
         "candidates": candidates,
         "faces": faces,
+        "blends": blends,
         "format": if ascii { "ascii" } else { "binary" },
         "triangles": s.triangles,
         "vertices": s.vertices,
@@ -289,5 +296,30 @@ fn faces_json(model: &stlr_core::faces::FaceModel) -> Value {
         "corners": model.corners.len(),
         "largest": listed,
     })
+}
+
+/// The blends found in the face model (WP3.1): each with its kind and size(s), whether convex,
+/// its supports (face ids) and its sharp edge's ends; chains and rolling-ball corners counted.
+fn blends_json(found: &stlr_core::blends::Blends) -> Value {
+    use stlr_core::blends::BlendKind;
+    let r = |v: f64| (v * 1e4).round() / 1e4;
+    let list: Vec<Value> = found
+        .blends
+        .iter()
+        .take(200)
+        .map(|b| {
+            let mut v = match b.kind {
+                BlendKind::Fillet { r: radius } => json!({"kind": "fillet", "radius_mm": r(radius)}),
+                BlendKind::Chamfer { d1, d2 } => json!({"kind": "chamfer", "distance_mm": r(d1), "distance2_mm": r(d2)}),
+            };
+            v["face"] = json!(b.face);
+            v["convex"] = json!(b.convex);
+            v["supports"] = json!(b.supports);
+            let ends: Vec<[f64; 3]> = [b.sharp_edge.first(), b.sharp_edge.last()].into_iter().flatten().map(|p| p.map(r)).collect();
+            v["sharp_edge_ends"] = json!(ends);
+            v
+        })
+        .collect();
+    json!({"count": found.blends.len(), "chains": found.chains.len(), "rolling_corners": found.corners.len(), "list": list})
 }
 

@@ -96,7 +96,8 @@ fn analyse(mesh: &Mesh) {
     let stats = mesh.stats();
     let _ = stats.closed();
     let _ = segment::patches(mesh, segment::SHARP_DEG);
-    let _ = stlr_core::faces::faces(mesh);
+    let model = stlr_core::faces::faces(mesh);
+    let _ = stlr_core::blends::blends(mesh, &model);
     let dirs = prism::directions(mesh);
     for d in dirs.iter().take(4) {
         let p = prism::slabs(mesh, d.clone(), 1e-4);

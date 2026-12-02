@@ -1646,3 +1646,8 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP1.3** (decisions 132-133): goldens' face models in 6 s (filleted-cube 43,798 triangles well under 2 s); user STLs 1-3 s natively. Memory in 128 MiB not yet measured on a 500,000-triangle file.
 - **Next:** Phase 1's gate is met (56/60). Phase 2 (sections and profiles from faces, WP2.1-2.4), or WP3.1 blend recognition from the face model, which the edges' tangent/convex/concave kinds now allow.
 
+### 2026-12-03 (afternoon): WP3.1 blend recognition
+
+- **WP3.1** (decision 134): `blends.rs` finds fillets (radius, convex or concave), chamfers (two distances), their supports and sharp edges, chains and rolling corners. `golden/blends_check.py`: **30 of 30** parts with blends have every one found within 1 µm. The face check is now **60 of 60**. `analyse` reports blends.
+- **Next:** WP3.2 (blend order) and WP3.3 (one blend builder replacing `rounds.rs` and the recipe's fillets), or WP3.5 (golden tier B: 20 blend parts) first, to have harder cases to measure them on.
+
