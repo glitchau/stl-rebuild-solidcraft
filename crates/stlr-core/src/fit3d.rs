@@ -1,0 +1,572 @@
+//! Fitting analytic surfaces to points of a mesh face (E1, WP1.1): planes, cylinders, cones,
+//! spheres and tori. A CAD STL's vertices lie on the true surface (up to float32), so every fit is
+//! to the vertices, and is judged by its largest vertex residual. Facet normals only give the
+//! starting guess: a facet's plane is a chord, which leans by the chord angle.
+//!
+//! Every surface of revolution has normal lines that cross its axis. So one start serves all of
+//! them: the axis direction from the normals (square to it for a cylinder, at a fixed angle for a
+//! cone, the distinct direction of their scatter for a torus), a point on the axis nearest every
+//! normal line, and then the vertices' (radius, height) profile: a constant, a line or a circle.
+//! A Levenberg-Marquardt refinement on the true distances finishes each fit.
+
+use crate::fit;
+use crate::geom::{self, V3};
+use crate::surface::Surface;
+
+/// A facet: its centroid, unit normal and area.
+pub type Facet = (V3, V3, f64);
+
+/// A symmetric 3×3 matrix's eigenvalues, ascending, and unit eigenvectors (Jacobi rotations).
+#[allow(clippy::needless_range_loop)]
+pub fn sym_eigen(m: [[f64; 3]; 3]) -> ([f64; 3], [V3; 3]) {
+    let mut a = m;
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..50 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        if off <= 1e-300 {
+            break;
+        }
+        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            if a[p][q].abs() <= 1e-300 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            // A ← Jᵀ A J with J the rotation in the (p, q) plane.
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in &mut v {
+                let (vp, vq) = (row[p], row[q]);
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|&i, &j| a[i][i].total_cmp(&a[j][j]));
+    let vals = idx.map(|i| a[i][i]);
+    let vecs = idx.map(|i| [v[0][i], v[1][i], v[2][i]]);
+    (vals, vecs)
+}
+
+fn mean(points: &[V3]) -> V3 {
+    let n = points.len().max(1) as f64;
+    points.iter().fold([0.0; 3], |a, p| geom::add(a, geom::scale(*p, 1.0 / n)))
+}
+
+/// The scatter Σ w (x − c)(x − c)ᵀ.
+fn scatter(items: impl Iterator<Item = (V3, f64)>, c: V3) -> [[f64; 3]; 3] {
+    let mut m = [[0.0; 3]; 3];
+    for (x, w) in items {
+        let d = geom::sub(x, c);
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += w * d[i] * d[j];
+            }
+        }
+    }
+    m
+}
+
+/// The largest distance from `points` to `s`.
+pub fn max_residual(s: &Surface, points: &[V3]) -> f64 {
+    points.iter().map(|p| s.distance(*p)).fold(0.0, f64::max)
+}
+
+/// The least-squares plane through `points`.
+pub fn plane(points: &[V3]) -> Option<Surface> {
+    if points.len() < 3 {
+        return None;
+    }
+    let c = mean(points);
+    let (vals, vecs) = sym_eigen(scatter(points.iter().map(|p| (*p, 1.0)), c));
+    // Points on a line give no plane.
+    (vals[1] > 1e-18 * (1.0 + vals[2])).then_some(Surface::Plane { point: c, normal: vecs[0] })
+}
+
+/// A sample of a face: its vertices, and its facets' centroids, unit normals and areas.
+pub struct Sample<'a> {
+    pub points: &'a [V3],
+    pub facets: &'a [Facet],
+}
+
+/// The point nearest every normal line (the line through each facet's centroid along its
+/// normal), within the plane through `c` square to `axis`: where a surface of revolution's
+/// normal lines cross its axis.
+fn axis_point(s: &Sample, axis: V3, c: V3) -> Option<V3> {
+    let (u, v) = geom::frame(axis);
+    // Minimise Σ w |(I − n nᵀ)(c + a u + b v − x)|² over (a, b).
+    let (mut m00, mut m01, mut m11, mut r0, mut r1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (x, n, w) in s.facets {
+        let pu = geom::sub(u, geom::scale(*n, geom::dot(*n, u)));
+        let pv = geom::sub(v, geom::scale(*n, geom::dot(*n, v)));
+        let d = geom::sub(*x, c);
+        let pd = geom::sub(d, geom::scale(*n, geom::dot(*n, d)));
+        m00 += w * geom::dot(pu, pu);
+        m01 += w * geom::dot(pu, pv);
+        m11 += w * geom::dot(pv, pv);
+        r0 += w * geom::dot(pu, pd);
+        r1 += w * geom::dot(pv, pd);
+    }
+    let det = m00 * m11 - m01 * m01;
+    if det.abs() <= 1e-24 * (m00 * m11).max(1e-300) {
+        return None;
+    }
+    let a = (r0 * m11 - r1 * m01) / det;
+    let b = (m00 * r1 - m01 * r0) / det;
+    Some(geom::add(c, geom::add(geom::scale(u, a), geom::scale(v, b))))
+}
+
+/// The point nearest every normal line, anywhere: a sphere's centre.
+fn centre_point(s: &Sample) -> Option<V3> {
+    let mut m = [[0.0; 3]; 3];
+    let mut r = [0.0; 3];
+    for (x, n, w) in s.facets {
+        for i in 0..3 {
+            for j in 0..3 {
+                let p = if i == j { 1.0 } else { 0.0 } - n[i] * n[j];
+                m[i][j] += w * p;
+                r[i] += w * p * x[j];
+            }
+        }
+    }
+    solve3(m, r)
+}
+
+fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<V3> {
+    let mut a: Vec<Vec<f64>> = (0..3).map(|i| vec![m[i][0], m[i][1], m[i][2], r[i]]).collect();
+    let x = solve(&mut a)?;
+    Some([x[0], x[1], x[2]])
+}
+
+/// Solves the augmented system `a` (n rows of n + 1) by Gaussian elimination with partial
+/// pivoting.
+#[allow(clippy::needless_range_loop)]
+fn solve(a: &mut [Vec<f64>]) -> Option<Vec<f64>> {
+    let n = a.len();
+    let scale = a.iter().flat_map(|row| row.iter().take(n)).fold(0.0f64, |m, v| m.max(v.abs()));
+    for col in 0..n {
+        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
+        if a[piv][col].abs() <= 1e-14 * scale.max(1e-300) {
+            return None;
+        }
+        a.swap(col, piv);
+        for row in col + 1..n {
+            let f = a[row][col] / a[col][col];
+            for k in col..=n {
+                a[row][k] -= f * a[col][k];
+            }
+        }
+    }
+    let mut x = vec![0.0; n];
+    for row in (0..n).rev() {
+        let s: f64 = (row + 1..n).map(|k| a[row][k] * x[k]).sum();
+        x[row] = (a[row][n] - s) / a[row][row];
+    }
+    x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// Levenberg–Marquardt on `residual(params, point)` over `points`, with forward-difference
+/// derivatives. Returns the parameters with the smallest sum of squares found.
+fn refine(params: Vec<f64>, points: &[V3], residual: &dyn Fn(&[f64], V3) -> f64) -> Vec<f64> {
+    let cost = |p: &[f64]| points.iter().map(|x| residual(p, *x).powi(2)).sum::<f64>();
+    let n = params.len();
+    let mut p = params;
+    let mut c = cost(&p);
+    let mut lambda = 1e-3;
+    for _ in 0..40 {
+        // Jᵀ J and Jᵀ r.
+        let mut jtj = vec![vec![0.0; n]; n];
+        let mut jtr = vec![0.0; n];
+        let steps: Vec<f64> = p.iter().map(|v| 1e-7 * (1.0 + v.abs())).collect();
+        for x in points {
+            let r0 = residual(&p, *x);
+            let mut row = vec![0.0; n];
+            for k in 0..n {
+                let mut q = p.clone();
+                q[k] += steps[k];
+                row[k] = (residual(&q, *x) - r0) / steps[k];
+            }
+            for i in 0..n {
+                jtr[i] += row[i] * r0;
+                for j in 0..n {
+                    jtj[i][j] += row[i] * row[j];
+                }
+            }
+        }
+        let mut improved = false;
+        for _ in 0..8 {
+            let mut a: Vec<Vec<f64>> = (0..n)
+                .map(|i| {
+                    let mut row: Vec<f64> = (0..n).map(|j| jtj[i][j] + if i == j { lambda * (jtj[i][i] + 1e-12) } else { 0.0 }).collect();
+                    row.push(-jtr[i]);
+                    row
+                })
+                .collect();
+            let Some(delta) = solve(&mut a) else {
+                lambda *= 10.0;
+                continue;
+            };
+            let q: Vec<f64> = p.iter().zip(&delta).map(|(a, d)| a + d).collect();
+            let cq = cost(&q);
+            if cq < c {
+                let small = delta.iter().zip(&p).all(|(d, v)| d.abs() <= 1e-12 * (1.0 + v.abs()));
+                p = q;
+                c = cq;
+                lambda = (lambda * 0.3).max(1e-12);
+                improved = !small;
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !improved {
+            break;
+        }
+    }
+    p
+}
+
+/// An axis direction moved by (α, β) in the frame square to `a`.
+fn tilt(a: V3, alpha: f64, beta: f64) -> V3 {
+    let (u, v) = geom::frame(a);
+    geom::unit(geom::add(a, geom::add(geom::scale(u, alpha), geom::scale(v, beta)))).unwrap_or(a)
+}
+
+/// A point moved by (s, t) square to `a`.
+fn shift(p: V3, a: V3, s: f64, t: f64) -> V3 {
+    let (u, v) = geom::frame(a);
+    geom::add(p, geom::add(geom::scale(u, s), geom::scale(v, t)))
+}
+
+/// The candidate axis directions: the normals' least direction (square to all of a cylinder's,
+/// at one angle to all of a cone's) and, for a torus, the most distinct direction of their
+/// scatter.
+fn axes(s: &Sample) -> Vec<V3> {
+    let total: f64 = s.facets.iter().map(|f| f.2).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let nbar = s.facets.iter().fold([0.0; 3], |a, f| geom::add(a, geom::scale(f.1, f.2 / total)));
+    let (_, centred) = sym_eigen(scatter(s.facets.iter().map(|f| (f.1, f.2)), nbar));
+    let (vals, raw) = sym_eigen(scatter(s.facets.iter().map(|f| (f.1, f.2)), [0.0; 3]));
+    // The eigenvector whose value stands apart from the other two.
+    let distinct = if (vals[1] - vals[0]) > (vals[2] - vals[1]) { raw[0] } else { raw[2] };
+    let mut out = vec![centred[0], raw[0]];
+    if geom::dot(distinct, raw[0]).abs() < 0.999 {
+        out.push(distinct);
+    }
+    out
+}
+
+/// Each point's height along the axis through `p` and its distance from that axis.
+fn profile(points: &[V3], p: V3, a: V3) -> Vec<[f64; 2]> {
+    points
+        .iter()
+        .map(|x| {
+            let w = geom::sub(*x, p);
+            let h = geom::dot(w, a);
+            [geom::norm(geom::sub(w, geom::scale(a, h))), h]
+        })
+        .collect()
+}
+
+pub fn cylinder(s: &Sample) -> Vec<Surface> {
+    let c = mean(s.points);
+    let mut out = Vec::new();
+    for a0 in axes(s) {
+        // The points seen along the axis lie on a circle: its fit gives the axis' place exactly.
+        let (u, v) = geom::frame(a0);
+        let flat: Vec<[f64; 2]> = s.points.iter().map(|x| [geom::dot(geom::sub(*x, c), u), geom::dot(geom::sub(*x, c), v)]).collect();
+        let Some((m, r0)) = fit::circle_fit(&flat) else { continue };
+        let p0 = geom::add(c, geom::add(geom::scale(u, m[0]), geom::scale(v, m[1])));
+        let make = |q: &[f64]| Surface::Cylinder { origin: shift(p0, a0, q[2], q[3]), axis: tilt(a0, q[0], q[1]), radius: q[4] };
+        let q = refine(vec![0.0, 0.0, 0.0, 0.0, r0], s.points, &|q, x| signed(&make(q), x));
+        out.push(make(&q));
+    }
+    out
+}
+
+pub fn cone(s: &Sample) -> Vec<Surface> {
+    let c = mean(s.points);
+    let mut out = Vec::new();
+    for a0 in axes(s) {
+        let Some(p0) = axis_point(s, a0, c) else { continue };
+        // The profile is a line ρ = k (h − h0): the apex at h0, the half angle atan k.
+        let prof = profile(s.points, p0, a0);
+        let Some((k, h0)) = line_rho(&prof) else { continue };
+        // The distance to a cone counts both nappes, so the slope's sign doesn't matter.
+        let k = k.abs();
+        if k < 1e-6 {
+            continue;
+        }
+        let make = |q: &[f64]| {
+            let a = tilt(a0, q[0], q[1]);
+            Surface::Cone { apex: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, half_angle: q[5].atan() }
+        };
+        let q = refine(vec![0.0, 0.0, 0.0, 0.0, h0, k], s.points, &|q, x| signed(&make(q), x));
+        out.push(make(&[q[0], q[1], q[2], q[3], q[4], q[5].abs()]));
+    }
+    out
+}
+
+/// A line ρ = k (h − h0) through the profile points (least squares of ρ on h).
+fn line_rho(prof: &[[f64; 2]]) -> Option<(f64, f64)> {
+    let n = prof.len() as f64;
+    if prof.len() < 2 {
+        return None;
+    }
+    let (mr, mh) = prof.iter().fold((0.0, 0.0), |a, p| (a.0 + p[0] / n, a.1 + p[1] / n));
+    let (mut shh, mut shr) = (0.0, 0.0);
+    for p in prof {
+        shh += (p[1] - mh).powi(2);
+        shr += (p[1] - mh) * (p[0] - mr);
+    }
+    if shh <= 1e-24 {
+        return None;
+    }
+    let k = shr / shh;
+    // ρ = mr + k (h − mh) = k (h − (mh − mr / k)).
+    (k.abs() > 1e-12).then(|| (k, mh - mr / k))
+}
+
+pub fn sphere(s: &Sample) -> Vec<Surface> {
+    let Some(c0) = centre_point(s) else { return Vec::new() };
+    let r0 = s.points.iter().map(|x| geom::norm(geom::sub(*x, c0))).sum::<f64>() / s.points.len().max(1) as f64;
+    let make = |q: &[f64]| Surface::Sphere { centre: [q[0], q[1], q[2]], radius: q[3] };
+    let q = refine(vec![c0[0], c0[1], c0[2], r0], s.points, &|q, x| signed(&make(q), x));
+    vec![make(&q)]
+}
+
+pub fn torus(s: &Sample) -> Vec<Surface> {
+    let c = mean(s.points);
+    let mut out = Vec::new();
+    for a0 in axes(s) {
+        let Some(p0) = axis_point(s, a0, c) else { continue };
+        // The profile is a circle off the axis: (major, h0) its centre, minor its radius.
+        let prof = profile(s.points, p0, a0);
+        let Some((m, r)) = fit::circle_fit(&prof) else { continue };
+        if m[0] <= 1e-9 {
+            continue;
+        }
+        let make = |q: &[f64]| {
+            let a = tilt(a0, q[0], q[1]);
+            Surface::Torus { centre: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, major: q[5], minor: q[6] }
+        };
+        let q = refine(vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], r], s.points, &|q, x| signed(&make(q), x));
+        if q[5] > 0.0 && q[6] > 0.0 {
+            out.push(make(&q));
+        }
+    }
+    out
+}
+
+/// A residual with a sign where the surface has a side (so the refinement can cross it).
+fn signed(s: &Surface, x: V3) -> f64 {
+    match s {
+        Surface::Plane { point, normal } => geom::dot(geom::sub(x, *point), *normal),
+        Surface::Cylinder { origin, axis, radius } => {
+            let v = geom::sub(x, *origin);
+            geom::norm(geom::sub(v, geom::scale(*axis, geom::dot(v, *axis)))) - radius
+        }
+        Surface::Sphere { centre, radius } => geom::norm(geom::sub(x, *centre)) - radius,
+        Surface::Torus { centre, axis, major, minor } => {
+            let v = geom::sub(x, *centre);
+            let h = geom::dot(v, *axis);
+            let rho = geom::norm(geom::sub(v, geom::scale(*axis, h)));
+            ((rho - major).powi(2) + h * h).sqrt() - minor
+        }
+        Surface::Cone { .. } => s.distance(x),
+    }
+}
+
+/// Surfaces of revolution about a known axis (through `p` along `a`, from a face already found:
+/// a chamfer's narrow cone band has too few normals to find its own), fitted on the profile and
+/// refined; those within `eps`.
+pub fn about_axis(s: &Sample, p: V3, a: V3, eps: f64) -> Vec<(Surface, f64)> {
+    let prof = profile(s.points, p, a);
+    let n = prof.len().max(1) as f64;
+    let mut out: Vec<Surface> = Vec::new();
+    // Cylinder: the mean radius.
+    let r = prof.iter().map(|q| q[0]).sum::<f64>() / n;
+    let make_cyl = |q: &[f64]| Surface::Cylinder { origin: shift(p, a, q[2], q[3]), axis: tilt(a, q[0], q[1]), radius: q[4] };
+    out.push(make_cyl(&refine(vec![0.0, 0.0, 0.0, 0.0, r], s.points, &|q, x| signed(&make_cyl(q), x))));
+    // Cone: a line in the profile.
+    if let Some((k, h0)) = line_rho(&prof)
+        && k.abs() > 1e-6
+    {
+        let make = |q: &[f64]| {
+            let ax = tilt(a, q[0], q[1]);
+            Surface::Cone { apex: geom::add(shift(p, a, q[2], q[3]), geom::scale(ax, q[4])), axis: ax, half_angle: q[5].abs().atan() }
+        };
+        out.push(make(&refine(vec![0.0, 0.0, 0.0, 0.0, h0, k.abs()], s.points, &|q, x| signed(&make(q), x))));
+    }
+    // Torus: a circle off the axis in the profile.
+    if let Some((m, rr)) = fit::circle_fit(&prof)
+        && m[0] > 1e-9
+    {
+        let make = |q: &[f64]| {
+            let ax = tilt(a, q[0], q[1]);
+            Surface::Torus { centre: geom::add(shift(p, a, q[2], q[3]), geom::scale(ax, q[4])), axis: ax, major: q[5], minor: q[6] }
+        };
+        out.push(make(&refine(vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], rr], s.points, &|q, x| signed(&make(q), x))));
+    }
+    out.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| r.is_finite() && *r <= eps).map(|(r, c)| (c, r)).collect()
+}
+
+/// The best surface of each kind that fits every point within `eps`, simplest kind first: a
+/// plane, a cylinder, a sphere, a cone, a torus. Each with its largest residual.
+pub fn candidates(s: &Sample, eps: f64) -> Vec<(Surface, f64)> {
+    let pick = |cands: Vec<Surface>| -> Option<(Surface, f64)> {
+        cands
+            .into_iter()
+            .map(|c| (max_residual(&c, s.points), c))
+            .filter(|(r, _)| r.is_finite() && *r <= eps)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(r, c)| (c, r))
+    };
+    let mut out = Vec::new();
+    if let Some(p) = plane(s.points) {
+        let r = max_residual(&p, s.points);
+        if r <= eps {
+            out.push((p, r));
+            // A plane fits: anything curved through flat points is a worse description.
+            return out;
+        }
+    }
+    out.extend(pick(cylinder(s)));
+    out.extend(pick(sphere(s)));
+    out.extend(pick(cone(s)));
+    out.extend(pick(torus(s)));
+    out
+}
+
+/// The same kind of surface as `like`, fitted to `s` within `eps`.
+pub fn refit(like: &Surface, s: &Sample, eps: f64) -> Option<(Surface, f64)> {
+    let cands = match like {
+        Surface::Plane { .. } => plane(s.points).into_iter().collect(),
+        Surface::Cylinder { .. } => cylinder(s),
+        Surface::Sphere { .. } => sphere(s),
+        Surface::Cone { .. } => cone(s),
+        Surface::Torus { .. } => torus(s),
+    };
+    cands.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| *r <= eps).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(r, c)| (c, r))
+}
+
+/// The simplest surface that fits every point within `eps` (the first of [`candidates`]).
+pub fn best(s: &Sample, eps: f64) -> Option<(Surface, f64)> {
+    candidates(s, eps).into_iter().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grid of points on a surface of revolution about the axis through `o` along `a`, with
+    /// profile `f(t) = (ρ, h)` for t in 0..1, over `sweep` radians; and its facets.
+    /// A test mesh: its points and facets.
+    type Mesh = (Vec<V3>, Vec<Facet>);
+
+    fn revolved(o: V3, a: V3, sweep: f64, f: impl Fn(f64) -> (f64, f64)) -> Mesh {
+        let (u, v) = geom::frame(a);
+        let (nu, nv) = (24usize, 8usize);
+        let at = |i: usize, j: usize| -> V3 {
+            let th = sweep * i as f64 / nu as f64;
+            let (rho, h) = f(j as f64 / nv as f64);
+            let radial = geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin()));
+            geom::add(o, geom::add(radial, geom::scale(a, h)))
+        };
+        let mut pts = Vec::new();
+        let mut facets = Vec::new();
+        for i in 0..=nu {
+            for j in 0..=nv {
+                // Staggered by a little noise, as float32 coordinates are.
+                let mut p = at(i, j);
+                p[0] += 1e-7 * ((i * 7 + j * 3) % 5) as f64;
+                pts.push(p);
+                if i < nu && j < nv {
+                    for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
+                        let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+                        let area = 0.5 * geom::norm(n);
+                        if let Some(n) = geom::unit(n) {
+                            let c = geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0);
+                            facets.push((c, n, area));
+                        }
+                    }
+                }
+            }
+        }
+        (pts, facets)
+    }
+
+    const A: V3 = [0.36, 0.48, 0.8];
+    const O: V3 = [3.0, -2.0, 5.0];
+
+    #[test]
+    fn eigen_of_a_diagonal_and_a_rotated_matrix() {
+        let (vals, vecs) = sym_eigen([[3.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]]);
+        assert_eq!(vals, [1.0, 2.0, 3.0]);
+        assert!((vecs[0][1].abs() - 1.0).abs() < 1e-12);
+        let m = [[2.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 5.0]];
+        let (vals, _) = sym_eigen(m);
+        assert!((vals[0] - 1.0).abs() < 1e-12 && (vals[1] - 3.0).abs() < 1e-12 && (vals[2] - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn each_surface_is_found_and_the_simplest_wins() {
+        let eps = 1e-4;
+        let cases: Vec<(&str, Mesh)> = vec![
+            ("cylinder", revolved(O, A, 2.0, |t| (6.0, 10.0 * t))),
+            ("cone", revolved(O, A, 3.0, |t| (2.0 + 3.0 * t, 8.0 * t))),
+            ("sphere", revolved(O, A, 2.5, |t| ((0.3 + 1.2 * t).sin() * 7.0, (0.3 + 1.2 * t).cos() * 7.0))),
+            ("torus", revolved(O, A, 1.5, |t| (20.0 + 4.0 * (0.5 + 2.0 * t).cos(), 4.0 * (0.5 + 2.0 * t).sin()))),
+        ];
+        for (name, (pts, facets)) in &cases {
+            let s = Sample { points: pts, facets };
+            let (found, r) = best(&s, eps).unwrap_or_else(|| panic!("{name}: no fit"));
+            let kind = match found {
+                Surface::Plane { .. } => "plane",
+                Surface::Cylinder { .. } => "cylinder",
+                Surface::Cone { .. } => "cone",
+                Surface::Sphere { .. } => "sphere",
+                Surface::Torus { .. } => "torus",
+            };
+            assert_eq!(kind, *name, "residual {r}");
+            assert!(r <= eps, "{name}: {r}");
+        }
+    }
+
+    #[test]
+    fn the_fitted_parameters_are_the_true_ones() {
+        let (pts, facets) = revolved(O, A, 2.0, |t| (6.0, 10.0 * t));
+        match best(&Sample { points: &pts, facets: &facets }, 1e-4) {
+            Some((Surface::Cylinder { radius, axis, .. }, _)) => {
+                assert!((radius - 6.0).abs() < 1e-5, "{radius}");
+                assert!(geom::dot(axis, A).abs() > 1.0 - 1e-9);
+            }
+            other => panic!("{other:?}"),
+        }
+        let (pts, facets) = revolved(O, A, 1.5, |t| (20.0 + 4.0 * (0.5 + 2.0 * t).cos(), 4.0 * (0.5 + 2.0 * t).sin()));
+        match best(&Sample { points: &pts, facets: &facets }, 1e-4) {
+            Some((Surface::Torus { major, minor, .. }, _)) => assert!((major - 20.0).abs() < 1e-4 && (minor - 4.0).abs() < 1e-4, "{major} {minor}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_flat_grid_is_a_plane() {
+        let pts: Vec<V3> = (0..30).map(|i| [f64::from(i % 6), f64::from(i / 6), 2.0]).collect();
+        let (s, r) = best(&Sample { points: &pts, facets: &[] }, 1e-6).unwrap_or_else(|| panic!("no fit"));
+        assert!(matches!(s, Surface::Plane { .. }) && r < 1e-12);
+    }
+}

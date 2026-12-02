@@ -1628,3 +1628,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **Phase 0:** WP0.1-0.4 and WP0.6 done; WP0.7 done for fillets on every route (rounds on the turned route's side features are left to WP3); WP0.5 part done.
 - **Next:** the rest of WP0.5 (the thresholds module with decision numbers, `PluginError::KernelRefused`, `features::LOOSE` into `Settings`, the grid in `cap_point`, `countersink` and `build_trims`' `clear`), and a fuel-headroom test for the goldens; then close Phase 0.
 
+### 2026-12-03 (night): Phase 0 closed; WP1.1 started
+
+- **Phase 0 closed** (decision 129): WP0.5's thresholds module, typed refusal and `Settings` flag move to WP4.
+- **WP1.1, first cut** (decision 129): `fit3d.rs` (plane, cylinder, cone, sphere and torus fits, with Levenberg-Marquardt refinement) and `faces.rs` (region growing on smooth patches, merging, fragment absorption). `golden/faces_check.py` compares each golden STL's faces with the original's: **48 of 60** (gate 55).
+- **Next:** chamfer bands on turned parts, extra tori where fillets meet, the merge's speed; then edges and corners (E1 step 5-6) and WP1.2.
+

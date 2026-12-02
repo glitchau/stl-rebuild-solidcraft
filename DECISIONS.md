@@ -726,4 +726,31 @@ open.
     plugin code, and arch-rack still has under 25% headroom; a fuel budget test (G5) belongs in
     the goldens. *Else:* the biggest run whatever its pieces, with every later feature joining
     all the bodies (SolidCraft's join takes one target per feature here).
+129. **Phase 0 is closed with WP0.5 cut short; WP1.1's face model starts as region growing on
+    smooth patches with vertex fits.** *(2026-12-03)* WP0.5's remaining items move to WP4
+    (Program and one builder), which reworks `Context` and `Settings` anyway: `features::LOOSE`
+    is set at the start of every run (no stale state), `PluginError` is SolidCraft's interface
+    type (a `KernelRefused` variant can't be added; one string match exists), and the
+    thresholds module is a move with no change in behaviour. WP1.1 (`stlr-core/src/fit3d.rs`,
+    `faces.rs`, `examples/faces.rs`, `golden/faces_check.py`):
+    - smooth patches split only at sharp edges (25°), not at flat faces first: a bar's facets
+      come in long coplanar strips that the flat split takes for faces (rail-frame: 176 planes);
+    - from the largest free triangle, every surface kind that fits a neighbourhood of about 24
+      vertices within ε = max(2e-5 × diagonal, 1e-4 mm) is grown, refitting as it doubles, and
+      the one that grows furthest is the face; a more complex kind must grow 5% (+2) further. The
+      order is plane, cylinder, cone, sphere, torus: a band one facet wide lies on a sphere as
+      well as a cone, and a chamfer is likelier;
+    - surfaces of revolution are fitted from the normals (axis), the point nearest every normal
+      line (axis position) and the (radius, height) profile, then refined by Levenberg-Marquardt
+      on true distances; the axes of faces already found are offered to later seeds, since a
+      chamfer's narrow cone band has too few normals to find its own (keyed-shaft: 84
+      cylinder pieces → 1);
+    - adjacent faces one surface fits are merged; curved faces fitted on fewer than twice their
+      parameters' vertices, all of whose vertices lie on trusted neighbours, are absorbed.
+    *Result:* 48 of 60 goldens have the original's face counts (from 17 with the first cut),
+    counting SolidCraft's "other" (spline) faces against tori, which they are on filleted-boss.
+    *Left (gate 55):* chamfer bands on turned parts still split (flanged-bushing, keyed-shaft,
+    stepped-shaft, drafted-boss), washer's chamfer found as a sphere, extra tori where fillets
+    meet (u-channel, countersunk-strip, chamfered-holes), and speed (u-channel 9 s, mostly the
+    pairwise refits in `merge`).
 

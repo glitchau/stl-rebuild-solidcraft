@@ -1,0 +1,572 @@
+//! The STL as faces (E1, WP1.1): each face a connected set of triangles on one analytic surface
+//! (plane, cylinder, cone, sphere or torus), or freeform. The mesh is split at sharp edges into
+//! smooth patches (runs of faces meeting tangentially); each is split into faces by growing them
+//! from seeds while every vertex stays within ε of a fitted surface, the simplest that fits.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::fit3d::{self, Facet, Sample};
+use crate::geom::{self, V3};
+use crate::mesh::Mesh;
+use crate::surface::Surface;
+
+#[derive(Debug, Clone)]
+pub struct Face {
+    /// `None`: freeform (no analytic surface fits).
+    pub surface: Option<Surface>,
+    pub triangles: Vec<u32>,
+    pub area: f64,
+}
+
+impl Face {
+    pub fn kind(&self) -> &'static str {
+        match self.surface {
+            None => "freeform",
+            Some(Surface::Plane { .. }) => "plane",
+            Some(Surface::Cylinder { .. }) => "cylinder",
+            Some(Surface::Cone { .. }) => "cone",
+            Some(Surface::Sphere { .. }) => "sphere",
+            Some(Surface::Torus { .. }) => "torus",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FaceModel {
+    pub faces: Vec<Face>,
+    /// The face of each triangle.
+    pub of: Vec<u32>,
+}
+
+impl FaceModel {
+    /// How many faces of each kind, sorted by kind.
+    pub fn counts(&self) -> Vec<(&'static str, usize)> {
+        let mut m: HashMap<&'static str, usize> = HashMap::new();
+        for f in &self.faces {
+            *m.entry(f.kind()).or_default() += 1;
+        }
+        let mut v: Vec<_> = m.into_iter().collect();
+        v.sort();
+        v
+    }
+}
+
+/// How far a vertex may be from its face's surface: float32 noise passes, a real change of
+/// surface does not.
+pub fn eps(mesh: &Mesh) -> f64 {
+    let s = mesh.stats();
+    (2e-5 * geom::norm(geom::sub(s.bbox_max, s.bbox_min))).max(1e-4)
+}
+
+/// The vertices fitted at most: a big face's fit uses an even sample of them (every vertex is
+/// still checked against the result).
+const FIT_POINTS: usize = 1500;
+/// The vertices a seed's neighbourhood gathers before the first fit.
+const SEED_POINTS: usize = 24;
+
+struct Ctx<'a> {
+    mesh: &'a Mesh,
+    /// The axes of the surfaces of revolution found so far (a point on each and its direction).
+    axes: std::cell::RefCell<Vec<(V3, V3)>>,
+    neighbours: Vec<[Option<u32>; 3]>,
+    facets: Vec<Option<Facet>>,
+    eps: f64,
+}
+
+impl Ctx<'_> {
+    fn vertices(&self, tris: &[u32]) -> Vec<V3> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &t in tris {
+            for &v in self.mesh.triangles.get(t as usize).map(|t| t.as_slice()).unwrap_or(&[]) {
+                if seen.insert(v)
+                    && let Some(p) = self.mesh.vertices.get(v as usize)
+                {
+                    out.push(*p);
+                }
+            }
+        }
+        out
+    }
+
+    /// The vertices of `tris`, all of them, and an even sample of them and of their facets for
+    /// fitting.
+    fn sample(&self, tris: &[u32]) -> (Vec<V3>, Vec<V3>, Vec<Facet>) {
+        let pts = self.vertices(tris);
+        let step = pts.len().div_ceil(FIT_POINTS).max(1);
+        let sample: Vec<V3> = pts.iter().step_by(step).copied().collect();
+        let tstep = tris.len().div_ceil(FIT_POINTS).max(1);
+        let facets: Vec<Facet> = tris.iter().step_by(tstep).filter_map(|&t| self.facets.get(t as usize).copied().flatten()).collect();
+        (pts, sample, facets)
+    }
+
+    /// Surfaces of revolution about the axes found so far, through every vertex of `tris`.
+    fn about_axes(&self, tris: &[u32]) -> Vec<Surface> {
+        let (pts, sample, facets) = self.sample(tris);
+        let s = Sample { points: &sample, facets: &facets };
+        let axes = self.axes.borrow().clone();
+        axes.iter()
+            .flat_map(|(p, a)| fit3d::about_axis(&s, *p, *a, self.eps))
+            .map(|(s, _)| s)
+            .filter(|s| fit3d::max_residual(s, &pts) <= self.eps)
+            .collect()
+    }
+
+    /// Remembers `s`'s axis when it has one not known yet.
+    fn note_axis(&self, s: &Surface) {
+        let axis = match s {
+            Surface::Cylinder { origin, axis, .. } => (*origin, *axis),
+            Surface::Cone { apex, axis, .. } => (*apex, *axis),
+            Surface::Torus { centre, axis, .. } => (*centre, *axis),
+            Surface::Sphere { .. } | Surface::Plane { .. } => return,
+        };
+        let mut axes = self.axes.borrow_mut();
+        let same = |(p, a): &(V3, V3)| {
+            let d = geom::sub(axis.0, *p);
+            geom::dot(*a, axis.1).abs() > 1.0 - 1e-9 && geom::norm(geom::sub(d, geom::scale(*a, geom::dot(d, *a)))) <= self.eps
+        };
+        if !axes.iter().any(same) && axes.len() < 64 {
+            axes.push(axis);
+        }
+    }
+
+    /// The simplest surface through every vertex of `tris`.
+    fn fit(&self, tris: &[u32]) -> Option<Surface> {
+        self.candidates(tris).into_iter().next()
+    }
+
+    /// Every kind of surface through every vertex of `tris`, simplest first.
+    fn candidates(&self, tris: &[u32]) -> Vec<Surface> {
+        let (pts, sample, facets) = self.sample(tris);
+        fit3d::candidates(&Sample { points: &sample, facets: &facets }, self.eps)
+            .into_iter()
+            .map(|(s, _)| s)
+            .filter(|s| fit3d::max_residual(s, &pts) <= self.eps)
+            .collect()
+    }
+
+    /// `like`'s kind refitted through every vertex of `tris`.
+    fn refit(&self, like: &Surface, tris: &[u32]) -> Option<Surface> {
+        let (pts, sample, facets) = self.sample(tris);
+        let (s, _) = fit3d::refit(like, &Sample { points: &sample, facets: &facets }, self.eps)?;
+        (fit3d::max_residual(&s, &pts) <= self.eps).then_some(s)
+    }
+
+    fn on(&self, s: &Surface, t: u32) -> bool {
+        self.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| s.distance(*p) <= self.eps))
+    }
+}
+
+/// The faces of `mesh`.
+pub fn faces(mesh: &Mesh) -> FaceModel {
+    let ctx = Ctx {
+        mesh,
+        axes: std::cell::RefCell::new(Vec::new()),
+        neighbours: mesh.neighbours(),
+        facets: (0..mesh.triangles.len())
+            .map(|t| {
+                let (n, a) = mesh.normal_area(t)?;
+                let c = mesh.corners(t)?;
+                Some((geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0), n, a))
+            })
+            .collect(),
+        eps: eps(mesh),
+    };
+    let mut model = FaceModel { faces: Vec::new(), of: vec![u32::MAX; mesh.triangles.len()] };
+    for members in smooth_patches(&ctx) {
+        if members.is_empty() {
+            continue;
+        }
+        // A flat patch: one plane face.
+        if let Some(s @ Surface::Plane { .. }) = ctx.fit(&members) {
+            push(&mut model, &ctx, Some(s), members);
+            continue;
+        }
+        grow_patch(&ctx, &members, &mut model);
+    }
+    merge(&ctx, &mut model);
+    absorb(&ctx, &mut model);
+    merge(&ctx, &mut model);
+    model
+}
+
+/// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
+/// anything, whose every vertex lies on a neighbouring face's surface, is the tessellation passing
+/// from one face to the next (golden u-channel: a few triangles where a fillet meets an end).
+const FRAGMENT: usize = 12;
+
+/// How many parameters a surface has (a fit through fewer than twice as many vertices means
+/// little).
+fn params(s: &Surface) -> usize {
+    match s {
+        Surface::Plane { .. } => 3,
+        Surface::Sphere { .. } => 4,
+        Surface::Cylinder { .. } => 5,
+        Surface::Cone { .. } => 6,
+        Surface::Torus { .. } => 7,
+    }
+}
+
+/// Whether a face's surface is well determined: a plane, or a fit through at least twice as many
+/// vertices as it has parameters.
+fn trusted(ctx: &Ctx, f: &Face) -> bool {
+    match &f.surface {
+        None => false,
+        Some(s @ Surface::Plane { .. }) => params(s) > 0,
+        Some(s) => ctx.vertices(&f.triangles).len() >= 2 * params(s),
+    }
+}
+
+/// Hands each fragment's triangles to the neighbouring face that holds most of its corners, until
+/// none is left that can go.
+fn absorb(ctx: &Ctx, model: &mut FaceModel) {
+    for _ in 0..4 {
+        if !absorb_once(ctx, model) {
+            break;
+        }
+    }
+}
+
+fn absorb_once(ctx: &Ctx, model: &mut FaceModel) -> bool {
+    let mut changed = false;
+    for id in 0..model.faces.len() {
+        let tris = model.faces[id].triangles.clone();
+        if tris.is_empty() || tris.len() > FRAGMENT {
+            continue;
+        }
+        // Only a curved fit on too few vertices to mean anything (a small flat face is real, and
+        // its corners all lie on its neighbours too).
+        if trusted(ctx, &model.faces[id]) {
+            continue;
+        }
+        // The neighbouring faces whose surfaces are well determined.
+        let mut around: Vec<u32> = tris
+            .iter()
+            .flat_map(|&t| ctx.neighbours.get(t as usize).map(|n| n.to_vec()).unwrap_or_default())
+            .flatten()
+            .filter_map(|u| model.of.get(u as usize).copied())
+            .filter(|&f| f as usize != id && model.faces.get(f as usize).is_some_and(|f| !f.triangles.is_empty() && trusted(ctx, f)))
+            .collect();
+        around.sort_unstable();
+        around.dedup();
+        if around.is_empty() {
+            continue;
+        }
+        let surfaces: Vec<(u32, Surface)> = around.iter().filter_map(|&f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
+        let on = |s: &Surface, p: &V3| s.distance(*p) <= ctx.eps;
+        let verts = ctx.vertices(&tris);
+        if !verts.iter().all(|p| surfaces.iter().any(|(_, s)| on(s, p))) {
+            continue;
+        }
+        for &t in &tris {
+            let Some(c) = ctx.mesh.corners(t as usize) else { continue };
+            let Some(&(to, _)) = surfaces.iter().max_by_key(|(_, s)| c.iter().filter(|p| on(s, p)).count()) else { continue };
+            model.of[t as usize] = to;
+            model.faces[to as usize].triangles.push(t);
+            model.faces[to as usize].area += ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
+        }
+        model.faces[id].triangles.clear();
+        model.faces[id].area = 0.0;
+        changed = true;
+    }
+    // Drop the emptied faces and renumber.
+    let old = std::mem::take(&mut model.faces);
+    model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
+    for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
+        let id = model.faces.len() as u32;
+        for &t in &f.triangles {
+            model.of[t as usize] = id;
+        }
+        model.faces.push(f);
+    }
+    changed
+}
+
+/// Triangles joined across edges bending less than [`segment::SHARP_DEG`], flat faces not split
+/// out (unlike `segment::patches`): a cylinder's facets come in long coplanar strips along a bar
+/// (golden rail-frame), which the flat split takes for faces; here the growing tells them apart.
+fn smooth_patches(ctx: &Ctx) -> Vec<Vec<u32>> {
+    let cos = crate::segment::SHARP_DEG.to_radians().cos();
+    let n = ctx.mesh.triangles.len();
+    let mut of = vec![u32::MAX; n];
+    let mut out: Vec<Vec<u32>> = Vec::new();
+    for seed in 0..n {
+        if of[seed] != u32::MAX {
+            continue;
+        }
+        let id = out.len() as u32;
+        of[seed] = id;
+        let mut members = vec![seed as u32];
+        let mut stack = vec![seed];
+        while let Some(t) = stack.pop() {
+            let nt = ctx.facets.get(t).copied().flatten().map(|f| f.1);
+            for &u in ctx.neighbours.get(t).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                let u = u as usize;
+                if of.get(u).copied() != Some(u32::MAX) {
+                    continue;
+                }
+                let nu = ctx.facets.get(u).copied().flatten().map(|f| f.1);
+                if nt.zip(nu).is_some_and(|(a, b)| geom::dot(a, b) >= cos) {
+                    of[u] = id;
+                    members.push(u as u32);
+                    stack.push(u);
+                }
+            }
+        }
+        out.push(members);
+    }
+    out
+}
+
+fn push(model: &mut FaceModel, ctx: &Ctx, surface: Option<Surface>, tris: Vec<u32>) {
+    let id = model.faces.len() as u32;
+    let mut area = 0.0;
+    for &t in &tris {
+        if let Some(slot) = model.of.get_mut(t as usize) {
+            *slot = id;
+        }
+        area += ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
+    }
+    model.faces.push(Face { surface, triangles: tris, area });
+}
+
+/// Splits one curved patch into faces.
+fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
+    let in_patch: HashSet<u32> = members.iter().copied().collect();
+    let mut free: HashSet<u32> = in_patch.clone();
+    let area = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
+    let mut order: Vec<u32> = members.to_vec();
+    order.sort_by(|a, b| area(*b).total_cmp(&area(*a)).then(a.cmp(b)));
+    for seed in order {
+        if !free.contains(&seed) {
+            continue;
+        }
+        // The neighbourhood: free triangles round the seed, breadth first, until it has enough
+        // vertices; fewer when no surface fits that many (it may straddle two faces).
+        let mut cands: Vec<Surface> = Vec::new();
+        let mut want = SEED_POINTS;
+        while want >= 6 && cands.is_empty() {
+            let hood = neighbourhood(ctx, seed, &free, want);
+            cands = ctx.candidates(&hood);
+            // Flat: a plane, nothing else (a cone about a known axis at nearly 90° is flat too,
+            // and grows on over the faces round it).
+            if !cands.iter().any(|c| matches!(c, Surface::Plane { .. })) {
+                cands.extend(ctx.about_axes(&hood));
+            }
+            cands.retain(|s| ctx.on(s, seed));
+            want /= 2;
+        }
+        // Each kind that fits is grown, and the one that grows furthest is the face (a narrow
+        // band of a cone fits a cylinder too, but the cylinder soon stops; golden keyed-shaft's
+        // chamfers). A more complex kind must grow clearly further than a simpler one: a cone of
+        // almost no angle fits a cylinder's facets and may take a triangle or two more.
+        let rank = |s: &Surface| match s {
+            Surface::Plane { .. } => 0,
+            Surface::Cylinder { .. } => 1,
+            // A band one facet wide (two circles of vertices) lies on a sphere as well as on a
+            // cone; a chamfer is far likelier (golden washer). A real spherical patch grows on
+            // past one band and wins anyway.
+            Surface::Cone { .. } => 2,
+            Surface::Sphere { .. } => 3,
+            Surface::Torus { .. } => 4,
+        };
+        cands.sort_by_key(rank);
+        let mut best: Option<(Surface, Vec<u32>)> = None;
+        for c in cands {
+            let (surface, face) = grow(ctx, seed, c, &free);
+            let better = |b: &Vec<u32>| face.len() as f64 > 1.05 * b.len() as f64 + 2.0;
+            if best.as_ref().is_none_or(|(_, b)| better(b)) {
+                best = Some((surface, face));
+            }
+        }
+        let Some((surface, face)) = best else {
+            free.remove(&seed);
+            push(model, ctx, None, vec![seed]);
+            continue;
+        };
+        for t in &face {
+            free.remove(t);
+        }
+        ctx.note_axis(&surface);
+        push(model, ctx, Some(surface), face);
+    }
+}
+
+/// The face grown from `seed` on `surface`: free neighbours whose corners all lie on it, refitted
+/// as the face doubles, and grown again after a refit until it stops.
+fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &HashSet<u32>) -> (Surface, Vec<u32>) {
+    let mut surface = surface;
+    let mut face = vec![seed];
+    let mut taken: HashSet<u32> = HashSet::from([seed]);
+    let mut queue = VecDeque::from([seed]);
+    let mut next_refit = 32usize;
+    loop {
+        while let Some(t) = queue.pop_front() {
+            for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                if free.contains(&u) && !taken.contains(&u) && ctx.on(&surface, u) {
+                    taken.insert(u);
+                    face.push(u);
+                    queue.push_back(u);
+                }
+            }
+            if face.len() >= next_refit {
+                next_refit *= 2;
+                if let Some(s) = ctx.refit(&surface, &face) {
+                    surface = s;
+                }
+            }
+        }
+        // A last refit on the whole face; if it lets the face grow further, go on.
+        let Some(s) = ctx.refit(&surface, &face) else { break };
+        surface = s;
+        let before = face.len();
+        queue.extend(face.iter().copied());
+        while let Some(t) = queue.pop_front() {
+            for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                if free.contains(&u) && !taken.contains(&u) && ctx.on(&surface, u) {
+                    taken.insert(u);
+                    face.push(u);
+                    queue.push_back(u);
+                }
+            }
+        }
+        if face.len() == before {
+            break;
+        }
+        queue.extend(face[before..].iter().copied());
+    }
+    (surface, face)
+}
+
+/// Free triangles round `seed` within its patch, breadth first, until they hold `want` vertices.
+fn neighbourhood(ctx: &Ctx, seed: u32, free: &HashSet<u32>, want: usize) -> Vec<u32> {
+    let mut out = vec![seed];
+    let mut seen: HashSet<u32> = HashSet::from([seed]);
+    let mut verts: HashSet<u32> = HashSet::new();
+    let add_verts = |t: u32, verts: &mut HashSet<u32>| {
+        for &v in ctx.mesh.triangles.get(t as usize).map(|t| t.as_slice()).unwrap_or(&[]) {
+            verts.insert(v);
+        }
+    };
+    add_verts(seed, &mut verts);
+    let mut queue = VecDeque::from([seed]);
+    while let Some(t) = queue.pop_front() {
+        if verts.len() >= want {
+            break;
+        }
+        for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+            if free.contains(&u) && seen.insert(u) {
+                out.push(u);
+                add_verts(u, &mut verts);
+                queue.push_back(u);
+            }
+        }
+    }
+    out
+}
+
+/// Joins adjacent faces on one surface (an exporter or the growing can split one face), and
+/// adjacent freeform faces.
+fn merge(ctx: &Ctx, model: &mut FaceModel) {
+    let n = model.faces.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // Adjacent pairs.
+    let mut pairs: HashSet<(u32, u32)> = HashSet::new();
+    for (t, nb) in ctx.neighbours.iter().enumerate() {
+        let a = model.of.get(t).copied().unwrap_or(u32::MAX);
+        for &u in nb.iter().flatten() {
+            let b = model.of.get(u as usize).copied().unwrap_or(u32::MAX);
+            if a != b && a != u32::MAX && b != u32::MAX {
+                pairs.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+    let mut pairs: Vec<(u32, u32)> = pairs.into_iter().collect();
+    pairs.sort_unstable();
+    for (a, b) in pairs {
+        let (fa, fb) = (&model.faces[a as usize], &model.faces[b as usize]);
+        let same = match (&fa.surface, &fb.surface) {
+            (None, None) => true,
+            (Some(sa), Some(sb)) => {
+                std::mem::discriminant(sa) == std::mem::discriminant(sb)
+                    && ((ctx.vertices(&fb.triangles).iter().all(|p| sa.distance(*p) <= ctx.eps)
+                        && ctx.vertices(&fa.triangles).iter().all(|p| sb.distance(*p) <= ctx.eps))
+                        // Or one surface through both (each fitted on a part, a little apart).
+                        || ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some())
+            }
+            _ => false,
+        };
+        if same {
+            let (ra, rb) = (root(&mut parent, a as usize), root(&mut parent, b as usize));
+            if ra != rb {
+                parent[rb] = ra;
+            }
+        }
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    if groups.len() == n {
+        return;
+    }
+    let mut keys: Vec<usize> = groups.keys().copied().collect();
+    keys.sort_unstable();
+    let old = std::mem::take(&mut model.faces);
+    model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
+    for k in keys {
+        let ids = &groups[&k];
+        let tris: Vec<u32> = ids.iter().flat_map(|&i| old[i].triangles.iter().copied()).collect();
+        // The biggest member's surface, refitted to all of it when that still fits.
+        let biggest = ids.iter().copied().max_by(|&a, &b| old[a].area.total_cmp(&old[b].area)).unwrap_or(k);
+        let surface = old[biggest].surface.clone().map(|s| ctx.refit(&s, &tris).unwrap_or(s));
+        push(model, ctx, surface, tris);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// A closed cylinder (radius r, height h, n facets round) with flat caps.
+    fn cylinder_soup(r: f64, h: f64, n: usize) -> Soup {
+        let mut soup = Soup::default();
+        let at = |i: usize, z: f64| {
+            let t = std::f64::consts::TAU * i as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        for i in 0..n {
+            let j = (i + 1) % n;
+            soup.triangles.push([at(i, 0.0), at(j, 0.0), at(j, h)]);
+            soup.triangles.push([at(i, 0.0), at(j, h), at(i, h)]);
+            soup.triangles.push([[0.0, 0.0, 0.0], at(j, 0.0), at(i, 0.0)]);
+            soup.triangles.push([[0.0, 0.0, h], at(i, h), at(j, h)]);
+        }
+        soup
+    }
+
+    #[test]
+    fn a_box_is_six_planes() {
+        let mesh = Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [3.0, 2.0, 1.0]), 1e-9);
+        let m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("plane", 6)]);
+    }
+
+    #[test]
+    fn a_cylinder_is_one_cylinder_and_two_planes() {
+        let mesh = Mesh::weld(&cylinder_soup(5.0, 12.0, 48), 1e-9);
+        let m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 2)], "{:?}", m.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>());
+        let cyl = m.faces.iter().find(|f| f.kind() == "cylinder").and_then(|f| f.surface.clone());
+        assert!(matches!(cyl, Some(Surface::Cylinder { radius, .. }) if (radius - 5.0).abs() < 1e-6));
+    }
+}

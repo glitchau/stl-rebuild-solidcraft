@@ -3,7 +3,9 @@
 //! written from first principles or from papers; no code from other CAD tools is used.
 
 pub mod deviation;
+pub mod faces;
 pub mod fit;
+pub mod fit3d;
 pub mod geom;
 pub mod index;
 pub mod mesh;
