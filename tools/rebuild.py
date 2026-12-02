@@ -27,7 +27,7 @@ KERNEL_REFUSAL = "certified_vertex_gaps"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.53.0", "cli", "solidcraft-cli-0.53.0-windows-x64", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.54.0", "cli", "solidcraft-cli-0.54.0-windows-x64", "solidcraft-cli.exe"
 )
 
 
@@ -154,6 +154,16 @@ def main():
                 + ("sketches unconstrained (kernel refusal); " if loose else "")
                 + f"{time.time() - start:.1f} s"
             )
+            # Check v2 (WP0.3): the share of the STL beyond tolerance, p95, and the largest
+            # residual regions, so a reader sees where the rebuild is still off.
+            s2r = dev.get("stl_to_rebuilt", {})
+            if "p95_mm" in s2r:
+                print(f"    beyond tolerance {100 * s2r.get('beyond_share', 0):.2f}% of STL vertices; "
+                      f"p50/p95/p99 {s2r['p50_mm']:.4f}/{s2r['p95_mm']:.4f}/{s2r['p99_mm']:.4f} mm; "
+                      f"{check.get('region_count', 0)} residual regions")
+            for r in check.get("regions", [])[:5]:
+                print(f"    {r['kind']:<7} {r['area_mm2']:>9.2f} mm2, max {r['max_mm']:.3f} mm at {r['at']}, "
+                      f"box {r['box']['min']}..{r['box']['max']}")
         except RuntimeError as e:
             failed += 1
             tried = "constrained refused by the kernel, then unconstrained: " if loose else ""

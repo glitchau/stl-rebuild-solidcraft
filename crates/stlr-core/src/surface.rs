@@ -9,6 +9,33 @@ use crate::geom::{self, V3};
 pub enum Surface {
     Plane { point: V3, normal: V3 },
     Cylinder { origin: V3, axis: V3, radius: f64 },
+    /// `half_angle` in radians, between the axis and the surface.
+    Cone { apex: V3, axis: V3, half_angle: f64 },
+    Sphere { centre: V3, radius: f64 },
+    Torus { centre: V3, axis: V3, major: f64, minor: f64 },
+}
+
+/// `p` relative to an axis through `origin`: its height along `axis`, its distance from the
+/// axis, and the unit direction from the axis to it (`None` on the axis).
+fn about_axis(p: V3, origin: V3, axis: V3) -> (f64, f64, Option<V3>) {
+    let v = geom::sub(p, origin);
+    let h = geom::dot(v, axis);
+    let radial = geom::sub(v, geom::scale(axis, h));
+    (h, geom::norm(radial), geom::unit(radial))
+}
+
+/// The nearest point to (`rho`, `h`) on a cone's two nappes in its half-plane, the rays from the
+/// apex along (sin a, ±cos a): its coordinates and distance.
+fn cone_nearest(rho: f64, h: f64, a: f64) -> ([f64; 2], f64) {
+    let (s, c) = (a.sin(), a.cos());
+    [c, -c]
+        .into_iter()
+        .map(|cz| {
+            let t = (rho * s + h * cz).max(0.0);
+            let q = [t * s, t * cz];
+            (q, ((rho - q[0]).powi(2) + (h - q[1]).powi(2)).sqrt())
+        })
+        .fold(([0.0, 0.0], f64::INFINITY), |best, x| if x.1 < best.1 { x } else { best })
 }
 
 impl Surface {
@@ -24,6 +51,25 @@ impl Surface {
                     None => p,
                 }
             }
+            Surface::Cone { apex, axis, half_angle } => {
+                let (h, rho, out) = about_axis(p, *apex, *axis);
+                let Some(out) = out else { return p };
+                let (q, _) = cone_nearest(rho, h, *half_angle);
+                geom::add(geom::add(*apex, geom::scale(*axis, q[1])), geom::scale(out, q[0]))
+            }
+            Surface::Sphere { centre, radius } => match geom::unit(geom::sub(p, *centre)) {
+                Some(u) => geom::add(*centre, geom::scale(u, *radius)),
+                None => p,
+            },
+            Surface::Torus { centre, axis, major, minor } => {
+                let (_, _, out) = about_axis(p, *centre, *axis);
+                let Some(out) = out else { return p };
+                let tube = geom::add(*centre, geom::scale(out, *major));
+                match geom::unit(geom::sub(p, tube)) {
+                    Some(u) => geom::add(tube, geom::scale(u, *minor)),
+                    None => p,
+                }
+            }
         }
     }
 
@@ -32,7 +78,7 @@ impl Surface {
     fn mesh_slack(&self, chord: f64) -> f64 {
         match self {
             Surface::Plane { .. } => 1e-5,
-            Surface::Cylinder { .. } => chord + 1e-5,
+            _ => chord + 1e-5,
         }
     }
 
@@ -45,6 +91,15 @@ impl Surface {
                 let along = geom::dot(v, *axis);
                 let radial = geom::norm(geom::sub(v, geom::scale(*axis, along)));
                 (radial - radius).abs()
+            }
+            Surface::Cone { apex, axis, half_angle } => {
+                let (h, rho, _) = about_axis(p, *apex, *axis);
+                cone_nearest(rho, h, *half_angle).1
+            }
+            Surface::Sphere { centre, radius } => (geom::norm(geom::sub(p, *centre)) - radius).abs(),
+            Surface::Torus { centre, axis, major, minor } => {
+                let (h, rho, _) = about_axis(p, *centre, *axis);
+                (((rho - major).powi(2) + h * h).sqrt() - minor).abs()
             }
         }
     }
@@ -71,6 +126,14 @@ pub fn distinct(surfaces: &[Surface]) -> Vec<Surface> {
                 // The axis line's point nearest the origin.
                 let o = geom::sub(*origin, geom::scale(a, geom::dot(*origin, a)));
                 vec![1, q(a[0]), q(a[1]), q(a[2]), q(o[0]), q(o[1]), q(o[2]), q(*radius)]
+            }
+            Surface::Cone { apex, axis, half_angle } => {
+                vec![2, q(axis[0]), q(axis[1]), q(axis[2]), q(apex[0]), q(apex[1]), q(apex[2]), q(*half_angle)]
+            }
+            Surface::Sphere { centre, radius } => vec![3, q(centre[0]), q(centre[1]), q(centre[2]), q(*radius)],
+            Surface::Torus { centre, axis, major, minor } => {
+                let a = canon(*axis);
+                vec![4, q(a[0]), q(a[1]), q(a[2]), q(centre[0]), q(centre[1]), q(centre[2]), q(*major), q(*minor)]
             }
         }
     };
@@ -131,6 +194,29 @@ mod tests {
         assert!((c.distance([0.0, 0.0, 0.0]) - 2.0).abs() < 1e-12);
         let p = Surface::Plane { point: [0.0, 0.0, 1.0], normal: [0.0, 0.0, 1.0] };
         assert!((p.distance([5.0, 5.0, -1.0]) - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cone_sphere_and_torus_distances() {
+        // The chamfer cone of a Ø20 bar's C1.5 bottom edge, as SolidCraft reports it: apex 8.5 mm
+        // below the bottom on the axis, 45°.
+        let cone = Surface::Cone { apex: [0.0, 0.0, -8.5], axis: [0.0, 0.0, 1.0], half_angle: 45f64.to_radians() };
+        // A point on it (radius 9.25 at z = 0.75) and one 0.1 mm out along its normal.
+        let on = [9.25, 0.0, 0.75];
+        assert!(cone.distance(on) < 1e-12);
+        let n = [std::f64::consts::FRAC_1_SQRT_2, 0.0, -std::f64::consts::FRAC_1_SQRT_2];
+        let off = geom::add(on, geom::scale(n, 0.1));
+        assert!((cone.distance(off) - 0.1).abs() < 1e-12);
+        assert!(geom::norm(geom::sub(cone.project(off), on)) < 1e-12);
+        let sphere = Surface::Sphere { centre: [0.0, 0.0, 15.0], radius: 4.0 };
+        assert!((sphere.distance([0.0, 0.0, 20.0]) - 1.0).abs() < 1e-12);
+        assert!(geom::norm(geom::sub(sphere.project([0.0, 3.0, 15.0]), [0.0, 4.0, 15.0])) < 1e-12);
+        // An R3 round on a Ø20 bar's top edge: the tube's centre circle has radius 7 at z = 12.
+        let torus = Surface::Torus { centre: [0.0, 0.0, 12.0], axis: [0.0, 0.0, 1.0], major: 7.0, minor: 3.0 };
+        assert!(torus.distance([10.0, 0.0, 12.0]) < 1e-12);
+        assert!(torus.distance([0.0, 7.0, 15.0]) < 1e-12);
+        assert!((torus.distance([0.0, 7.0, 15.5]) - 0.5).abs() < 1e-12);
+        assert!(geom::norm(geom::sub(torus.project([11.0, 0.0, 12.0]), [10.0, 0.0, 12.0])) < 1e-12);
     }
 
     #[test]

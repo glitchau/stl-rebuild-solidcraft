@@ -421,6 +421,12 @@ fn line_intersection(p: P2, d: P2, q: P2, e: P2) -> Option<P2> {
 /// Replace each arc that rounds a corner between two lines (tangent to both, the lines not
 /// parallel) by the sharp corner, and list the fillets taken out.
 pub fn remove_fillets(lp: &Loop) -> (Loop, Vec<Fillet>) {
+    remove_fillets_keeping(lp, &[])
+}
+
+/// As [`remove_fillets`], leaving as arcs those whose radius is within 0.01 mm of one in `keep`
+/// (radii SolidCraft refused as Fillet features; decision 121).
+pub fn remove_fillets_keeping(lp: &Loop, keep: &[f64]) -> (Loop, Vec<Fillet>) {
     let mut segs = lp.segs.clone();
     let mut fillets = Vec::new();
     let mut i = 0;
@@ -445,7 +451,7 @@ pub fn remove_fillets(lp: &Loop) -> (Loop, Vec<Fillet>) {
             // lines is a slot's end, not a fillet.
             // The lines must turn by 10 degrees or more: a nearly straight run is no corner, and a
             // fillet sent to an edge whose faces meet tangentially fails the whole run.
-            Some(corner) if tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 && cross(dp, dn).abs() > 0.17 => {
+            Some(corner) if !keep.iter().any(|k| (k - r).abs() < 0.01) && tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 && cross(dp, dn).abs() > 0.17 => {
                 // The corner must lie ahead of both lines' kept parts.
                 if dot(sub(corner, pa), dp) <= 0.0 || dot(sub(nb, corner), dn) <= 0.0 {
                     i += 1;

@@ -8,6 +8,7 @@ use stlr_core::surface::{self, Surface};
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
+use stlr_core::residual;
 use stlr_core::revolve;
 
 use crate::craft::plugin::types::PluginError;
@@ -438,7 +439,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
     let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
 
-    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true };
+    let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true, keep_arcs: NO_ARCS };
     // The recipe that repeats this run: the route and direction actually used.
     let mut used = intent.clone();
     used.body_name = Some(settings.body_name.clone());
@@ -492,15 +493,70 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             let Some(main) = order.get(k).cloned() else { return Ok(Err(String::new())) };
             let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
             let main_prism = prism::slabs(&mesh, main, merge);
-            // Rounded corners stay arcs in the sketches here: a fillet SolidCraft refuses ends the
-            // whole run, and on parts made from several sides that happens.
-            let main_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+            // The main side's rounded corners as Fillet features, each tried safely through
+            // `timeline.add` (SolidCraft 0.54, decision 120). If any is refused, the side is built
+            // again with its corners as arcs in the sketches, as before, so a refused fillet
+            // never leaves a sharp corner.
+            // The main side's rounded corners as Fillet features, each tried safely through
+            // `timeline.add` (SolidCraft 0.54, decisions 120-121). The radii SolidCraft refuses
+            // stay arcs in the sketches and the side is built again (twice at most); after that,
+            // or when the build fails over a fillet, every corner stays an arc, as before. A
+            // refused fillet never leaves a sharp corner.
             let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-            let built = multi::build(&main_ctx, &rest);
-            if built.is_err() {
+            let mut keep = NO_ARCS;
+            let mut kept = 0usize;
+            let mut refusals: Vec<String> = Vec::new();
+            for round in 0..3 {
+                let all_arcs = round == 2;
+                let c = Context { rounds: false, fillets: !all_arcs, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+                let mut built = multi::build(&c, &rest);
+                let refused: Vec<(f64, String)> = match &built {
+                    Ok(b) => b
+                        .features
+                        .iter()
+                        .filter(|f| f["kind"] == "fillet (not made)")
+                        .map(|f| (f["radius_mm"].as_f64().unwrap_or(f64::NAN), f["why"].as_str().unwrap_or("refused").to_string()))
+                        .collect(),
+                    Err(why) if why.contains("fillet") && !all_arcs => vec![(f64::NAN, why.clone())],
+                    Err(_) => Vec::new(),
+                };
+                let room = refused.iter().all(|(r, _)| r.is_finite()) && kept + refused.len() <= keep.len();
+                if refused.is_empty() || all_arcs {
+                    match &mut built {
+                        Ok(b) if !refusals.is_empty() => b.notes.push(format!(
+                            "{} fillet radius/radii stay arcs in the sketches, refused by SolidCraft: {}",
+                            refusals.len(),
+                            refusals.join("; ")
+                        )),
+                        Err(_) => {
+                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                        }
+                        _ => {}
+                    }
+                    return Ok(built);
+                }
                 host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                for (r, why) in &refused {
+                    refusals.push(format!("R{r} ({why})"));
+                    if room && let Some(slot) = keep.get_mut(kept) {
+                        *slot = *r;
+                        kept += 1;
+                    }
+                }
+                if !room {
+                    // Can't name them all: go straight to all arcs.
+                    let c = Context { rounds: false, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+                    let mut built = multi::build(&c, &rest);
+                    match &mut built {
+                        Ok(b) => b.notes.push(format!("the rounded corners stay arcs in the sketches, refused by SolidCraft: {}", refusals.join("; "))),
+                        Err(_) => {
+                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                        }
+                    }
+                    return Ok(built);
+                }
             }
-            Ok(built)
+            Ok(Err("unreachable".into()))
         };
         let deviation = |c: &Value| -> f64 {
             let d = &c["deviation"];
@@ -563,7 +619,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let others: Vec<prism::Direction> = prism::directions(&mesh).into_iter().filter(|d| geom::dot(d.d, axis.d).abs() < 0.01).take(2).collect();
         if !others.is_empty() {
             let main_prism = prism::slabs(&mesh, prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 }, merge);
-            let side_ctx = Context { rounds: false, fillets: false, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+            let side_ctx = Context { rounds: false, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
             multi::add_sides(&side_ctx, &mut built, &others).map_err(PluginError::Unsupported)?;
         }
         used.route = Route::Turned;
@@ -633,12 +689,17 @@ fn turned_axes(mesh: &Mesh) -> Vec<revolve::Axis> {
     axes
 }
 
+/// No radii kept as arcs.
+pub const NO_ARCS: [f64; stlr_core::recipe::KEEP_ARCS] = [f64::NAN; stlr_core::recipe::KEEP_ARCS];
+
 /// What a rebuild works from.
 pub struct Context<'a> {
     /// The 2.5D reading needs its cap edges rounded afterwards.
     pub rounds: bool,
     /// Rounded outline corners as Fillet features (else arcs in the sketches).
     pub fillets: bool,
+    /// Radii that stay arcs even with `fillets` (NaN: unused).
+    pub keep_arcs: [f64; stlr_core::recipe::KEEP_ARCS],
     pub mesh: &'a Mesh,
     pub prism: &'a Prism,
     pub reference: &'a str,
@@ -771,8 +832,41 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &Tree::new(stl_tris), tolerance + sag);
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
     let one = |w: &OneWay| {
-        json!({"max_mm": w.max, "mean_mm": w.mean, "at": round3(w.at), "samples": w.samples, "beyond": w.beyond})
+        json!({
+            "max_mm": w.max, "mean_mm": w.mean, "at": round3(w.at), "samples": w.samples, "beyond": w.beyond,
+            "beyond_share": if w.samples > 0 { w.beyond as f64 / w.samples as f64 } else { 0.0 },
+            "p50_mm": w.percentiles[0], "p95_mm": w.percentiles[1], "p99_mm": w.percentiles[2],
+        })
     };
+    // Where the STL is still off, grouped into regions: each STL vertex beyond the tolerance is
+    // outside the rebuild (material missing) when it lies on the outer side of the nearest
+    // rebuilt triangle (SolidCraft's meshes face outwards).
+    let outside: Vec<bool> = mesh
+        .vertices
+        .iter()
+        .zip(&measured)
+        .map(|(p, m)| {
+            m.is_some_and(|(d, _)| d > tolerance)
+                && rebuilt_tree.nearest_triangle(*p).is_some_and(|(_, q, t)| {
+                    rebuilt_tree.triangle(t).is_some_and(|[a, b, c]| {
+                        let n = geom::cross(geom::sub(*b, *a), geom::sub(*c, *a));
+                        geom::dot(geom::sub(*p, q), n) > 0.0
+                    })
+                })
+        })
+        .collect();
+    let distances: Vec<Option<f64>> = measured.iter().map(|m| m.map(|(d, _)| d)).collect();
+    let found = residual::regions(mesh, &distances, &outside, tolerance);
+    let regions: Vec<Value> = found
+        .iter()
+        .take(10)
+        .map(|r| {
+            json!({
+                "kind": r.kind(), "vertices": r.vertices, "area_mm2": round_len(r.area), "max_mm": round_len(r.max),
+                "at": round3(r.at), "centroid": round3(r.centroid), "box": {"min": round3(r.lo), "max": round3(r.hi)},
+            })
+        })
+        .collect();
     Ok(json!({
         "tolerance_mm": tolerance,
         "volume_mm3": {"stl": stl_volume, "rebuilt": volume, "difference_percent": 100.0 * (volume - stl_volume) / stl_volume},
@@ -784,11 +878,14 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
             "faces_measured_exactly": surfaces.len(),
             "points_measured_by_mesh": by_mesh,
         },
+        "regions": regions,
+        "region_count": found.len(),
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
     }))
 }
 
-/// The planes and cylinders among the faces `model.faces` lists.
+/// The analytic surfaces among the faces `model.faces` lists: planes, cylinders, cones, spheres
+/// and tori (splines and other faces are measured on the mesh).
 fn surfaces(reply: &Value) -> Vec<Surface> {
     let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
     reply["faces"]
@@ -800,8 +897,18 @@ fn surfaces(reply: &Value) -> Vec<Surface> {
                     if let (Some(n), Some(p)) = (v3(&f["plane_normal"]), v3(&f["point"])) {
                         return Some(Surface::Plane { point: p, normal: geom::unit(n)? });
                     }
-                    let c = &f["cylinder"];
-                    Some(Surface::Cylinder { origin: v3(&c["origin"])?, axis: geom::unit(v3(&c["axis"])?)?, radius: c["radius"].as_f64()? })
+                    if let Some(c) = f.get("cylinder").filter(|c| c.is_object()) {
+                        return Some(Surface::Cylinder { origin: v3(&c["origin"])?, axis: geom::unit(v3(&c["axis"])?)?, radius: c["radius"].as_f64()? });
+                    }
+                    if let Some(c) = f.get("cone").filter(|c| c.is_object()) {
+                        let half_angle = c["half_angle_deg"].as_f64()?.to_radians();
+                        return Some(Surface::Cone { apex: v3(&c["apex"])?, axis: geom::unit(v3(&c["axis"])?)?, half_angle });
+                    }
+                    if let Some(c) = f.get("sphere").filter(|c| c.is_object()) {
+                        return Some(Surface::Sphere { centre: v3(&c["center"])?, radius: c["radius"].as_f64()? });
+                    }
+                    let c = f.get("torus").filter(|c| c.is_object())?;
+                    Some(Surface::Torus { centre: v3(&c["center"])?, axis: geom::unit(v3(&c["axis"])?)?, major: c["major"].as_f64()?, minor: c["minor"].as_f64()? })
                 })
                 .collect()
         })

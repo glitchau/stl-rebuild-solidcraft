@@ -611,3 +611,37 @@ open.
 118. **The latest SolidCraft release is used automatically**, as asked: its CLI is downloaded
     (checksum verified), tested, and made the default without asking first. This replaces the
     "ask before downloading SolidCraft" rule in PLAN.md Part H.
+119. **SolidCraft 0.54.0 (pre-release, 2026-12-02) is the target.** Only its command-line build
+    was downloaded (111.7 MB, SHA-256 checked against the release's SHA256SUMS.txt) into
+    `C:\dev-ai\solidcraft-0.54.0\cli`; the tools default to it. The 0.8.0 plugin passes all 48
+    plugin tests unchanged. It includes the fix for tangency-labs/solidcraft#24815 (#24906): a
+    feature added with `timeline.add` that fails now comes back with its error, the run carries
+    on once it is deleted, and the run is refused at commit if it is left in. The WP0.2 spikes
+    were rerun (all as on 0.53.0) and two new ones show this (`tools/probe/spikes/README.md`).
+    So `add_feature_checked` and `add_sized_checked` are now real safe trials for any feature
+    kind. A feature command SolidCraft refuses outright (`solid.fillet` without `fit: "reduce"`
+    next to a 5 µm face) and a failing `config.preview` still end the run. *Else:* stay on
+    0.53.0 and the parameter-variants trial only. *Why:* the user asked for the newest release,
+    pre-releases included, and this fix removes the main blocker for blends on every route.
+    Decision 117's parameter-variants trial stays valid and is kept for sizes that need trying
+    in copies first. On 0.53.0 a failed trial still ends the run; the plugin doesn't check the
+    version (manifests have no minimum-version field).
+120. **The several-sides route makes Fillet features for its main side's rounded corners (WP0.7,
+    first step).** Each goes through `add_sized_checked`. If any is refused, the side is built
+    again with the corners as arcs in its sketches, as before, so a refused fillet never leaves
+    a sharp corner. *Else:* keep arcs in sketches always (no design intent for rounds), or keep
+    a fillet-less corner when refused (worse geometry). *Why:* fillets are what a designer would
+    draw and are editable as one radius parameter; the fallback keeps geometry no worse than
+    before at the cost of one extra build when a fillet is refused. The turned route's side
+    features and the general blend builder (WP3) come later.
+121. **A refused fillet radius stays an arc; the rest stay Fillet features.** When SolidCraft
+    refuses some of the main side's fillets, the side is built again with just those radii kept
+    as arcs in the sketches (`recipe::Options::keep_arcs`, up to 8 radii, matched within
+    0.01 mm), up to twice, and then with every corner as an arc. The reply gets a note naming
+    each refused radius and SolidCraft's reason. *Else:* all corners back to arcs at the first
+    refusal (decision 120 as first written), or keep the part with sharp corners. *Why:* one bad
+    radius shouldn't cost the others their design intent. *Cost:* one or two extra builds of the
+    side when anything is refused: on 18 DP (all 3 radii refused) 100 → 141 s, on Dyson (both
+    refused, "larger than the faces beside its edges allow") 17 → 27 s, with identical geometry.
+    Why those are refused is not yet known (follow-up: the picked edge is probably only one
+    slab's height, or the corner is joined by a later side feature).

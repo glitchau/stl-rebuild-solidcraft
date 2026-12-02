@@ -3,10 +3,10 @@
 #   ./build.sh            build, check, test
 #   ./build.sh --no-test  build and check only
 #   ./build.sh --zip      also write dist/stl-rebuild-<version>.zip
-# SOLIDCRAFT_CLI picks the CLI (default: the 0.53.0 CLI next to this folder; decision 116).
+# SOLIDCRAFT_CLI picks the CLI (default: the 0.54.0 CLI next to this folder; decision 119).
 set -euo pipefail
 cd "$(dirname "$0")"
-CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.53.0/cli/solidcraft-cli-0.53.0-windows-x64/solidcraft-cli.exe}"
+CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.54.0/cli/solidcraft-cli-0.54.0-windows-x64/solidcraft-cli.exe}"
 
 cargo test -p stlr-core --quiet
 cargo test -p stlr-plugin --quiet

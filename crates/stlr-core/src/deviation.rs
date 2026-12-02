@@ -127,10 +127,20 @@ impl Tree {
 
     /// The distance from `p` to the nearest triangle, and the point there. `None` when empty.
     pub fn nearest(&self, p: V3) -> Option<(f64, V3)> {
+        self.nearest_triangle(p).map(|(d, q, _)| (d, q))
+    }
+
+    /// The triangle with index `i`, as given to [`Tree::new`].
+    pub fn triangle(&self, i: usize) -> Option<&[V3; 3]> {
+        self.tris.get(i)
+    }
+
+    /// As [`Tree::nearest`], with the index of the nearest triangle.
+    pub fn nearest_triangle(&self, p: V3) -> Option<(f64, V3, usize)> {
         if self.tris.is_empty() {
             return None;
         }
-        let mut best = (f64::INFINITY, p);
+        let mut best = (f64::INFINITY, p, 0usize);
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
             let Some(n) = self.nodes.get(i) else { continue };
@@ -144,7 +154,7 @@ impl Tree {
                         let q = closest_on_triangle(p, *a, *b, *c);
                         let d2 = geom::dot(geom::sub(p, q), geom::sub(p, q));
                         if d2 < best.0 {
-                            best = (d2, q);
+                            best = (d2, q, t as usize);
                         }
                     }
                 }
@@ -162,7 +172,7 @@ impl Tree {
                 }
             }
         }
-        Some((best.0.sqrt(), best.1))
+        Some((best.0.sqrt(), best.1, best.2))
     }
 }
 
@@ -176,15 +186,19 @@ pub struct OneWay {
     /// How many samples are farther than the tolerance.
     pub beyond: usize,
     pub samples: usize,
+    /// The 50th, 95th and 99th percentiles of the distances.
+    pub percentiles: [f64; 3],
 }
 
 impl OneWay {
     /// Sum up `(point, distance)` pairs.
     pub fn of(distances: impl IntoIterator<Item = (V3, f64)>, tolerance: f64) -> OneWay {
-        let mut out = OneWay { max: 0.0, mean: 0.0, at: [0.0; 3], beyond: 0, samples: 0 };
+        let mut out = OneWay { max: 0.0, mean: 0.0, at: [0.0; 3], beyond: 0, samples: 0, percentiles: [0.0; 3] };
         let mut sum = 0.0;
+        let mut all: Vec<f64> = Vec::new();
         for (p, d) in distances {
             sum += d;
+            all.push(d);
             out.samples += 1;
             if d > tolerance {
                 out.beyond += 1;
@@ -196,6 +210,10 @@ impl OneWay {
         }
         if out.samples > 0 {
             out.mean = sum / out.samples as f64;
+            all.sort_by(f64::total_cmp);
+            let last = all.len() - 1;
+            let at = |q: f64| all.get(((q * last as f64).round() as usize).min(last)).copied().unwrap_or(0.0);
+            out.percentiles = [at(0.5), at(0.95), at(0.99)];
         }
         out
     }
@@ -300,5 +318,8 @@ mod tests {
         let ba = one_way(&samples(&b), &Tree::new(a), 0.01);
         assert!((ab.max - 0.5).abs() < 1e-12 && (ba.max - 0.5).abs() < 1e-12);
         assert!(ab.beyond > 0);
+        let w = OneWay::of((0..101).map(|i| ([0.0; 3], f64::from(i))), 50.0);
+        assert_eq!(w.percentiles, [50.0, 95.0, 99.0]);
+        assert_eq!((w.beyond, w.samples), (50, 101));
     }
 }

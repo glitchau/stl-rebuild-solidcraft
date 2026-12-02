@@ -1,7 +1,7 @@
 # STL Rebuild: plan and roadmap
 
-**Status, 2026-12-01.**
-- Version 0.8.0. It now targets SolidCraft 0.53.0 (WP0.1, decision 116) and still works on 0.52.0.
+**Status, 2026-12-02.**
+- Version 0.8.0. It now targets SolidCraft 0.54.0 (decision 119), where a failing feature added with `timeline.add` no longer ends a plugin run. It still runs on 0.53.0 and 0.52.0, where such a failure ends the run.
 - On the golden set, 52 of 60 parts match.
 - This document was rewritten after a deep review of the code and its results, so that other agents can carry on the work. The plan written before any code existed is condensed in Appendix A. Its full text is in git history (commit `01697c8` and earlier).
 
@@ -566,6 +566,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 
 **WP1.3 Performance and memory** (S)
 - **Done when:** 100,000 triangles segment in under 2 s natively, and 500,000 fit in the plugin's 128 MiB. Use flat arrays, as `mesh.rs` does.
+- **If 128 MiB isn't enough:** raise the manifest's `limits.memory_mib` to 256 or 512 MiB. SolidCraft allows up to 4,096 MiB; the user approves the request at install, once per package version, and `tools/rebuild.py` already passes that approval. The ceiling for all plugins is Preferences › Plugins › "Max plugin memory (MiB)", or `max_memory_mib` in the CLI's `--plugin-limits` file. Measure first: a large request looks heavy-handed at install.
 
 ### D4. Phase 2: exact sections and profiles from faces
 
@@ -1346,7 +1347,7 @@ Every new `stlr-core` module comes with tests on synthetic exact meshes, plus de
 
 | Issue | What it is | When fixed |
 |---|---|---|
-| tangency-labs/solidcraft#24815 | A failing feature ends a plugin run. | E13 becomes a thin wrapper, and blends can be tried directly. |
+| tangency-labs/solidcraft#24815 | A failing feature ends a plugin run. | **Fixed in 0.54.0** (#24906) for `timeline.add`; a refused feature command still ends the run. `add_feature_checked` is now a safe trial (decision 119). |
 | tangency-labs/solidcraft#22706 | `model.mesh`'s 16,384-triangle cap. | "Rebuild open STL" takes any mesh, and the check samples finer. |
 | tangency-labs/solidcraft#24816 | A file field for command plugins. | One Browse… in the file entry. |
 | tangency-labs/solidcraft#22139 | Coplanar joins refused (`certified_vertex_gaps`). | 20mm and constrained second_box. |
@@ -1602,3 +1603,11 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **Rejected:** a suppressed feature checked with `config.preview`, which ends the run like the feature itself.
 - **Code:** the misleading helpers are renamed. The spike scripts are in `tools/probe/spikes/`, to rerun on each new release.
 - **Next:** WP0.3 (check v2), then WP0.7 (blends on every route through the new trial).
+
+### 2026-12-02: SolidCraft 0.54.0, WP0.3 done, WP0.7 started
+
+- **SolidCraft 0.54.0** (pre-release) is the target (decision 119). Its CLI was downloaded and checksum-checked; all 48 plugin tests pass unchanged. It fixes #24815 for `timeline.add`, so `add_feature_checked` is now a real safe trial. The spikes were rerun, with two new ones.
+- **WP0.3 check v2:** exact cone, sphere and torus distances; percentiles; the share beyond tolerance; residual regions in the reply, `tools/rebuild.py`'s summary and each golden's `result.json`. The HYDRO_5 torus artifact is gone.
+- **WP0.4, first part:** `tools/user_runs.py` appends one CSV row per user-STL run to `../stlr-user-runs/runs.csv`.
+- **WP0.7, first step:** the several-sides route makes Fillet features, keeping only refused radii as arcs (decisions 120-121). l-bracket and filleted-cube gain a fillet; the goldens are otherwise identical (52/60). The user's parts' fillet radii are all refused for now, which costs one extra build.
+- **Next:** find out why the user parts' fillets are refused; blends on the turned route's side features; WP0.4's golden metrics.

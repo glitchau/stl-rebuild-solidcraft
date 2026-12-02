@@ -1,0 +1,94 @@
+"""Rebuild a list of STLs and append one row per run to a CSV outside the repository (WP0.4).
+
+    python -I tools/user_runs.py FILE.stl [FILE.stl ...] [--csv PATH] [--label TEXT]
+
+The STLs are the user's own and are never committed: by default the CSV and each run's reply,
+script and design go to ../stlr-user-runs/ next to the repository. Each row records the
+SolidCraft CLI used, the plugin version, the route, the verdict, the check v2 numbers (both
+ways: max, p95, share of samples beyond tolerance), the residual regions, the feature kinds and
+the time. --label tags the rows (say "0.54.0 sides fillets") to compare runs later.
+"""
+import argparse
+import csv
+import datetime
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+OUT = os.path.normpath(os.path.join(ROOT, "..", "stlr-user-runs"))
+
+FIELDS = [
+    "when", "label", "file", "cli", "plugin", "status", "mode", "verdict", "seconds",
+    "volume_diff_percent", "stl_to_rebuilt_max_mm", "stl_to_rebuilt_p95_mm", "stl_beyond_share",
+    "rebuilt_to_stl_max_mm", "rebuilt_to_stl_p95_mm", "rebuilt_beyond_share",
+    "regions", "largest_region_mm2", "largest_region_kind", "features", "fillets", "fillets_refused",
+    "parameters", "flex_ok", "fallback", "error",
+]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--csv", default=os.path.join(OUT, "runs.csv"))
+    ap.add_argument("--label", default="")
+    ap.add_argument("--tolerance", default=None)
+    a = ap.parse_args()
+    runs = os.path.join(OUT, "runs")
+    os.makedirs(runs, exist_ok=True)
+    version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
+    cli_path = os.environ.get("SOLIDCRAFT_CLI") or "default (see tools/rebuild.py)"
+    new = not os.path.exists(a.csv)
+    with open(a.csv, "a", newline="", encoding="utf-8") as out:
+        w = csv.DictWriter(out, fieldnames=FIELDS)
+        if new:
+            w.writeheader()
+        for f in a.files:
+            name = os.path.splitext(os.path.basename(f))[0]
+            row = {k: "" for k in FIELDS}
+            row.update(when=datetime.datetime.now().isoformat(timespec="seconds"), label=a.label, file=os.path.basename(f),
+                       cli=cli_path, plugin=version)
+            cmd = [sys.executable, "-I", os.path.join(HERE, "rebuild.py"), f, "--out", runs]
+            if a.tolerance:
+                cmd += ["--tolerance", a.tolerance]
+            start = time.time()
+            done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+            row["seconds"] = round(time.time() - start, 1)
+            reply_path = os.path.join(runs, f"{name}.json")
+            if done.returncode != 0 or not os.path.exists(reply_path):
+                row.update(status="failed", error=(done.stdout.strip() or done.stderr.strip()).splitlines()[-1][:300] if (done.stdout or done.stderr) else "")
+            else:
+                r = json.load(open(reply_path, encoding="utf-8"))
+                check = r.get("check", {})
+                dev = check.get("deviation", {})
+                s2r, r2s = dev.get("stl_to_rebuilt", {}), dev.get("rebuilt_to_stl", {})
+                regions = check.get("regions") or []
+                feats = r.get("features", [])
+                flex = (r.get("flex_test") or {}).get("results", [])
+                row.update(
+                    status="ok", mode=r.get("mode"), verdict=r.get("verdict"),
+                    volume_diff_percent=check.get("volume_mm3", {}).get("difference_percent"),
+                    stl_to_rebuilt_max_mm=s2r.get("max_mm"), stl_to_rebuilt_p95_mm=s2r.get("p95_mm"), stl_beyond_share=s2r.get("beyond_share"),
+                    rebuilt_to_stl_max_mm=r2s.get("max_mm"), rebuilt_to_stl_p95_mm=r2s.get("p95_mm"), rebuilt_beyond_share=r2s.get("beyond_share"),
+                    regions=check.get("region_count"),
+                    largest_region_mm2=regions[0]["area_mm2"] if regions else 0,
+                    largest_region_kind=regions[0]["kind"] if regions else "",
+                    features=len(feats),
+                    fillets=sum(1 for x in feats if x.get("kind") == "fillet"),
+                    fillets_refused=sum(1 for x in feats if x.get("kind") == "fillet (not made)"),
+                    parameters=len(r.get("parameters", [])),
+                    flex_ok=f"{sum(1 for x in flex if x.get('ok'))}/{len(flex)}" if flex else "",
+                    fallback=r.get("fallback_reason") or "",
+                )
+            w.writerow(row)
+            out.flush()
+            print(f"{row['file']}: {row['status']} {row['mode']} {row['verdict']} "
+                  f"max {row['stl_to_rebuilt_max_mm']}/{row['rebuilt_to_stl_max_mm']} mm, "
+                  f"{row['regions']} regions, {row['seconds']} s {row['error']}")
+
+
+if __name__ == "__main__":
+    main()

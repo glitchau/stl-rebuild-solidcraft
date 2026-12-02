@@ -8,66 +8,66 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 
 | Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Time |
 |---|---|---|---|---|---|---|---|---|
-| mount-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 2.5 s |
-| l-bracket | **match** | within tolerance | 0.0078 mm | -0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 2 hole, 2 rectangular pattern | 3/7 | 3.4 s |
-| flanged-bushing | **match** | within tolerance | 0.0096 mm | -0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 4.3 s |
-| v-pulley | **match** | within tolerance | 0.0097 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/6 | 3.4 s |
+| mount-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 2.2 s |
+| l-bracket | **match** | within tolerance | 0.0078 mm | +0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 1 fillet, 2 hole, 2 rectangular pattern | 4/7 | 3.3 s |
+| flanged-bushing | **match** | within tolerance | 0.0096 mm | -0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 4.2 s |
+| v-pulley | **match** | within tolerance | 0.0097 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/6 | 3.3 s |
 | stepped-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet | 1/8 | 5.4 s |
-| pillow-block | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 2.7 s |
-| clamp-block | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 2 outline trim, 1 counterbored hole | 4/9 | 4.0 s |
-| hex-standoff | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 edge chamfer | 3/4 | 1.6 s |
-| slotted-link | **match** | within tolerance | 0.0083 mm | +0.0000% | yes | 2 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 4/6 | 1.9 s |
-| enclosure-lid | differs | outside tolerance | 1.0062 mm | -0.0130% | no | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 2 side extrude, 5 outline trim | 3/7 | 10.9 s |
-| u-channel | **match** | within tolerance | 0.0094 mm | -0.0000% | yes | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 4 extrude, 1 hole, 1 rectangular pattern, 2 edge round | 8/9 | 5.9 s |
-| ribbed-tray | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 4 extrude, 1 cut → 7 extrude | 2/6 | 1.6 s |
-| rail-frame | **match** | within tolerance | 0.0235 mm | -0.0000% | no | 3 extrude, 3 rail, 1 window → 3 extrude | 0/8 | 2.8 s |
-| arch-rack | differs | outside tolerance | 2.9911 mm | +0.0380% | no | 3 extrude, 6 post, 3 rail → 4 extrude, 1 side extrude, 1 outline trim | 1/7 | 18.4 s |
-| star-plate | **match** | within tolerance | 0.0089 mm | -0.0084% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1.3 s |
-| keyhole-plate | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 fillet | 3/6 | 1.4 s |
-| countersunk-strip | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 4/6 | 2.8 s |
-| pocket-island | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 extrude, 1 pocket, 1 boss → 2 extrude | 1/5 | 1.4 s |
-| stepped-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude → 1 extrude | 1/3 | 1.2 s |
-| t-slot-block | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern | 2/6 | 1.9 s |
-| dovetail-slide | **match** | within tolerance | 0.0070 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 3/5 | 2.0 s |
-| gusset-angle | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude → 3 extrude | 2/4 | 1.3 s |
-| cross-plate | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 fillet, 1 hole, 1 circular pattern | 3/5 | 2.0 s |
-| washer | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 revolve, 1 chamfer → 1 revolve | 0/4 | 1.8 s |
-| flatted-spacer | **match** | within tolerance | 0.0090 mm | +0.0000% | yes | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 2/4 | 1.6 s |
-| domed-knob | **match** | within tolerance | 0.0099 mm | -0.0073% | yes | 1 revolve, 1 hole → 1 revolve | 0/5 | 3.4 s |
-| keyed-pulley | differs | outside tolerance | 0.6000 mm | +0.0097% | no | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 2.5 s |
-| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 3.3 s |
-| hex-bolt-blank | **match** | within tolerance | 0.0096 mm | +0.0002% | yes | 2 extrude, 1 chamfer → 2 extrude, 1 edge chamfer | 3/5 | 1.7 s |
-| flanged-pipe | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 3 extrude, 3 hole, 2 pattern → 3 extrude, 2 hole, 1 circular pattern | 3/6 | 3.9 s |
-| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 44.4 s |
-| round-end-pin | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 revolve → 1 revolve | 0/4 | 2.7 s |
-| open-box | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet, 1 pocket | 2/5 | 2.0 s |
+| pillow-block | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 2.5 s |
+| clamp-block | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 2 outline trim, 1 counterbored hole | 4/9 | 3.9 s |
+| hex-standoff | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 edge chamfer | 3/4 | 1.5 s |
+| slotted-link | **match** | within tolerance | 0.0083 mm | +0.0000% | yes | 2 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 4/6 | 1.7 s |
+| enclosure-lid | differs | outside tolerance | 1.0062 mm | -0.0130% | no | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 2 side extrude, 5 outline trim | 3/7 | 10.3 s |
+| u-channel | **match** | within tolerance | 0.0094 mm | -0.0000% | yes | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 4 extrude, 1 hole, 1 rectangular pattern, 2 edge round | 8/9 | 6.8 s |
+| ribbed-tray | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 4 extrude, 1 cut → 7 extrude | 2/6 | 1.5 s |
+| rail-frame | **match** | within tolerance | 0.0235 mm | -0.0000% | no | 3 extrude, 3 rail, 1 window → 3 extrude | 0/8 | 2.7 s |
+| arch-rack | differs | outside tolerance | 2.9911 mm | +0.0380% | no | 3 extrude, 6 post, 3 rail → 4 extrude, 1 side extrude, 1 outline trim | 1/7 | 18.2 s |
+| star-plate | **match** | within tolerance | 0.0089 mm | -0.0084% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1.2 s |
+| keyhole-plate | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 fillet | 3/6 | 1.3 s |
+| countersunk-strip | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 4/6 | 2.6 s |
+| pocket-island | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 extrude, 1 pocket, 1 boss → 2 extrude | 1/5 | 1.3 s |
+| stepped-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude → 1 extrude | 1/3 | 1.1 s |
+| t-slot-block | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern | 2/6 | 1.8 s |
+| dovetail-slide | **match** | within tolerance | 0.0070 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 3/5 | 1.8 s |
+| gusset-angle | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude → 3 extrude | 2/4 | 1.2 s |
+| cross-plate | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 fillet, 1 hole, 1 circular pattern | 3/5 | 1.9 s |
+| washer | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 revolve, 1 chamfer → 1 revolve | 0/4 | 1.6 s |
+| flatted-spacer | **match** | within tolerance | 0.0090 mm | +0.0000% | yes | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 2/4 | 1.5 s |
+| domed-knob | **match** | within tolerance | 0.0099 mm | -0.0073% | yes | 1 revolve, 1 hole → 1 revolve | 0/5 | 3.3 s |
+| keyed-pulley | differs | outside tolerance | 0.6000 mm | +0.0097% | no | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 2.4 s |
+| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 3.2 s |
+| hex-bolt-blank | **match** | within tolerance | 0.0096 mm | +0.0002% | yes | 2 extrude, 1 chamfer → 2 extrude, 1 edge chamfer | 3/5 | 1.6 s |
+| flanged-pipe | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 3 extrude, 3 hole, 2 pattern → 3 extrude, 2 hole, 1 circular pattern | 3/6 | 3.6 s |
+| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 42.8 s |
+| round-end-pin | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 revolve → 1 revolve | 0/4 | 2.6 s |
+| open-box | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet, 1 pocket | 2/5 | 1.9 s |
 | drafted-boss | **failed** | drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by  | | | | | | 0.3 s |
-| chamfered-cube | differs | outside tolerance | 0.5807 mm | -0.0475% | no | 1 extrude, 1 chamfer → 1 extrude, 2 edge chamfer | 2/2 | 2.0 s |
-| filleted-cube | differs | outside tolerance | 0.6768 mm | +0.0510% | no | 1 extrude, 1 fillet → 1 extrude, 2 outline trim | 1/2 | 14.7 s |
-| hinge-leaf | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 2.1 s |
-| bearing-housing | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 2 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/7 | 2.7 s |
+| chamfered-cube | differs | outside tolerance | 0.5807 mm | -0.0475% | no | 1 extrude, 1 chamfer → 1 extrude, 2 edge chamfer | 2/2 | 2.4 s |
+| filleted-cube | differs | outside tolerance | 0.6768 mm | +0.0510% | no | 1 extrude, 1 fillet → 1 extrude, 1 fillet, 2 outline trim | 2/2 | 23.1 s |
+| hinge-leaf | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 2.0 s |
+| bearing-housing | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 2 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/7 | 2.6 s |
 | lattice-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 pocket, 1 pattern → 1 extrude | 1/4 | 1.2 s |
-| slotted-disc | **match** | within tolerance | 0.0097 mm | -0.0016% | no | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 hole | 2/5 | 2.2 s |
-| cable-clip | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 2.1 s |
-| corner-bracket | **match** | within tolerance | 0.0056 mm | +0.0000% | yes | 3 extrude, 3 hole → 2 extrude, 3 hole | 2/3 | 2.8 s |
-| cross-drilled | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 2 hole | 2/3 | 3.8 s |
-| wedge | **match** | within tolerance | 0.0061 mm | -0.0000% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1.6 s |
-| rect-tube | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet | 2/5 | 2.2 s |
+| slotted-disc | **match** | within tolerance | 0.0097 mm | -0.0016% | no | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 hole | 2/5 | 2.0 s |
+| cable-clip | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 2.0 s |
+| corner-bracket | **match** | within tolerance | 0.0056 mm | +0.0000% | yes | 3 extrude, 3 hole → 2 extrude, 3 hole | 2/3 | 2.7 s |
+| cross-drilled | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 2 hole | 2/3 | 3.7 s |
+| wedge | **match** | within tolerance | 0.0061 mm | -0.0000% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1.5 s |
+| rect-tube | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet | 2/5 | 2.1 s |
 | grooved-standoff | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 hole → 1 revolve | 0/6 | 3.5 s |
-| u-handle | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 3/6 | 2.0 s |
-| snap-hook | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude → 1 extrude | 1/5 | 1.1 s |
-| heat-sink | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude, 1 pattern → 1 extrude | 1/6 | 1.3 s |
+| u-handle | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 3/6 | 1.9 s |
+| snap-hook | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude → 1 extrude | 1/5 | 1.0 s |
+| heat-sink | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude, 1 pattern → 1 extrude | 1/6 | 1.2 s |
 | sloped-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer, 1 pocket → 3 extrude | 0/5 | 1.2 s |
-| round-top-plate | differs | outside tolerance | 0.8354 mm | +0.2560% | no | 1 extrude, 2 fillet → 1 extrude, 1 fillet, 1 edge round | 3/5 | 3.4 s |
-| chamfer-top-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude, 1 edge chamfer | 2/4 | 1.2 s |
-| filleted-boss | **match** | within tolerance | 0.0094 mm | +0.0000% | yes | 2 extrude, 2 fillet → 2 extrude, 2 edge round | 4/6 | 1.9 s |
-| chamfered-holes | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 3/5 | 3.8 s |
+| round-top-plate | differs | outside tolerance | 0.8354 mm | +0.2560% | no | 1 extrude, 2 fillet → 1 extrude, 1 fillet, 1 edge round | 3/5 | 3.0 s |
+| chamfer-top-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude, 1 edge chamfer | 2/4 | 1.1 s |
+| filleted-boss | **match** | within tolerance | 0.0094 mm | +0.0000% | yes | 2 extrude, 2 fillet → 2 extrude, 2 edge round | 4/6 | 1.7 s |
+| chamfered-holes | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 3/5 | 3.5 s |
 | two-distance-chamfer | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude | 1/5 | 1.1 s |
-| filleted-pocket | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 pocket, 1 fillet, 1 edge round | 4/6 | 2.4 s |
-| round-and-chamfer | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet | 2/5 | 1.3 s |
-| bent-bracket | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 4/5 | 1.4 s |
-| rounded-slot | differs | outside tolerance | 0.6276 mm | +0.2192% | no | 1 extrude, 1 cut, 1 fillet → 1 extrude | 1/6 | 1.5 s |
-| round-puck | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 edge round, 1 edge chamfer | 3/4 | 2.0 s |
+| filleted-pocket | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 pocket, 1 fillet, 1 edge round | 4/6 | 2.2 s |
+| round-and-chamfer | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet | 2/5 | 1.2 s |
+| bent-bracket | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 4/5 | 1.3 s |
+| rounded-slot | differs | outside tolerance | 0.6276 mm | +0.2192% | no | 1 extrude, 1 cut, 1 fillet → 1 extrude | 1/6 | 1.4 s |
+| round-puck | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 edge round, 1 edge chamfer | 3/4 | 1.8 s |
 
 ## Each part
 
@@ -76,7 +76,7 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 plate with rounded corners, 2x2 bolt-hole pattern and a centre bore.
 
 - STL: 10190 triangles
-- Plugin: mount-plate: within tolerance; features: 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern; volume -0.0124%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0199 mm; flex 6/6 ok; 2.4 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [79.651, 50.577, 1.92]), rebuilt → original 0.0000 mm (at [79.651, 50.577, 1.92])
 - Volume 29363.59 → 29363.59 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 9 cylinder, 6 plane; rebuilt 9 cylinder, 6 plane
@@ -89,13 +89,13 @@ plate with rounded corners, 2x2 bolt-hole pattern and a centre bore.
 L bracket with an inside bend fillet and two holes in each leg.
 
 - STL: 11978 triangles
-- Plugin: l-bracket: within tolerance; sides: 1 extrude, 2 hole, 2 rectangular pattern; volume -0.0164%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0150 mm; flex 5/5 ok; 3.3 s
-- Deviation: original → rebuilt 0.0072 mm (at [16.13, 6.086, 6.26]), rebuilt → original 0.0078 mm (at [9.714, 4.444, 27.265])
-- Volume 17567.93 → 17567.93 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
+- Deviation: original → rebuilt 0.0053 mm (at [10.31, 4.797, 27.27]), rebuilt → original 0.0078 mm (at [9.714, 4.444, 27.265])
+- Volume 17567.93 → 17567.93 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 5 cylinder, 8 plane; rebuilt 5 cylinder, 8 plane
-- Features: original 1 extrude, 1 fillet, 4 hole; rebuilt Base, Hole1, RectangularPattern1, Hole2, RectangularPattern2
-- Dimensions: bracket_width 40 → base_height; base_length 50 → **not found**; upright_height 45 → **not found**; bracket_thickness 5 → **not found**; bend_radius 4 → **not found**; base_hole_diameter 6.5 → hole_1_diameter; upright_hole_diameter 5.5 → hole_1_diameter_2
-- Flex test: 5/5 ok
+- Features: original 1 extrude, 1 fillet, 4 hole; rebuilt Base, Fillet 1, Hole1, RectangularPattern1, Hole2, RectangularPattern2
+- Dimensions: bracket_width 40 → base_height; base_length 50 → **not found**; upright_height 45 → **not found**; bracket_thickness 5 → **not found**; bend_radius 4 → fillet_1_radius; base_hole_diameter 6.5 → hole_1_diameter; upright_hole_diameter 5.5 → hole_1_diameter_2
+- Flex test: 6/6 ok
 - Notes: built from the X side first / 2 feature(s) from the Z side / 2 feature(s) from the Y side
 
 ### flanged-bushing
@@ -103,7 +103,7 @@ L bracket with an inside bend fillet and two holes in each leg.
 turned bushing with a flange, chamfered bore and four flange holes.
 
 - STL: 22462 triangles
-- Plugin: flanged-bushing: within tolerance; turned: 1 revolve, 1 hole, 1 circular pattern; volume +0.0134%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0130 mm; flex 1/1 ok; 4.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0094 mm (at [4.168, 21.567, -5.624]), rebuilt → original 0.0096 mm (at [-0.796, 3.787, 19.105])
 - Volume 12460.87 → 12460.87 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cone, 7 cylinder, 3 plane; rebuilt 1 cone, 7 cylinder, 3 plane
@@ -117,7 +117,7 @@ turned bushing with a flange, chamfered bore and four flange holes.
 turned V pulley with a 40 degree groove, a hub on one side and a bore.
 
 - STL: 18274 triangles
-- Plugin: v-pulley: within tolerance; turned: 1 revolve; volume +0.0336%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0135 mm; 3.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0097 mm (at [11.803, 7.0, 12.234]), rebuilt → original 0.0097 mm (at [12.234, 7.0, 11.803])
 - Volume 21219.29 → 21219.29 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 5 cylinder, 3 plane; rebuilt 2 cone, 5 cylinder, 3 plane
@@ -129,7 +129,7 @@ turned V pulley with a 40 degree groove, a hub on one side and a bore.
 turned shaft with three diameters, chamfered ends and a shoulder fillet.
 
 - STL: 19190 triangles
-- Plugin: stepped-shaft: within tolerance; turned: 1 revolve, 1 fillet; volume +0.1401%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0188 mm; flex 1/1 ok; 5.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0099 mm (at [4.933, 35.054, -6.298]), rebuilt → original 0.0099 mm (at [-6.298, 66.446, 4.933])
 - Volume 20271.80 → 20271.81 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 3 cylinder, 1 other, 4 plane; rebuilt 2 cone, 3 cylinder, 1 other, 4 plane
@@ -143,7 +143,7 @@ turned shaft with three diameters, chamfered ends and a shoulder fillet.
 base with two bolt holes and a round-topped tower with a horizontal bore.
 
 - STL: 14146 triangles
-- Plugin: pillow-block: within tolerance; sides: 1 extrude, 2 hole, 1 rectangular pattern; volume -0.0006%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0182 mm; flex 4/4 ok; 2.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0094 mm (at [7.438, 23.85, 30.945]), rebuilt → original 0.0097 mm (at [35.25, 14.987, 8.981])
 - Volume 51541.38 → 51541.38 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 9 plane; rebuilt 4 cylinder, 9 plane
@@ -157,7 +157,7 @@ base with two bolt holes and a round-topped tower with a horizontal bore.
 block with a shaft bore, a slot that splits it and a counterbored clamp screw across the slot.
 
 - STL: 22252 triangles
-- Plugin: clamp-block: within tolerance; sides: 1 extrude, 2 outline trim, 1 counterbored hole; volume -0.0169%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0140 mm; flex 4/4 ok; 3.8 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0096 mm (at [36.267, 17.606, 32.877]), rebuilt → original 0.0098 mm (at [30.111, 14.695, 34.733])
 - Volume 54303.10 → 54303.10 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 14 plane; rebuilt 4 cylinder, 14 plane
@@ -171,7 +171,7 @@ block with a shaft bore, a slot that splits it and a counterbored clamp screw ac
 hexagonal standoff, 10 mm across flats, with a through hole and chamfered ends.
 
 - STL: 12792 triangles
-- Plugin: hex-standoff: within tolerance; features: 1 extrude, 1 hole, 1 edge chamfer; volume -0.0282%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0047 mm; flex 3/3 ok; 1.4 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0090 mm (at [-1.406, -1.56, 19.592]), rebuilt → original 0.0095 mm (at [-2.07, 0.353, 14.253])
 - Volume 1453.47 → 1453.47 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cylinder, 10 plane; rebuilt 1 cylinder, 10 plane
@@ -184,7 +184,7 @@ hexagonal standoff, 10 mm across flats, with a through hole and chamfered ends.
 rounded-end link bar with a hole at each end and an adjustment slot.
 
 - STL: 6462 triangles
-- Plugin: slotted-link: within tolerance; features: 1 extrude, 1 hole, 1 rectangular pattern; volume +0.0022%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0191 mm; flex 3/3 ok; 1.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0069 mm (at [22.148, 0.931, 5.351]), rebuilt → original 0.0083 mm (at [57.866, 0.886, 5.472])
 - Volume 9632.12 → 9632.12 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 6 cylinder, 6 plane; rebuilt 6 cylinder, 6 plane
@@ -197,7 +197,7 @@ rounded-end link bar with a hole at each end and an adjustment slot.
 shelled lid, 2 mm walls, filleted top edges, two screw bosses inside.
 
 - STL: 19012 triangles
-- Plugin: enclosure-lid: outside tolerance; sides: 3 extrude, 1 hole, 1 rectangular pattern, 2 side extrude, 5 outline trim; volume +0.0155%; stl->rebuilt 0.6928 mm, rebuilt->stl 1.0078 mm; flex 6/6 ok; 10.8 s
+- Plugin:     mixed        0.74 mm2, max 0.104 mm at [0.0, 0.210635, 13.104284], box [0.0, 0.115803, 12.825475]..[2.069717, 0.290347, 13.287547]
 - Deviation: original → rebuilt 0.6958 mm (at [4.771, 1.085, 14.304]), rebuilt → original 1.0062 mm (at [5.151, 0.35, 15.0])
 - Volume 15316.22 → 15314.23 mm³ (-0.0130%), area +0.2220%, bounding box within 0.0000 mm
 - Faces: original 6 cylinder, 15 plane; rebuilt 10 cylinder, 34 plane
@@ -211,7 +211,7 @@ shelled lid, 2 mm walls, filleted top edges, two screw bosses inside.
 U channel with rounded wall tops, a long slot through both walls and four base holes.
 
 - STL: 19686 triangles
-- Plugin: u-channel: within tolerance; features: 4 extrude, 1 hole, 1 rectangular pattern, 2 edge round; volume +0.0132%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0264 mm; flex 7/9 ok; 5.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0085 mm (at [-39.142, 101.577, 15.448]), rebuilt → original 0.0094 mm (at [36.889, 17.879, 15.879])
 - Volume 68460.97 → 68460.97 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 12 cylinder, 14 plane; rebuilt 12 cylinder, 14 plane
@@ -224,7 +224,7 @@ U channel with rounded wall tops, a long slot through both walls and four base h
 base plate with three cross ribs, each with a V notch cut from the top.
 
 - STL: 1054 triangles
-- Plugin: ribbed-tray: within tolerance; features: 7 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 7/7 ok; 1.5 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [25.906, 52.0, 20.184]), rebuilt → original 0.0000 mm (at [25.906, 52.0, 20.184])
 - Volume 51960.00 → 51960.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 27 plane; rebuilt 27 plane
@@ -237,7 +237,7 @@ base plate with three cross ribs, each with a V notch cut from the top.
 base plate and two walls with windows, joined by three round rails across their tops.
 
 - STL: 28780 triangles
-- Plugin: rail-frame: within tolerance; slabs: 3 extrude; volume +0.0411%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0235 mm; fallback: the feature tree was 26.0000 mm from the STL, more than the tolerance; 2.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [27.81855, 77.768921, 37.994431]), rebuilt → original 0.0235 mm (at [4.0, 80.698681, 42.917508])
 - Volume 56990.09 → 56990.07 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 32 plane; rebuilt 9 cylinder, 38 plane
@@ -249,7 +249,7 @@ base plate and two walls with windows, joined by three round rails across their 
 U channel with three arches of round bars (posts and a top rail) standing on its walls.
 
 - STL: 79468 triangles
-- Plugin: arch-rack: outside tolerance; sides: 4 extrude, 1 side extrude, 1 outline trim; volume +0.1413%; stl->rebuilt 0.8458 mm, rebuilt->stl 2.9773 mm; flex 4/4 ok; 18.2 s
+- Plugin:     extra        7.59 mm2, max 0.829 mm at [-35.598484, 82.070152, 62.17128], box [-36.789772, 80.562325, 61.01128]..[-34.196968, 82.824417, 62.946827]
 - Deviation: original → rebuilt 0.8477 mm (at [-35.376, 47.91, 62.15]), rebuilt → original 2.9911 mm (at [-34.0, 20.0, 60.0])
 - Volume 64046.74 → 64071.05 mm³ (+0.0380%), area +0.7314%, bounding box within 0.0000 mm
 - Faces: original 9 cylinder, 28 plane; rebuilt 9 cylinder, 73 plane
@@ -263,7 +263,7 @@ U channel with three arches of round bars (posts and a top rail) standing on its
 six-pointed star plate with a centre hole.
 
 - STL: 1928 triangles
-- Plugin: star-plate: within tolerance; features: 1 extrude, 1 hole; volume -0.0156%; stl->rebuilt 0.0013 mm, rebuilt->stl 0.0202 mm; flex 2/2 ok; 1.2 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0012 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0089 mm (at [-4.258, 2.622, 0.79]), rebuilt → original 0.0070 mm (at [-3.647, 3.421, 0.594])
 - Volume 15368.76 → 15367.47 mm³ (-0.0084%), area -0.0059%, bounding box within 0.0010 mm
 - Faces: original 1 cylinder, 14 plane; rebuilt 1 cylinder, 14 plane
@@ -276,7 +276,7 @@ six-pointed star plate with a centre hole.
 plate with a keyhole opening (a round hole running into a slot) and rounded corners.
 
 - STL: 5432 triangles
-- Plugin: keyhole-plate: within tolerance; features: 1 extrude, 1 fillet; volume -0.0012%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0139 mm; flex 2/2 ok; 1.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0088 mm (at [25.019, 13.568, 3.779]), rebuilt → original 0.0084 mm (at [34.981, 13.562, 1.111])
 - Volume 11209.12 → 11209.12 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 6 cylinder, 8 plane; rebuilt 6 cylinder, 8 plane
@@ -288,9 +288,9 @@ plate with a keyhole opening (a round hole running into a slot) and rounded corn
 
 strip with three countersunk holes in a row.
 
-- STL: 6962 triangles
-- Plugin: countersunk-strip: within tolerance; features: 1 extrude, 1 countersunk hole, 1 rectangular pattern; volume -0.0147%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0165 mm; flex 4/4 ok; 2.6 s
-- Deviation: original → rebuilt 0.0000 mm (at [73.04, 8.908, 0.486]), rebuilt → original 0.0000 mm (at [73.04, 8.908, 0.486])
+- STL: 6954 triangles
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
+- Deviation: original → rebuilt 0.0000 mm (at [76.924, 11.161, 0.469]), rebuilt → original 0.0000 mm (at [76.924, 11.161, 0.469])
 - Volume 10370.58 → 10370.58 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cone, 3 cylinder, 6 plane; rebuilt 3 cone, 3 cylinder, 6 plane
 - Features: original 1 extrude, 1 countersunk hole, 1 pattern; rebuilt Base, Hole1, RectangularPattern1
@@ -302,7 +302,7 @@ strip with three countersunk holes in a row.
 block with a rectangular pocket and a round island boss standing in it.
 
 - STL: 2966 triangles
-- Plugin: pocket-island: within tolerance; features: 2 extrude; volume +0.0053%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0162 mm; flex 2/2 ok; 1.2 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0095 mm (at [38.27, 31.189, 14.1]), rebuilt → original 0.0096 mm (at [41.315, 21.981, 15.826])
 - Volume 53847.26 → 53847.26 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cylinder, 12 plane; rebuilt 1 cylinder, 12 plane
@@ -315,7 +315,7 @@ block with a rectangular pocket and a round island boss standing in it.
 block with three steps down its length.
 
 - STL: 142 triangles
-- Plugin: stepped-block: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [18.0, 0.0, 11.667]), rebuilt → original 0.0000 mm (at [18.0, 0.0, 11.667])
 - Volume 36000.00 → 36000.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 10 plane; rebuilt 10 plane
@@ -328,7 +328,7 @@ block with three steps down its length.
 block with a T slot running its length and two blind holes from the top.
 
 - STL: 6146 triangles
-- Plugin: t-slot-block: within tolerance; features: 3 extrude, 1 hole, 1 rectangular pattern; volume -0.0030%; stl->rebuilt 0.0001 mm, rebuilt->stl 0.0176 mm; flex 6/6 ok; 1.8 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0001 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0083 mm (at [68.715, 32.289, 23.454]), rebuilt → original 0.0088 mm (at [7.349, 3.595, 23.024])
 - Volume 79961.42 → 79961.42 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cylinder, 16 plane; rebuilt 2 cylinder, 16 plane
@@ -341,7 +341,7 @@ block with a T slot running its length and two blind holes from the top.
 dovetail-section bar with two through holes.
 
 - STL: 6088 triangles
-- Plugin: dovetail-slide: within tolerance; sides: 1 extrude, 1 hole, 1 rectangular pattern; volume -0.0064%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0161 mm; flex 3/3 ok; 1.8 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0070 mm (at [19.117, 22.339, 0.363]), rebuilt → original 0.0060 mm (at [17.658, 19.145, 1.827])
 - Volume 32168.76 → 32168.76 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cylinder, 6 plane; rebuilt 2 cylinder, 6 plane
@@ -355,7 +355,7 @@ dovetail-section bar with two through holes.
 L angle stiffened by a triangular gusset in the middle.
 
 - STL: 278 triangles
-- Plugin: gusset-angle: within tolerance; features: 3 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 3/3 ok; 1.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [2.5, 37.778, 0.0]), rebuilt → original 0.0000 mm (at [0.0, 40.0, -0.0])
 - Volume 24750.00 → 24750.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 11 plane; rebuilt 11 plane
@@ -368,7 +368,7 @@ L angle stiffened by a triangular gusset in the middle.
 plus-shaped plate with rounded inside corners and a hole in each arm.
 
 - STL: 8370 triangles
-- Plugin: cross-plate: within tolerance; features: 1 extrude, 1 fillet, 1 hole, 1 circular pattern; volume -0.0230%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0218 mm; flex 3/3 ok; 1.8 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [1.503, 32.593, 0.156]), rebuilt → original 0.0000 mm (at [1.503, 32.593, 0.156])
 - Volume 19034.18 → 19034.18 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 8 cylinder, 14 plane; rebuilt 8 cylinder, 14 plane
@@ -381,7 +381,7 @@ plus-shaped plate with rounded inside corners and a hole in each arm.
 flat washer with a chamfered outer top edge.
 
 - STL: 4142 triangles
-- Plugin: washer: within tolerance; turned: 1 revolve; volume +0.0236%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0076 mm; 1.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0082 mm (at [3.131, 1.05, -5.696]), rebuilt → original 0.0096 mm (at [6.555, 0.797, -13.492])
 - Volume 1710.73 → 1710.73 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cone, 2 cylinder, 2 plane; rebuilt 1 cone, 2 cylinder, 2 plane
@@ -393,7 +393,7 @@ flat washer with a chamfered outer top edge.
 round spacer with two flats across it and a bore.
 
 - STL: 20608 triangles
-- Plugin: flatted-spacer: within tolerance; features: 1 extrude, 1 hole; volume +0.0159%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0067 mm; flex 2/2 ok; 1.5 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0090 mm (at [-5.329, -8.462, 1.489]), rebuilt → original 0.0085 mm (at [-7.724, -6.351, 1.722])
 - Volume 6935.81 → 6935.81 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 4 plane; rebuilt 3 cylinder, 4 plane
@@ -406,7 +406,7 @@ round spacer with two flats across it and a bore.
 turned knob with a domed top, a grip step and a blind bore underneath.
 
 - STL: 21328 triangles
-- Plugin: domed-knob: within tolerance; turned: 1 revolve; volume +0.0516%; stl->rebuilt 0.0162 mm, rebuilt->stl 0.0105 mm; 3.2 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0008/0.0012/0.0012 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0099 mm (at [12.446, 19.949, 3.841]), rebuilt → original 0.0095 mm (at [1.036, 5.517, 2.815])
 - Volume 11961.64 → 11960.76 mm³ (-0.0073%), area -0.0037%, bounding box within 0.0012 mm
 - Faces: original 3 cylinder, 3 plane, 1 sphere; rebuilt 3 cylinder, 3 plane, 1 sphere
@@ -418,7 +418,7 @@ turned knob with a domed top, a grip step and a blind bore underneath.
 turned flat-belt pulley with a hub, a bore and a keyway along the bore.
 
 - STL: 12900 triangles
-- Plugin: keyed-pulley: outside tolerance; turned: 1 revolve, 1 outline trim; volume +0.0596%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.6000 mm; 2.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0461 mm (at [-1.5, 0.094, 4.872]), rebuilt → original 0.6000 mm (at [-0.9, 0.0, 4.918])
 - Volume 15134.64 → 15136.10 mm³ (+0.0097%), area +0.8048%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 6 plane; rebuilt 3 cylinder, 8 plane
@@ -431,7 +431,7 @@ turned flat-belt pulley with a hub, a bore and a keyway along the bore.
 round shaft with a keyway milled along its top and chamfered ends.
 
 - STL: 14468 triangles
-- Plugin: keyed-shaft: within tolerance; turned: 1 revolve, 1 pocket; volume +0.0778%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0115 mm; flex 1/1 ok; 3.2 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0099 mm (at [14.737, 6.543, 4.603]), rebuilt → original 0.0096 mm (at [59.0, 6.462, -4.716])
 - Volume 11585.37 → 11585.37 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 1 cylinder, 7 plane; rebuilt 2 cone, 1 cylinder, 7 plane
@@ -445,7 +445,7 @@ round shaft with a keyway milled along its top and chamfered ends.
 hex head on a round shank, the shank end chamfered.
 
 - STL: 10064 triangles
-- Plugin: hex-bolt-blank: within tolerance; features: 2 extrude, 1 edge chamfer; volume +0.0737%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0086 mm; flex 3/3 ok; 1.5 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0095 mm (at [4.39, 2.393, 30.206]), rebuilt → original 0.0096 mm (at [4.795, 1.416, 15.26])
 - Volume 4093.50 → 4093.51 mm³ (+0.0002%), area +0.0002%, bounding box within 0.0000 mm
 - Faces: original 1 cone, 1 cylinder, 9 plane; rebuilt 1 cone, 1 cylinder, 9 plane
@@ -458,7 +458,7 @@ hex head on a round shank, the shank end chamfered.
 tube with a flange at each end, each with four bolt holes.
 
 - STL: 35552 triangles
-- Plugin: flanged-pipe: within tolerance; features: 3 extrude, 2 hole, 1 circular pattern; volume +0.0525%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0499 mm; flex 5/5 ok; 3.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0099 mm (at [-23.742, -18.339, 6.0]), rebuilt → original 0.0099 mm (at [-1.337, -29.97, 0.0])
 - Volume 39357.87 → 39357.87 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 12 cylinder, 4 plane; rebuilt 12 cylinder, 4 plane
@@ -471,7 +471,7 @@ tube with a flange at each end, each with four bolt holes.
 thin-walled turned funnel: a cone of 2 mm wall running into a spout.
 
 - STL: 24086 triangles
-- Plugin: funnel: within tolerance; turned: 1 revolve; volume +0.0564%; stl->rebuilt 0.0097 mm, rebuilt->stl 0.0188 mm; 44.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0098 mm (at [-3.464, 18.405, 2.0]), rebuilt → original 0.0100 mm (at [-23.771, 50.0, -18.302])
 - Volume 7665.49 → 7665.49 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 2 cylinder, 2 plane; rebuilt 2 cone, 2 cylinder, 2 plane
@@ -484,7 +484,7 @@ thin-walled turned funnel: a cone of 2 mm wall running into a spout.
 turned pin with hemispherical ends and a retaining groove.
 
 - STL: 20262 triangles
-- Plugin: round-end-pin: within tolerance; turned: 1 revolve; volume +0.1552%; stl->rebuilt 0.0046 mm, rebuilt->stl 0.0093 mm; 2.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0095 mm (at [-1.328, 19.209, 4.82]), rebuilt → original 0.0095 mm (at [4.82, 18.154, -1.328])
 - Volume 3608.64 → 3608.64 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 2 plane, 2 sphere; rebuilt 3 cylinder, 2 plane, 2 sphere
@@ -496,7 +496,7 @@ turned pin with hemispherical ends and a retaining groove.
 open-topped box with rounded vertical corners and 2 mm walls.
 
 - STL: 19190 triangles
-- Plugin: open-box: within tolerance; features: 1 extrude, 2 fillet, 1 pocket; volume +0.0097%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0147 mm; flex 4/4 ok; 1.9 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0086 mm (at [54.866, 2.095, 15.06]), rebuilt → original 0.0088 mm (at [0.254, 4.273, 13.747])
 - Volume 15009.49 → 15009.49 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 8 cylinder, 11 plane; rebuilt 8 cylinder, 11 plane
@@ -508,7 +508,7 @@ open-topped box with rounded vertical corners and 2 mm walls.
 
 plate with a 5 degree drafted round boss and a hole through it.
 
-- STL: 9230 triangles
+- STL: 9258 triangles
 - Plugin: drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 90.8% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 90.8% of the surface; this version needs 70%)
 - **Failed:** drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 90.8% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 90.8% of the surface; this version needs 70%)
 
@@ -517,7 +517,7 @@ plate with a 5 degree drafted round boss and a hole through it.
 cube with all twelve edges chamfered.
 
 - STL: 404 triangles
-- Plugin: chamfered-cube: outside tolerance; features: 1 extrude, 2 edge chamfer; volume -0.0475%; stl->rebuilt 0.5807 mm, rebuilt->stl 0.4330 mm; flex 3/4 ok; 1.9 s
+- Plugin:     missing      1.89 mm2, max 0.581 mm at [0.0, 28.0, 28.0], box [0.0, 28.0, 28.0]..[1.0, 29.0, 29.0]
 - Deviation: original → rebuilt 0.5807 mm (at [30.0, 2.0, 2.0]), rebuilt → original 0.4932 mm (at [1.074, 1.623, 28.348])
 - Volume 26328.00 → 26315.48 mm³ (-0.0475%), area -0.2003%, bounding box within 0.0000 mm
 - Faces: original 18 plane; rebuilt 26 plane
@@ -530,21 +530,21 @@ cube with all twelve edges chamfered.
 cube with all twelve edges rounded.
 
 - STL: 43798 triangles
-- Plugin: filleted-cube: outside tolerance; sides: 1 extrude, 2 outline trim; volume +0.0662%; stl->rebuilt 0.5236 mm, rebuilt->stl 0.6766 mm; flex 1/1 ok; 14.6 s
+- Plugin:     extra        6.93 mm2, max 0.521 mm at [1.20395, 28.689093, 28.709145], box [0.137954, 27.546465, 27.566273]..[2.400928, 29.862045, 29.859764]
 - Deviation: original → rebuilt 0.5218 mm (at [1.295, 1.309, 1.202]), rebuilt → original 0.6768 mm (at [29.121, 29.121, 29.121])
 - Volume 26340.85 → 26354.28 mm³ (+0.0510%), area +0.2727%, bounding box within 0.0000 mm
 - Faces: original 12 cylinder, 6 plane, 8 sphere; rebuilt 12 cylinder, 6 plane
-- Features: original 1 extrude, 1 fillet; rebuilt Base, Z trim 1, Y trim 1
-- Dimensions: cube_size 30 → base_height; edge_radius 3 → **not found**
-- Flex test: 1/1 ok
-- Notes: built from the X side first / 1 outline trim(s) from the Z side / 1 outline trim(s) from the Y side
+- Features: original 1 extrude, 1 fillet; rebuilt Base, Fillet 1, Z trim 1, X trim 1
+- Dimensions: cube_size 30 → base_height; edge_radius 3 → fillet_1_radius
+- Flex test: 1/2 ok (failed: fillet_1_radius +10%)
+- Notes: built from the Y side first / 1 outline trim(s) from the Z side / 1 outline trim(s) from the X side
 
 ### hinge-leaf
 
 hinge leaf: a plate with a gapped knuckle along one edge and a pin hole through it.
 
 - STL: 23140 triangles
-- Plugin: hinge-leaf: within tolerance; features: 3 extrude, 1 hole; volume +0.0317%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0117 mm; flex 4/4 ok; 2.0 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0099 mm (at [44.064, -0.041, 8.0]), rebuilt → original 0.0098 mm (at [3.573, 1.478, 4.256])
 - Volume 5733.54 → 5733.54 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 8 plane; rebuilt 4 cylinder, 8 plane
@@ -557,7 +557,7 @@ hinge leaf: a plate with a gapped knuckle along one edge and a pin hole through 
 base plate with a round boss lying across it, bored through, and two base holes.
 
 - STL: 13274 triangles
-- Plugin: bearing-housing: within tolerance; sides: 1 extrude, 2 hole, 1 rectangular pattern; volume -0.0037%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0194 mm; flex 4/4 ok; 2.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0092 mm (at [6.118, 1.293, 20.859]), rebuilt → original 0.0099 mm (at [4.435, 9.083, 40.067])
 - Volume 54440.26 → 54440.26 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 9 plane; rebuilt 4 cylinder, 9 plane
@@ -571,7 +571,7 @@ base plate with a round boss lying across it, bored through, and two base holes.
 plate with a 3 x 3 grid of square windows.
 
 - STL: 576 triangles
-- Plugin: lattice-plate: within tolerance; features: 1 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [4.333, 4.333, 0.0]), rebuilt → original 0.0000 mm (at [4.333, 4.333, 0.0])
 - Volume 16384.00 → 16384.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 42 plane; rebuilt 42 plane
@@ -584,7 +584,7 @@ plate with a 3 x 3 grid of square windows.
 disc with six radial slots round a centre hole.
 
 - STL: 15590 triangles
-- Plugin: slotted-disc: within tolerance; features: 1 extrude, 1 hole; volume +0.0166%; stl->rebuilt 0.0037 mm, rebuilt->stl 0.0168 mm; flex 2/2 ok; 2.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0002/0.0006 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0096 mm (at [-0.14, -40.0, 1.536]), rebuilt → original 0.0097 mm (at [-16.166, -30.708, 4.305])
 - Volume 20839.02 → 20838.69 mm³ (-0.0016%), area -0.0011%, bounding box within 0.0000 mm
 - Faces: original 14 cylinder, 14 plane; rebuilt 14 cylinder, 18 plane
@@ -597,7 +597,7 @@ disc with six radial slots round a centre hole.
 cable clip: a split ring standing on a flat tab with a screw hole.
 
 - STL: 9952 triangles
-- Plugin: cable-clip: within tolerance; sides: 1 extrude, 1 hole; volume +0.0172%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0068 mm; flex 2/2 ok; 1.9 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0097 mm (at [-3.556, 5.526, 14.03]), rebuilt → original 0.0093 mm (at [4.011, 3.048, 13.737])
 - Volume 1198.43 → 1198.43 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 9 plane; rebuilt 4 cylinder, 9 plane
@@ -611,7 +611,7 @@ cable clip: a split ring standing on a flat tab with a screw hole.
 three square plates meeting at a corner, a hole in each.
 
 - STL: 6544 triangles
-- Plugin: corner-bracket: within tolerance; sides: 2 extrude, 3 hole; volume -0.0056%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0104 mm; flex 5/5 ok; 2.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0049 mm (at [26.961, 0.296, 24.457]), rebuilt → original 0.0056 mm (at [26.913, 0.333, 24.717])
 - Volume 17004.71 → 17004.71 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 9 plane; rebuilt 3 cylinder, 9 plane
@@ -625,7 +625,7 @@ three square plates meeting at a corner, a hole in each.
 round bar with two holes drilled across it at right angles, at different heights.
 
 - STL: 30162 triangles
-- Plugin: cross-drilled: within tolerance; sides: 1 extrude, 2 hole; volume +0.0249%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0393 mm; flex 3/3 ok; 3.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0094 mm (at [13.38, 6.781, 37.469]), rebuilt → original 0.0095 mm (at [-14.78, 2.561, 7.208])
 - Volume 25285.46 → 25285.46 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 2 plane; rebuilt 3 cylinder, 2 plane
@@ -639,7 +639,7 @@ round bar with two holes drilled across it at right angles, at different heights
 wedge block with a sloped top and a hole through its base.
 
 - STL: 3064 triangles
-- Plugin: wedge: within tolerance; sides: 1 extrude, 1 hole; volume -0.0023%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0137 mm; flex 3/3 ok; 1.4 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0061 mm (at [42.298, 17.95, 7.488]), rebuilt → original 0.0049 mm (at [42.313, 17.956, 7.451])
 - Volume 35597.88 → 35597.88 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cylinder, 7 plane; rebuilt 1 cylinder, 7 plane
@@ -653,7 +653,7 @@ wedge block with a sloped top and a hole through its base.
 rectangular tube with rounded corners inside and out.
 
 - STL: 38926 triangles
-- Plugin: rect-tube: within tolerance; features: 1 extrude, 2 fillet; volume +0.0174%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0139 mm; flex 3/3 ok; 2.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0088 mm (at [36.264, 3.45, 68.971]), rebuilt → original 0.0088 mm (at [36.264, 21.55, 68.971])
 - Volume 23518.14 → 23518.14 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 8 cylinder, 10 plane; rebuilt 8 cylinder, 10 plane
@@ -666,7 +666,7 @@ rectangular tube with rounded corners inside and out.
 turned standoff with a relief groove, chamfered ends and a tapping hole each end.
 
 - STL: 24782 triangles
-- Plugin: grooved-standoff: within tolerance; turned: 1 revolve; volume +0.0495%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0069 mm; 3.4 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0098 mm (at [-0.572, 10.0, -2.021]), rebuilt → original 0.0099 mm (at [1.63, 20.0, 1.324])
 - Volume 3023.66 → 3023.66 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cone, 5 cylinder, 6 plane; rebuilt 2 cone, 5 cylinder, 6 plane
@@ -678,7 +678,7 @@ turned standoff with a relief groove, chamfered ends and a tapping hole each end
 U-shaped handle with rounded inside corners and a screw hole in each foot.
 
 - STL: 6414 triangles
-- Plugin: u-handle: within tolerance; features: 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round; volume -0.0193%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0169 mm; flex 6/6 ok; 1.8 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0095 mm (at [74.782, 6.379, 5.0]), rebuilt → original 0.0095 mm (at [74.782, 5.621, 5.0])
 - Volume 9107.56 → 9107.56 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 14 plane; rebuilt 4 cylinder, 14 plane
@@ -691,7 +691,7 @@ U-shaped handle with rounded inside corners and a screw hole in each foot.
 snap-fit hook: a thin cantilever on a base with a sloped catch at its tip.
 
 - STL: 134 triangles
-- Plugin: snap-hook: within tolerance; features: 1 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [0.0, 0.0, 6.0]), rebuilt → original 0.0000 mm (at [1.0, 1.333, 6.0])
 - Volume 1536.00 → 1536.00 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 12 plane; rebuilt 12 plane
@@ -704,7 +704,7 @@ snap-fit hook: a thin cantilever on a base with a sloped catch at its tip.
 heat sink: a base plate with eight thin fins.
 
 - STL: 1842 triangles
-- Plugin: heat-sink: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [3.99, 13.273, 0.0]), rebuilt → original 0.0000 mm (at [6.0, 10.902, 10.248])
 - Volume 20800.00 → 20800.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 38 plane; rebuilt 38 plane
@@ -717,7 +717,7 @@ heat sink: a base plate with eight thin fins.
 block with a large 45 degree chamfer along one top edge and a pocket in one side.
 
 - STL: 142 triangles
-- Plugin: sloped-block: within tolerance; features: 3 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 3/3 ok; 1.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [28.74, 31.542, 0.0]), rebuilt → original 0.0000 mm (at [14.627, 25.335, 0.0])
 - Volume 66480.00 → 66480.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 12 plane; rebuilt 12 plane
@@ -730,7 +730,7 @@ block with a large 45 degree chamfer along one top edge and a pocket in one side
 plate with rounded corners and its whole top edge rounded.
 
 - STL: 16742 triangles
-- Plugin: round-top-plate: outside tolerance; features: 1 extrude, 1 fillet, 1 edge round; volume +0.2734%; stl->rebuilt 0.5817 mm, rebuilt->stl 0.8398 mm; flex 3/3 ok; 3.3 s
+- Plugin:     extra       18.16 mm2, max 0.521 mm at [3.438374, 2.075377, 7.348209], box [0.260141, 0.131414, 6.467373]..[7.065842, 6.650887, 7.890109]
 - Deviation: original → rebuilt 0.5889 mm (at [76.462, 2.084, 7.41]), rebuilt → original 0.8354 mm (at [75.17, 49.342, 8.0])
 - Volume 31351.51 → 31431.78 mm³ (+0.2560%), area +0.8594%, bounding box within 0.0050 mm
 - Faces: original 8 cylinder, 4 other, 6 plane; rebuilt 8 cylinder, 7 plane
@@ -744,7 +744,7 @@ plate with rounded corners and its whole top edge rounded.
 block with all four top edges chamfered, the vertical edges left sharp.
 
 - STL: 302 triangles
-- Plugin: chamfer-top-block: within tolerance; features: 1 extrude, 1 edge chamfer; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 2/2 ok; 1.1 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [10.5, 39.333, 18.667]), rebuilt → original 0.0000 mm (at [10.5, 39.333, 18.667])
 - Volume 47610.67 → 47610.67 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 10 plane; rebuilt 10 plane
@@ -757,7 +757,7 @@ block with all four top edges chamfered, the vertical edges left sharp.
 plate with a round boss, a concave fillet round its foot and its top edge rounded.
 
 - STL: 9728 triangles
-- Plugin: filleted-boss: within tolerance; features: 2 extrude, 2 edge round; volume +0.0060%; stl->rebuilt 0.0121 mm, rebuilt->stl 0.0145 mm; flex 4/4 ok; 1.7 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0094 mm (at [4.991, -8.666, 17.277]), rebuilt → original 0.0093 mm (at [7.812, -6.243, 10.072])
 - Volume 26412.55 → 26412.55 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cylinder, 2 other, 7 plane; rebuilt 1 cylinder, 2 other, 7 plane
@@ -770,9 +770,9 @@ plate with a round boss, a concave fillet round its foot and its top edge rounde
 plate with four holes, each with its top edge chamfered.
 
 - STL: 15008 triangles
-- Plugin: chamfered-holes: within tolerance; features: 1 extrude, 1 countersunk hole, 1 rectangular pattern; volume -0.0135%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0158 mm; flex 5/5 ok; 3.6 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0095 mm (at [58.143, 9.525, 4.566]), rebuilt → original 0.0097 mm (at [51.745, 25.675, 0.424])
-- Volume 20737.05 → 20737.05 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
+- Volume 20737.05 → 20737.05 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 4 cone, 4 cylinder, 6 plane; rebuilt 4 cone, 4 cylinder, 6 plane
 - Features: original 1 extrude, 1 hole, 1 pattern, 1 chamfer; rebuilt Base, Hole1, RectangularPattern1
 - Dimensions: plate_length 70 → **not found**; plate_width 40 → hole_1_spacing_1; plate_thickness 8 → base_height; hole_diameter 8 → base_height; hole_chamfer 1 → **not found**
@@ -783,7 +783,7 @@ plate with four holes, each with its top edge chamfered.
 block with one edge chamfered unequally: 6 mm one way, 3 mm the other.
 
 - STL: 120 triangles
-- Plugin: two-distance-chamfer: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [0.0, 30.0, 0.0]), rebuilt → original 0.0000 mm (at [18.408, 27.646, 0.0])
 - Volume 37050.00 → 37050.00 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 7 plane; rebuilt 7 plane
@@ -796,7 +796,7 @@ block with one edge chamfered unequally: 6 mm one way, 3 mm the other.
 block with a pocket whose vertical corners are rounded and whose floor edges are filleted.
 
 - STL: 12204 triangles
-- Plugin: filleted-pocket: within tolerance; features: 1 extrude, 1 pocket, 1 fillet, 1 edge round; volume -0.0068%; stl->rebuilt 0.0022 mm, rebuilt->stl 0.0140 mm; flex 4/4 ok; 2.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [57.294, 39.012, 12.172]), rebuilt → original 0.0000 mm (at [57.294, 39.012, 12.172])
 - Volume 55435.12 → 55435.12 mm³ (-0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 8 cylinder, 4 other, 11 plane; rebuilt 8 cylinder, 4 other, 11 plane
@@ -809,7 +809,7 @@ block with a pocket whose vertical corners are rounded and whose floor edges are
 block with one top edge rounded and the next one chamfered.
 
 - STL: 4676 triangles
-- Plugin: round-and-chamfer: within tolerance; features: 1 extrude, 1 fillet; volume +0.0024%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0130 mm; flex 2/2 ok; 1.2 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [0.928, 3.064, 29.606]), rebuilt → original 0.0000 mm (at [0.928, 3.064, 29.606])
 - Volume 59331.75 → 59331.75 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cylinder, 7 plane; rebuilt 1 cylinder, 7 plane
@@ -822,7 +822,7 @@ block with one top edge rounded and the next one chamfered.
 L bracket bent like sheet: inside bend R4, outside bend R8.
 
 - STL: 5622 triangles
-- Plugin: bent-bracket: within tolerance; features: 1 extrude, 2 fillet; volume +0.0094%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0115 mm; flex 3/3 ok; 1.3 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0000 mm (at [11.759, 4.0, 31.007]), rebuilt → original 0.0000 mm (at [11.759, 4.0, 31.007])
 - Volume 8810.97 → 8810.97 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 2 cylinder, 8 plane; rebuilt 2 cylinder, 8 plane
@@ -835,7 +835,7 @@ L bracket bent like sheet: inside bend R4, outside bend R8.
 plate with a through slot whose top edges are rounded.
 
 - STL: 8958 triangles
-- Plugin: rounded-slot: outside tolerance; features: 1 extrude; volume +0.2192%; stl->rebuilt 0.4393 mm, rebuilt->stl 0.6344 mm; flex 1/1 ok; 1.3 s
+- Plugin:     extra      142.77 mm2, max 0.439 mm at [50.654682, 25.399797, 7.56066], box [13.990662, 13.949003, 6.949003]..[56.009338, 26.050997, 7.93443]
 - Deviation: original → rebuilt 0.4429 mm (at [20.417, 25.443, 7.557]), rebuilt → original 0.6276 mm (at [49.531, 14.999, 8.0])
 - Volume 19326.52 → 19368.89 mm³ (+0.2192%), area +0.7922%, bounding box within 0.0000 mm
 - Faces: original 4 cylinder, 2 other, 8 plane; rebuilt 2 cylinder, 8 plane
@@ -849,7 +849,7 @@ plate with a through slot whose top edges are rounded.
 round puck with its top edge rounded and its bottom edge chamfered.
 
 - STL: 19002 triangles
-- Plugin: round-puck: within tolerance; features: 1 extrude, 1 edge round, 1 edge chamfer; volume +0.0299%; stl->rebuilt 0.0045 mm, rebuilt->stl 0.0086 mm; flex 3/3 ok; 1.9 s
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions
 - Deviation: original → rebuilt 0.0098 mm (at [16.357, 11.508, 2.812]), rebuilt → original 0.0098 mm (at [-0.012, 20.0, 3.092])
 - Volume 18477.14 → 18477.14 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
 - Faces: original 1 cone, 1 cylinder, 1 other, 2 plane; rebuilt 1 cone, 1 cylinder, 1 other, 2 plane

@@ -29,8 +29,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "mount-plate: within tolerance; features: 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern; volume -0.0124%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0199 mm; flex 6/6 ok; 2.4 s",
-  "seconds": 2.5,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -180,7 +180,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 61667.18097891019
      },
-     "ms": 135.3,
+     "ms": 122.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -200,7 +200,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58691.88475367275
      },
-     "ms": 135.1,
+     "ms": 119.2,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -220,7 +220,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58611.08030691434
      },
-     "ms": 143.2,
+     "ms": 132.4,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -240,7 +240,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58834.197156577226
      },
-     "ms": 104.4,
+     "ms": 88.1,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     },
@@ -260,7 +260,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58730.82211090592
      },
-     "ms": 104.2,
+     "ms": 89.9,
      "name": "hole_1_spacing_2 +10%",
      "ok": true
     },
@@ -280,15 +280,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58251.85489493962
      },
-     "ms": 33.1,
+     "ms": 30.4,
      "name": "hole_2_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 15,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.00338540064098771,
+    "rebuilt_to_stl": {
+     "at": [
+      7.766384,
+      54.740059,
+      3.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.019867457111790384,
+     "mean_mm": 0.0015663751135202456,
+     "p50_mm": 0.0,
+     "p95_mm": 0.009345563633034567,
+     "p99_mm": 0.014558107497971623,
+     "samples": 13170
+    },
+    "stl_facet_sag_mm": 0.01748078388155605,
+    "stl_to_rebuilt": {
+     "at": [
+      79.502335,
+      53.150734,
+      3.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.835490590908819e-06,
+     "mean_mm": 5.046775200732637e-07,
+     "p50_mm": 1.1536293875735737e-07,
+     "p95_mm": 2.2139771207463355e-06,
+     "p99_mm": 3.1042492274480082e-06,
+     "samples": 5087
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "l-bracket",
@@ -319,15 +359,15 @@
     "hole": 4
    }
   },
-  "plugin_summary": "l-bracket: within tolerance; sides: 1 extrude, 2 hole, 2 rectangular pattern; volume -0.0164%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0150 mm; flex 5/5 ok; 3.3 s",
-  "seconds": 3.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
   "sketches": "constrained",
   "rebuilt": {
-   "volume_mm3": 17567.93150696248,
-   "area_mm2": 8587.420322103982,
+   "volume_mm3": 17567.931506962483,
+   "area_mm2": 8587.42032210398,
    "bbox": {
     "max": [
      40.0,
@@ -346,11 +386,13 @@
    },
    "features": {
     "extrude": 1,
+    "fillet": 1,
     "hole": 2,
     "rectangular pattern": 2
    },
    "feature_names": [
     "Base",
+    "Fillet 1",
     "Hole1",
     "RectangularPattern1",
     "Hole2",
@@ -360,6 +402,10 @@
     {
      "name": "base_height",
      "value": 40.0
+    },
+    {
+     "name": "fillet_1_radius",
+     "value": 4.0
     },
     {
      "name": "hole_1_diameter",
@@ -383,29 +429,29 @@
    "max_deviation_mm": 0.007762,
    "measured_by": "the compare tool",
    "original_to_rebuilt": {
-    "max_mm": 0.007239,
-    "mean_mm": 0.000492,
+    "max_mm": 0.005323,
+    "mean_mm": 4e-06,
     "at": [
-     16.13,
-     6.086,
-     6.26
+     10.31,
+     4.797,
+     27.27
     ],
     "beyond": 0,
     "samples": 27120
    },
    "rebuilt_to_original": {
     "max_mm": 0.007762,
-    "mean_mm": 0.000493,
+    "mean_mm": 5e-06,
     "at": [
      9.714,
      4.444,
      27.265
     ],
     "beyond": 0,
-    "samples": 27144
+    "samples": 27111
    },
-   "volume_difference_percent": -2.0708065748377478e-14,
-   "area_difference_percent": 0.0,
+   "volume_difference_percent": 0.0,
+   "area_difference_percent": -2.1182023649917142e-14,
    "bbox_error_mm": 0.0
   },
   "faces_match": true,
@@ -428,7 +474,7 @@
    },
    "bend_radius": {
     "value": 4,
-    "parameter": null
+    "parameter": "fillet_1_radius"
    },
    "base_hole_diameter": {
     "value": 6.5,
@@ -439,11 +485,11 @@
     "parameter": "hole_1_diameter_2"
    }
   },
-  "dimensions_found": 3,
+  "dimensions_found": 4,
   "flex_test": {
    "baseline": {
     "bodies": 2,
-    "mass_g": 45.32898156406624,
+    "mass_g": 45.32898156406625,
     "open_bodies_skipped": 0,
     "unmeasured_bodies": 0,
     "volume_mm3": 35138.74539850096
@@ -465,7 +511,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36952.47991604352
      },
-     "ms": 152.1,
+     "ms": 137.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -480,13 +526,73 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 45.239088620925045,
+      "mass_g": 45.366188372089056,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 35167.58788534035
+     },
+     "ms": 129.1,
+     "name": "fillet_1_radius +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 45.23908862092505,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
       "volume_mm3": 35069.06094645352
      },
-     "ms": 140.1,
+     "ms": 119.8,
      "name": "hole_1_diameter +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 45.328981564066254,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 35138.74539850096
+     },
+     "ms": 95.8,
+     "name": "hole_1_spacing_1 +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 45.26462034442078,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 35088.85298017114
+     },
+     "ms": 66.4,
+     "name": "hole_1_diameter_2 +10%",
      "ok": true
     },
     {
@@ -505,47 +611,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35138.74539850096
      },
-     "ms": 114.7,
-     "name": "hole_1_spacing_1 +10%",
-     "ok": true
-    },
-    {
-     "diagnostics": {
-      "failed": [],
-      "joints_flipped": [],
-      "joints_lost": [],
-      "sketches_failed": [],
-      "sketches_flipped": [],
-      "warned": []
-     },
-     "metrics": {
-      "bodies": 2,
-      "mass_g": 45.26462034442077,
-      "open_bodies_skipped": 0,
-      "unmeasured_bodies": 0,
-      "volume_mm3": 35088.85298017114
-     },
-     "ms": 72.5,
-     "name": "hole_1_diameter_2 +10%",
-     "ok": true
-    },
-    {
-     "diagnostics": {
-      "failed": [],
-      "joints_flipped": [],
-      "joints_lost": [],
-      "sketches_failed": [],
-      "sketches_flipped": [],
-      "warned": []
-     },
-     "metrics": {
-      "bodies": 2,
-      "mass_g": 45.32898156406624,
-      "open_bodies_skipped": 0,
-      "unmeasured_bodies": 0,
-      "volume_mm3": 35138.74539850096
-     },
-     "ms": 49.6,
+     "ms": 40.2,
      "name": "hole_1_spacing_1_2 +10%",
      "ok": true
     }
@@ -556,8 +622,48 @@
    "2 feature(s) from the Z side",
    "2 feature(s) from the Y side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 13,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      28.728655,
+      2.5,
+      32.438479
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.015042954172326114,
+     "mean_mm": 0.0012230587967202058,
+     "p50_mm": 0.0,
+     "p95_mm": 0.008438644049605353,
+     "p99_mm": 0.013121715809275243,
+     "samples": 34326
+    },
+    "stl_facet_sag_mm": 0.013255937768211101,
+    "stl_to_rebuilt": {
+     "at": [
+      32.457958,
+      34.126247,
+      2.986111
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.053866917872682e-06,
+     "mean_mm": 2.7227031412353956e-07,
+     "p50_mm": 1.2012156824781073e-07,
+     "p95_mm": 1.2174643937434837e-06,
+     "p99_mm": 1.6517905545576639e-06,
+     "samples": 5983
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "flanged-bushing",
@@ -590,8 +696,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "flanged-bushing: within tolerance; turned: 1 revolve, 1 hole, 1 circular pattern; volume +0.0134%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0130 mm; flex 1/1 ok; 4.1 s",
-  "seconds": 4.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 4.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -719,7 +825,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 24853.258328706914
      },
-     "ms": 179.0,
+     "ms": 151.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -728,8 +834,48 @@
   "notes": [
    "side extrusion(s) from the (1.00, 0.00, 0.02) side were tried and taken out again: they made the rebuild no closer to the STL"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.008382459364649493,
+    "rebuilt_to_stl": {
+     "at": [
+      -11.889007,
+      25.0,
+      -1.628345
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.01297113079262839,
+     "mean_mm": 0.0024670746559661842,
+     "p50_mm": 0.0015254152198818161,
+     "p95_mm": 0.008009036551884192,
+     "p99_mm": 0.010326895101021995,
+     "samples": 12322
+    },
+    "stl_facet_sag_mm": 0.011795213433469343,
+    "stl_to_rebuilt": {
+     "at": [
+      -19.248035,
+      0.748677,
+      0.093981
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 9.502745594858197e-07,
+     "mean_mm": 1.6612482236344532e-07,
+     "p50_mm": 1.1162045820967137e-07,
+     "p95_mm": 5.358888031103959e-07,
+     "p99_mm": 8.238342994459913e-07,
+     "samples": 11223
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "v-pulley",
@@ -759,8 +905,8 @@
     "revolve": 1
    }
   },
-  "plugin_summary": "v-pulley: within tolerance; turned: 1 revolve; volume +0.0336%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0135 mm; 3.3 s",
-  "seconds": 3.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -852,8 +998,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 9,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.004628377145393404,
+    "rebuilt_to_stl": {
+     "at": [
+      11.052424,
+      7.0,
+      -12.916807
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013534976465025519,
+     "mean_mm": 0.0020514695983855783,
+     "p50_mm": 0.0008189230113833645,
+     "p95_mm": 0.008046483757504112,
+     "p99_mm": 0.010319379017763045,
+     "samples": 14649
+    },
+    "stl_facet_sag_mm": 0.012396776341210725,
+    "stl_to_rebuilt": {
+     "at": [
+      -1.319355,
+      5.830033,
+      16.948727
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.3442441648692238e-06,
+     "mean_mm": 1.3065822241509447e-07,
+     "p50_mm": 7.167488336179417e-08,
+     "p95_mm": 4.6030177614482924e-07,
+     "p99_mm": 7.451341126341049e-07,
+     "samples": 9137
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "stepped-shaft",
@@ -886,7 +1072,7 @@
     "fillet": 1
    }
   },
-  "plugin_summary": "stepped-shaft: within tolerance; turned: 1 revolve, 1 fillet; volume +0.1401%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0188 mm; flex 1/1 ok; 5.3 s",
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
   "seconds": 5.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
@@ -944,14 +1130,14 @@
    },
    "rebuilt_to_original": {
     "max_mm": 0.00988,
-    "mean_mm": 0.002227,
+    "mean_mm": 0.002228,
     "at": [
      -6.298,
      66.446,
      4.933
     ],
     "beyond": 0,
-    "samples": 53648
+    "samples": 53651
    },
    "volume_difference_percent": 1.4618758777927371e-05,
    "area_difference_percent": 7.842178244477103e-06,
@@ -1018,7 +1204,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40520.6953829157
      },
-     "ms": 47.9,
+     "ms": 40.4,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -1029,8 +1215,48 @@
    "(0.51, 0.00, 0.86) trim 2 was tried in a copy and left out: it changes nothing",
    "(0.98, 0.00, 0.20) addition 3 was tried in a copy and left out: it would not rebuild cleanly ([{\"error\":\"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: stage_failed: merging the other operand into the primary failed: the vertex related to the other edge use's vertex is not an end of the primary edge, though that edge was made or related between the vertices related to the other edge's ends\",\"feature\":16,\"name\":\"(0.98, 0.00, 0.20) addition 3\"}])"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.006195071125499692,
+    "rebuilt_to_stl": {
+     "at": [
+      4.242641,
+      82.0,
+      -4.242641
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.01876249273518448,
+     "mean_mm": 0.004672693034620404,
+     "p50_mm": 0.004363517705203148,
+     "p95_mm": 0.011475356948089037,
+     "p99_mm": 0.013953494410150534,
+     "samples": 10063
+    },
+    "stl_facet_sag_mm": 0.017523848741783254,
+    "stl_to_rebuilt": {
+     "at": [
+      0.12953,
+      30.191608,
+      8.76548
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.3426728326937365e-06,
+     "mean_mm": 5.528812537583347e-07,
+     "p50_mm": 5.732296648464086e-07,
+     "p95_mm": 9.289678963853021e-07,
+     "p99_mm": 1.1032167392954761e-06,
+     "samples": 9597
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "pillow-block",
@@ -1060,8 +1286,8 @@
     "hole": 3
    }
   },
-  "plugin_summary": "pillow-block: within tolerance; sides: 1 extrude, 2 hole, 1 rectangular pattern; volume -0.0006%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0182 mm; flex 4/4 ok; 2.6 s",
-  "seconds": 2.7,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -1205,7 +1431,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108350.71602548542
      },
-     "ms": 129.4,
+     "ms": 109.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1225,7 +1451,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 101816.39762740262
      },
-     "ms": 112.6,
+     "ms": 94.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -1245,7 +1471,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 102844.75871264708
      },
-     "ms": 86.0,
+     "ms": 76.2,
      "name": "hole_1_diameter_2 +10%",
      "ok": true
     },
@@ -1265,7 +1491,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 103147.37424025145
      },
-     "ms": 53.8,
+     "ms": 49.0,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
@@ -1275,8 +1501,48 @@
    "built from the Y side first",
    "2 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.003032377367677051,
+    "rebuilt_to_stl": {
+     "at": [
+      0.802444,
+      0.0,
+      45.982105
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.018209534024395454,
+     "mean_mm": 0.0015349389543819092,
+     "p50_mm": 0.0,
+     "p95_mm": 0.008667025327721734,
+     "p99_mm": 0.013064754380897232,
+     "samples": 25853
+    },
+    "stl_facet_sag_mm": 0.016679806302254185,
+    "stl_to_rebuilt": {
+     "at": [
+      35.249996,
+      14.995965,
+      7.89426
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.8992615080648534e-06,
+     "mean_mm": 3.9825703068735966e-07,
+     "p50_mm": 2.3635466206428646e-07,
+     "p95_mm": 1.3432497567578139e-06,
+     "p99_mm": 1.6944330178958467e-06,
+     "samples": 7069
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "clamp-block",
@@ -1307,8 +1573,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "clamp-block: within tolerance; sides: 1 extrude, 2 outline trim, 1 counterbored hole; volume -0.0169%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0140 mm; flex 4/4 ok; 3.8 s",
-  "seconds": 4.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -1456,7 +1722,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114191.91521926424
      },
-     "ms": 99.8,
+     "ms": 103.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1476,7 +1742,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108400.83719382728
      },
-     "ms": 56.8,
+     "ms": 52.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -1496,7 +1762,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108532.9077854888
      },
-     "ms": 50.0,
+     "ms": 44.3,
      "name": "hole_1_cb_diameter +10%",
      "ok": true
     },
@@ -1516,7 +1782,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108587.98383169706
      },
-     "ms": 50.9,
+     "ms": 42.5,
      "name": "hole_1_cb_depth +10%",
      "ok": true
     }
@@ -1527,8 +1793,48 @@
    "2 outline trim(s) from the X side",
    "1 feature(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 17,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.002209708691207961,
+    "rebuilt_to_stl": {
+     "at": [
+      23.0,
+      15.63826,
+      29.325094
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.01398885340317723,
+     "mean_mm": 0.001622116822811079,
+     "p50_mm": 3.463380999044946e-15,
+     "p95_mm": 0.007795663505392359,
+     "p99_mm": 0.010254679399670428,
+     "samples": 52948
+    },
+    "stl_facet_sag_mm": 0.012333404543071858,
+    "stl_to_rebuilt": {
+     "at": [
+      45.277779,
+      17.74362,
+      36.180016
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.9626051868115724e-06,
+     "mean_mm": 4.2307823211750554e-07,
+     "p50_mm": 3.452363368516842e-07,
+     "p95_mm": 1.2219698750648433e-06,
+     "p99_mm": 1.6294553888407393e-06,
+     "samples": 11124
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "hex-standoff",
@@ -1559,8 +1865,8 @@
     "chamfer": 2
    }
   },
-  "plugin_summary": "hex-standoff: within tolerance; features: 1 extrude, 1 hole, 1 edge chamfer; volume -0.0282%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0047 mm; flex 3/3 ok; 1.4 s",
-  "seconds": 1.6,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -1689,7 +1995,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3052.846788899613
      },
-     "ms": 48.5,
+     "ms": 42.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1709,7 +2015,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2849.1620177480363
      },
-     "ms": 41.0,
+     "ms": 36.5,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -1729,15 +2035,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2907.0315627926125
      },
-     "ms": 19.5,
+     "ms": 16.8,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      2.015039,
+      0.591285,
+      0.588235
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.00471418028314182,
+     "mean_mm": 0.0005009772215000721,
+     "p50_mm": 1.057625058757969e-06,
+     "p95_mm": 0.002240867551722239,
+     "p99_mm": 0.003154314571589644,
+     "samples": 17328
+    },
+    "stl_facet_sag_mm": 0.0042384752614346155,
+    "stl_to_rebuilt": {
+     "at": [
+      5.773503,
+      0.0,
+      18.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.447986495734966e-06,
+     "mean_mm": 4.5293964418367304e-08,
+     "p50_mm": 3.0601474243496796e-08,
+     "p95_mm": 9.772180264988606e-08,
+     "p99_mm": 3.321445789516986e-07,
+     "samples": 6396
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "slotted-link",
@@ -1767,8 +2113,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "slotted-link: within tolerance; features: 1 extrude, 1 hole, 1 rectangular pattern; volume +0.0022%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0191 mm; flex 3/3 ok; 1.7 s",
-  "seconds": 1.9,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -1899,7 +2245,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20227.245571481715
      },
-     "ms": 147.0,
+     "ms": 125.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1919,7 +2265,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19137.3641757519
      },
-     "ms": 74.6,
+     "ms": 70.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -1939,15 +2285,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19332.84633350424
      },
-     "ms": 41.4,
+     "ms": 38.6,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      56.511281,
+      2.591531,
+      3.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.019104540435196115,
+     "mean_mm": 0.0026967906444376167,
+     "p50_mm": 4.440892098500626e-16,
+     "p95_mm": 0.01157815583393711,
+     "p99_mm": 0.014300684740607856,
+     "samples": 10801
+    },
+    "stl_facet_sag_mm": 0.016857457068683246,
+    "stl_to_rebuilt": {
+     "at": [
+      76.016449,
+      -0.362342,
+      0.666667
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.677095491649851e-06,
+     "mean_mm": 3.559631097516956e-07,
+     "p50_mm": 5.102782729693445e-08,
+     "p95_mm": 1.9392407981655424e-06,
+     "p99_mm": 3.069462141347401e-06,
+     "samples": 3227
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "enclosure-lid",
@@ -1980,8 +2366,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "enclosure-lid: outside tolerance; sides: 3 extrude, 1 hole, 1 rectangular pattern, 2 side extrude, 5 outline trim; volume +0.0155%; stl->rebuilt 0.6928 mm, rebuilt->stl 1.0078 mm; flex 6/6 ok; 10.8 s",
-  "seconds": 10.9,
+  "plugin_summary": "    mixed        0.74 mm2, max 0.104 mm at [0.0, 0.210635, 13.104284], box [0.0, 0.115803, 12.825475]..[2.069717, 0.290347, 13.287547]",
+  "seconds": 10.3,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sides",
@@ -2139,7 +2525,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31420.473151106293
      },
-     "ms": 496.2,
+     "ms": 449.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2159,7 +2545,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30628.073321149903
      },
-     "ms": 560.2,
+     "ms": 499.2,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -2179,7 +2565,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31207.064648615327
      },
-     "ms": 513.9,
+     "ms": 456.0,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -2199,7 +2585,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30605.478926570217
      },
-     "ms": 472.1,
+     "ms": 413.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -2219,7 +2605,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30616.278151316932
      },
-     "ms": 468.2,
+     "ms": 418.8,
      "name": "hole_1_depth +10%",
      "ok": true
     },
@@ -2239,7 +2625,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30665.365536529273
      },
-     "ms": 449.0,
+     "ms": 399.8,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
@@ -2250,8 +2636,189 @@
    "2 side extrusion(s) from the X side",
    "5 outline trim(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 31,
+    "points_measured_by_mesh": 32,
+    "rebuilt_mesh_chord_mm": 0.0014925760292611562,
+    "rebuilt_to_stl": {
+     "at": [
+      3.95,
+      0.35,
+      15.0
+     ],
+     "beyond": 46,
+     "beyond_share": 0.0014570795058599937,
+     "max_mm": 1.007835358204034,
+     "mean_mm": 0.007744974029668669,
+     "p50_mm": 5.608372486420876e-07,
+     "p95_mm": 0.03669899999999885,
+     "p99_mm": 0.12895112934807063,
+     "samples": 31570
+    },
+    "stl_facet_sag_mm": 0.11236879147772863,
+    "stl_to_rebuilt": {
+     "at": [
+      4.836601,
+      1.082497,
+      14.307202
+     ],
+     "beyond": 148,
+     "beyond_share": 0.015565839293226757,
+     "max_mm": 0.6927976609767654,
+     "mean_mm": 0.004192689589781394,
+     "p50_mm": 2.1682618100982154e-07,
+     "p95_mm": 0.019258499145507812,
+     "p99_mm": 0.10428428649902344,
+     "samples": 9508
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 8.619151,
+     "at": [
+      7.34375,
+      2.0,
+      12.0
+     ],
+     "box": {
+      "max": [
+       8.53125,
+       2.013104,
+       12.161356
+      ],
+      "min": [
+       4.111111,
+       2.0,
+       10.287168
+      ]
+     },
+     "centroid": [
+      6.320316,
+      2.004558,
+      11.71417
+     ],
+     "kind": "extra",
+     "max_mm": 0.086741,
+     "vertices": 23
+    },
+    {
+     "area_mm2": 8.55544,
+     "at": [
+      4.836601,
+      1.082497,
+      14.307202
+     ],
+     "box": {
+      "max": [
+       8.627451,
+       2.019259,
+       14.835162
+      ],
+      "min": [
+       4.313725,
+       0.691289,
+       13.915687
+      ]
+     },
+     "centroid": [
+      6.483062,
+      1.336291,
+      14.423513
+     ],
+     "kind": "extra",
+     "max_mm": 0.692798,
+     "vertices": 45
+    },
+    {
+     "area_mm2": 5.200076,
+     "at": [
+      69.555557,
+      2.360831,
+      12.769067
+     ],
+     "box": {
+      "max": [
+       77.802086,
+       2.673085,
+       12.945054
+      ],
+      "min": [
+       68.961807,
+       2.230932,
+       12.639167
+      ]
+     },
+     "centroid": [
+      73.422024,
+      2.443129,
+      12.807147
+     ],
+     "kind": "missing",
+     "max_mm": 0.230933,
+     "vertices": 62
+    },
+    {
+     "area_mm2": 1.081381,
+     "at": [
+      78.8787,
+      0.228916,
+      13.149388
+     ],
+     "box": {
+      "max": [
+       80.0,
+       0.290347,
+       13.287547
+      ],
+      "min": [
+       77.298477,
+       0.115803,
+       12.825475
+      ]
+     },
+     "centroid": [
+      78.782917,
+      0.19341,
+      13.046584
+     ],
+     "kind": "mixed",
+     "max_mm": 0.121084,
+     "vertices": 11
+    },
+    {
+     "area_mm2": 0.744254,
+     "at": [
+      0.0,
+      0.210635,
+      13.104284
+     ],
+     "box": {
+      "max": [
+       2.069717,
+       0.290347,
+       13.287547
+      ],
+      "min": [
+       0.0,
+       0.115803,
+       12.825475
+      ]
+     },
+     "centroid": [
+      0.888695,
+      0.20623,
+      13.080957
+     ],
+     "kind": "mixed",
+     "max_mm": 0.104284,
+     "vertices": 7
+    }
+   ],
+   "region_count": 5
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "u-channel",
@@ -2284,8 +2851,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "u-channel: within tolerance; features: 4 extrude, 1 hole, 1 rectangular pattern, 2 edge round; volume +0.0132%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0264 mm; flex 7/9 ok; 5.7 s",
-  "seconds": 5.9,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 6.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -2458,7 +3025,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 140348.8333252426
      },
-     "ms": 331.1,
+     "ms": 286.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2477,7 +3044,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 1091.2,
+     "ms": 1837.6,
      "name": "extrude_2_height +10%",
      "ok": false
     },
@@ -2497,7 +3064,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136912.93951822558
      },
-     "ms": 317.5,
+     "ms": 258.0,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -2517,7 +3084,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 138736.93951822567
      },
-     "ms": 309.8,
+     "ms": 257.5,
      "name": "extrude_4_height +10%",
      "ok": true
     },
@@ -2537,7 +3104,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136870.71651296137
      },
-     "ms": 269.2,
+     "ms": 234.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -2557,7 +3124,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136912.93951822558
      },
-     "ms": 218.7,
+     "ms": 184.3,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     },
@@ -2577,7 +3144,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136912.93951822558
      },
-     "ms": 223.5,
+     "ms": 184.6,
      "name": "hole_1_spacing_2 +10%",
      "ok": true
     },
@@ -2596,7 +3163,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 725.4,
+     "ms": 1343.5,
      "name": "round_1_radius +10%",
      "ok": false
     },
@@ -2616,15 +3183,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136864.26782168413
      },
-     "ms": 77.5,
+     "ms": 63.3,
      "name": "round_2_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 21,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0023385358667337135,
+    "rebuilt_to_stl": {
+     "at": [
+      -19.000995,
+      98.267375,
+      2.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.026406540090631394,
+     "mean_mm": 0.0016391883487583824,
+     "p50_mm": 0.0,
+     "p95_mm": 0.012708055084752912,
+     "p99_mm": 0.017984884132349478,
+     "samples": 27144
+    },
+    "stl_facet_sag_mm": 0.023856365704363558,
+    "stl_to_rebuilt": {
+     "at": [
+      -19.389406,
+      101.90451,
+      2.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.7448506600146203e-06,
+     "mean_mm": 6.320628707491992e-07,
+     "p50_mm": 6.987137572966873e-07,
+     "p95_mm": 1.3677981942628037e-06,
+     "p99_mm": 2.636015833612504e-06,
+     "samples": 9833
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "ribbed-tray",
@@ -2653,8 +3260,8 @@
     "cut": 1
    }
   },
-  "plugin_summary": "ribbed-tray: within tolerance; features: 7 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 7/7 ok; 1.5 s",
-  "seconds": 1.6,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -2802,7 +3409,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.00000671152
      },
-     "ms": 55.8,
+     "ms": 56.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2822,7 +3429,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104240.000006495
      },
-     "ms": 53.8,
+     "ms": 53.1,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -2842,7 +3449,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 103920.000006495
      },
-     "ms": 45.0,
+     "ms": 46.6,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -2862,7 +3469,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.00000671152
      },
-     "ms": 38.6,
+     "ms": 41.4,
      "name": "extrude_4_height +10%",
      "ok": true
     },
@@ -2882,7 +3489,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 103920.000006495
      },
-     "ms": 30.7,
+     "ms": 31.4,
      "name": "extrude_5_height +10%",
      "ok": true
     },
@@ -2902,7 +3509,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.00000671152
      },
-     "ms": 25.3,
+     "ms": 25.1,
      "name": "extrude_6_height +10%",
      "ok": true
     },
@@ -2922,15 +3529,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104240.000006495
      },
-     "ms": 15.0,
+     "ms": 15.8,
      "name": "extrude_7_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 15,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      50.0,
+      8.0,
+      12.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.309997205497536e-08,
+     "mean_mm": 2.1970914096920983e-10,
+     "p50_mm": 0.0,
+     "p95_mm": 8.881784197001252e-16,
+     "p99_mm": 1.154998602748768e-08,
+     "samples": 15140
+    },
+    "stl_facet_sag_mm": 2.1174974662585555e-08,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 529
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "rail-frame",
@@ -2961,8 +3608,8 @@
     "window": 1
    }
   },
-  "plugin_summary": "rail-frame: within tolerance; slabs: 3 extrude; volume +0.0411%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0235 mm; fallback: the feature tree was 26.0000 mm from the STL, more than the tolerance; 2.6 s",
-  "seconds": 2.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "slabs",
@@ -3006,8 +3653,12 @@
      37.994431
     ],
     "beyond": 0,
+    "beyond_share": 0.0,
     "max_mm": 6.999255184325648e-06,
     "mean_mm": 1.8954108368701798e-06,
+    "p50_mm": 1.6333003221014053e-06,
+    "p95_mm": 4.924626760161033e-06,
+    "p99_mm": 5.859485365355965e-06,
     "samples": 14378
    },
    "rebuilt_to_original": {
@@ -3017,8 +3668,12 @@
      42.917508
     ],
     "beyond": 0,
+    "beyond_share": 0.0,
     "max_mm": 0.023499224250470973,
     "mean_mm": 0.004050689468740318,
+    "p50_mm": 0.0023261772643855265,
+    "p95_mm": 0.014274193587377226,
+    "p99_mm": 0.01857152797756498,
     "samples": 34072
    },
    "volume_difference_percent": -3.7357768275674485e-05,
@@ -3063,8 +3718,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 25,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0038841876553695302,
+    "rebuilt_to_stl": {
+     "at": [
+      4.0,
+      80.698681,
+      42.917508
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.023499224250470973,
+     "mean_mm": 0.004050689468740318,
+     "p50_mm": 0.0023261772643855265,
+     "p95_mm": 0.014274193587377226,
+     "p99_mm": 0.01857152797756498,
+     "samples": 34072
+    },
+    "stl_facet_sag_mm": 0.020897948981785763,
+    "stl_to_rebuilt": {
+     "at": [
+      27.81855,
+      77.768921,
+      37.994431
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 6.999255184325648e-06,
+     "mean_mm": 1.8954108368701798e-06,
+     "p50_mm": 1.6333003221014053e-06,
+     "p95_mm": 4.924626760161033e-06,
+     "p99_mm": 5.859485365355965e-06,
+     "samples": 14378
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "arch-rack",
@@ -3095,8 +3790,8 @@
     "rail": 3
    }
   },
-  "plugin_summary": "arch-rack: outside tolerance; sides: 4 extrude, 1 side extrude, 1 outline trim; volume +0.1413%; stl->rebuilt 0.8458 mm, rebuilt->stl 2.9773 mm; flex 4/4 ok; 18.2 s",
-  "seconds": 18.4,
+  "plugin_summary": "    extra        7.59 mm2, max 0.829 mm at [-35.598484, 82.070152, 62.17128], box [-36.789772, 80.562325, 61.01128]..[-34.196968, 82.824417, 62.946827]",
+  "seconds": 18.2,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sides",
@@ -3238,7 +3933,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 130771.70852562052
      },
-     "ms": 430.6,
+     "ms": 415.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3258,7 +3953,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 129836.48087966818
      },
-     "ms": 512.3,
+     "ms": 469.5,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -3278,7 +3973,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 128476.7407026352
      },
-     "ms": 556.6,
+     "ms": 517.4,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -3298,7 +3993,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 128442.97460122056
      },
-     "ms": 267.3,
+     "ms": 242.8,
      "name": "extrude_4_height +10%",
      "ok": true
     }
@@ -3309,8 +4004,329 @@
    "1 side extrusion(s) from the X side",
    "1 outline trim(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 28,
+    "points_measured_by_mesh": 122,
+    "rebuilt_mesh_chord_mm": 0.01784000006921094,
+    "rebuilt_to_stl": {
+     "at": [
+      34.0,
+      80.0,
+      60.0
+     ],
+     "beyond": 231,
+     "beyond_share": 0.009026258205689279,
+     "max_mm": 2.977286073639723,
+     "mean_mm": 0.014797654696803287,
+     "p50_mm": 0.003201946108728323,
+     "p95_mm": 0.015403157163615082,
+     "p99_mm": 0.05937116575596869,
+     "samples": 25592
+    },
+    "stl_facet_sag_mm": 0.19998175879996927,
+    "stl_to_rebuilt": {
+     "at": [
+      35.834892,
+      47.907917,
+      62.150158
+     ],
+     "beyond": 771,
+     "beyond_share": 0.019405990435439214,
+     "max_mm": 0.8457830227050778,
+     "mean_mm": 0.005914066945685163,
+     "p50_mm": 8.788561216555024e-07,
+     "p95_mm": 3.2442701356494297e-06,
+     "p99_mm": 0.2295148647460934,
+     "samples": 39730
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 7.738641,
+     "at": [
+      35.598484,
+      52.070156,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       36.789772,
+       52.875664,
+       62.946827
+      ],
+      "min": [
+       34.196968,
+       50.562321,
+       60.854725
+      ]
+     },
+     "centroid": [
+      35.656959,
+      52.113819,
+      61.904189
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 47
+    },
+    {
+     "area_mm2": 7.738639,
+     "at": [
+      35.598484,
+      22.070154,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       36.789772,
+       22.875664,
+       62.946827
+      ],
+      "min": [
+       34.196968,
+       20.562323,
+       60.854725
+      ]
+     },
+     "centroid": [
+      35.656959,
+      22.113818,
+      61.904189
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 47
+    },
+    {
+     "area_mm2": 7.738638,
+     "at": [
+      35.598484,
+      82.070152,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       36.789772,
+       82.875664,
+       62.946827
+      ],
+      "min": [
+       34.196968,
+       80.562325,
+       60.854725
+      ]
+     },
+     "centroid": [
+      35.656959,
+      82.113819,
+      61.904189
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 47
+    },
+    {
+     "area_mm2": 7.587137,
+     "at": [
+      -35.598484,
+      52.070156,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       -34.196968,
+       52.824413,
+       62.946827
+      ],
+      "min": [
+       -36.789772,
+       50.562321,
+       61.01128
+      ]
+     },
+     "centroid": [
+      -35.656775,
+      51.988072,
+      62.041916
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 39
+    },
+    {
+     "area_mm2": 7.587135,
+     "at": [
+      -35.598484,
+      82.070152,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       -34.196968,
+       82.824417,
+       62.946827
+      ],
+      "min": [
+       -36.789772,
+       80.562325,
+       61.01128
+      ]
+     },
+     "centroid": [
+      -35.656775,
+      81.988072,
+      62.041916
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 39
+    },
+    {
+     "area_mm2": 7.587134,
+     "at": [
+      -35.598484,
+      22.070154,
+      62.17128
+     ],
+     "box": {
+      "max": [
+       -34.196968,
+       22.824413,
+       62.946827
+      ],
+      "min": [
+       -36.789772,
+       20.562323,
+       61.01128
+      ]
+     },
+     "centroid": [
+      -35.656775,
+      21.988071,
+      62.041916
+     ],
+     "kind": "extra",
+     "max_mm": 0.82872,
+     "vertices": 39
+    },
+    {
+     "area_mm2": 7.464427,
+     "at": [
+      -35.821373,
+      17.897648,
+      62.140121
+     ],
+     "box": {
+      "max": [
+       -34.091511,
+       19.418627,
+       62.943127
+      ],
+      "min": [
+       -36.807213,
+       17.133173,
+       60.883915
+      ]
+     },
+     "centroid": [
+      -35.495042,
+      17.938281,
+      61.987122
+     ],
+     "kind": "extra",
+     "max_mm": 0.835514,
+     "vertices": 40
+    },
+    {
+     "area_mm2": 7.463568,
+     "at": [
+      -35.821373,
+      47.897648,
+      62.140121
+     ],
+     "box": {
+      "max": [
+       -34.091511,
+       49.418629,
+       62.943127
+      ],
+      "min": [
+       -36.807213,
+       47.133175,
+       60.883915
+      ]
+     },
+     "centroid": [
+      -35.495013,
+      47.938228,
+      61.987045
+     ],
+     "kind": "extra",
+     "max_mm": 0.835514,
+     "vertices": 40
+    },
+    {
+     "area_mm2": 7.463565,
+     "at": [
+      -35.821373,
+      77.897652,
+      62.140121
+     ],
+     "box": {
+      "max": [
+       -34.091511,
+       79.418625,
+       62.943127
+      ],
+      "min": [
+       -36.807213,
+       77.133171,
+       60.883915
+      ]
+     },
+     "centroid": [
+      -35.495013,
+      77.938227,
+      61.987045
+     ],
+     "kind": "extra",
+     "max_mm": 0.835518,
+     "vertices": 40
+    },
+    {
+     "area_mm2": 7.134665,
+     "at": [
+      35.834892,
+      47.907917,
+      62.150158
+     ],
+     "box": {
+      "max": [
+       36.815952,
+       49.417969,
+       62.942997
+      ],
+      "min": [
+       34.122574,
+       47.120602,
+       60.842068
+      ]
+     },
+     "centroid": [
+      35.68672,
+      47.951505,
+      61.985891
+     ],
+     "kind": "extra",
+     "max_mm": 0.845783,
+     "vertices": 36
+    }
+   ],
+   "region_count": 39
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "star-plate",
@@ -3340,8 +4356,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "star-plate: within tolerance; features: 1 extrude, 1 hole; volume -0.0156%; stl->rebuilt 0.0013 mm, rebuilt->stl 0.0202 mm; flex 2/2 ok; 1.2 s",
-  "seconds": 1.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0012 mm; 0 residual regions",
+  "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -3458,7 +4474,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 32274.071991170465
      },
-     "ms": 38.1,
+     "ms": 34.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3478,15 +4494,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30638.365316104184
      },
-     "ms": 30.5,
+     "ms": 28.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 15,
+    "points_measured_by_mesh": 8,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      2.876619,
+      -4.089629,
+      3.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.02022028853335469,
+     "mean_mm": 0.0012481626672384142,
+     "p50_mm": 4.440892098500626e-16,
+     "p95_mm": 0.007174322773406491,
+     "p99_mm": 0.011634815837615612,
+     "samples": 5744
+    },
+    "stl_facet_sag_mm": 0.0159495031561816,
+    "stl_to_rebuilt": {
+     "at": [
+      -19.526279,
+      -22.820507,
+      6.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0012580653208874026,
+     "mean_mm": 3.0123885271956916e-05,
+     "p50_mm": 3.372996015826857e-08,
+     "p95_mm": 2.2517496489626865e-07,
+     "p99_mm": 0.0011895293740470901,
+     "samples": 964
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "keyhole-plate",
@@ -3517,8 +4573,8 @@
     "fillet": 1
    }
   },
-  "plugin_summary": "keyhole-plate: within tolerance; features: 1 extrude, 1 fillet; volume -0.0012%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0139 mm; flex 2/2 ok; 1.3 s",
-  "seconds": 1.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -3643,7 +4699,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23539.278141769588
      },
-     "ms": 41.6,
+     "ms": 37.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3663,20 +4719,60 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 22403.94516039096
      },
-     "ms": 14.9,
+     "ms": 14.6,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 14,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      31.368024,
+      32.092489,
+      2.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013934367491953278,
+     "mean_mm": 0.0012258010596217339,
+     "p50_mm": 0.0,
+     "p95_mm": 0.007806255632278977,
+     "p99_mm": 0.01065993191944122,
+     "samples": 12142
+    },
+    "stl_facet_sag_mm": 0.011816084439802754,
+    "stl_to_rebuilt": {
+     "at": [
+      34.304138,
+      16.544487,
+      0.833333
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.96904446259083e-06,
+     "mean_mm": 2.939684123467111e-07,
+     "p50_mm": 1.1149126066811732e-09,
+     "p95_mm": 1.464243081894523e-06,
+     "p99_mm": 1.7512324315127614e-06,
+     "samples": 2716
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "countersunk-strip",
   "what": "strip with three countersunk holes in a row",
-  "stl_triangles": 6962,
+  "stl_triangles": 6954,
   "original": {
    "volume_mm3": 10370.583554162446,
    "area_mm2": 5042.907289825849,
@@ -3703,8 +4799,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "countersunk-strip: within tolerance; features: 1 extrude, 1 countersunk hole, 1 rectangular pattern; volume -0.0147%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0165 mm; flex 4/4 ok; 2.6 s",
-  "seconds": 2.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -3765,23 +4861,23 @@
     "max_mm": 0.0,
     "mean_mm": 0.0,
     "at": [
-     73.04,
-     8.908,
-     0.486
+     76.924,
+     11.161,
+     0.469
     ],
     "beyond": 0,
-    "samples": 18467
+    "samples": 18524
    },
    "rebuilt_to_original": {
     "max_mm": 0.0,
     "mean_mm": 0.0,
     "at": [
-     73.04,
-     8.908,
-     0.486
+     76.924,
+     11.161,
+     0.469
     ],
     "beyond": 0,
-    "samples": 18410
+    "samples": 18539
    },
    "volume_difference_percent": 0.0,
    "area_difference_percent": 0.0,
@@ -3818,10 +4914,10 @@
   "flex_test": {
    "baseline": {
     "bodies": 2,
-    "mass_g": 26.758068897490094,
+    "mass_g": 26.758069581187183,
     "open_bodies_skipped": 0,
     "unmeasured_bodies": 0,
-    "volume_mm3": 20742.689067821782
+    "volume_mm3": 20742.689597819524
    },
    "results": [
     {
@@ -3835,12 +4931,12 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 28.114339083148067,
+      "mass_g": 28.114339766845156,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
-      "volume_mm3": 21794.061304765943
+      "volume_mm3": 21794.06183476369
      },
-     "ms": 265.4,
+     "ms": 249.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3855,12 +4951,12 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 26.708121323592504,
+      "mass_g": 26.708122007289592,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
-      "volume_mm3": 20703.97001828876
+      "volume_mm3": 20703.970548286503
      },
-     "ms": 277.1,
+     "ms": 257.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -3875,12 +4971,12 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 26.663528572774503,
+      "mass_g": 26.66352925647159,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
-      "volume_mm3": 20669.40199439884
+      "volume_mm3": 20669.40252439658
      },
-     "ms": 253.2,
+     "ms": 224.3,
      "name": "hole_1_cs_diameter +10%",
      "ok": true
     },
@@ -3895,20 +4991,60 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 26.758068897490094,
+      "mass_g": 26.758069581187183,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
-      "volume_mm3": 20742.68906782178
+      "volume_mm3": 20742.68959781952
      },
-     "ms": 170.9,
+     "ms": 159.7,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      42.750707,
+      9.950342,
+      1.875
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.01654282347427914,
+     "mean_mm": 0.0009999069918423635,
+     "p50_mm": 0.0,
+     "p95_mm": 0.006237482747663753,
+     "p99_mm": 0.011908617536898211,
+     "samples": 10154
+    },
+    "stl_facet_sag_mm": 0.014936921679423065,
+    "stl_to_rebuilt": {
+     "at": [
+      72.75103,
+      10.067948,
+      0.625
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.7376138255496016e-06,
+     "mean_mm": 4.052173344730493e-07,
+     "p50_mm": 1.3990883067315768e-07,
+     "p95_mm": 1.7818077440168167e-06,
+     "p99_mm": 2.6995389252881807e-06,
+     "samples": 3473
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "pocket-island",
@@ -3939,8 +5075,8 @@
     "boss": 1
    }
   },
-  "plugin_summary": "pocket-island: within tolerance; features: 2 extrude; volume +0.0053%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0162 mm; flex 2/2 ok; 1.2 s",
-  "seconds": 1.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4060,7 +5196,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110491.63303022292
      },
-     "ms": 24.7,
+     "ms": 22.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4080,15 +5216,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110276.35867825402
      },
-     "ms": 22.8,
+     "ms": 21.5,
      "name": "extrude_2_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      34.371019,
+      18.028316,
+      18.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.01623829586727476,
+     "mean_mm": 0.0005629577503248216,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0055794150811455155,
+     "p99_mm": 0.009582168571408178,
+     "samples": 22063
+    },
+    "stl_facet_sag_mm": 0.01472579081868819,
+    "stl_to_rebuilt": {
+     "at": [
+      41.362419,
+      27.918844,
+      20.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.0545661607584975e-06,
+     "mean_mm": 5.104535708289247e-07,
+     "p50_mm": 3.845686702419471e-07,
+     "p95_mm": 1.5326109972235713e-06,
+     "p99_mm": 1.8812344331209374e-06,
+     "samples": 1485
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "stepped-block",
@@ -4116,8 +5292,8 @@
     "extrude": 1
    }
   },
-  "plugin_summary": "stepped-block: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s",
-  "seconds": 1.2,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4223,15 +5399,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 75600.0
      },
-     "ms": 7.1,
+     "ms": 7.7,
      "name": "base_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      24.6875,
+      30.0,
+      1.25
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.552713678800501e-15,
+     "mean_mm": 3.9930717266253854e-17,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 8.881784197001252e-16,
+     "samples": 8500
+    },
+    "stl_facet_sag_mm": 0.0,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 73
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "t-slot-block",
@@ -4262,8 +5478,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "t-slot-block: within tolerance; features: 3 extrude, 1 hole, 1 rectangular pattern; volume -0.0030%; stl->rebuilt 0.0001 mm, rebuilt->stl 0.0176 mm; flex 6/6 ok; 1.8 s",
-  "seconds": 1.9,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0001 mm; 0 residual regions",
+  "seconds": 1.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4408,7 +5624,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 161717.25226918334
      },
-     "ms": 74.5,
+     "ms": 67.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4428,7 +5644,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159925.25226918334
      },
-     "ms": 71.5,
+     "ms": 65.0,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -4448,7 +5664,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 161973.25226918334
      },
-     "ms": 63.9,
+     "ms": 59.3,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -4468,7 +5684,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159782.7496264165
      },
-     "ms": 54.6,
+     "ms": 49.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -4488,7 +5704,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159857.3938678658
      },
-     "ms": 51.3,
+     "ms": 47.6,
      "name": "hole_1_depth +10%",
      "ok": true
     },
@@ -4508,15 +5724,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159962.42259996483
      },
-     "ms": 35.7,
+     "ms": 36.8,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 15,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      67.216701,
+      33.880403,
+      26.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.017567520814956415,
+     "mean_mm": 0.0004655178980267356,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0039629633404254325,
+     "p99_mm": 0.010484619166296266,
+     "samples": 30299
+    },
+    "stl_facet_sag_mm": 0.015532254849405902,
+    "stl_to_rebuilt": {
+     "at": [
+      67.086815,
+      35.716469,
+      21.600983
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 5.354216629660513e-05,
+     "mean_mm": 1.3086682653945807e-05,
+     "p50_mm": 2.092576849577199e-07,
+     "p95_mm": 4.8320945103874635e-05,
+     "p99_mm": 5.1318743161665736e-05,
+     "samples": 3075
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "dovetail-slide",
@@ -4546,8 +5802,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "dovetail-slide: within tolerance; sides: 1 extrude, 1 hole, 1 rectangular pattern; volume -0.0064%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0161 mm; flex 3/3 ok; 1.8 s",
-  "seconds": 2.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -4674,7 +5930,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 67603.59623777603
      },
-     "ms": 62.4,
+     "ms": 56.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4694,7 +5950,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64240.63602695032
      },
-     "ms": 58.5,
+     "ms": 51.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -4714,7 +5970,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64339.59619678141
      },
-     "ms": 31.9,
+     "ms": 28.5,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
@@ -4724,8 +5980,48 @@
    "built from the X side first",
    "2 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 8,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      62.490963,
+      20.212378,
+      4.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0160641519578063,
+     "mean_mm": 0.0003119235492411337,
+     "p50_mm": 1.5072875581360126e-07,
+     "p95_mm": 0.0016578059233911834,
+     "p99_mm": 0.00899513268325323,
+     "samples": 34258
+    },
+    "stl_facet_sag_mm": 0.0144047903141864,
+    "stl_to_rebuilt": {
+     "at": [
+      57.730175,
+      21.04781,
+      3.480242
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.0814177714711946e-06,
+     "mean_mm": 4.735728894569984e-07,
+     "p50_mm": 3.53594105551025e-07,
+     "p95_mm": 1.3595268804067473e-06,
+     "p99_mm": 1.7839461259328004e-06,
+     "samples": 3042
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "gusset-angle",
@@ -4753,8 +6049,8 @@
     "extrude": 2
    }
   },
-  "plugin_summary": "gusset-angle: within tolerance; features: 3 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 3/3 ok; 1.1 s",
-  "seconds": 1.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4874,7 +6170,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50531.25004243352
      },
-     "ms": 26.7,
+     "ms": 25.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4894,7 +6190,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49912.500044215165
      },
-     "ms": 23.6,
+     "ms": 24.1,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -4914,15 +6210,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50531.25004489522
      },
-     "ms": 14.0,
+     "ms": 14.1,
      "name": "extrude_3_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      0.0,
+      40.0,
+      5.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.7912250172003041e-07,
+     "mean_mm": 4.1336336469588166e-09,
+     "p50_mm": 0.0,
+     "p95_mm": 1.3849955148035174e-08,
+     "p99_mm": 1.1442580363160826e-07,
+     "samples": 8530
+    },
+    "stl_facet_sag_mm": 1.1878923116361885e-07,
+    "stl_to_rebuilt": {
+     "at": [
+      51.712963,
+      31.25,
+      5.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 9.269065173562185e-09,
+     "mean_mm": 3.659722892333564e-10,
+     "p50_mm": 0.0,
+     "p95_mm": 1.7603740755449593e-09,
+     "p99_mm": 8.865891181810732e-09,
+     "samples": 141
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "cross-plate",
@@ -4954,8 +6290,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "cross-plate: within tolerance; features: 1 extrude, 1 fillet, 1 hole, 1 circular pattern; volume -0.0230%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0218 mm; flex 3/3 ok; 1.8 s",
-  "seconds": 2.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -5084,7 +6420,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39976.14800736506
      },
-     "ms": 127.0,
+     "ms": 113.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -5104,7 +6440,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38099.770129898374
      },
-     "ms": 110.7,
+     "ms": 101.2,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -5124,15 +6460,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37930.22765571962
      },
-     "ms": 109.4,
+     "ms": 101.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 18,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      1.250204,
+      32.727085,
+      3.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.021753788991557887,
+     "mean_mm": 0.0015562828708684795,
+     "p50_mm": 0.0,
+     "p95_mm": 0.010486402405237688,
+     "p99_mm": 0.01738128091784822,
+     "samples": 18819
+    },
+    "stl_facet_sag_mm": 0.01864987982909394,
+    "stl_to_rebuilt": {
+     "at": [
+      0.413565,
+      -32.971355,
+      1.333333
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.8768981489003522e-06,
+     "mean_mm": 2.233047795918368e-07,
+     "p50_mm": 5.1138489443047774e-08,
+     "p95_mm": 1.0199605795513378e-06,
+     "p99_mm": 1.6414083416904646e-06,
+     "samples": 4179
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "washer",
@@ -5163,8 +6539,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "washer: within tolerance; turned: 1 revolve; volume +0.0236%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0076 mm; 1.6 s",
-  "seconds": 1.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -5248,8 +6624,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 5,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      -13.410186,
+      1.25,
+      -6.720633
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.007567186515386294,
+     "mean_mm": 0.0013236924636194647,
+     "p50_mm": 3.1428316727608826e-05,
+     "p95_mm": 0.0043695441379389115,
+     "p99_mm": 0.005033696434444015,
+     "samples": 8776
+    },
+    "stl_facet_sag_mm": 0.007185352843380066,
+    "stl_to_rebuilt": {
+     "at": [
+      -12.789947,
+      1.81246,
+      -7.836916
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 8.124858972280435e-07,
+     "mean_mm": 1.062134955799329e-07,
+     "p50_mm": 1.3687774153708965e-08,
+     "p95_mm": 5.036896411070302e-07,
+     "p99_mm": 6.599101212145797e-07,
+     "samples": 2071
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "flatted-spacer",
@@ -5280,8 +6696,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "flatted-spacer: within tolerance; features: 1 extrude, 1 hole; volume +0.0159%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0067 mm; flex 2/2 ok; 1.5 s",
-  "seconds": 1.6,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -5398,7 +6814,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 14564.094103422673
      },
-     "ms": 44.3,
+     "ms": 38.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -5418,15 +6834,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13553.840880512162
      },
-     "ms": 33.6,
+     "ms": 31.1,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 6,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.004930770247297002,
+    "rebuilt_to_stl": {
+     "at": [
+      -6.43168,
+      7.657251,
+      5.294118
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.006658164612925238,
+     "mean_mm": 0.001319945144598388,
+     "p50_mm": 0.0011072641088397987,
+     "p95_mm": 0.003725680847879212,
+     "p99_mm": 0.005169581717648864,
+     "samples": 12137
+    },
+    "stl_facet_sag_mm": 0.006782198640088666,
+    "stl_to_rebuilt": {
+     "at": [
+      5.180885,
+      -8.553269,
+      28.577066
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 5.079476643743419e-07,
+     "mean_mm": 9.628201739361638e-08,
+     "p50_mm": 6.496385651644232e-08,
+     "p95_mm": 3.5565781608681846e-07,
+     "p99_mm": 3.8950147640548494e-07,
+     "samples": 10304
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "domed-knob",
@@ -5457,8 +6913,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "domed-knob: within tolerance; turned: 1 revolve; volume +0.0516%; stl->rebuilt 0.0162 mm, rebuilt->stl 0.0105 mm; 3.2 s",
-  "seconds": 3.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0008/0.0012/0.0012 mm; 0 residual regions",
+  "seconds": 3.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -5546,8 +7002,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 7,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.012282137771319316,
+    "rebuilt_to_stl": {
+     "at": [
+      5.34962,
+      1.0,
+      5.93384
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.010481719076520232,
+     "mean_mm": 0.0021824989066884983,
+     "p50_mm": 0.001329352458220436,
+     "p95_mm": 0.007812518173467543,
+     "p99_mm": 0.009595937693953204,
+     "samples": 9948
+    },
+    "stl_facet_sag_mm": 0.008720451573021037,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      24.771244,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0012440490722660513,
+     "mean_mm": 0.0005674766842643037,
+     "p50_mm": 0.0008427421947097002,
+     "p95_mm": 0.001241544083818269,
+     "p99_mm": 0.0012429339054982336,
+     "samples": 10666
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "keyed-pulley",
@@ -5577,8 +7073,8 @@
     "cut": 1
    }
   },
-  "plugin_summary": "keyed-pulley: outside tolerance; turned: 1 revolve, 1 outline trim; volume +0.0596%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.6000 mm; 2.3 s",
-  "seconds": 2.5,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.4,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "turned",
@@ -5673,15 +7169,55 @@
   "notes": [
    "1 outline trim(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0037102055199139576,
+    "rebuilt_to_stl": {
+     "at": [
+      0.9,
+      0.0,
+      4.918333
+     ],
+     "beyond": 186,
+     "beyond_share": 0.015671075912039766,
+     "max_mm": 0.599999721605045,
+     "mean_mm": 0.008314653939304898,
+     "p50_mm": 0.0013409176957010851,
+     "p95_mm": 0.01006523275217063,
+     "p99_mm": 0.27233454315678784,
+     "samples": 11869
+    },
+    "stl_facet_sag_mm": 0.04611153012085056,
+    "stl_to_rebuilt": {
+     "at": [
+      -18.053417,
+      9.612768,
+      -8.60663
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.0409067989769483e-06,
+     "mean_mm": 1.1979953809199656e-07,
+     "p50_mm": 5.8592763529929925e-08,
+     "p95_mm": 4.901929919753911e-07,
+     "p99_mm": 8.192754599178897e-07,
+     "samples": 6450
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "keyed-shaft",
   "what": "round shaft with a keyway milled along its top and chamfered ends",
   "stl_triangles": 14468,
   "original": {
-   "volume_mm3": 11585.37253512933,
+   "volume_mm3": 11585.372535129329,
    "area_mm2": 3538.6438419363108,
    "bbox": {
     "max": [
@@ -5706,15 +7242,15 @@
     "chamfer": 2
    }
   },
-  "plugin_summary": "keyed-shaft: within tolerance; turned: 1 revolve, 1 pocket; volume +0.0778%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0115 mm; flex 1/1 ok; 3.2 s",
-  "seconds": 3.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
   "sketches": "constrained",
   "rebuilt": {
    "volume_mm3": 11585.37427050698,
-   "area_mm2": 3538.644145243174,
+   "area_mm2": 3538.6441452431745,
    "bbox": {
     "max": [
      60.0,
@@ -5759,11 +7295,11 @@
      4.603
     ],
     "beyond": 0,
-    "samples": 28415
+    "samples": 28439
    },
    "rebuilt_to_original": {
     "max_mm": 0.009641,
-    "mean_mm": 0.001896,
+    "mean_mm": 0.001894,
     "at": [
      59.0,
      6.462,
@@ -5772,8 +7308,8 @@
     "beyond": 0,
     "samples": 28907
    },
-   "volume_difference_percent": 1.4979040544867587e-05,
-   "area_difference_percent": 8.57127410567107e-06,
+   "volume_difference_percent": 1.4979040560568332e-05,
+   "area_difference_percent": 8.571274118521964e-06,
    "bbox_error_mm": 6.17354674936621e-07
   },
   "faces_match": true,
@@ -5829,7 +7365,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23116.74057565291
      },
-     "ms": 19.5,
+     "ms": 18.9,
      "name": "z_pocket_1_depth +10%",
      "ok": true
     }
@@ -5840,8 +7376,48 @@
    "outline trim(s) from the Y side were tried and taken out again: they made the rebuild no closer to the STL",
    "1 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.01603118911387995,
+    "rebuilt_to_stl": {
+     "at": [
+      46.336791,
+      -4.514411,
+      6.604552
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.011453888328032439,
+     "mean_mm": 0.002713634509968175,
+     "p50_mm": 0.002471670548402069,
+     "p95_mm": 0.007609187438572323,
+     "p99_mm": 0.009834524049079236,
+     "samples": 6498
+    },
+    "stl_facet_sag_mm": 0.010893553268436662,
+    "stl_to_rebuilt": {
+     "at": [
+      59.333332,
+      3.075381,
+      7.022806
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.3175369916056278e-06,
+     "mean_mm": 5.857710584591979e-07,
+     "p50_mm": 6.074032512515259e-07,
+     "p95_mm": 8.420471147019271e-07,
+     "p99_mm": 9.225179757876845e-07,
+     "samples": 7236
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "hex-bolt-blank",
@@ -5872,8 +7448,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "hex-bolt-blank: within tolerance; features: 2 extrude, 1 edge chamfer; volume +0.0737%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0086 mm; flex 3/3 ok; 1.5 s",
-  "seconds": 1.7,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -6006,7 +7582,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8419.626503567979
      },
-     "ms": 54.6,
+     "ms": 42.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6026,7 +7602,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8359.204806162677
      },
-     "ms": 44.0,
+     "ms": 34.4,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -6046,15 +7622,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8181.055004651921
      },
-     "ms": 42.1,
+     "ms": 31.3,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      1.026049,
+      4.89359,
+      20.181818
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.008567367884783066,
+     "mean_mm": 0.0027323916815914133,
+     "p50_mm": 0.002650440476663524,
+     "p95_mm": 0.005656278300208899,
+     "p99_mm": 0.007323002706143572,
+     "samples": 29254
+    },
+    "stl_facet_sag_mm": 0.00774020145211729,
+    "stl_to_rebuilt": {
+     "at": [
+      9.814955,
+      0.0,
+      3.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.94158523271404e-05,
+     "mean_mm": 2.1148540955447504e-07,
+     "p50_mm": 8.962403619250381e-08,
+     "p95_mm": 2.2531500398770277e-07,
+     "p99_mm": 9.392142151718104e-07,
+     "samples": 5034
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "flanged-pipe",
@@ -6085,8 +7701,8 @@
     "pattern": 2
    }
   },
-  "plugin_summary": "flanged-pipe: within tolerance; features: 3 extrude, 2 hole, 1 circular pattern; volume +0.0525%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0499 mm; flex 5/5 ok; 3.7 s",
-  "seconds": 3.9,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -6228,7 +7844,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78695.09587976165
      },
-     "ms": 279.6,
+     "ms": 250.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6248,7 +7864,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 80052.2639061124
      },
-     "ms": 264.9,
+     "ms": 241.4,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -6268,7 +7884,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 80052.2639061124
      },
-     "ms": 250.2,
+     "ms": 229.7,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -6288,7 +7904,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72994.9901690883
      },
-     "ms": 247.0,
+     "ms": 226.4,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -6308,22 +7924,62 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78410.09059422798
      },
-     "ms": 230.1,
+     "ms": 214.3,
      "name": "hole_2_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.05196031786046305,
+    "rebuilt_to_stl": {
+     "at": [
+      9.105053,
+      7.739251,
+      27.857143
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0498807386538614,
+     "mean_mm": 0.005854450087770047,
+     "p50_mm": 0.0028265483507200016,
+     "p95_mm": 0.0247233528600786,
+     "p99_mm": 0.036966431512745014,
+     "samples": 11669
+    },
+    "stl_facet_sag_mm": 0.016366365814393546,
+    "stl_to_rebuilt": {
+     "at": [
+      -20.18329,
+      22.195379,
+      4.150237
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.250572783106918e-06,
+     "mean_mm": 2.1208959562325929e-07,
+     "p50_mm": 1.6320201545738655e-07,
+     "p95_mm": 6.613731460269889e-07,
+     "p99_mm": 8.361434780113086e-07,
+     "samples": 17760
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "funnel",
   "what": "thin-walled turned funnel: a cone of 2 mm wall running into a spout",
   "stl_triangles": 24086,
   "original": {
-   "volume_mm3": 7665.486074759105,
+   "volume_mm3": 7665.486074759101,
    "area_mm2": 9891.224952575576,
    "bbox": {
     "max": [
@@ -6346,14 +8002,14 @@
     "revolve": 1
    }
   },
-  "plugin_summary": "funnel: within tolerance; turned: 1 revolve; volume +0.0564%; stl->rebuilt 0.0097 mm, rebuilt->stl 0.0188 mm; 44.3 s",
-  "seconds": 44.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 42.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
   "sketches": "constrained",
   "rebuilt": {
-   "volume_mm3": 7665.485946641078,
+   "volume_mm3": 7665.485946641085,
    "area_mm2": 9891.224689257358,
    "bbox": {
     "max": [
@@ -6405,7 +8061,7 @@
     "beyond": 0,
     "samples": 68511
    },
-   "volume_difference_percent": -1.6713620685469157e-06,
+   "volume_difference_percent": -1.6713619261692992e-06,
    "area_difference_percent": -2.6621396117383088e-06,
    "bbox_error_mm": 6.796869875813627e-07
   },
@@ -6440,8 +8096,48 @@
    "(0.91, 0.00, 0.42) trim 7 was tried in a copy and left out: it changes nothing",
    "outline trim(s) from the (0.91, 0.00, 0.42) side were tried and taken out again: they made the rebuild no closer to the STL"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 6,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.01231107225224513,
+    "rebuilt_to_stl": {
+     "at": [
+      4.242641,
+      8.0,
+      4.242641
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.018761533879100248,
+     "mean_mm": 0.00356906345648329,
+     "p50_mm": 0.002921369940595289,
+     "p95_mm": 0.00949205913876298,
+     "p99_mm": 0.012892025798874638,
+     "samples": 8927
+    },
+    "stl_facet_sag_mm": 0.017045180776442237,
+    "stl_to_rebuilt": {
+     "at": [
+      16.437958,
+      48.541954,
+      23.688986
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.3486839317274813e-06,
+     "mean_mm": 3.8933103741972103e-07,
+     "p50_mm": 2.2318594439241224e-07,
+     "p95_mm": 1.3138330286223534e-06,
+     "p99_mm": 1.8284172934581458e-06,
+     "samples": 12043
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "round-end-pin",
@@ -6471,8 +8167,8 @@
     "revolve": 1
    }
   },
-  "plugin_summary": "round-end-pin: within tolerance; turned: 1 revolve; volume +0.1552%; stl->rebuilt 0.0046 mm, rebuilt->stl 0.0093 mm; 2.6 s",
-  "seconds": 2.7,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -6556,8 +8252,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 6,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.01299038105676658,
+    "rebuilt_to_stl": {
+     "at": [
+      4.184978,
+      8.0,
+      -2.736049
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.009327751632217501,
+     "mean_mm": 0.002617194526322629,
+     "p50_mm": 0.0022833546271567775,
+     "p95_mm": 0.006120916136073029,
+     "p99_mm": 0.007792185863329369,
+     "samples": 9026
+    },
+    "stl_facet_sag_mm": 0.009197009474895879,
+    "stl_to_rebuilt": {
+     "at": [
+      0.133999,
+      49.962738,
+      -0.594354
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.8836416115775023e-06,
+     "mean_mm": 1.758844586485087e-07,
+     "p50_mm": 8.661470740634059e-08,
+     "p95_mm": 9.265166793781532e-07,
+     "p99_mm": 1.5374312587468353e-06,
+     "samples": 10133
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "open-box",
@@ -6588,8 +8324,8 @@
     "shell": 1
    }
   },
-  "plugin_summary": "open-box: within tolerance; features: 1 extrude, 2 fillet, 1 pocket; volume +0.0097%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0147 mm; flex 4/4 ok; 1.9 s",
-  "seconds": 2.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -6721,7 +8457,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37124.81571724773
      },
-     "ms": 67.3,
+     "ms": 60.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6741,7 +8477,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 29822.83692449417
      },
-     "ms": 61.2,
+     "ms": 53.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -6761,7 +8497,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 26012.992745745138
      },
-     "ms": 59.0,
+     "ms": 48.7,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -6781,22 +8517,62 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30098.28267381027
      },
-     "ms": 51.4,
+     "ms": 46.0,
      "name": "fillet_1_radius_2 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 19,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0012203515118604147,
+    "rebuilt_to_stl": {
+     "at": [
+      1.441127,
+      37.900856,
+      26.666667
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.014741518012799004,
+     "mean_mm": 0.0017289515469703519,
+     "p50_mm": 0.0,
+     "p95_mm": 0.00799976631497293,
+     "p99_mm": 0.01265954037545459,
+     "samples": 28111
+    },
+    "stl_facet_sag_mm": 0.013267340796657479,
+    "stl_to_rebuilt": {
+     "at": [
+      57.678707,
+      38.739952,
+      24.533133
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.657185195431566e-06,
+     "mean_mm": 3.990389156083176e-07,
+     "p50_mm": 1.262687048253497e-07,
+     "p95_mm": 1.5173702117010635e-06,
+     "p99_mm": 1.824913650416704e-06,
+     "samples": 9597
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "drafted-boss",
   "what": "plate with a 5 degree drafted round boss and a hole through it",
-  "stl_triangles": 9230,
+  "stl_triangles": 9258,
   "original": {
-   "volume_mm3": 21115.710820303877,
+   "volume_mm3": 21115.710820303873,
    "area_mm2": 9609.07780817868,
    "bbox": {
     "max": [
@@ -6824,7 +8600,7 @@
   "seconds": 0.3,
   "status": "failed",
   "error": "drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 90.8% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 90.8% of the surface; this version needs 70%)",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "chamfered-cube",
@@ -6853,8 +8629,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "chamfered-cube: outside tolerance; features: 1 extrude, 2 edge chamfer; volume -0.0475%; stl->rebuilt 0.5807 mm, rebuilt->stl 0.4330 mm; flex 3/4 ok; 1.9 s",
-  "seconds": 2.0,
+  "plugin_summary": "    missing      1.89 mm2, max 0.581 mm at [0.0, 28.0, 28.0], box [0.0, 28.0, 28.0]..[1.0, 29.0, 29.0]",
+  "seconds": 2.4,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "features",
@@ -6976,7 +8752,7 @@
        }
       ]
      },
-     "ms": 526.9,
+     "ms": 946.9,
      "name": "base_height +10%",
      "ok": false
     },
@@ -6996,7 +8772,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52551.26589520258
      },
-     "ms": 98.3,
+     "ms": 91.0,
      "name": "chamfer_1_distance +10%",
      "ok": true
     },
@@ -7016,7 +8792,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52641.96899225112
      },
-     "ms": 52.6,
+     "ms": 53.5,
      "name": "chamfer_2_distance +10%",
      "ok": true
     },
@@ -7036,15 +8812,280 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52642.04443653523
      },
-     "ms": 51.3,
+     "ms": 52.7,
      "name": "chamfer_2_distance_2 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 26,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      0.928661,
+      1.928661,
+      28.316288
+     ],
+     "beyond": 56,
+     "beyond_share": 0.005474095796676442,
+     "max_mm": 0.4330128263273548,
+     "mean_mm": 0.0018286115676916363,
+     "p50_mm": 3.552713678800501e-15,
+     "p95_mm": 1.764177577356918e-07,
+     "p99_mm": 1.764177577356918e-07,
+     "samples": 10230
+    },
+    "stl_facet_sag_mm": 1.764177577356918e-07,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      28.0,
+      28.0
+     ],
+     "beyond": 16,
+     "beyond_share": 0.0784313725490196,
+     "max_mm": 0.5806514102208703,
+     "mean_mm": 0.04554133100526514,
+     "p50_mm": 2.969610592841009e-14,
+     "p95_mm": 0.5806513865323886,
+     "p99_mm": 0.5806514102208681,
+     "samples": 204
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      30.0,
+      28.0,
+      28.0
+     ],
+     "box": {
+      "max": [
+       30.0,
+       29.0,
+       29.0
+      ],
+      "min": [
+       29.0,
+       28.0,
+       28.0
+      ]
+     },
+     "centroid": [
+      29.5,
+      28.5,
+      28.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      29.0,
+      29.0,
+      1.0
+     ],
+     "box": {
+      "max": [
+       30.0,
+       29.0,
+       2.0
+      ],
+      "min": [
+       29.0,
+       28.0,
+       1.0
+      ]
+     },
+     "centroid": [
+      29.5,
+      28.5,
+      1.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      29.0,
+      1.0,
+      29.0
+     ],
+     "box": {
+      "max": [
+       30.0,
+       2.0,
+       29.0
+      ],
+      "min": [
+       29.0,
+       1.0,
+       28.0
+      ]
+     },
+     "centroid": [
+      29.5,
+      1.5,
+      28.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      0.0,
+      28.0,
+      2.0
+     ],
+     "box": {
+      "max": [
+       1.0,
+       29.0,
+       2.0
+      ],
+      "min": [
+       0.0,
+       28.0,
+       1.0
+      ]
+     },
+     "centroid": [
+      0.5,
+      28.5,
+      1.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      0.0,
+      28.0,
+      28.0
+     ],
+     "box": {
+      "max": [
+       1.0,
+       29.0,
+       29.0
+      ],
+      "min": [
+       0.0,
+       28.0,
+       28.0
+      ]
+     },
+     "centroid": [
+      0.5,
+      28.5,
+      28.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      1.0,
+      1.0,
+      29.0
+     ],
+     "box": {
+      "max": [
+       1.0,
+       2.0,
+       29.0
+      ],
+      "min": [
+       0.0,
+       1.0,
+       28.0
+      ]
+     },
+     "centroid": [
+      0.5,
+      1.5,
+      28.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      0.0,
+      2.0,
+      2.0
+     ],
+     "box": {
+      "max": [
+       1.0,
+       2.0,
+       2.0
+      ],
+      "min": [
+       0.0,
+       1.0,
+       1.0
+      ]
+     },
+     "centroid": [
+      0.5,
+      1.5,
+      1.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    },
+    {
+     "area_mm2": 1.885618,
+     "at": [
+      30.0,
+      2.0,
+      2.0
+     ],
+     "box": {
+      "max": [
+       30.0,
+       2.0,
+       2.0
+      ],
+      "min": [
+       29.0,
+       1.0,
+       1.0
+      ]
+     },
+     "centroid": [
+      29.5,
+      1.5,
+      1.5
+     ],
+     "kind": "missing",
+     "max_mm": 0.580651,
+     "vertices": 2
+    }
+   ],
+   "region_count": 8
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "filleted-cube",
@@ -7075,25 +9116,25 @@
     "fillet": 1
    }
   },
-  "plugin_summary": "filleted-cube: outside tolerance; sides: 1 extrude, 2 outline trim; volume +0.0662%; stl->rebuilt 0.5236 mm, rebuilt->stl 0.6766 mm; flex 1/1 ok; 14.6 s",
-  "seconds": 14.7,
+  "plugin_summary": "    extra        6.93 mm2, max 0.521 mm at [1.20395, 28.689093, 28.709145], box [0.137954, 27.546465, 27.566273]..[2.400928, 29.862045, 29.859764]",
+  "seconds": 23.1,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sides",
   "sketches": "constrained",
   "rebuilt": {
-   "volume_mm3": 26354.281861115014,
-   "area_mm2": 4939.697871225209,
+   "volume_mm3": 26354.281895613447,
+   "area_mm2": 4939.697884376876,
    "bbox": {
     "max": [
-     30.0000000004749,
-     30.000000000000004,
-     30.000000999512647
+     30.000000000308386,
+     30.00000000007943,
+     30.00000099962279
     ],
     "min": [
-     1.687050499299403e-11,
-     -3.5068303816387925e-10,
-     -2.089435291452446e-10
+     -4.995745196503147e-32,
+     -3.506830381638793e-10,
+     -1.010858063921205e-10
     ]
    },
    "faces": {
@@ -7102,17 +9143,23 @@
    },
    "features": {
     "extrude": 1,
+    "fillet": 1,
     "outline trim": 2
    },
    "feature_names": [
     "Base",
+    "Fillet 1",
     "Z trim 1",
-    "Y trim 1"
+    "X trim 1"
    ],
    "parameters": [
     {
      "name": "base_height",
      "value": 30.0
+    },
+    {
+     "name": "fillet_1_radius",
+     "value": 3.0
     }
    ]
   },
@@ -7121,29 +9168,29 @@
    "measured_by": "the compare tool",
    "original_to_rebuilt": {
     "max_mm": 0.521793,
-    "mean_mm": 0.012087,
+    "mean_mm": 0.012081,
     "at": [
      1.295,
      1.309,
      1.202
     ],
-    "beyond": 3722,
+    "beyond": 3718,
     "samples": 67397
    },
    "rebuilt_to_original": {
     "max_mm": 0.676764,
-    "mean_mm": 0.021722,
+    "mean_mm": 0.020964,
     "at": [
      29.121,
      29.121,
      29.121
     ],
-    "beyond": 4337,
-    "samples": 58160
+    "beyond": 4057,
+    "samples": 57665
    },
-   "volume_difference_percent": 0.05099488580778366,
-   "area_difference_percent": 0.2726712500940415,
-   "bbox_error_mm": 9.995126468709259e-07
+   "volume_difference_percent": 0.05099501677710931,
+   "area_difference_percent": 0.272671517064359,
+   "bbox_error_mm": 9.996227916531097e-07
   },
   "faces_match": false,
   "dimensions": {
@@ -7153,17 +9200,17 @@
    },
    "edge_radius": {
     "value": 3,
-    "parameter": null
+    "parameter": "fillet_1_radius"
    }
   },
-  "dimensions_found": 1,
+  "dimensions_found": 2,
   "flex_test": {
    "baseline": {
     "bodies": 2,
-    "mass_g": 67.97154775939254,
+    "mass_g": 67.9715478038955,
     "open_bodies_skipped": 0,
     "unmeasured_bodies": 0,
-    "volume_mm3": 52691.12229410274
+    "volume_mm3": 52691.122328601174
    },
    "results": [
     {
@@ -7177,24 +9224,313 @@
      },
      "metrics": {
       "bodies": 2,
-      "mass_g": 71.42464943141195,
+      "mass_g": 71.42464947598279,
       "open_bodies_skipped": 0,
       "unmeasured_bodies": 0,
-      "volume_mm3": 55367.94529566818
+      "volume_mm3": 55367.94533021922
      },
-     "ms": 2615.8,
+     "ms": 2163.4,
      "name": "base_height +10%",
      "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [
+       {
+        "error": "SMLib export: a UV trim on [0, 1], its edge on [-0.00000000005327529655636236, 5.866159797627214]: its end 4.866159797627214 from the edge's, more than a rounding and not at one point of the edge within its tolerance",
+        "feature": 9,
+        "name": "Z trim 1"
+       },
+       {
+        "error": "SMLib boolean: operation: solidcore: SmApiBoolean: boolean::topology_intersector::p1::certified_vertex_gaps: imprinting on a face failed: a merged vertex needs tolerance 0.004750544339001259 to cover its certified gaps, which reaches a vertex it does not bound; a tolerance below 0.002335271959009779 fits",
+        "feature": 12,
+        "name": "X trim 1"
+       }
+      ],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "ms": 8498.4,
+     "name": "fillet_1_radius +10%",
+     "ok": false
     }
    ]
   },
   "notes": [
-   "built from the X side first",
+   "built from the Y side first",
    "1 outline trim(s) from the Z side",
-   "1 outline trim(s) from the Y side"
+   "1 outline trim(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 18,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.05196152422706632,
+    "rebuilt_to_stl": {
+     "at": [
+      29.121321,
+      0.878679,
+      0.87868
+     ],
+     "beyond": 139,
+     "beyond_share": 0.008520811622632256,
+     "max_mm": 0.6765643388319531,
+     "mean_mm": 0.004201747364303724,
+     "p50_mm": 0.0008417711044336603,
+     "p95_mm": 0.00744615824024981,
+     "p99_mm": 0.051894540447139266,
+     "samples": 16313
+    },
+    "stl_facet_sag_mm": 0.04300856416073007,
+    "stl_to_rebuilt": {
+     "at": [
+      28.800522,
+      28.693296,
+      28.700256
+     ],
+     "beyond": 1305,
+     "beyond_share": 0.05958632025934889,
+     "max_mm": 0.5235609068295703,
+     "mean_mm": 0.011769773623110703,
+     "p50_mm": 2.4352870786614744e-07,
+     "p95_mm": 0.07132569194623128,
+     "p99_mm": 0.2854568659392922,
+     "samples": 21901
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 6.988815,
+     "at": [
+      28.800522,
+      28.693296,
+      28.700256
+     ],
+     "box": {
+      "max": [
+       29.862045,
+       29.862045,
+       29.859764
+      ],
+      "min": [
+       27.551582,
+       27.546465,
+       27.566273
+      ]
+     },
+     "centroid": [
+      28.502152,
+      28.634262,
+      28.669439
+     ],
+     "kind": "extra",
+     "max_mm": 0.523561,
+     "vertices": 169
+    },
+    {
+     "area_mm2": 6.932214,
+     "at": [
+      1.310908,
+      28.709145,
+      1.20395
+     ],
+     "box": {
+      "max": [
+       2.453536,
+       29.859764,
+       2.400928
+      ],
+      "min": [
+       0.137954,
+       27.566273,
+       0.137954
+      ]
+     },
+     "centroid": [
+      1.351262,
+      28.657978,
+      1.505692
+     ],
+     "kind": "extra",
+     "max_mm": 0.520691,
+     "vertices": 163
+    },
+    {
+     "area_mm2": 6.932214,
+     "at": [
+      1.20395,
+      1.310908,
+      28.709145
+     ],
+     "box": {
+      "max": [
+       2.400928,
+       2.453536,
+       29.859764
+      ],
+      "min": [
+       0.137954,
+       0.137954,
+       27.566273
+      ]
+     },
+     "centroid": [
+      1.505692,
+      1.351262,
+      28.657978
+     ],
+     "kind": "extra",
+     "max_mm": 0.520692,
+     "vertices": 163
+    },
+    {
+     "area_mm2": 6.930966,
+     "at": [
+      28.689093,
+      1.20395,
+      28.709145
+     ],
+     "box": {
+      "max": [
+       29.862045,
+       2.400928,
+       29.859764
+      ],
+      "min": [
+       27.546465,
+       0.137954,
+       27.566273
+      ]
+     },
+     "centroid": [
+      28.64879,
+      1.505645,
+      28.657953
+     ],
+     "kind": "extra",
+     "max_mm": 0.520692,
+     "vertices": 163
+    },
+    {
+     "area_mm2": 6.927661,
+     "at": [
+      1.20395,
+      28.689093,
+      28.709145
+     ],
+     "box": {
+      "max": [
+       2.400928,
+       29.862045,
+       29.859764
+      ],
+      "min": [
+       0.137954,
+       27.546465,
+       27.566273
+      ]
+     },
+     "centroid": [
+      1.504102,
+      28.651908,
+      28.655514
+     ],
+     "kind": "extra",
+     "max_mm": 0.520692,
+     "vertices": 162
+    },
+    {
+     "area_mm2": 6.927661,
+     "at": [
+      28.689093,
+      28.709145,
+      1.20395
+     ],
+     "box": {
+      "max": [
+       29.862045,
+       29.859764,
+       2.400928
+      ],
+      "min": [
+       27.546465,
+       27.566273,
+       0.137954
+      ]
+     },
+     "centroid": [
+      28.651908,
+      28.655514,
+      1.504102
+     ],
+     "kind": "extra",
+     "max_mm": 0.520691,
+     "vertices": 162
+    },
+    {
+     "area_mm2": 6.927661,
+     "at": [
+      28.796049,
+      1.290856,
+      1.310908
+     ],
+     "box": {
+      "max": [
+       29.862045,
+       2.433727,
+       2.453536
+      ],
+      "min": [
+       27.599072,
+       0.140236,
+       0.137954
+      ]
+     },
+     "centroid": [
+      28.495899,
+      1.344486,
+      1.348092
+     ],
+     "kind": "extra",
+     "max_mm": 0.520693,
+     "vertices": 162
+    },
+    {
+     "area_mm2": 6.926384,
+     "at": [
+      1.290856,
+      1.310908,
+      1.20395
+     ],
+     "box": {
+      "max": [
+       2.433727,
+       2.453536,
+       2.400928
+      ],
+      "min": [
+       0.140236,
+       0.137954,
+       0.137954
+      ]
+     },
+     "centroid": [
+      1.341666,
+      1.353086,
+      1.502352
+     ],
+     "kind": "extra",
+     "max_mm": 0.520692,
+     "vertices": 161
+    }
+   ],
+   "region_count": 8
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "hinge-leaf",
@@ -7225,8 +9561,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "hinge-leaf: within tolerance; features: 3 extrude, 1 hole; volume +0.0317%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0117 mm; flex 4/4 ok; 2.0 s",
-  "seconds": 2.1,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -7361,7 +9697,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11714.437010430554
      },
-     "ms": 60.1,
+     "ms": 55.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7381,7 +9717,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11465.260084179828
      },
-     "ms": 53.9,
+     "ms": 46.7,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -7401,7 +9737,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11714.437010430554
      },
-     "ms": 67.7,
+     "ms": 61.8,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -7421,15 +9757,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11405.883983026984
      },
-     "ms": 39.9,
+     "ms": 36.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001905993738743058,
+    "rebuilt_to_stl": {
+     "at": [
+      42.5,
+      -0.788485,
+      7.921516
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.011722818251468342,
+     "mean_mm": 0.002761357136226746,
+     "p50_mm": 0.00215470525231012,
+     "p95_mm": 0.008198470514747612,
+     "p99_mm": 0.009725610915486826,
+     "samples": 30698
+    },
+    "stl_facet_sag_mm": 0.010437196306272156,
+    "stl_to_rebuilt": {
+     "at": [
+      31.814037,
+      -3.661835,
+      5.609646
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 5.078197005126128e-07,
+     "mean_mm": 1.2395960827355632e-07,
+     "p50_mm": 7.855133254963675e-08,
+     "p95_mm": 4.025744391178421e-07,
+     "p99_mm": 4.426714874661286e-07,
+     "samples": 11568
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "bearing-housing",
@@ -7459,8 +9835,8 @@
     "hole": 3
    }
   },
-  "plugin_summary": "bearing-housing: within tolerance; sides: 1 extrude, 2 hole, 1 rectangular pattern; volume -0.0037%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0194 mm; flex 4/4 ok; 2.6 s",
-  "seconds": 2.7,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -7600,7 +9976,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114427.1248605825
      },
-     "ms": 117.2,
+     "ms": 107.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7620,7 +9996,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 106487.7313218502
      },
-     "ms": 109.7,
+     "ms": 96.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -7640,7 +10016,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108671.45237536047
      },
-     "ms": 103.6,
+     "ms": 88.4,
      "name": "hole_1_diameter_2 +10%",
      "ok": true
     },
@@ -7660,7 +10036,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 109009.39514970264
      },
-     "ms": 60.1,
+     "ms": 51.6,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     }
@@ -7670,8 +10046,48 @@
    "built from the Y side first",
    "2 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0030935921676911457,
+    "rebuilt_to_stl": {
+     "at": [
+      -35.990499,
+      15.27553,
+      5.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.019420523927666574,
+     "mean_mm": 0.0018079094595579916,
+     "p50_mm": 0.0,
+     "p95_mm": 0.009411413414337684,
+     "p99_mm": 0.01387016011263584,
+     "samples": 28057
+    },
+    "stl_facet_sag_mm": 0.017202050685187764,
+    "stl_to_rebuilt": {
+     "at": [
+      35.710999,
+      16.492807,
+      0.902778
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.9966865236753506e-06,
+     "mean_mm": 4.521420400210495e-07,
+     "p50_mm": 3.538293622540323e-07,
+     "p95_mm": 1.3223619212965332e-06,
+     "p99_mm": 1.7167885211222256e-06,
+     "samples": 6633
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "lattice-plate",
@@ -7701,7 +10117,7 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "lattice-plate: within tolerance; features: 1 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.1 s",
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
   "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
@@ -7812,15 +10228,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34406.399999999994
      },
-     "ms": 26.6,
+     "ms": 28.2,
      "name": "base_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 18,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 5432
+    },
+    "stl_facet_sag_mm": 0.0,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 272
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "slotted-disc",
@@ -7852,8 +10308,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "slotted-disc: within tolerance; features: 1 extrude, 1 hole; volume +0.0166%; stl->rebuilt 0.0037 mm, rebuilt->stl 0.0168 mm; flex 2/2 ok; 2.1 s",
-  "seconds": 2.2,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0002/0.0006 mm; 0 residual regions",
+  "seconds": 2.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -7974,7 +10430,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43757.7951922912
      },
-     "ms": 258.0,
+     "ms": 212.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7994,15 +10450,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41555.17357695325
      },
-     "ms": 46.5,
+     "ms": 43.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 30,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.007077720517036839,
+    "rebuilt_to_stl": {
+     "at": [
+      -4.907554,
+      -3.451943,
+      2.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.016757171101571443,
+     "mean_mm": 0.001239727434024731,
+     "p50_mm": 0.0,
+     "p95_mm": 0.010247901742267517,
+     "p99_mm": 0.012917367533654453,
+     "samples": 6761
+    },
+    "stl_facet_sag_mm": 0.015002581260083137,
+    "stl_to_rebuilt": {
+     "at": [
+      5.713749,
+      15.896504,
+      1.71875
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0036503172590324207,
+     "mean_mm": 5.288978392088146e-05,
+     "p50_mm": 1.8076392693799903e-07,
+     "p95_mm": 0.00017259241606515374,
+     "p99_mm": 0.0006008047583591588,
+     "samples": 7783
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "cable-clip",
@@ -8033,8 +10529,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "cable-clip: within tolerance; sides: 1 extrude, 1 hole; volume +0.0172%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0068 mm; flex 2/2 ok; 1.9 s",
-  "seconds": 2.1,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -8163,7 +10659,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2519.0148527438487
      },
-     "ms": 52.2,
+     "ms": 47.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8183,7 +10679,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2391.380482716574
      },
-     "ms": 32.4,
+     "ms": 28.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -8193,8 +10689,48 @@
    "built from the Y side first",
    "1 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0010898731617136452,
+    "rebuilt_to_stl": {
+     "at": [
+      8.364149,
+      3.849352,
+      0.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0067734468165609905,
+     "mean_mm": 0.0011774398616754688,
+     "p50_mm": 0.0006788085112685245,
+     "p95_mm": 0.0040580497976513375,
+     "p99_mm": 0.00534348331433723,
+     "samples": 14213
+    },
+    "stl_facet_sag_mm": 0.005796900469736244,
+    "stl_to_rebuilt": {
+     "at": [
+      2.0,
+      6.041667,
+      13.093564
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.7176792495893298e-06,
+     "mean_mm": 1.36899463767099e-07,
+     "p50_mm": 1.0691259166861755e-07,
+     "p95_mm": 3.7096583493934077e-07,
+     "p99_mm": 4.958105865870976e-07,
+     "samples": 4976
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "corner-bracket",
@@ -8224,8 +10760,8 @@
     "hole": 3
    }
   },
-  "plugin_summary": "corner-bracket: within tolerance; sides: 2 extrude, 3 hole; volume -0.0056%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0104 mm; flex 5/5 ok; 2.7 s",
-  "seconds": 2.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -8353,7 +10889,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35104.76099540171
      },
-     "ms": 88.9,
+     "ms": 82.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8373,7 +10909,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34639.051261848785
      },
-     "ms": 88.2,
+     "ms": 77.4,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -8393,7 +10929,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494057
      },
-     "ms": 77.3,
+     "ms": 67.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -8413,7 +10949,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494058
      },
-     "ms": 52.9,
+     "ms": 44.8,
      "name": "hole_1_diameter_2 +10%",
      "ok": true
     },
@@ -8433,7 +10969,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494057
      },
-     "ms": 30.1,
+     "ms": 26.9,
      "name": "hole_1_diameter_3 +10%",
      "ok": true
     }
@@ -8444,8 +10980,48 @@
    "1 feature(s) from the Z side",
    "1 feature(s) from the X side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      1.0,
+      25.646172,
+      26.50801
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.010405160253079538,
+     "mean_mm": 0.00018159850571528764,
+     "p50_mm": 0.0,
+     "p95_mm": 1.7763568394002505e-15,
+     "p99_mm": 0.005948323319289887,
+     "samples": 51941
+    },
+    "stl_facet_sag_mm": 0.010186082044740807,
+    "stl_to_rebuilt": {
+     "at": [
+      26.448149,
+      0.91358,
+      25.733944
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.0373546870390271e-06,
+     "mean_mm": 1.9357339656376537e-07,
+     "p50_mm": 0.0,
+     "p95_mm": 8.411178047396106e-07,
+     "p99_mm": 9.618729555072036e-07,
+     "samples": 3268
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "cross-drilled",
@@ -8475,8 +11051,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "cross-drilled: within tolerance; sides: 1 extrude, 2 hole; volume +0.0249%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0393 mm; flex 3/3 ok; 3.7 s",
-  "seconds": 3.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -8594,7 +11170,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53392.05124100098
      },
-     "ms": 190.7,
+     "ms": 179.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8614,7 +11190,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50254.26126535608
      },
-     "ms": 145.7,
+     "ms": 129.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -8634,7 +11210,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50254.26126535608
      },
-     "ms": 113.5,
+     "ms": 104.6,
      "name": "hole_1_diameter_2 +10%",
      "ok": true
     }
@@ -8645,8 +11221,48 @@
    "1 feature(s) from the X side",
    "1 feature(s) from the Y side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 5,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.05830949098075996,
+    "rebuilt_to_stl": {
+     "at": [
+      2.789471,
+      -14.697491,
+      20.389991
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.039340754875707255,
+     "mean_mm": 0.006231322942032449,
+     "p50_mm": 0.00329235536600971,
+     "p95_mm": 0.018127670106937863,
+     "p99_mm": 0.024271974302250768,
+     "samples": 9574
+    },
+    "stl_facet_sag_mm": 0.009710275616967579,
+    "stl_to_rebuilt": {
+     "at": [
+      -0.077089,
+      7.373559,
+      31.999258
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 9.440595998277956e-07,
+     "mean_mm": 2.1931702017142734e-07,
+     "p50_mm": 1.7276739328053736e-07,
+     "p95_mm": 5.968223333319145e-07,
+     "p99_mm": 8.474554875625984e-07,
+     "samples": 15079
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "wedge",
@@ -8676,8 +11292,8 @@
     "hole": 1
    }
   },
-  "plugin_summary": "wedge: within tolerance; sides: 1 extrude, 1 hole; volume -0.0023%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0137 mm; flex 3/3 ok; 1.4 s",
-  "seconds": 1.6,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "sides",
@@ -8802,7 +11418,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74796.56313236704
      },
-     "ms": 23.5,
+     "ms": 22.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8822,7 +11438,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71112.11717971796
      },
-     "ms": 22.0,
+     "ms": 18.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -8842,7 +11458,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71156.35080428052
      },
-     "ms": 19.6,
+     "ms": 16.7,
      "name": "hole_1_depth +10%",
      "ok": true
     }
@@ -8852,8 +11468,48 @@
    "built from the Y side first",
    "1 feature(s) from the Z side"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 8,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      47.111005,
+      11.602404,
+      4.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013735656080725522,
+     "mean_mm": 0.0008747095025850286,
+     "p50_mm": 6.133633199766395e-17,
+     "p95_mm": 0.005613726762812082,
+     "p99_mm": 0.009458661241125913,
+     "samples": 19832
+    },
+    "stl_facet_sag_mm": 0.012778542875997445,
+    "stl_to_rebuilt": {
+     "at": [
+      48.559891,
+      16.824051,
+      6.176889
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.02137797034041e-06,
+     "mean_mm": 4.834225312175333e-07,
+     "p50_mm": 3.6381066470525525e-07,
+     "p95_mm": 1.4910181795890765e-06,
+     "p99_mm": 1.7580624005475443e-06,
+     "samples": 1534
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "rect-tube",
@@ -8884,8 +11540,8 @@
     "shell": 1
    }
   },
-  "plugin_summary": "rect-tube: within tolerance; features: 1 extrude, 2 fillet; volume +0.0174%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0139 mm; flex 3/3 ok; 2.1 s",
-  "seconds": 2.2,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -9011,7 +11667,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49383.99913510491
      },
-     "ms": 102.7,
+     "ms": 93.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9031,7 +11687,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46716.720315221435
      },
-     "ms": 98.3,
+     "ms": 83.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -9051,15 +11707,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 47082.65936699611
      },
-     "ms": 50.8,
+     "ms": 43.6,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 18,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.005275607192541916,
+    "rebuilt_to_stl": {
+     "at": [
+      39.44142,
+      2.703527,
+      24.705882
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013930748312831066,
+     "mean_mm": 0.0019434678768867506,
+     "p50_mm": 0.00019938525329375742,
+     "p95_mm": 0.007411543272056207,
+     "p99_mm": 0.009964361842689505,
+     "samples": 17849
+    },
+    "stl_facet_sag_mm": 0.014385328013294618,
+    "stl_to_rebuilt": {
+     "at": [
+      38.928654,
+      23.09284,
+      54.076084
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.9501618391259967e-06,
+     "mean_mm": 3.286474857392906e-07,
+     "p50_mm": 1.2897763479458035e-07,
+     "p95_mm": 1.205199587239747e-06,
+     "p99_mm": 1.6659218955439314e-06,
+     "samples": 19463
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "grooved-standoff",
@@ -9091,7 +11787,7 @@
     "hole": 2
    }
   },
-  "plugin_summary": "grooved-standoff: within tolerance; turned: 1 revolve; volume +0.0495%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0069 mm; 3.4 s",
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
   "seconds": 3.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
@@ -9184,8 +11880,48 @@
   "dimensions_found": 0,
   "flex_test": null,
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 11,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.004308421984903522,
+    "rebuilt_to_stl": {
+     "at": [
+      -5.841256,
+      0.8,
+      -1.371031
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.006877823877728955,
+     "mean_mm": 0.0014058557173943916,
+     "p50_mm": 0.0011012384253607365,
+     "p95_mm": 0.004289709606755149,
+     "p99_mm": 0.005597528230732366,
+     "samples": 22377
+    },
+    "stl_facet_sag_mm": 0.005997144917778474,
+    "stl_to_rebuilt": {
+     "at": [
+      5.596169,
+      29.596827,
+      -0.28006
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 8.041689091790481e-07,
+     "mean_mm": 1.2843409498355488e-07,
+     "p50_mm": 6.952019049322189e-08,
+     "p95_mm": 3.883607311294668e-07,
+     "p99_mm": 4.4897047857261896e-07,
+     "samples": 12393
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "u-handle",
@@ -9216,8 +11952,8 @@
     "hole": 2
    }
   },
-  "plugin_summary": "u-handle: within tolerance; features: 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round; volume -0.0193%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0169 mm; flex 6/6 ok; 1.8 s",
-  "seconds": 2.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -9364,7 +12100,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18706.47200002196
      },
-     "ms": 109.2,
+     "ms": 102.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9384,7 +12120,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18216.87200002196
      },
-     "ms": 110.1,
+     "ms": 94.4,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -9404,7 +12140,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18370.586824651407
      },
-     "ms": 99.3,
+     "ms": 82.1,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -9424,7 +12160,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18176.79313174379
      },
-     "ms": 84.6,
+     "ms": 76.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -9450,7 +12186,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18312.29787687475
      },
-     "ms": 30.8,
+     "ms": 26.7,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     },
@@ -9470,15 +12206,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18234.177492125586
      },
-     "ms": 16.3,
+     "ms": 13.9,
      "name": "round_1_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 16,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      13.171573,
+      6.0,
+      22.828427
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.016909721254441304,
+     "mean_mm": 0.001360773574075288,
+     "p50_mm": 0.0,
+     "p95_mm": 0.008787263004192263,
+     "p99_mm": 0.01426769342890351,
+     "samples": 8386
+    },
+    "stl_facet_sag_mm": 0.015027330885855505,
+    "stl_to_rebuilt": {
+     "at": [
+      74.753448,
+      5.875544,
+      2.518518
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.781826408033595e-06,
+     "mean_mm": 4.4101906209192256e-07,
+     "p50_mm": 5.936660851801889e-08,
+     "p95_mm": 2.3874732533180065e-06,
+     "p99_mm": 3.4283926875211534e-06,
+     "samples": 3205
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "snap-hook",
@@ -9506,8 +12282,8 @@
     "extrude": 1
    }
   },
-  "plugin_summary": "snap-hook: within tolerance; features: 1 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s",
-  "seconds": 1.1,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -9621,15 +12397,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3225.5999751576137
      },
-     "ms": 8.8,
+     "ms": 9.5,
      "name": "base_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      6.0,
+      1.0,
+      6.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.5279804088834377e-07,
+     "mean_mm": 1.6125743124086322e-08,
+     "p50_mm": 0.0,
+     "p95_mm": 1.247265873861201e-07,
+     "p99_mm": 3.5279752452765933e-07,
+     "samples": 3500
+    },
+    "stl_facet_sag_mm": 1.66302109121802e-07,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 69
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "heat-sink",
@@ -9658,8 +12474,8 @@
     "pattern": 1
    }
   },
-  "plugin_summary": "heat-sink: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.1 s",
-  "seconds": 1.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -9777,15 +12593,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43679.99999999999
      },
-     "ms": 24.5,
+     "ms": 26.0,
      "name": "base_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 23,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      4.0,
+      11.25,
+      5.875
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.7763568394002505e-15,
+     "mean_mm": 2.2633504285230635e-17,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 8.881784197001252e-16,
+     "samples": 21540
+    },
+    "stl_facet_sag_mm": 0.0,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 923
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "sloped-block",
@@ -9815,7 +12671,7 @@
     "pocket": 1
    }
   },
-  "plugin_summary": "sloped-block: within tolerance; features: 3 extrude; volume -0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 3/3 ok; 1.1 s",
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
   "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
@@ -9940,7 +12796,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 135216.0
      },
-     "ms": 22.3,
+     "ms": 25.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9960,7 +12816,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 132960.0
      },
-     "ms": 22.2,
+     "ms": 29.1,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -9980,15 +12836,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 135216.0
      },
-     "ms": 11.1,
+     "ms": 13.7,
      "name": "extrude_3_height +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 12,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      60.0,
+      16.25,
+      2.8125
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 5.0242958677880805e-15,
+     "mean_mm": 8.052702762788217e-17,
+     "p50_mm": 0.0,
+     "p95_mm": 4.440892098500626e-16,
+     "p99_mm": 1.7763568394002505e-15,
+     "samples": 9322
+    },
+    "stl_facet_sag_mm": 8.881784197001252e-16,
+    "stl_to_rebuilt": {
+     "at": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.0,
+     "mean_mm": 0.0,
+     "p50_mm": 0.0,
+     "p95_mm": 0.0,
+     "p99_mm": 0.0,
+     "samples": 73
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "round-top-plate",
@@ -10019,8 +12915,8 @@
     "fillet": 2
    }
   },
-  "plugin_summary": "round-top-plate: outside tolerance; features: 1 extrude, 1 fillet, 1 edge round; volume +0.2734%; stl->rebuilt 0.5817 mm, rebuilt->stl 0.8398 mm; flex 3/3 ok; 3.3 s",
-  "seconds": 3.4,
+  "plugin_summary": "    extra       18.16 mm2, max 0.521 mm at [3.438374, 2.075377, 7.348209], box [0.260141, 0.131414, 6.467373]..[7.065842, 6.650887, 7.890109]",
+  "seconds": 3.0,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "features",
@@ -10153,7 +13049,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65935.87078500711
      },
-     "ms": 387.1,
+     "ms": 314.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10179,7 +13075,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62682.746594408134
      },
-     "ms": 407.9,
+     "ms": 327.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -10199,7 +13095,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62750.7647788047
      },
-     "ms": 543.3,
+     "ms": 426.4,
      "name": "round_1_radius +10%",
      "ok": true
     }
@@ -10212,8 +13108,133 @@
    "the rounded edge at [40.0, 49.995, 8.0] could not be measured",
    "the rounded edge at [2.341681, 47.653319, 8.0] could not be measured"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 15,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.023669600757089248,
+    "rebuilt_to_stl": {
+     "at": [
+      77.294612,
+      2.0,
+      8.0
+     ],
+     "beyond": 461,
+     "beyond_share": 0.03143324696577117,
+     "max_mm": 0.8397543386284839,
+     "mean_mm": 0.01636372414962551,
+     "p50_mm": 0.003135070615819477,
+     "p95_mm": 0.01299590466224546,
+     "p99_mm": 0.5194607808847366,
+     "samples": 14666
+    },
+    "stl_facet_sag_mm": 0.04658592822797569,
+    "stl_to_rebuilt": {
+     "at": [
+      6.650887,
+      49.290436,
+      7.414214
+     ],
+     "beyond": 1852,
+     "beyond_share": 0.22118714916995103,
+     "max_mm": 0.5816951798083974,
+     "mean_mm": 0.05914843676170129,
+     "p50_mm": 6.347819536678401e-07,
+     "p95_mm": 0.45686484103355696,
+     "p99_mm": 0.4618654251098633,
+     "samples": 8373
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 173.06366,
+     "at": [
+      6.650887,
+      49.290436,
+      7.414214
+     ],
+     "box": {
+      "max": [
+       79.841225,
+       49.927597,
+       7.949488
+      ],
+      "min": [
+       0.131414,
+       42.934158,
+       6.446651
+      ]
+     },
+     "centroid": [
+      40.060567,
+      48.745877,
+      7.335315
+     ],
+     "kind": "extra",
+     "max_mm": 0.581695,
+     "vertices": 1504
+    },
+    {
+     "area_mm2": 18.896999,
+     "at": [
+      77.616753,
+      3.203228,
+      7.441618
+     ],
+     "box": {
+      "max": [
+       79.868584,
+       7.065842,
+       7.890109
+      ],
+      "min": [
+       73.060196,
+       0.158776,
+       6.446651
+      ]
+     },
+     "centroid": [
+      76.906742,
+      3.222072,
+      7.283171
+     ],
+     "kind": "extra",
+     "max_mm": 0.558382,
+     "vertices": 179
+    },
+    {
+     "area_mm2": 18.161626,
+     "at": [
+      3.438374,
+      2.075377,
+      7.348209
+     ],
+     "box": {
+      "max": [
+       7.065842,
+       6.650887,
+       7.890109
+      ],
+      "min": [
+       0.260141,
+       0.131414,
+       6.467373
+      ]
+     },
+     "centroid": [
+      3.327322,
+      2.959953,
+      7.286786
+     ],
+     "kind": "extra",
+     "max_mm": 0.521488,
+     "vertices": 169
+    }
+   ],
+   "region_count": 3
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "chamfer-top-block",
@@ -10242,8 +13263,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "chamfer-top-block: within tolerance; features: 1 extrude, 1 edge chamfer; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 2/2 ok; 1.1 s",
-  "seconds": 1.2,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -10359,7 +13380,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100021.33333333331
      },
-     "ms": 19.6,
+     "ms": 17.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10379,15 +13400,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 95140.864
      },
-     "ms": 19.4,
+     "ms": 17.9,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      30.8125,
+      38.9375,
+      19.0625
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.0048591735576161e-14,
+     "mean_mm": 2.1645207319037233e-16,
+     "p50_mm": 0.0,
+     "p95_mm": 9.155133597044475e-16,
+     "p99_mm": 4.9551282198348804e-15,
+     "samples": 9986
+    },
+    "stl_facet_sag_mm": 1.5459855617905305e-14,
+    "stl_to_rebuilt": {
+     "at": [
+      2.0,
+      8.0,
+      20.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.885780586188048e-15,
+     "mean_mm": 7.914042787065082e-16,
+     "p50_mm": 0.0,
+     "p95_mm": 2.952665321854728e-15,
+     "p99_mm": 3.761848669085806e-15,
+     "samples": 153
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "filleted-boss",
@@ -10418,8 +13479,8 @@
     "fillet": 2
    }
   },
-  "plugin_summary": "filleted-boss: within tolerance; features: 2 extrude, 2 edge round; volume +0.0060%; stl->rebuilt 0.0121 mm, rebuilt->stl 0.0145 mm; flex 4/4 ok; 1.7 s",
-  "seconds": 1.9,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -10555,7 +13616,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 54983.52454478503
      },
-     "ms": 89.9,
+     "ms": 68.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10575,7 +13636,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53294.7634428235
      },
-     "ms": 85.4,
+     "ms": 65.6,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -10595,7 +13656,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52851.70068080939
      },
-     "ms": 74.5,
+     "ms": 53.9,
      "name": "round_1_radius +10%",
      "ok": true
     },
@@ -10615,15 +13676,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52817.48989651981
      },
-     "ms": 55.0,
+     "ms": 42.8,
      "name": "round_2_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.010926601713250099,
+    "rebuilt_to_stl": {
+     "at": [
+      9.468251,
+      3.217487,
+      12.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.014486952852737685,
+     "mean_mm": 0.0015899515009073352,
+     "p50_mm": 0.0,
+     "p95_mm": 0.009053683165340035,
+     "p99_mm": 0.011400509091565005,
+     "samples": 13314
+    },
+    "stl_facet_sag_mm": 0.014177849182193114,
+    "stl_to_rebuilt": {
+     "at": [
+      -0.340813,
+      9.227271,
+      20.808392
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.0391177873714241e-06,
+     "mean_mm": 2.0048325405789177e-07,
+     "p50_mm": 1.5255745999809278e-07,
+     "p95_mm": 5.174222854620325e-07,
+     "p99_mm": 9.055461382967422e-07,
+     "samples": 4866
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "chamfered-holes",
@@ -10656,15 +13757,15 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "chamfered-holes: within tolerance; features: 1 extrude, 1 countersunk hole, 1 rectangular pattern; volume -0.0135%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0158 mm; flex 5/5 ok; 3.6 s",
-  "seconds": 3.8,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 3.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
   "sketches": "constrained",
   "rebuilt": {
    "volume_mm3": 20737.0502886998,
-   "area_mm2": 7708.43934498909,
+   "area_mm2": 7708.439344989089,
    "bbox": {
     "max": [
      70.0,
@@ -10720,7 +13821,7 @@
    "measured_by": "the compare tool",
    "original_to_rebuilt": {
     "max_mm": 0.009476,
-    "mean_mm": 0.001856,
+    "mean_mm": 0.001854,
     "at": [
      58.143,
      9.525,
@@ -10738,10 +13839,10 @@
      0.424
     ],
     "beyond": 0,
-    "samples": 25455
+    "samples": 25488
    },
    "volume_difference_percent": 0.0,
-   "area_difference_percent": 1.1798687919418474e-14,
+   "area_difference_percent": -1.1798687919418474e-14,
    "bbox_error_mm": 3.019806626980426e-14
   },
   "faces_match": true,
@@ -10793,7 +13894,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43556.05883924293
      },
-     "ms": 358.0,
+     "ms": 320.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10813,7 +13914,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41172.768703917594
      },
-     "ms": 354.1,
+     "ms": 326.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -10833,7 +13934,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41404.12815329857
      },
-     "ms": 382.6,
+     "ms": 348.1,
      "name": "hole_1_cs_diameter +10%",
      "ok": true
     },
@@ -10853,7 +13954,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41476.908383106726
      },
-     "ms": 245.2,
+     "ms": 230.2,
      "name": "hole_1_spacing_1 +10%",
      "ok": true
     },
@@ -10873,15 +13974,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41476.908383106726
      },
-     "ms": 261.9,
+     "ms": 251.1,
      "name": "hole_1_spacing_2 +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 14,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0012659143187830684,
+    "rebuilt_to_stl": {
+     "at": [
+      18.930898,
+      28.740298,
+      3.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.015772520845208457,
+     "mean_mm": 0.0008872537820922437,
+     "p50_mm": 0.0,
+     "p95_mm": 0.005583206520972049,
+     "p99_mm": 0.008396604515187579,
+     "samples": 15215
+    },
+    "stl_facet_sag_mm": 0.012441299777967263,
+    "stl_to_rebuilt": {
+     "at": [
+      51.289001,
+      26.507193,
+      3.5
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.996686545879811e-06,
+     "mean_mm": 3.7941639017534437e-07,
+     "p50_mm": 2.610722829032852e-07,
+     "p95_mm": 1.2159270408318434e-06,
+     "p99_mm": 1.6947707131009793e-06,
+     "samples": 7498
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "two-distance-chamfer",
@@ -10910,7 +14051,7 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "two-distance-chamfer: within tolerance; features: 1 extrude; volume +0.0000%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0000 mm; flex 1/1 ok; 1.0 s",
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
   "seconds": 1.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
@@ -11032,8 +14173,48 @@
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 7,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      0.0,
+      30.0,
+      25.0
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 7.487008297058655e-08,
+     "mean_mm": 1.4341819796722662e-08,
+     "p50_mm": 6.630493692957884e-11,
+     "p95_mm": 7.484988273631643e-08,
+     "p99_mm": 7.486624653552099e-08,
+     "samples": 8996
+    },
+    "stl_facet_sag_mm": 7.486351823934823e-08,
+    "stl_to_rebuilt": {
+     "at": [
+      8.509332,
+      30.0,
+      15.625
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 7.484170294903339e-08,
+     "mean_mm": 4.877981636510472e-09,
+     "p50_mm": 7.105427357601002e-15,
+     "p95_mm": 7.482955655363558e-08,
+     "p99_mm": 7.483095504769363e-08,
+     "samples": 62
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "filleted-pocket",
@@ -11065,8 +14246,8 @@
     "fillet": 2
    }
   },
-  "plugin_summary": "filleted-pocket: within tolerance; features: 1 extrude, 1 pocket, 1 fillet, 1 edge round; volume -0.0068%; stl->rebuilt 0.0022 mm, rebuilt->stl 0.0140 mm; flex 4/4 ok; 2.3 s",
-  "seconds": 2.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 2.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -11204,7 +14385,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117874.03246340089
      },
-     "ms": 170.2,
+     "ms": 153.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -11224,7 +14405,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 109404.93512787166
      },
-     "ms": 173.1,
+     "ms": 150.7,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -11244,7 +14425,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110938.04382298264
      },
-     "ms": 164.2,
+     "ms": 149.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -11264,15 +14445,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110900.22051569508
      },
-     "ms": 156.1,
+     "ms": 141.3,
      "name": "round_1_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 23,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.002759925270727452,
+    "rebuilt_to_stl": {
+     "at": [
+      14.272586,
+      38.700139,
+      10.272313
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013994836546473866,
+     "mean_mm": 0.002015359892849191,
+     "p50_mm": 0.0,
+     "p95_mm": 0.009482641346249382,
+     "p99_mm": 0.01111784315861837,
+     "samples": 14979
+    },
+    "stl_facet_sag_mm": 0.01348436283454868,
+    "stl_to_rebuilt": {
+     "at": [
+      58.199741,
+      37.919403,
+      11.021916
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 2.277137061579282e-06,
+     "mean_mm": 3.702323895962544e-07,
+     "p50_mm": 2.006079506955416e-07,
+     "p95_mm": 1.4163812598333436e-06,
+     "p99_mm": 1.6920540213405388e-06,
+     "samples": 6104
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "round-and-chamfer",
@@ -11303,8 +14524,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "round-and-chamfer: within tolerance; features: 1 extrude, 1 fillet; volume +0.0024%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0130 mm; flex 2/2 ok; 1.2 s",
-  "seconds": 1.3,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -11425,7 +14646,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 124595.25126540466
      },
-     "ms": 9.5,
+     "ms": 8.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -11452,8 +14673,48 @@
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 8,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      1.785714,
+      1.038225,
+      28.050302
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.013013564158648641,
+     "mean_mm": 0.0016631481181431042,
+     "p50_mm": 2.220446049250313e-16,
+     "p95_mm": 0.007073548684311307,
+     "p99_mm": 0.01110014657743239,
+     "samples": 17967
+    },
+    "stl_facet_sag_mm": 0.01160407909869221,
+    "stl_to_rebuilt": {
+     "at": [
+      25.549496,
+      3.329541,
+      29.712702
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 9.186729519328196e-07,
+     "mean_mm": 2.1669799405399465e-07,
+     "p50_mm": 1.6833766647295079e-07,
+     "p95_mm": 6.123620401865537e-07,
+     "p99_mm": 8.175885044536813e-07,
+     "samples": 2340
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "bent-bracket",
@@ -11483,8 +14744,8 @@
     "fillet": 2
    }
   },
-  "plugin_summary": "bent-bracket: within tolerance; features: 1 extrude, 2 fillet; volume +0.0094%; stl->rebuilt 0.0000 mm, rebuilt->stl 0.0115 mm; flex 3/3 ok; 1.3 s",
-  "seconds": 1.4,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -11610,7 +14871,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18502.216362366285
      },
-     "ms": 32.7,
+     "ms": 30.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -11630,7 +14891,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 17642.750891966585
      },
-     "ms": 27.3,
+     "ms": 24.9,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -11650,15 +14911,55 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 17534.5915663189
      },
-     "ms": 28.2,
+     "ms": 26.3,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.0010004881620988826,
+    "rebuilt_to_stl": {
+     "at": [
+      10.0,
+      0.257825,
+      5.985372
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.011524936089195813,
+     "mean_mm": 0.0018008282561053485,
+     "p50_mm": 9.49611187443665e-05,
+     "p95_mm": 0.006874419712839036,
+     "p99_mm": 0.00923148607371322,
+     "samples": 19882
+    },
+    "stl_facet_sag_mm": 0.010457592146210004,
+    "stl_to_rebuilt": {
+     "at": [
+      0.617284,
+      5.080893,
+      5.265258
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 3.0693690922234396e-07,
+     "mean_mm": 6.462353681201398e-08,
+     "p50_mm": 3.8263316959330496e-08,
+     "p95_mm": 2.1838072772339956e-07,
+     "p99_mm": 2.687177040883171e-07,
+     "samples": 2813
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "rounded-slot",
@@ -11690,8 +14991,8 @@
     "fillet": 1
    }
   },
-  "plugin_summary": "rounded-slot: outside tolerance; features: 1 extrude; volume +0.2192%; stl->rebuilt 0.4393 mm, rebuilt->stl 0.6344 mm; flex 1/1 ok; 1.3 s",
-  "seconds": 1.5,
+  "plugin_summary": "    extra      142.77 mm2, max 0.439 mm at [50.654682, 25.399797, 7.56066], box [13.990662, 13.949003, 6.949003]..[56.009338, 26.050997, 7.93443]",
+  "seconds": 1.4,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "features",
@@ -11810,7 +15111,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40632.30554436235
      },
-     "ms": 43.1,
+     "ms": 37.9,
      "name": "base_height +10%",
      "ok": true
     }
@@ -11822,8 +15123,77 @@
    "the rounded edge at [34.986342, 25.000256, 8.0] could not be measured",
    "the rounded edge at [55.001043, 19.999493, 8.0] could not be measured"
   ],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 10,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.001,
+    "rebuilt_to_stl": {
+     "at": [
+      50.336022,
+      24.988973,
+      8.0
+     ],
+     "beyond": 362,
+     "beyond_share": 0.013047866205305651,
+     "max_mm": 0.6344121126224104,
+     "mean_mm": 0.008361532263604709,
+     "p50_mm": 0.0,
+     "p95_mm": 0.013229492177896969,
+     "p99_mm": 0.60730844513955,
+     "samples": 27744
+    },
+    "stl_facet_sag_mm": 0.04181335322297475,
+    "stl_to_rebuilt": {
+     "at": [
+      50.654682,
+      25.399797,
+      7.56066
+     ],
+     "beyond": 1612,
+     "beyond_share": 0.3599017637865595,
+     "max_mm": 0.43933963775622864,
+     "mean_mm": 0.07941360912451324,
+     "p50_mm": 0.019399227683377675,
+     "p95_mm": 0.34639883041369934,
+     "p99_mm": 0.3468990325926544,
+     "samples": 4479
+    }
+   },
+   "regions": [
+    {
+     "area_mm2": 142.765425,
+     "at": [
+      50.654682,
+      25.399797,
+      7.56066
+     ],
+     "box": {
+      "max": [
+       56.009338,
+       26.050997,
+       7.93443
+      ],
+      "min": [
+       13.990662,
+       13.949003,
+       6.949003
+      ]
+     },
+     "centroid": [
+      35.0,
+      20.0,
+      7.513696
+     ],
+     "kind": "extra",
+     "max_mm": 0.43934,
+     "vertices": 1612
+    }
+   ],
+   "region_count": 1
+  },
   "golden": "differs",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  },
  {
   "part": "round-puck",
@@ -11856,8 +15226,8 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "round-puck: within tolerance; features: 1 extrude, 1 edge round, 1 edge chamfer; volume +0.0299%; stl->rebuilt 0.0045 mm, rebuilt->stl 0.0086 mm; flex 3/3 ok; 1.9 s",
-  "seconds": 2.0,
+  "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
+  "seconds": 1.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -11982,7 +15352,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38833.71715051517
      },
-     "ms": 130.0,
+     "ms": 89.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -12002,7 +15372,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36900.48437223944
      },
-     "ms": 127.3,
+     "ms": 81.9,
      "name": "round_1_radius +10%",
      "ok": true
     },
@@ -12022,14 +15392,54 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36920.24335834924
      },
-     "ms": 76.7,
+     "ms": 50.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
    ]
   },
   "notes": [],
+  "plugin_check": {
+   "deviation": {
+    "faces_measured_exactly": 5,
+    "points_measured_by_mesh": 0,
+    "rebuilt_mesh_chord_mm": 0.007315370958296342,
+    "rebuilt_to_stl": {
+     "at": [
+      -10.944195,
+      16.73991,
+      5.4375
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 0.00862889826740592,
+     "mean_mm": 0.0016928152261150022,
+     "p50_mm": 0.001313830198000458,
+     "p95_mm": 0.0051285839302142285,
+     "p99_mm": 0.00701700360121828,
+     "samples": 8190
+    },
+    "stl_facet_sag_mm": 0.008590590961658151,
+    "stl_to_rebuilt": {
+     "at": [
+      8.740202,
+      17.94886,
+      12.464742
+     ],
+     "beyond": 0,
+     "beyond_share": 0.0,
+     "max_mm": 1.0621144226341528e-06,
+     "mean_mm": 3.2604061481187455e-07,
+     "p50_mm": 2.904871223563532e-07,
+     "p95_mm": 7.915416939674458e-07,
+     "p99_mm": 9.219036005703174e-07,
+     "samples": 9503
+    }
+   },
+   "regions": [],
+   "region_count": 0
+  },
   "golden": "match",
-  "plugin_zip_time": "2026-12-01 18:12:16"
+  "plugin_zip_time": "2026-12-03 00:10:12"
  }
 ]

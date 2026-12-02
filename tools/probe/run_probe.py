@@ -14,7 +14,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(ROOT, "..", "solidcraft-0.53.0", "cli", "solidcraft-cli-0.53.0-windows-x64", "solidcraft-cli.exe"))
+CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(ROOT, "..", "solidcraft-0.54.0", "cli", "solidcraft-cli-0.54.0-windows-x64", "solidcraft-cli.exe"))
 
 
 def cli(plugins, *args):

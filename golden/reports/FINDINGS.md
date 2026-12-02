@@ -154,6 +154,27 @@ The user's STLs:
 
 0.53.0 is now the target (decision 116): `build.sh`, `golden/run.py` and `tools/rebuild.py` default to its CLI in `../solidcraft-0.53.0/cli/`. The plugin still works on 0.52.0.
 
+## SolidCraft 0.54.0 and check v2 (2026-12-02)
+
+**0.54.0 (pre-release), plugin unchanged:** all 48 plugin tests pass, and the user's STLs give the same geometry as on 0.53.0. Its fix for tangency-labs/solidcraft#24815 makes a feature added with `timeline.add` that fails come back with its error instead of ending the run (decision 119).
+
+**Check v2 (WP0.3):** exact distances to cones, spheres and tori; p50/p95/p99 and the share beyond tolerance each way; the 10 largest residual regions (connected STL vertices beyond tolerance, with area, box, largest deviation and whether material is missing or extra). HYDRO_5's false 0.12 mm at its torus is gone: STL→rebuilt is now 0.0049 mm.
+
+**Sides-route fillets (WP0.7, first step; decisions 120-121):** l-bracket and filleted-cube now get a Fillet feature instead of arcs in the sketch, with identical geometry. 52 of 60 still match; no deviation moved by more than 5 µm.
+
+The user's STLs on 0.54.0 (numbers from `tools/user_runs.py`, CSV outside the repository):
+
+| STL | Volume | STL vertices beyond 0.05 mm | p95 STL→rebuilt | Regions | Time | Notes |
+|---|---|---|---|---|---|---|
+| Cable holder | +0.009% | 0% | 0.002 mm | 0 | 1.7 s | within tolerance |
+| HYDRO_5 | −0.00001% | 0% | 0.005 mm | 0 | 8.6 s | within tolerance |
+| perno stond | +2.46% | 63% | 0.73 mm | 3 | 9 s | |
+| Dyson V7 mount | +2.77% | 13% | 0.61 mm | 23 | 17 → 27 s | its 2 fillet radii refused, kept as arcs |
+| 18 DP | +5.90% | 42% | 0.78 mm | 31 | 100 → 141 s | its 3 fillet radii refused, kept as arcs |
+| second_box | −0.23% / +1.26% | 67-69% | 0.81-0.83 mm | 35-37 | 230-330 s | varies between runs; 16 trims refused by the kernel in copies |
+
+The regions show where to work next. On 18 DP the largest are "mixed" bands around (121-148, 80-129, 0-33) and an "extra" block at x 161-169 (3.45 mm). Dyson's largest misses 9.55 mm at (-0.7, -14.3, 11.1). perno stond has three: 177 mm² extra along y 55-84 at z 6-8, and two smaller.
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).

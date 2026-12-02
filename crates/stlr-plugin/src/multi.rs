@@ -12,6 +12,7 @@ use stlr_core::recipe::{self, Options, SlabSection};
 
 use crate::features::{self, Params, step};
 use crate::host;
+use crate::rebuild::NO_ARCS;
 use crate::rebuild::{self, Built, Context};
 
 /// The heights (fractions of a slab) its section is read at in the main direction.
@@ -520,7 +521,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             side.slabs = levels.windows(2).map(|w| prism::Slab { from: w[0], to: w[1] }).collect();
             side.levels = levels;
         }
-        let side_ctx = Context { rounds: false, fillets: false, mesh: ctx.mesh, prism: &side, reference: ctx.reference, settings: ctx.settings };
+        let side_ctx = Context { rounds: false, fillets: false, keep_arcs: NO_ARCS, mesh: ctx.mesh, prism: &side, reference: ctx.reference, settings: ctx.settings };
         // The STL's fullest section in each slab (a hole from another side can cut a section
         // in two), and the rebuild cut at the same height.
         let all = vec![SIDE_SAMPLES.to_vec(); side.slabs.len()];

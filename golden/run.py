@@ -55,7 +55,7 @@ def load_parts():
 PARTS = load_parts()
 
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
-    ROOT, "..", "solidcraft-0.53.0", "cli", "solidcraft-cli-0.53.0-windows-x64", "solidcraft-cli.exe"))
+    ROOT, "..", "solidcraft-0.54.0", "cli", "solidcraft-cli-0.54.0-windows-x64", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
 TOL = 0.05
 FINE = 0.01
@@ -181,6 +181,8 @@ def run_part(name, spec):
         "dimensions_found": sum(1 for v in found.values() if v["parameter"]),
         "flex_test": reply.get("flex_test"),
         "notes": reply.get("notes", []),
+        # Check v2 (WP0.3): the plugin's own view of where the rebuild is still off.
+        "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count")},
     })
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
     return result

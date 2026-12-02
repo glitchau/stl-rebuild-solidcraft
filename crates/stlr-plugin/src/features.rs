@@ -547,12 +547,13 @@ pub fn material_profiles_checked(sketch: &Value) -> Result<(Value, bool), String
     Ok((json!({"type": "curves", "loops": material}), complete))
 }
 
-/// Adds a feature (suppressed, then switched on) and returns its error if it reports one.
+/// Adds a feature (suppressed, then switched on) and returns its error if it reports one; a
+/// failed feature is deleted again.
 ///
-/// **Not a safe trial in a plugin run:** there, a feature that fails ends the whole run before
-/// this returns (tangency-labs/solidcraft#24815); the `Err` branch is only reached from scripts.
-/// Use it only for features already known to succeed. A safe trial is a size parameter tried in
-/// a copy with `inspect.parameter_variants` (decision 117).
+/// **A safe trial from SolidCraft 0.54.0 on** (tangency-labs/solidcraft#24815, fixed by #24906;
+/// decision 119): a feature that fails comes back with its error and the run carries on, and the
+/// run is refused only if a failing feature is still there when it commits. On 0.53.0 and older a
+/// failure here ends the whole run instead.
 pub fn add_feature_checked(definition: Value) -> Result<Result<Value, String>, String> {
     let mut definition = definition;
     definition["suppressed"] = json!(true);
@@ -571,7 +572,7 @@ pub fn add_feature_checked(definition: Value) -> Result<Result<Value, String>, S
 
 /// [`add_feature_checked`] for a feature whose size parameters (named in `sizes`, already added)
 /// are its real sizes; when it reports an error, the feature and those parameters are taken out
-/// again. The same caveat applies: in a plugin run a failure ends the run instead.
+/// again. Safe from SolidCraft 0.54.0 on, as [`add_feature_checked`] is.
 pub fn add_sized_checked(definition: Value, sizes: &[(String, f64)], params: &mut Params) -> Result<Result<(), String>, String> {
     match add_feature_checked(definition)? {
         Ok(_) => Ok(Ok(())),
@@ -620,7 +621,7 @@ pub fn build(ctx: &Context) -> Result<Built, String> {
 pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, String> {
     let d = ctx.prism.direction.d;
     let world_axis = d.iter().filter(|v| **v == 0.0).count() == 2;
-    let options = Options { fillets: ctx.fillets, ..Options::for_tolerance(ctx.settings.tolerance, world_axis) };
+    let options = Options { fillets: ctx.fillets, keep_arcs: ctx.keep_arcs, ..Options::for_tolerance(ctx.settings.tolerance, world_axis) };
     let recipe = recipe::build(sections, options);
     if !recipe.problems.is_empty() {
         return Err(recipe.problems.join("; "));

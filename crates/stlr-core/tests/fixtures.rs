@@ -304,7 +304,7 @@ fn sections_from_dump(path: &str) -> Option<(stlr_core::recipe::Options, Vec<stl
     let o = &v["options"];
     let f = |k: &str| o[k].as_f64().unwrap();
     let b = |k: &str| o[k].as_bool().unwrap();
-    let options = Options { snap: f("snap"), moves: f("moves"), same: f("same"), positions: b("positions"), windows: b("windows"), fillets: b("fillets") };
+    let options = Options { snap: f("snap"), moves: f("moves"), same: f("same"), positions: b("positions"), windows: b("windows"), fillets: b("fillets"), keep_arcs: [f64::NAN; stlr_core::recipe::KEEP_ARCS] };
     let p = |x: &serde_json::Value| [x[0].as_f64().unwrap(), x[1].as_f64().unwrap()];
     let sections = v["sections"]
         .as_array()?
