@@ -177,15 +177,29 @@ fn solve(a: &mut [Vec<f64>]) -> Option<Vec<f64>> {
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
+/// Whether a fit's starting guess is close enough to refine: every point within `slack` (a share
+/// of the feature's own size). Most guesses on a neighbourhood that straddles two faces, or of the
+/// wrong kind, are far off, and each refinement costs hundreds of distance evaluations per point
+/// (decision 132).
+fn close_start(start: &Surface, points: &[V3], slack: f64) -> bool {
+    let r = max_residual(start, points);
+    r.is_finite() && r <= slack.max(1e-3)
+}
+
 /// Levenberg–Marquardt on `residual(params, point)` over `points`, with forward-difference
 /// derivatives. Returns the parameters with the smallest sum of squares found.
 fn refine(params: Vec<f64>, points: &[V3], residual: &dyn Fn(&[f64], V3) -> f64) -> Vec<f64> {
+    refine_n(params, points, residual, 40)
+}
+
+/// [`refine`] with at most `iterations` steps (a warm start needs few).
+fn refine_n(params: Vec<f64>, points: &[V3], residual: &dyn Fn(&[f64], V3) -> f64, iterations: usize) -> Vec<f64> {
     let cost = |p: &[f64]| points.iter().map(|x| residual(p, *x).powi(2)).sum::<f64>();
     let n = params.len();
     let mut p = params;
     let mut c = cost(&p);
     let mut lambda = 1e-3;
-    for _ in 0..40 {
+    for _ in 0..iterations {
         // Jᵀ J and Jᵀ r.
         let mut jtj = vec![vec![0.0; n]; n];
         let mut jtr = vec![0.0; n];
@@ -291,7 +305,11 @@ pub fn cylinder(s: &Sample) -> Vec<Surface> {
         let Some((m, r0)) = fit::circle_fit(&flat) else { continue };
         let p0 = geom::add(c, geom::add(geom::scale(u, m[0]), geom::scale(v, m[1])));
         let make = |q: &[f64]| Surface::Cylinder { origin: shift(p0, a0, q[2], q[3]), axis: tilt(a0, q[0], q[1]), radius: q[4] };
-        let q = refine(vec![0.0, 0.0, 0.0, 0.0, r0], s.points, &|q, x| signed(&make(q), x));
+        let start = vec![0.0, 0.0, 0.0, 0.0, r0];
+        if !close_start(&make(&start), s.points, 0.05 * r0) {
+            continue;
+        }
+        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
         out.push(make(&q));
     }
     out
@@ -314,7 +332,12 @@ pub fn cone(s: &Sample) -> Vec<Surface> {
             let a = tilt(a0, q[0], q[1]);
             Surface::Cone { apex: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, half_angle: q[5].atan() }
         };
-        let q = refine(vec![0.0, 0.0, 0.0, 0.0, h0, k], s.points, &|q, x| signed(&make(q), x));
+        let start = vec![0.0, 0.0, 0.0, 0.0, h0, k];
+        let mean_rho = prof.iter().map(|q| q[0]).sum::<f64>() / prof.len().max(1) as f64;
+        if !close_start(&make(&start), s.points, 0.25 * mean_rho) {
+            continue;
+        }
+        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
         out.push(make(&[q[0], q[1], q[2], q[3], q[4], q[5].abs()]));
     }
     out
@@ -344,7 +367,11 @@ pub fn sphere(s: &Sample) -> Vec<Surface> {
     let Some(c0) = centre_point(s) else { return Vec::new() };
     let r0 = s.points.iter().map(|x| geom::norm(geom::sub(*x, c0))).sum::<f64>() / s.points.len().max(1) as f64;
     let make = |q: &[f64]| Surface::Sphere { centre: [q[0], q[1], q[2]], radius: q[3] };
-    let q = refine(vec![c0[0], c0[1], c0[2], r0], s.points, &|q, x| signed(&make(q), x));
+    let start = vec![c0[0], c0[1], c0[2], r0];
+    if !close_start(&make(&start), s.points, 0.05 * r0) {
+        return Vec::new();
+    }
+    let q = refine(start, s.points, &|q, x| signed(&make(q), x));
     vec![make(&q)]
 }
 
@@ -363,7 +390,13 @@ pub fn torus(s: &Sample) -> Vec<Surface> {
             let a = tilt(a0, q[0], q[1]);
             Surface::Torus { centre: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, major: q[5], minor: q[6] }
         };
-        let q = refine(vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], r], s.points, &|q, x| signed(&make(q), x));
+        let start = vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], r];
+        // A torus' start is rough (its axis point from normal lines, some nearly parallel to the
+        // axis): within its tube's radius.
+        if !close_start(&make(&start), s.points, r) {
+            continue;
+        }
+        let q = refine(start, s.points, &|q, x| signed(&make(q), x));
         if q[5] > 0.0 && q[6] > 0.0 {
             out.push(make(&q));
         }
@@ -492,6 +525,39 @@ pub fn candidates(s: &Sample, eps: f64) -> Vec<(Surface, f64)> {
     out.extend(pick(cone(s)));
     out.extend(pick(torus(s)));
     out
+}
+
+/// `like` refined on `points`, starting from its own parameters: a few Levenberg-Marquardt steps,
+/// not a fit from scratch. For a face that has grown a little since `like` was fitted.
+pub fn polish(like: &Surface, points: &[V3]) -> Surface {
+    match like {
+        Surface::Plane { .. } => plane(points).unwrap_or_else(|| like.clone()),
+        Surface::Cylinder { origin, axis, radius } => {
+            let (p0, a0) = (*origin, *axis);
+            let make = |q: &[f64]| Surface::Cylinder { origin: shift(p0, a0, q[2], q[3]), axis: tilt(a0, q[0], q[1]), radius: q[4] };
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, *radius], points, &|q, x| signed(&make(q), x), 8))
+        }
+        Surface::Cone { apex, axis, half_angle } => {
+            let (p0, a0) = (*apex, *axis);
+            let make = |q: &[f64]| {
+                let a = tilt(a0, q[0], q[1]);
+                Surface::Cone { apex: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, half_angle: q[5].abs().atan() }
+            };
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, half_angle.tan()], points, &|q, x| signed(&make(q), x), 8))
+        }
+        Surface::Sphere { centre, radius } => {
+            let make = |q: &[f64]| Surface::Sphere { centre: [q[0], q[1], q[2]], radius: q[3] };
+            make(&refine_n(vec![centre[0], centre[1], centre[2], *radius], points, &|q, x| signed(&make(q), x), 8))
+        }
+        Surface::Torus { centre, axis, major, minor } => {
+            let (p0, a0) = (*centre, *axis);
+            let make = |q: &[f64]| {
+                let a = tilt(a0, q[0], q[1]);
+                Surface::Torus { centre: geom::add(shift(p0, a0, q[2], q[3]), geom::scale(a, q[4])), axis: a, major: q[5], minor: q[6] }
+            };
+            make(&refine_n(vec![0.0, 0.0, 0.0, 0.0, 0.0, *major, *minor], points, &|q, x| signed(&make(q), x), 8))
+        }
+    }
 }
 
 /// The same kind of surface as `like`, fitted to `s` within `eps`.

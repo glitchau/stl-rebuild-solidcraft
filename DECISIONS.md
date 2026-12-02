@@ -778,4 +778,16 @@ open.
     *Left:* stepped-shaft, u-channel, cross-plate and round-top-plate (a cone or extra cylinders
     and tori where blends meet); speed on the user's STLs (second_box 22 s for 7,920 triangles,
     and over 500 faces: they are not as exact as SolidCraft's own exports), which is WP1.3.
+132. **The face model's speed (WP1.3, part): refits start from the current surface, growth
+    refits only when it stalls, and fits are refined only from a close start.** *(2026-12-03)*
+    `fit3d::polish` refines a surface from its own parameters (8 Levenberg-Marquardt steps at
+    most) and is tried before a fit from scratch; growth refits once it stalls and retries only
+    the neighbours it refused; a free fit is refined only when its start is within 5% of the
+    feature's radius (cylinder, sphere), 25% (cone) or one tube radius (torus), and a fit about
+    a known axis only when the facets' normal lines pass within a tenth of the neighbourhood's
+    size of that axis. *Result:* the golden set's face models in 16.8 s (from 150 s), the
+    largest (filleted-cube, 43,798 triangles) in 0.83 s, about 1.9 s per 100,000 triangles (the
+    target); second_box 43 → 6.2 s. Still 56 of 60. *Left:* the user's STLs split into hundreds
+    of real faces (second_box: R1 blends everywhere), each seed costing its own fits; memory in
+    the plugin's 128 MiB is measured when the face model goes into `analyse` (WP1.2).
 

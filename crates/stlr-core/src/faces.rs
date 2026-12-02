@@ -105,18 +105,10 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn vertices(&self, tris: &[u32]) -> Vec<V3> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for &t in tris {
-            for &v in self.mesh.triangles.get(t as usize).map(|t| t.as_slice()).unwrap_or(&[]) {
-                if seen.insert(v)
-                    && let Some(p) = self.mesh.vertices.get(v as usize)
-                {
-                    out.push(*p);
-                }
-            }
-        }
-        out
+        let mut ids: Vec<u32> = tris.iter().filter_map(|&t| self.mesh.triangles.get(t as usize)).flatten().copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.iter().filter_map(|&v| self.mesh.vertices.get(v as usize).copied()).collect()
     }
 
     /// The vertices of `tris`, all of them, and an even sample of them and of their facets for
@@ -134,7 +126,15 @@ impl Ctx<'_> {
     fn about_axes(&self, tris: &[u32]) -> Vec<Surface> {
         let (pts, sample, facets) = self.sample(tris);
         let s = Sample { points: &sample, facets: &facets };
-        let axes = self.axes.borrow().clone();
+        // Only axes the facets' normal lines pass near (every normal line of a surface of
+        // revolution crosses its axis): the rest are not this face's, and each try refines a fit.
+        let (lo, hi) = geom::bounds(sample.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let reach = 0.1 * geom::norm(geom::sub(hi, lo)) + 10.0 * self.eps;
+        let near = |p: V3, a: V3| {
+            let n = facets.len().max(1) as f64;
+            facets.iter().map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).sum::<f64>() / n <= reach
+        };
+        let axes: Vec<(V3, V3)> = self.axes.borrow().iter().copied().filter(|(p, a)| near(*p, *a)).collect();
         axes.iter()
             .flat_map(|(p, a)| fit3d::about_axis(&s, *p, *a, self.eps))
             .map(|(s, _)| s)
@@ -175,9 +175,14 @@ impl Ctx<'_> {
             .collect()
     }
 
-    /// `like`'s kind refitted through every vertex of `tris`.
+    /// `like`'s kind refitted through every vertex of `tris`: first polished from `like` itself,
+    /// and only if that misses, fitted from scratch.
     fn refit(&self, like: &Surface, tris: &[u32]) -> Option<Surface> {
         let (pts, sample, facets) = self.sample(tris);
+        let polished = fit3d::polish(like, &sample);
+        if fit3d::max_residual(&polished, &pts) <= self.eps {
+            return Some(polished);
+        }
         let (s, _) = fit3d::refit(like, &Sample { points: &sample, facets: &facets }, self.eps)?;
         (fit3d::max_residual(&s, &pts) <= self.eps).then_some(s)
     }
@@ -185,6 +190,18 @@ impl Ctx<'_> {
     fn on(&self, s: &Surface, t: u32) -> bool {
         self.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| s.distance(*p) <= self.eps))
     }
+}
+
+/// How far apart two lines are (each a point and a unit direction).
+fn lines_apart(p: V3, u: V3, q: V3, v: V3) -> f64 {
+    let w = geom::sub(q, p);
+    let n = geom::cross(u, v);
+    let nn = geom::norm(n);
+    if nn < 1e-9 {
+        // Parallel: the distance from q to the first line.
+        return geom::norm(geom::sub(w, geom::scale(u, geom::dot(w, u))));
+    }
+    geom::dot(w, n).abs() / nn
 }
 
 /// The faces of `mesh`.
@@ -579,13 +596,17 @@ fn push(model: &mut FaceModel, ctx: &Ctx, surface: Option<Surface>, tris: Vec<u3
 
 /// Splits one curved patch into faces.
 fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
-    let in_patch: HashSet<u32> = members.iter().copied().collect();
-    let mut free: HashSet<u32> = in_patch.clone();
+    // Free: in this patch and not yet in a face (a flag per triangle of the mesh, set for the
+    // patch's own; flat arrays, not hash sets, for speed).
+    let mut free = vec![false; ctx.mesh.triangles.len()];
+    for &t in members {
+        free[t as usize] = true;
+    }
     let area = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
     let mut order: Vec<u32> = members.to_vec();
     order.sort_by(|a, b| area(*b).total_cmp(&area(*a)).then(a.cmp(b)));
     for seed in order {
-        if !free.contains(&seed) {
+        if !free[seed as usize] {
             continue;
         }
         // The neighbourhood: free triangles round the seed, breadth first, until it has enough
@@ -617,66 +638,72 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
             }
         }
         let Some((surface, face)) = best else {
-            free.remove(&seed);
+            free[seed as usize] = false;
             push(model, ctx, None, vec![seed]);
             continue;
         };
         for t in &face {
-            free.remove(t);
+            free[*t as usize] = false;
         }
         ctx.note_axis(&surface);
         push(model, ctx, Some(surface), face);
     }
 }
 
-/// The face grown from `seed` on `surface`: free neighbours whose corners all lie on it, refitted
-/// as the face doubles, and grown again after a refit until it stops.
-fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &HashSet<u32>) -> (Surface, Vec<u32>) {
+/// The face grown from `seed` on `surface`: free neighbours whose corners all lie on it. When it
+/// stalls, the surface is refitted to the face and the neighbours that failed are tried again,
+/// until a refit takes none of them in.
+fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<u32>) {
     let mut surface = surface;
     let mut face = vec![seed];
-    let mut taken: HashSet<u32> = HashSet::from([seed]);
+    // 0: untried, 1: in the face, 2: tried and refused (for now).
+    let mut state = vec![0u8; free.len()];
+    state[seed as usize] = 1;
     let mut queue = VecDeque::from([seed]);
-    let mut next_refit = 32usize;
+    let mut refused: Vec<u32> = Vec::new();
     loop {
         while let Some(t) = queue.pop_front() {
             for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
-                if free.contains(&u) && !taken.contains(&u) && ctx.on(&surface, u) {
-                    taken.insert(u);
+                if free.get(u as usize) != Some(&true) || state[u as usize] != 0 {
+                    continue;
+                }
+                if ctx.on(&surface, u) {
+                    state[u as usize] = 1;
                     face.push(u);
                     queue.push_back(u);
-                }
-            }
-            if face.len() >= next_refit {
-                next_refit *= 2;
-                if let Some(s) = ctx.refit(&surface, &face) {
-                    surface = s;
+                } else {
+                    state[u as usize] = 2;
+                    refused.push(u);
                 }
             }
         }
-        // A last refit on the whole face; if it lets the face grow further, go on.
+        if refused.is_empty() {
+            break;
+        }
+        // Stalled: refit to the face as it is, and try the refused again.
         let Some(s) = ctx.refit(&surface, &face) else { break };
         surface = s;
         let before = face.len();
-        queue.extend(face.iter().copied());
-        while let Some(t) = queue.pop_front() {
-            for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
-                if free.contains(&u) && !taken.contains(&u) && ctx.on(&surface, u) {
-                    taken.insert(u);
-                    face.push(u);
-                    queue.push_back(u);
-                }
+        let mut still = Vec::new();
+        for u in refused.drain(..) {
+            if ctx.on(&surface, u) {
+                state[u as usize] = 1;
+                face.push(u);
+                queue.push_back(u);
+            } else {
+                still.push(u);
             }
         }
+        refused = still;
         if face.len() == before {
             break;
         }
-        queue.extend(face[before..].iter().copied());
     }
     (surface, face)
 }
 
 /// Free triangles round `seed` within its patch, breadth first, until they hold `want` vertices.
-fn neighbourhood(ctx: &Ctx, seed: u32, free: &HashSet<u32>, want: usize) -> Vec<u32> {
+fn neighbourhood(ctx: &Ctx, seed: u32, free: &[bool], want: usize) -> Vec<u32> {
     let mut out = vec![seed];
     let mut seen: HashSet<u32> = HashSet::from([seed]);
     let mut verts: HashSet<u32> = HashSet::new();
@@ -692,7 +719,7 @@ fn neighbourhood(ctx: &Ctx, seed: u32, free: &HashSet<u32>, want: usize) -> Vec<
             break;
         }
         for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
-            if free.contains(&u) && seen.insert(u) {
+            if free.get(u as usize) == Some(&true) && seen.insert(u) {
                 out.push(u);
                 add_verts(u, &mut verts);
                 queue.push_back(u);
