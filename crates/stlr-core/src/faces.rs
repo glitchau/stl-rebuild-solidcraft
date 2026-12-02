@@ -224,11 +224,14 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     model
 }
 
+/// A mesh edge between two faces: its vertices, the angle across it, and whether it is convex.
+type EdgeSeg = (u32, u32, f64, bool);
+
 /// The edges between the faces (E1 step 5) and the corners where three or more meet (step 6).
 fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
     let mesh = ctx.mesh;
     // Each mesh edge between two faces once: (face pair, its two vertices, angle, convex).
-    let mut segs: HashMap<(u32, u32), Vec<(u32, u32, f64, bool)>> = HashMap::new();
+    let mut segs: HashMap<(u32, u32), Vec<EdgeSeg>> = HashMap::new();
     let mut at_vertex: HashMap<u32, Vec<u32>> = HashMap::new();
     for (t, ids) in mesh.triangles.iter().enumerate() {
         let a = model.of.get(t).copied().unwrap_or(u32::MAX);
