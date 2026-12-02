@@ -219,6 +219,21 @@ once with long facets split, and cap edges look only at nearby vertices: arch-ra
 with under 25% to spare. The numbers above were measured before this change; REPORT.md has the
 current ones (92 of 92 sketches at 0 dof, flex 168 of 172, slab fallback 0).
 
+## Fuel (2026-12-03)
+
+Decision 130. The fuel each run needs, from `tools/fuel_budget.py` (budgets 10^10 to 10^12; the
+plugin asks for 10^11, SolidCraft's default ceiling):
+
+| Fuel needed | Golden parts | User STLs |
+|---|---|---|
+| ≤ 1 × 10^10 | 50 | HYDRO_5, cable holder |
+| ≤ 2.5 × 10^10 | 7 | 18 DP, second_box |
+| ≤ 5 × 10^10 | enclosure-lid | perno stond, Dyson, 20mm |
+| ≤ 1 × 10^11 | arch-rack (needs more than 0.75 × 10^11) | none |
+
+Nothing needs more than 10^11, so a larger request would change no result. 20mm now builds
+(244 s, +2.75% volume, 18 extrudes, 14 outline trims, 12 pockets); it was refused before.
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).

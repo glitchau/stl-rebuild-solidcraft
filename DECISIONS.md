@@ -753,4 +753,29 @@ open.
     stepped-shaft, drafted-boss), washer's chamfer found as a sphere, extra tori where fillets
     meet (u-channel, countersunk-strip, chamfered-holes), and speed (u-channel 9 s, mostly the
     pairwise refits in `merge`).
+130. **The fuel request stays at 10^11.** *(2026-12-03)* `tools/fuel_budget.py` ran every golden
+    part and the user's STLs at budgets from 10^10 to 10^12. Every one finishes within 10^11:
+    50 goldens within 10^10, 7 more within 2.5 × 10^10, enclosure-lid within 5 × 10^10 and
+    arch-rack within 0.75-1.0 × 10^11; of the user's STLs HYDRO_5 and the cable holder within
+    10^10, 18 DP and second_box within 2.5 × 10^10, perno stond, Dyson and 20mm within 5 × 10^10.
+    (20mm now builds: 244 s, +2.75% volume; it used to be refused by the kernel.) A larger
+    request would change no result, since the plugin does the same work whatever it is allowed,
+    and every user would have to raise SolidCraft's "Max plugin fuel" (default 10^11) before the
+    plugin installs at all. *Instead:* rerun the survey after changes that add work, and keep
+    arch-rack under 10^11. *Else:* ask for 3 × 10^11, worth it only if the plugin is made to use
+    more fuel for better results (say, trying every side as the main one on big parts, which is
+    held back now for time as much as fuel).
+131. **WP1.1 is done: 56 of 60 goldens' faces, with edges and corners.** *(2026-12-03)* Further
+    to decision 129: a small face lying on a much bigger neighbour (vertices on its surface,
+    facet middles no farther than the neighbour's own) is swallowed by it; each curved face is
+    refitted whole and takes the simplest kind that fits all its vertices (a flat face read as a
+    nearly flat cone, a chamfer as a sphere); fits about known axes are refined only from a close
+    start, which made the set 3× faster (150 → 55 s). Edges are chains of mesh edges between two
+    faces, their angle taken from the surfaces' own normals (facet normals lean by the chord
+    angle, and two blends meeting tangentially read as a few degrees), tangent under 2°, else
+    convex or concave by the far corner's side; corners are vertices where three or more faces
+    meet. The synthetic fit tests carry 1e-6 mm noise and the fuzz tests run the face model.
+    *Left:* stepped-shaft, u-channel, cross-plate and round-top-plate (a cone or extra cylinders
+    and tori where blends meet); speed on the user's STLs (second_box 22 s for 7,920 triangles,
+    and over 500 faces: they are not as exact as SolidCraft's own exports), which is WP1.3.
 

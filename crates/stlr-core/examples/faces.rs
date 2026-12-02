@@ -14,13 +14,23 @@ fn main() {
     let ms = t.elapsed().as_secs_f64() * 1e3;
     if args.iter().any(|a| a == "--json") {
         let counts: Vec<String> = model.counts().iter().map(|(k, n)| format!("\"{k}\": {n}")).collect();
-        println!("{{\"faces\": {{{}}}, \"ms\": {ms:.1}, \"triangles\": {}}}", counts.join(", "), mesh.triangles.len());
+        let kind = |k: faces::EdgeKind| model.edges.iter().filter(|e| e.kind == k).count();
+        println!(
+            "{{\"faces\": {{{}}}, \"edges\": {{\"tangent\": {}, \"convex\": {}, \"concave\": {}}}, \"corners\": {}, \"ms\": {ms:.1}, \"triangles\": {}}}",
+            counts.join(", "),
+            kind(faces::EdgeKind::Tangent),
+            kind(faces::EdgeKind::Convex),
+            kind(faces::EdgeKind::Concave),
+            model.corners.len(),
+            mesh.triangles.len()
+        );
         return;
     }
     println!("{} triangles, {} faces in {ms:.1} ms, eps {:.2e} mm", mesh.triangles.len(), model.faces.len(), faces::eps(&mesh));
     for (k, n) in model.counts() {
         println!("  {k}: {n}");
     }
+    println!("  {} edges, {} corners", model.edges.len(), model.corners.len());
     for (i, f) in model.faces.iter().enumerate() {
         println!("{i:4} {:9} {:6} tris {:10.3} mm2  {:?}", f.kind(), f.triangles.len(), f.area, f.surface);
     }

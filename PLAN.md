@@ -1634,3 +1634,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP1.1, first cut** (decision 129): `fit3d.rs` (plane, cylinder, cone, sphere and torus fits, with Levenberg-Marquardt refinement) and `faces.rs` (region growing on smooth patches, merging, fragment absorption). `golden/faces_check.py` compares each golden STL's faces with the original's: **48 of 60** (gate 55).
 - **Next:** chamfer bands on turned parts, extra tori where fillets meet, the merge's speed; then edges and corners (E1 step 5-6) and WP1.2.
 
+### 2026-12-03 (morning): fuel survey, WP1.1 done
+
+- **Fuel** (decision 130): every golden and user STL finishes within 10^11; the request stays. 20mm builds now.
+- **WP1.1 done** (decisions 129, 131): 56 of 60 goldens' faces (gate 55), edges with tangent/convex/concave kinds, corners, noise and fuzz tests.
+- **Next:** WP1.3 (speed and memory: the user's STLs take 20 s and come out over-split), then WP1.2 (the face model in `analyse`).
+

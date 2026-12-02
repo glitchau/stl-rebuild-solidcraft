@@ -31,11 +31,41 @@ impl Face {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    /// The faces meet within 2° of tangent.
+    Tangent,
+    /// Material on the inside of the bend (an outside corner).
+    Convex,
+    /// Material on the outside of the bend (an inside corner).
+    Concave,
+}
+
+/// Where two faces meet: one chain of mesh edges between them.
+#[derive(Debug, Clone)]
+pub struct Edge {
+    pub faces: [u32; 2],
+    /// The chain's points, in order (closed when the first and last are the same).
+    pub polyline: Vec<V3>,
+    pub kind: EdgeKind,
+    /// The mean angle between the faces' facet normals across the chain.
+    pub angle_deg: f64,
+}
+
+/// A point where three or more faces meet.
+#[derive(Debug, Clone)]
+pub struct Corner {
+    pub point: V3,
+    pub faces: Vec<u32>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FaceModel {
     pub faces: Vec<Face>,
     /// The face of each triangle.
     pub of: Vec<u32>,
+    pub edges: Vec<Edge>,
+    pub corners: Vec<Corner>,
 }
 
 impl FaceModel {
@@ -172,7 +202,7 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
             .collect(),
         eps: eps(mesh),
     };
-    let mut model = FaceModel { faces: Vec::new(), of: vec![u32::MAX; mesh.triangles.len()] };
+    let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
     for members in smooth_patches(&ctx) {
         if members.is_empty() {
             continue;
@@ -190,7 +220,109 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     merge(&ctx, &mut model);
     simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
+    edges_and_corners(&ctx, &mut model);
     model
+}
+
+/// The edges between the faces (E1 step 5) and the corners where three or more meet (step 6).
+fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
+    let mesh = ctx.mesh;
+    // Each mesh edge between two faces once: (face pair, its two vertices, angle, convex).
+    let mut segs: HashMap<(u32, u32), Vec<(u32, u32, f64, bool)>> = HashMap::new();
+    let mut at_vertex: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (t, ids) in mesh.triangles.iter().enumerate() {
+        let a = model.of.get(t).copied().unwrap_or(u32::MAX);
+        for k in 0..3 {
+            let Some(u) = ctx.neighbours.get(t).and_then(|n| n[k]) else { continue };
+            let b = model.of.get(u as usize).copied().unwrap_or(u32::MAX);
+            if a == b || a == u32::MAX || b == u32::MAX || a > b {
+                continue;
+            }
+            let (p, q) = (ids[k], ids[(k + 1) % 3]);
+            let (Some(nt), Some(nu)) = (ctx.facets.get(t).copied().flatten(), ctx.facets.get(u as usize).copied().flatten()) else { continue };
+            // The angle between the faces' own surfaces where the edge runs (facet normals lean by
+            // the chord angle on each side: two blends meeting tangentially read as a few degrees),
+            // the facets' where a face has no surface.
+            let mid = match (mesh.vertices.get(ids[k] as usize), mesh.vertices.get(ids[(k + 1) % 3] as usize)) {
+                (Some(x), Some(y)) => geom::scale(geom::add(*x, *y), 0.5),
+                _ => nt.0,
+            };
+            let normal_of = |f: u32, facet: V3| model.faces.get(f as usize).and_then(|f| f.surface.as_ref()).and_then(|s| s.normal(mid)).unwrap_or(facet);
+            let (na, nb) = (normal_of(a, nt.1), normal_of(b, nu.1));
+            let angle = geom::dot(na, nb).abs().clamp(-1.0, 1.0).acos().to_degrees();
+            // Surfaces' normals have no side: past 90° between the facets, the bend is the
+            // supplement (a knife edge).
+            let angle = if geom::dot(nt.1, nu.1) < 0.0 { 180.0 - angle } else { angle };
+            // Convex when the other triangle's far corner lies below this one's plane.
+            let far = mesh.triangles.get(u as usize).and_then(|w| w.iter().copied().find(|v| *v != p && *v != q));
+            let convex = match (far.and_then(|v| mesh.vertices.get(v as usize)), mesh.vertices.get(p as usize)) {
+                (Some(w), Some(pp)) => geom::dot(geom::sub(*w, *pp), nt.1) < 0.0,
+                _ => true,
+            };
+            segs.entry((a, b)).or_default().push((p, q, angle, convex));
+            for v in [p, q] {
+                let list = at_vertex.entry(v).or_default();
+                for f in [a, b] {
+                    if !list.contains(&f) {
+                        list.push(f);
+                    }
+                }
+            }
+        }
+    }
+    let mut pairs: Vec<(u32, u32)> = segs.keys().copied().collect();
+    pairs.sort_unstable();
+    for pair in pairs {
+        let list = &segs[&pair];
+        // Chain the segments: vertex → its segments.
+        let mut by_vertex: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (i, (p, q, _, _)) in list.iter().enumerate() {
+            by_vertex.entry(*p).or_default().push(i);
+            by_vertex.entry(*q).or_default().push(i);
+        }
+        let mut used = vec![false; list.len()];
+        // Start chains at ends (a vertex with one segment) first, then round closed loops.
+        let mut starts: Vec<u32> = by_vertex.iter().filter(|(_, v)| v.len() == 1).map(|(k, _)| *k).collect();
+        starts.sort_unstable();
+        let mut loops: Vec<u32> = list.iter().map(|s| s.0).collect();
+        loops.sort_unstable();
+        for start in starts.into_iter().chain(loops) {
+            let mut chain = vec![start];
+            let (mut angle, mut convex, mut n) = (0.0, 0usize, 0usize);
+            let mut at = start;
+            while let Some(&i) = by_vertex.get(&at).and_then(|v| v.iter().find(|&&i| !used[i])) {
+                used[i] = true;
+                let (p, q, a, c) = list[i];
+                at = if p == at { q } else { p };
+                chain.push(at);
+                angle += a;
+                convex += usize::from(c);
+                n += 1;
+            }
+            if n == 0 {
+                continue;
+            }
+            let angle = angle / n as f64;
+            let kind = if angle < 2.0 {
+                EdgeKind::Tangent
+            } else if 2 * convex >= n {
+                EdgeKind::Convex
+            } else {
+                EdgeKind::Concave
+            };
+            let polyline = chain.iter().filter_map(|v| mesh.vertices.get(*v as usize).copied()).collect();
+            model.edges.push(Edge { faces: [pair.0, pair.1], polyline, kind, angle_deg: angle });
+        }
+    }
+    let mut corners: Vec<(u32, Vec<u32>)> = at_vertex.into_iter().filter(|(_, f)| f.len() >= 3).collect();
+    corners.sort_unstable_by_key(|c| c.0);
+    model.corners = corners
+        .into_iter()
+        .filter_map(|(v, mut faces)| {
+            faces.sort_unstable();
+            Some(Corner { point: *mesh.vertices.get(v as usize)?, faces })
+        })
+        .collect();
 }
 
 /// How complex a kind of surface is, simplest first. A band one facet wide (two circles of
@@ -664,11 +796,25 @@ mod tests {
     }
 
     #[test]
+    fn a_box_has_twelve_convex_edges_and_eight_corners() {
+        let mesh = Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [3.0, 2.0, 1.0]), 1e-9);
+        let m = faces(&mesh);
+        assert_eq!(m.edges.len(), 12, "{:?}", m.edges.iter().map(|e| e.faces).collect::<Vec<_>>());
+        assert!(m.edges.iter().all(|e| e.kind == EdgeKind::Convex && (e.angle_deg - 90.0).abs() < 1e-9 && e.polyline.len() == 2));
+        assert_eq!(m.corners.len(), 8);
+        assert!(m.corners.iter().all(|c| c.faces.len() == 3));
+    }
+
+    #[test]
     fn a_cylinder_is_one_cylinder_and_two_planes() {
         let mesh = Mesh::weld(&cylinder_soup(5.0, 12.0, 48), 1e-9);
         let m = faces(&mesh);
         assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 2)], "{:?}", m.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>());
         let cyl = m.faces.iter().find(|f| f.kind() == "cylinder").and_then(|f| f.surface.clone());
         assert!(matches!(cyl, Some(Surface::Cylinder { radius, .. }) if (radius - 5.0).abs() < 1e-6));
+        // Two closed circular edges, no corners.
+        assert_eq!(m.edges.len(), 2);
+        assert!(m.edges.iter().all(|e| e.kind == EdgeKind::Convex && e.polyline.len() == 49 && e.polyline.first() == e.polyline.last()));
+        assert!(m.corners.is_empty());
     }
 }

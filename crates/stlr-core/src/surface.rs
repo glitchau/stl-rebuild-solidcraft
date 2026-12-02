@@ -39,6 +39,32 @@ fn cone_nearest(rho: f64, h: f64, a: f64) -> ([f64; 2], f64) {
 }
 
 impl Surface {
+    /// The unit normal of the surface at (or nearest) `p`, either way round; `None` where it has
+    /// none (on a cylinder's axis, at a cone's apex, a sphere's centre).
+    pub fn normal(&self, p: V3) -> Option<V3> {
+        match self {
+            Surface::Plane { normal, .. } => Some(*normal),
+            Surface::Cylinder { origin, axis, .. } => {
+                let v = geom::sub(p, *origin);
+                geom::unit(geom::sub(v, geom::scale(*axis, geom::dot(v, *axis))))
+            }
+            Surface::Sphere { centre, .. } => geom::unit(geom::sub(p, *centre)),
+            Surface::Torus { centre, axis, major, .. } => {
+                let (_, _, out) = about_axis(p, *centre, *axis);
+                let tube = geom::add(*centre, geom::scale(out?, *major));
+                geom::unit(geom::sub(p, tube))
+            }
+            Surface::Cone { apex, axis, half_angle } => {
+                let (h, _, out) = about_axis(p, *apex, *axis);
+                // Along the surface: (sin a) out ± (cos a) axis, on the nappe `p` is on; the normal
+                // is square to that in the plane through the axis.
+                let (sa, ca) = (half_angle.sin(), half_angle.cos());
+                let along = if h >= 0.0 { -sa } else { sa };
+                geom::unit(geom::add(geom::scale(out?, ca), geom::scale(*axis, along)))
+            }
+        }
+    }
+
     /// The point of the untrimmed surface nearest `p`.
     pub fn project(&self, p: V3) -> V3 {
         match self {
@@ -174,6 +200,23 @@ pub fn one_way_exact(points: &[V3], tree: &Tree, surfaces: &[Surface], chord: f6
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn normals_are_square_to_each_surface() {
+        use super::*;
+        let a = [0.0, 0.0, 1.0];
+        let cases = [
+            (Surface::Cylinder { origin: [0.0; 3], axis: a, radius: 2.0 }, [2.0, 0.0, 5.0], [1.0, 0.0, 0.0]),
+            (Surface::Sphere { centre: [0.0; 3], radius: 3.0 }, [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
+            (Surface::Torus { centre: [0.0; 3], axis: a, major: 10.0, minor: 2.0 }, [10.0, 0.0, 2.0], [0.0, 0.0, 1.0]),
+            // A 45° cone from the apex upwards: at (1, 0, 1) its normal is (1, 0, -1)/√2.
+            (Surface::Cone { apex: [0.0; 3], axis: a, half_angle: std::f64::consts::FRAC_PI_4 }, [1.0, 0.0, 1.0], [std::f64::consts::FRAC_1_SQRT_2, 0.0, -std::f64::consts::FRAC_1_SQRT_2]),
+        ];
+        for (s, p, want) in cases {
+            let n = s.normal(p).unwrap_or([0.0; 3]);
+            assert!(geom::dot(n, want).abs() > 1.0 - 1e-12, "{s:?}: {n:?}");
+        }
+    }
+
     use super::*;
     use crate::mesh::tests::box_soup;
 

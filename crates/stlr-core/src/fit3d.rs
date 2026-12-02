@@ -533,9 +533,12 @@ mod tests {
         let mut facets = Vec::new();
         for i in 0..=nu {
             for j in 0..=nv {
-                // Staggered by a little noise, as float32 coordinates are.
+                // Staggered by up to 1e-6 mm of noise each way (more than float32 coordinates
+                // of a part this size carry).
                 let mut p = at(i, j);
-                p[0] += 1e-7 * ((i * 7 + j * 3) % 5) as f64;
+                for (k, c) in p.iter_mut().enumerate() {
+                    *c += 1e-6 * ((((i * 7 + j * 3 + k * 5) % 11) as f64) / 5.0 - 1.0);
+                }
                 pts.push(p);
                 if i < nu && j < nv {
                     for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
