@@ -153,13 +153,13 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                 let dv = &c["deviation"];
                 dv["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + dv["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY)
             };
-            let before = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
             let lug_heights = bump_heights(&halves, &half, band.max(options.same));
             build_lugs(ctx, &sections, &lug_heights, axis_uv, origin, &half, options, band, &projected, &mut params, &body, &mut features_out, &mut notes)?;
             if features_out.len() > kept_features {
-                let after = crate::rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+                let after = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
                 if score(&after) >= score(&before) {
                     step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                     features_out.truncate(kept_features);

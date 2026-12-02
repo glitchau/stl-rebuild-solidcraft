@@ -1623,6 +1623,8 @@ the SolidCraft issues to watch (I). No code changed in this step.
 
 - **Fillets per corner** (decision 126): a refused radius is retried corner by corner, and only the refused corners stay arcs. The retry now covers the features and turned routes too. Goldens unchanged (53/60); 18 DP unchanged, as all its rounded corners are refused for geometric reasons.
 - **WP0.4 done** (decision 127): tree similarity, named-dimension recall, dof-0 sketches, flex pass rate, slab fallback, p95 and share beyond tolerance per part and as a summary in REPORT.md; baseline in FINDINGS.md.
-- **Phase 0:** WP0.1-0.4 done; WP0.7 done for fillets on every route (rounds on the turned route's side features are left to WP3); WP0.5 and WP0.6 remain.
-- **Next:** WP0.6 (rail-frame through features), then WP0.5.
+- **WP0.6 done** (decision 128): the base extrude is a run in one piece; rail-frame matches through `features`, and no golden uses the slab fallback. arch-rack improves (2.99 → 1.20 mm).
+- **WP0.5, part:** `stlr_core::index::Grid` (used for cap-edge measurement), the STL's search tree built once per run with long facets split, and a quick check for trials, because arch-rack then ran out of fuel. It fits again with under 25% to spare.
+- **Phase 0:** WP0.1-0.4 and WP0.6 done; WP0.7 done for fillets on every route (rounds on the turned route's side features are left to WP3); WP0.5 part done.
+- **Next:** the rest of WP0.5 (the thresholds module with decision numbers, `PluginError::KernelRefused`, `features::LOOSE` into `Settings`, the grid in `cap_point`, `countersink` and `build_trims`' `clear`), and a fuel-headroom test for the goldens; then close Phase 0.
 

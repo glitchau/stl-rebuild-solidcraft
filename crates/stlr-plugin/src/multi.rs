@@ -509,7 +509,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
     let mut features_out = std::mem::take(&mut built.features);
     let mut notes = std::mem::take(&mut built.notes);
     let mut params = Params(std::mem::take(&mut built.parameters));
-    let mut current = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+    let mut current = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
     for dir in others {
         let name = axis_name(dir.d);
         host::progress(0.6, &format!("Features from the {name} side"));
@@ -576,7 +576,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
                 continue;
             }
             let what = if add { "side extrusion(s)" } else { "outline trim(s)" };
-            let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let after = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             if better(&after, &current) {
                 notes.push(format!("{made} {what} from the {name} side"));
                 current = after;
@@ -596,7 +596,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
             features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;
             features::build_holes(&side_ctx, &found.holes, &mut params, &body, &mut features_out)?;
-            let after = rebuild::check(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let after = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             if better(&after, &current) {
                 notes.push(format!("{} feature(s) from the {name} side", features_out.len() - kept_features));
                 current = after;

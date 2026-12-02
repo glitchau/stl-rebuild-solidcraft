@@ -3,8 +3,8 @@
 //! `model.edges`), so every pick lands on a real edge.
 
 use serde_json::{Value, json};
-use stlr_core::deviation::Tree;
 use stlr_core::geom::{self, V3};
+use stlr_core::index::Grid;
 use stlr_core::profile;
 
 use crate::features::{Params, add_sized_checked, step};
@@ -29,7 +29,7 @@ enum Cut {
 /// `circle`: the edge is a whole circle (its centre and radius): then the side face is a cylinder,
 /// distances from it are measured as differences from the radius, and the corners all round it
 /// count (golden hex-bolt-blank's chamfered shank end read as a round from the flat plane).
-fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f64, straight: bool, gap: f64, circle: Option<(V3, f64)>, flat: f64) -> Option<Cut> {
+fn cut_at(points: &[V3], grid: &Grid, corner: V3, along: V3, up: V3, side: V3, half_length: f64, straight: bool, gap: f64, circle: Option<(V3, f64)>, flat: f64) -> Option<Cut> {
     // A whole circle (`half_length` infinite) or a straight edge: all along it; an arc: only near
     // its middle, so the straight faces beside a short corner arc stay out.
     let reach_t = if straight || half_length.is_infinite() {
@@ -45,7 +45,19 @@ fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f
     let depth = 2.6 * gap;
     let (mut a, mut b) = (f64::INFINITY, f64::INFINITY);
     let mut inside: Vec<[f64; 2]> = Vec::new();
-    for p in points {
+    // Only the vertices that can pass the tests below: within reach of the corner (along, up
+    // and side all bounded), or for a circle within its radius and depth of its centre.
+    let reach = (reach_t.is_finite()).then(|| (corner, (reach_t * reach_t + 2.0 * depth * depth).sqrt()));
+    let round = circle.map(|(centre, radius)| (centre, radius + depth));
+    let near = match (reach, round) {
+        (Some(x), Some(y)) => Some(if x.1 <= y.1 { x } else { y }),
+        (x, y) => x.or(y),
+    };
+    let candidates: Vec<usize> = match near {
+        Some((c, r)) => grid.near(c, r),
+        None => (0..points.len()).collect(),
+    };
+    for p in candidates.iter().filter_map(|&i| points.get(i)) {
         let w = geom::sub(*p, corner);
         let (t, u, v) = match circle {
             Some((centre, radius)) => {
@@ -109,8 +121,8 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
     let d = ctx.prism.direction.d;
     let tol = ctx.settings.tolerance;
     let edges = step("model.edges", json!({"body": body}))?;
-    let stl_tris: Vec<[V3; 3]> = (0..ctx.mesh.triangles.len()).filter_map(|t| ctx.mesh.corners(t)).collect();
-    let tree = Tree::new(stl_tris);
+    let tree = crate::rebuild::stl_tree(ctx.mesh);
+    let grid = crate::rebuild::stl_grid(ctx.mesh);
     let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
     let eps = 1e-4 * (1.0 + ctx.prism.levels.iter().fold(0.0f64, |m, l| m.max(l.abs())));
     // (edge middle, radius, start, end, straight)
@@ -166,8 +178,8 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         // An arc the tangent plane at its middle can't measure (its side face curves away
         // from that plane by more than `flat`): measured from its circle, and only a round is
         // believed there (a chamfer read that way was a misreading on rounded-plate's corners).
-        let cut = cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, circle, flat).or_else(|| {
-            arc_circle.and_then(|c| cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, Some(c), flat)).filter(|c| matches!(c, Cut::Round(_)))
+        let cut = cut_at(&ctx.mesh.vertices, &grid, m, along, d, side, half, straight_edge, gap, circle, flat).or_else(|| {
+            arc_circle.and_then(|c| cut_at(&ctx.mesh.vertices, &grid, m, along, d, side, half, straight_edge, gap, Some(c), flat)).filter(|c| matches!(c, Cut::Round(_)))
         });
         let Some(cut) = cut else {
             unmeasured.push(round3(m));

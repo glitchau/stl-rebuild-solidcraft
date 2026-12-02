@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use stlr_core::deviation::{self, OneWay, Tree};
 use stlr_core::surface::{self, Surface};
 use stlr_core::geom::{self, V3};
+use stlr_core::index::Grid;
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
 use stlr_core::residual;
@@ -800,6 +801,65 @@ pub fn round_len(v: f64) -> f64 {
     (v * 1e6).round() / 1e6 + 0.0
 }
 
+/// What tells one mesh from another: its counts and first vertex.
+type MeshKey = (usize, usize, [u64; 3]);
+
+thread_local! {
+    /// The STL's search tree, kept for the run: one run checks many builds of the same STL, and
+    /// the fuel a plugin may use is limited (golden arch-rack ran out; decision 128).
+    static STL_TREE: std::cell::RefCell<Option<(MeshKey, std::rc::Rc<Tree>)>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// The STL vertices' grid, kept for the run as the tree is.
+    static STL_GRID: std::cell::RefCell<Option<(MeshKey, std::rc::Rc<Grid>)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn mesh_key(mesh: &Mesh) -> MeshKey {
+    let first = mesh.vertices.first().copied().unwrap_or([0.0; 3]).map(f64::to_bits);
+    (mesh.vertices.len(), mesh.triangles.len(), first)
+}
+
+/// A grid over `mesh`'s vertices (about 8 to a cell), built once per mesh: for finding the
+/// vertices near a point without looking at all of them (WP0.5, decision 128).
+pub fn stl_grid(mesh: &Mesh) -> std::rc::Rc<Grid> {
+    let key = mesh_key(mesh);
+    STL_GRID.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some((k, grid)) = cell.as_ref()
+            && *k == key
+        {
+            return grid.clone();
+        }
+        let grid = std::rc::Rc::new(Grid::new(&mesh.vertices, 8));
+        *cell = Some((key, grid.clone()));
+        grid
+    })
+}
+
+/// The search tree over `mesh`'s triangles, built once per mesh (for nearest points only: its
+/// triangles are split, so they are not the mesh's own).
+pub fn stl_tree(mesh: &Mesh) -> std::rc::Rc<Tree> {
+    let key = mesh_key(mesh);
+    STL_TREE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some((k, tree)) = cell.as_ref()
+            && *k == key
+        {
+            return tree.clone();
+        }
+        let tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
+        // Long thin facets split, as the rebuilt mesh's are (decision 91): an STL's strips along a
+        // bar (arch-rack's rails) made each lookup visit nearly all of them. Splitting keeps the
+        // surface, so every distance is the same.
+        let stats = mesh.stats();
+        let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
+        let tree = std::rc::Rc::new(Tree::new(deviation::split_long(&tris, size / 40.0, 400_000)));
+        *cell = Some((key, tree.clone()));
+        tree
+    })
+}
+
 /// Compare the rebuilt body with the STL: volume, and how far each surface is from the other.
 ///
 /// - STL to rebuilt: every STL vertex lies on the part's true surface, so its distance to the
@@ -809,6 +869,18 @@ pub fn round_len(v: f64) -> f64 {
 ///   largest distance from a facet's middle to the rebuilt surface, among facets whose corners
 ///   all lie within tolerance of it).
 pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true)
+}
+
+/// [`check`] for a trial that only compares means and volumes (`multi::better`, the lugs'
+/// score): without the STL's facet sag (it moves only what counts as beyond tolerance, not a
+/// mean) and the residual regions. Most of a check's work on a big STL; a run of the
+/// several-sides route makes many trials (golden arch-rack ran out of fuel; decision 128).
+pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, false)
+}
+
+fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     let stl_volume = mesh.stats().volume.abs();
@@ -842,14 +914,17 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     let by_mesh = measured.iter().filter(|m| m.is_some_and(|(_, exact)| !exact)).count();
     let stl_to_rebuilt = OneWay::of(mesh.vertices.iter().zip(&measured).filter_map(|(p, m)| Some((*p, m.as_ref()?.0))), tolerance);
     let within = |v: u32| measured.get(v as usize).copied().flatten().is_some_and(|(d, _)| d <= tolerance);
-    let sag = mesh
-        .triangles
-        .iter()
-        .zip(&stl_tris)
-        .filter(|(ids, _)| ids.iter().all(|v| within(*v)))
-        .filter_map(|(_, t)| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
-        .fold(0.0, f64::max);
-    let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &Tree::new(stl_tris), tolerance + sag);
+    let sag = if !full {
+        0.0
+    } else {
+        mesh.triangles
+            .iter()
+            .zip(&stl_tris)
+            .filter(|(ids, _)| ids.iter().all(|v| within(*v)))
+            .filter_map(|(_, t)| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
+            .fold(0.0, f64::max)
+    };
+    let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &stl_tree(mesh), tolerance + sag);
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
     let one = |w: &OneWay| {
         json!({
@@ -866,7 +941,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
         .iter()
         .zip(&measured)
         .map(|(p, m)| {
-            m.is_some_and(|(d, _)| d > tolerance)
+            full && m.is_some_and(|(d, _)| d > tolerance)
                 && rebuilt_tree.nearest_triangle(*p).is_some_and(|(_, q, t)| {
                     rebuilt_tree.triangle(t).is_some_and(|[a, b, c]| {
                         let n = geom::cross(geom::sub(*b, *a), geom::sub(*c, *a));
@@ -876,7 +951,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
         })
         .collect();
     let distances: Vec<Option<f64>> = measured.iter().map(|m| m.map(|(d, _)| d)).collect();
-    let found = residual::regions(mesh, &distances, &outside, tolerance);
+    let found = if full { residual::regions(mesh, &distances, &outside, tolerance) } else { Vec::new() };
     let regions: Vec<Value> = found
         .iter()
         .take(10)

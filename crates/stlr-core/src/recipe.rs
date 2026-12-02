@@ -288,13 +288,20 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
         }
     }
 
-    // Extrudes: the biggest run first, then outwards from it.
+    // Extrudes: the base first, then outwards from it. The base is the biggest of the runs whose
+    // section is in the fewest pieces: a new extrude makes one body per piece, and the joins
+    // after it name one body only. Golden rail-frame: its biggest run is the base plate and
+    // three separate rails, which made four bodies (decision 128); its wall, one piece, is the
+    // base now, and the rails join onto it.
     let volume = |run: (usize, usize), k: usize| -> f64 {
         let area: f64 = outers(run.0).iter().map(|l| l.area()).sum::<f64>()
             - windows.iter().filter(|w| w.0 == k).map(|w| w.1.area()).sum::<f64>();
         area * (level_top(run.1) - level_bottom(run.0))
     };
+    let pieces = |k: usize| runs.get(k).map_or(usize::MAX, |r| outers(r.0).len());
+    let fewest = (0..runs.len()).map(pieces).min().unwrap_or(0);
     let base = (0..runs.len())
+        .filter(|&k| pieces(k) == fewest)
         .max_by(|&a, &b| volume(runs.get(a).copied().unwrap_or((0, 0)), a).total_cmp(&volume(runs.get(b).copied().unwrap_or((0, 0)), b)))
         .unwrap_or(0);
     let order: Vec<(usize, Side)> = std::iter::once((base, Side::Base))
@@ -508,6 +515,26 @@ mod tests {
             e.loops[0].segs.iter().map(|s| s.start()).filter(|p| p[1].abs() < 1e-9 && p[0] < 1.0).map(|p| p[0]).next().unwrap()
         };
         assert_eq!(corner(&r.extrudes[0]), corner(&r.extrudes[1]));
+    }
+
+    #[test]
+    fn the_base_is_a_run_in_one_piece() {
+        // Golden rail-frame read along X (decision 128): a wall, then the base plate and a rail
+        // as two separate pieces over a longer run, then the other wall.
+        let wall = rect(0.0, 0.0, 100.0, 43.0);
+        let middle = vec![rect(0.0, 0.0, 100.0, 5.0), circle(50.0, 40.0, 3.0)];
+        let slabs = vec![
+            SlabSection { from: 0.0, to: 4.0, loops: vec![wall.clone()] },
+            SlabSection { from: 4.0, to: 56.0, loops: middle },
+            SlabSection { from: 56.0, to: 60.0, loops: vec![wall] },
+        ];
+        let r = build(&slabs, O);
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(r.extrudes.len(), 3);
+        // Either wall: they are the same.
+        assert_eq!(r.extrudes[0].side, Side::Base);
+        assert_eq!(r.extrudes[0].height(), 4.0);
+        assert!(r.extrudes.iter().any(|e| e.from == 4.0 && e.loops.len() == 2));
     }
 
     #[test]

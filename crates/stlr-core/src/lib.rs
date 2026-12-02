@@ -5,6 +5,7 @@
 pub mod deviation;
 pub mod fit;
 pub mod geom;
+pub mod index;
 pub mod mesh;
 pub mod prism;
 pub mod profile;

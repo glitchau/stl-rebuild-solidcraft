@@ -211,6 +211,14 @@ Refused fillets are now retried corner by corner and kept as arcs only at the co
 SolidCraft refuses, on every route. No golden changed. 18 DP is unchanged: all 5 of its
 rounded corners are refused because the fillet is larger than the faces beside it.
 
+**WP0.6 (decision 128):** the base extrude is now a run in one piece. rail-frame matches
+through the feature tree (0.0235 mm by slabs → 0.0098 mm), so no golden uses the slab fallback
+any more; arch-rack comes closer (2.99 → 1.20 mm). Its second build then needed just over the
+fuel a plugin may use (10^11). Trial checks are cheaper now, the STL's search tree is built
+once with long facets split, and cap edges look only at nearby vertices: arch-rack fits again,
+with under 25% to spare. The numbers above were measured before this change; REPORT.md has the
+current ones (92 of 92 sketches at 0 dof, flex 168 of 172, slab fallback 0).
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).

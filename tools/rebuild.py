@@ -34,6 +34,9 @@ DEFAULT_CLI = os.path.join(
 def cli(args, plugins):
     exe = os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI)
     cmd = [exe, "--plugins-dir", plugins, "--keep-plugin-approvals", *args]
+    # STLR_PLUGIN_LIMITS: a --plugin-limits file, to try a debug build with more fuel than users allow.
+    if os.environ.get("STLR_PLUGIN_LIMITS"):
+        cmd[1:1] = ["--plugin-limits", os.environ["STLR_PLUGIN_LIMITS"]]
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:
         raise RuntimeError(f"{' '.join(args[:2])} failed:\n{done.stderr.strip() or done.stdout.strip()}")

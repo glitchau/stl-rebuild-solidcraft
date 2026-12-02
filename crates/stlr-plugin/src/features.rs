@@ -765,10 +765,13 @@ fn countersink(ctx: &Context, c: P2, level: f64, down: bool, r: f64) -> Option<f
     let mouth = world(ctx, c, level);
     let into = geom::scale(ctx.prism.direction.d, if down { -1.0 } else { 1.0 });
     // Each corner near the hole: its depth below the face and its distance from the axis.
-    let near: Vec<(f64, f64)> = ctx
-        .mesh
-        .vertices
-        .iter()
+    // (Less than 3r deep and 3r out, so within 3√2 r < 4.25 r of the mouth: the grid's cube of
+    // that half-width holds them, whatever the hole's direction.)
+    let grid = crate::rebuild::stl_grid(ctx.mesh);
+    let near: Vec<(f64, f64)> = grid
+        .near(mouth, 4.25 * r + tol)
+        .into_iter()
+        .filter_map(|i| ctx.mesh.vertices.get(i))
         .filter_map(|v| {
             let w = geom::sub(*v, mouth);
             let h = geom::dot(w, into);

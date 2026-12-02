@@ -708,4 +708,22 @@ open.
     (164/168), slab fallback 1, beyond 1.20%, p95 0.030 mm. The low trees are real differences
     (chamfers drawn in the sketch, one hole and a pattern for two holes, a shell built as
     pockets), so the mapping isn't loosened to raise the number.
+128. **The base extrude is the biggest run whose section is in the fewest pieces; trials use a
+    quick check; the STL's search tree is built once, its long facets split; cap edges look
+    only at nearby vertices.** *(2026-12-03)* WP0.6: golden rail-frame's biggest run (along X)
+    is the base plate and three separate rails, and a new extrude makes one body per piece, so
+    the walls joined only the first: four bodies, 26 mm off, slab fallback. With a one-piece
+    wall as the base, the rest joins onto it and rail-frame matches through `features`
+    (0.0235 mm by slabs → 0.0098 mm). The same change let arch-rack's second side build better
+    (2.99 → 1.20 mm), which then ran out of fuel (it needs just over 10^11; the limit users
+    have is 10^11). So: `rebuild::check_quick` for the several-sides and lug trials, which
+    compare only means and volumes (it skips the STL's facet sag, which moves only what counts
+    as beyond tolerance, and the residual regions); `rebuild::stl_tree`, built once per run with
+    long facets split as the rebuilt mesh's are (decision 91); and `stlr_core::index::Grid` for
+    the cap-edge measurement in `rounds.rs`. arch-rack now needs 0.75-1.0 × 10^11. *Tried and
+    reverted:* starting the check's mesh from the last chord used (no fuel saving that shows, and
+    a different body asked for more than 16,384 triangles). *Left:* there is no profiler for
+    plugin code, and arch-rack still has under 25% headroom; a fuel budget test (G5) belongs in
+    the goldens. *Else:* the biggest run whatever its pieces, with every later feature joining
+    all the bodies (SolidCraft's join takes one target per feature here).
 
