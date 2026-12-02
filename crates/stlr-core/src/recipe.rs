@@ -28,18 +28,22 @@ pub struct Options {
     /// Rounded corners of the outlines become Fillet features (taken out of the sketches); off,
     /// they stay in the sketches as arcs.
     pub fillets: bool,
-    /// Rounded corners of these radii stay arcs even with `fillets` (SolidCraft refused them as
-    /// Fillet features); unused slots are NaN (decision 121).
-    pub keep_arcs: [f64; KEEP_ARCS],
+    /// Rounded corners at these points (within [`profile::KEEP_WITHIN`]) stay arcs even with
+    /// `fillets`, whatever their radius in each slab (SolidCraft refused them as Fillet
+    /// features); unused slots are NaN (decisions 121, 126).
+    pub keep_arcs: [P2; KEEP_ARCS],
 }
 
-/// How many radii [`Options::keep_arcs`] holds.
-pub const KEEP_ARCS: usize = 8;
+/// How many corners [`Options::keep_arcs`] holds.
+pub const KEEP_ARCS: usize = 24;
+
+/// No corners kept as arcs.
+pub const NO_ARCS: [P2; KEEP_ARCS] = [[f64::NAN; 2]; KEEP_ARCS];
 
 impl Options {
     pub fn for_tolerance(tol: f64, positions: bool) -> Options {
         let snap = (0.1 * tol).clamp(1e-4, 0.005);
-        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions, windows: true, fillets: true, keep_arcs: [f64::NAN; KEEP_ARCS] }
+        Options { snap, moves: (0.5 * tol).max(2.0 * snap), same: (0.2 * tol).clamp(1e-4, 0.01), positions, windows: true, fillets: true, keep_arcs: NO_ARCS }
     }
 }
 
@@ -483,7 +487,7 @@ mod tests {
     fn circle(x: f64, y: f64, r: f64) -> Loop {
         Loop { segs: vec![Seg::Circle { c: [x, y], r }] }
     }
-    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true, fillets: true, keep_arcs: [f64::NAN; KEEP_ARCS] };
+    const O: Options = Options { snap: 0.005, moves: 0.025, same: 0.01, positions: true, windows: true, fillets: true, keep_arcs: NO_ARCS };
 
     fn poly(pts: &[P2]) -> Loop {
         Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() }

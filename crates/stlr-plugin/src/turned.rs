@@ -71,7 +71,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     let mut loops = Vec::new();
     let mut fillets = Vec::new();
     for lp in &half {
-        let (sharp, found) = if lp.circle().is_some() { (lp.clone(), Vec::new()) } else { profile::remove_fillets(lp) };
+        let (sharp, found) = if lp.circle().is_some() || !ctx.fillets { (lp.clone(), Vec::new()) } else { profile::remove_fillets_keeping(lp, &ctx.keep_arcs) };
         let moves = options.moves.max(band);
         let Some(snapped) = profile::snap_loop(&sharp, options.snap, moves, positions).or_else(|| profile::snap_loop(&sharp, 0.0, moves, positions)) else {
             // Keep the loop as read, rounded corners and all.

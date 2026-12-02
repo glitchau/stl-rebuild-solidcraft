@@ -924,6 +924,11 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
 }
 
 /// One Fillet feature per radius; `place` puts each edge's corner and height in the world.
+///
+/// A radius SolidCraft refuses is tried again corner by corner (the edges of all slabs at one
+/// sharp corner together), so one bad corner doesn't take the others' fillets with it. Each
+/// corner still refused is listed with its point in the plane (`corners`), for the build to keep
+/// it as an arc next time (decision 126).
 pub fn build_fillets(
     _ctx: &Context,
     groups: &[recipe::FilletGroup],
@@ -932,17 +937,60 @@ pub fn build_fillets(
     body: &str,
     features: &mut Vec<Value>,
 ) -> Result<(), String> {
+    let try_one = |name: String, param: String, r: f64, edges: &[(P2, f64)], params: &mut Params| -> Result<Result<usize, String>, String> {
+        let radius = params.add(param, r)?;
+        let world: Vec<V3> = edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
+        let def = json!({"type": "fillet", "name": name, "body": body, "edges": world, "radius": radius});
+        Ok(add_sized_checked(def, &[(radius, r)], params)?.map(|()| world.len()))
+    };
     for (k, g) in groups.iter().enumerate() {
-        let radius = params.add(format!("fillet_{}_radius", k + 1), g.r)?;
-        let edges: Vec<V3> = g.edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
         let name = format!("Fillet {}", k + 1);
-        let def = json!({"type": "fillet", "name": name, "body": body, "edges": edges, "radius": radius});
-        match add_sized_checked(def, &[(radius, g.r)], params)? {
-            Ok(()) => features.push(json!({"feature": name, "kind": "fillet", "radius_mm": round_len(g.r), "edges": edges.len()})),
-            Err(why) => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": round_len(g.r), "why": why})),
+        let why = match try_one(name.clone(), format!("fillet_{}_radius", k + 1), g.r, &g.edges, params)? {
+            Ok(n) => {
+                features.push(json!({"feature": name, "kind": "fillet", "radius_mm": round_len(g.r), "edges": n}));
+                continue;
+            }
+            Err(why) => why,
+        };
+        let corners = corner_groups(&g.edges);
+        if corners.len() < 2 {
+            features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": round_len(g.r), "why": why, "corners": corners.iter().map(|(c, _)| round3_2(*c)).collect::<Vec<_>>()}));
+            continue;
+        }
+        let mut refused: Vec<P2> = Vec::new();
+        let mut last = why;
+        for (j, (corner, edges)) in corners.iter().enumerate() {
+            let name = format!("Fillet {}.{}", k + 1, j + 1);
+            match try_one(name.clone(), format!("fillet_{}_{}_radius", k + 1, j + 1), g.r, edges, params)? {
+                Ok(n) => features.push(json!({"feature": name, "kind": "fillet", "radius_mm": round_len(g.r), "edges": n})),
+                Err(why) => {
+                    refused.push(*corner);
+                    last = why;
+                }
+            }
+        }
+        if !refused.is_empty() {
+            features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": round_len(g.r), "why": last, "corners": refused.iter().map(|c| round3_2(*c)).collect::<Vec<_>>()}));
         }
     }
     Ok(())
+}
+
+/// The edges grouped by their sharp corner in the plane (the same corner in several slabs is
+/// one vertical run of edges), in the order first met.
+fn corner_groups(edges: &[(P2, f64)]) -> Vec<(P2, Vec<(P2, f64)>)> {
+    let mut out: Vec<(P2, Vec<(P2, f64)>)> = Vec::new();
+    for &(c, h) in edges {
+        match out.iter_mut().find(|(k, _)| (k[0] - c[0]).hypot(k[1] - c[1]) < stlr_core::profile::KEEP_WITHIN) {
+            Some((_, v)) => v.push((c, h)),
+            None => out.push((c, vec![(c, h)])),
+        }
+    }
+    out
+}
+
+fn round3_2(p: P2) -> [f64; 2] {
+    [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3]
 }
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the

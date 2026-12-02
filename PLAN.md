@@ -1618,3 +1618,11 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **Rounds on the several-sides route** (decisions 123-124): the main side's cap edges are rounded last, and arcs the tangent plane can't measure are measured from their circle. filleted-cube now matches: **53 of 60**.
 - **Fixes:** checkpoints are forgotten when a trial is kept, and a used one is never restored twice. A refused fillet stops the side's first build early, so retries are cheap again. Unmeasured edges are one note.
 - **Next:** pockets through `timeline.add`; arcs kept per corner rather than per radius (18 DP); the turned route's side features with blends.
+
+### 2026-12-03 (later): fillets per corner on every route, WP0.4 done
+
+- **Fillets per corner** (decision 126): a refused radius is retried corner by corner, and only the refused corners stay arcs. The retry now covers the features and turned routes too. Goldens unchanged (53/60); 18 DP unchanged, as all its rounded corners are refused for geometric reasons.
+- **WP0.4 done** (decision 127): tree similarity, named-dimension recall, dof-0 sketches, flex pass rate, slab fallback, p95 and share beyond tolerance per part and as a summary in REPORT.md; baseline in FINDINGS.md.
+- **Phase 0:** WP0.1-0.4 done; WP0.7 done for fillets on every route (rounds on the turned route's side features are left to WP3); WP0.5 and WP0.6 remain.
+- **Next:** WP0.6 (rail-frame through features), then WP0.5.
+

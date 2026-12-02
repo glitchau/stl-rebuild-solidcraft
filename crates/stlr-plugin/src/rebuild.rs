@@ -493,80 +493,13 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             let Some(main) = order.get(k).cloned() else { return Ok(Err(String::new())) };
             let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
             let main_prism = prism::slabs(&mesh, main, merge);
-            // The main side's rounded corners as Fillet features, each tried safely through
-            // `timeline.add` (SolidCraft 0.54, decision 120). If any is refused, the side is built
-            // again with its corners as arcs in the sketches, as before, so a refused fillet
-            // never leaves a sharp corner.
-            // The main side's rounded corners as Fillet features, each tried safely through
-            // `timeline.add` (SolidCraft 0.54, decisions 120-121). The radii SolidCraft refuses
-            // stay arcs in the sketches and the side is built again (twice at most); after that,
-            // or when the build fails over a fillet, every corner stays an arc, as before. A
-            // refused fillet never leaves a sharp corner.
-            let mut checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-            let mut keep = NO_ARCS;
-            let mut kept = 0usize;
-            let mut refusals: Vec<String> = Vec::new();
-            for round in 0..3 {
-                let all_arcs = round == 2;
-                // The main side's cap edges rounded where the STL is (WP0.7, decision 123).
-                let c = Context { rounds: true, fillets: !all_arcs, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
-                let mut built = multi::build(&c, &rest);
-                let refused: Vec<(f64, String)> = match &built {
-                    Ok(b) => b
-                        .features
-                        .iter()
-                        .filter(|f| f["kind"] == "fillet (not made)")
-                        .map(|f| (f["radius_mm"].as_f64().unwrap_or(f64::NAN), f["why"].as_str().unwrap_or("refused").to_string()))
-                        .collect(),
-                    Err(why) if why.contains("fillet") && !all_arcs => vec![(f64::NAN, why.clone())],
-                    Err(_) => Vec::new(),
-                };
-                let room = refused.iter().all(|(r, _)| r.is_finite()) && kept + refused.len() <= keep.len();
-                if refused.is_empty() || all_arcs {
-                    match &mut built {
-                        Ok(b) => {
-                            if !refusals.is_empty() {
-                                b.notes.push(format!(
-                                    "{} fillet radius/radii stay arcs in the sketches, refused by SolidCraft: {}",
-                                    refusals.len(),
-                                    refusals.join("; ")
-                                ));
-                            }
-                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
-                        }
-                        Err(_) => {
-                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
-                        }
-                    }
-                    return Ok(built);
-                }
-                host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
-                // Restoring uses the checkpoint up: a new one for the next try.
-                checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-                for (r, why) in &refused {
-                    refusals.push(format!("R{r} ({why})"));
-                    if room && let Some(slot) = keep.get_mut(kept) {
-                        *slot = *r;
-                        kept += 1;
-                    }
-                }
-                if !room {
-                    // Can't name them all: go straight to all arcs.
-                    let c = Context { rounds: true, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
-                    let mut built = multi::build(&c, &rest);
-                    match &mut built {
-                        Ok(b) => {
-                            b.notes.push(format!("the rounded corners stay arcs in the sketches, refused by SolidCraft: {}", refusals.join("; ")));
-                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
-                        }
-                        Err(_) => {
-                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
-                        }
-                    }
-                    return Ok(built);
-                }
-            }
-            Ok(Err("unreachable".into()))
+            // The main side's rounded corners as Fillet features, the ones SolidCraft refuses
+            // kept as arcs (decisions 120-121, 126). The main side's cap edges rounded where the
+            // STL is (WP0.7, decision 123).
+            keeping_refused_arcs(|keep, fillets| {
+                let c = Context { rounds: true, fillets, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+                multi::build(&c, &rest)
+            })
         };
         let deviation = |c: &Value| -> f64 {
             let d = &c["deviation"];
@@ -621,7 +554,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     }
 
     if let Some(axis) = &axis {
-        let mut built = turned::build(&ctx, axis).map_err(PluginError::Unsupported)?;
+        let mut built = keeping_refused_arcs(|keep, fillets| turned::build(&Context { fillets, keep_arcs: keep, ..ctx }, axis))?.map_err(PluginError::Unsupported)?;
         // What isn't turned (a keyway, a flat, a cross hole) from the other sides, as on a part
         // made from sides: golden keyed-shaft and keyed-pulley. Kept only if closer to the STL.
         // The best directions square to the axis (the side picker can take the axis alone: a
@@ -642,7 +575,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     used.direction = Some(prism.direction.d);
     let levels: Vec<f64> = prism.levels.iter().map(|h| round_len(*h)).collect();
     let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-    let why = match features::build(&ctx) {
+    let why = match keeping_refused_arcs(|keep, fillets| features::build(&Context { fillets, keep_arcs: keep, ..ctx }))? {
         Ok(b) => {
             // With rounded edges the slab build can't do better (it has no rounds), so the
             // feature tree is kept whatever its check says.
@@ -699,17 +632,94 @@ fn turned_axes(mesh: &Mesh) -> Vec<revolve::Axis> {
     axes
 }
 
-/// No radii kept as arcs.
-pub const NO_ARCS: [f64; stlr_core::recipe::KEEP_ARCS] = [f64::NAN; stlr_core::recipe::KEEP_ARCS];
+/// Builds with `make(keep, fillets)`, rounded corners as Fillet features, each tried safely
+/// through `timeline.add` (SolidCraft 0.54, decisions 120-121, 126). The corners SolidCraft
+/// refuses (reported as "fillet (not made)" with their `corners`) stay arcs in the sketches and
+/// the part is built again, twice at most; after that, or when the build fails over a fillet or
+/// the refused corners can't all be named, with every rounded corner an arc (`fillets` off), as
+/// before. A refused fillet never leaves a sharp corner. Nothing a failed build made is left in
+/// the design.
+fn keeping_refused_arcs(mut make: impl FnMut([stlr_core::profile::P2; stlr_core::recipe::KEEP_ARCS], bool) -> Result<Built, String>) -> Result<Result<Built, String>, PluginError> {
+    let mut checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+    let mut keep = NO_ARCS;
+    let mut kept = 0usize;
+    let mut refusals: Vec<String> = Vec::new();
+    for round in 0..3 {
+        let all_arcs = round == 2;
+        let mut built = make(keep, !all_arcs);
+        // Each refusal: the corners SolidCraft refused (empty when unknown) and why.
+        let refused: Vec<(f64, Vec<[f64; 2]>, String)> = match &built {
+            Ok(b) => b
+                .features
+                .iter()
+                .filter(|f| f["kind"] == "fillet (not made)")
+                .map(|f| {
+                    let corners = f["corners"].as_array().map(|a| a.iter().filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect()).unwrap_or_default();
+                    (f["radius_mm"].as_f64().unwrap_or(f64::NAN), corners, f["why"].as_str().unwrap_or("refused").to_string())
+                })
+                .collect(),
+            Err(why) if why.contains("fillet") && !all_arcs => vec![(f64::NAN, Vec::new(), why.clone())],
+            Err(_) => Vec::new(),
+        };
+        if refused.is_empty() || all_arcs {
+            match &mut built {
+                Ok(b) => {
+                    if !refusals.is_empty() {
+                        let how = if all_arcs { "every rounded corner stays an arc in the sketches" } else { "these rounded corners stay arcs in the sketches" };
+                        b.notes.push(format!("{how}, refused by SolidCraft as fillets: {}", refusals.join("; ")));
+                    }
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
+                }
+                Err(_) => {
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                }
+            }
+            return Ok(built);
+        }
+        host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+        // Restoring uses the checkpoint up: a new one for the next try.
+        checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+        let wanted: usize = refused.iter().map(|(_, c, _)| c.len()).sum();
+        let room = refused.iter().all(|(_, c, _)| !c.is_empty()) && kept + wanted <= keep.len();
+        for (r, corners, why) in &refused {
+            refusals.push(if corners.is_empty() { format!("R{r} ({why})") } else { format!("R{r} at {} corner(s) ({why})", corners.len()) });
+            for c in corners.iter().filter(|_| room) {
+                if let Some(slot) = keep.get_mut(kept) {
+                    *slot = *c;
+                    kept += 1;
+                }
+            }
+        }
+        if !room {
+            // Can't name them all: straight to all arcs.
+            let mut built = make(NO_ARCS, false);
+            match &mut built {
+                Ok(b) => {
+                    b.notes.push(format!("every rounded corner stays an arc in the sketches, refused by SolidCraft as fillets: {}", refusals.join("; ")));
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
+                }
+                Err(_) => {
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                }
+            }
+            return Ok(built);
+        }
+    }
+    Ok(Err("unreachable".into()))
+}
+
+/// No corners kept as arcs.
+pub use stlr_core::recipe::NO_ARCS;
 
 /// What a rebuild works from.
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     /// The 2.5D reading needs its cap edges rounded afterwards.
     pub rounds: bool,
     /// Rounded outline corners as Fillet features (else arcs in the sketches).
     pub fillets: bool,
-    /// Radii that stay arcs even with `fillets` (NaN: unused).
-    pub keep_arcs: [f64; stlr_core::recipe::KEEP_ARCS],
+    /// Corners (in the sketch plane) that stay arcs even with `fillets` (NaN: unused).
+    pub keep_arcs: [stlr_core::profile::P2; stlr_core::recipe::KEEP_ARCS],
     pub mesh: &'a Mesh,
     pub prism: &'a Prism,
     pub reference: &'a str,

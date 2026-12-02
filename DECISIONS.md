@@ -683,3 +683,29 @@ open.
     `add_sized_checked`. A cut SolidCraft refuses comes back as "pocket (not made)" with its
     reason, and its sketch and depth parameter are removed, instead of ending the run. *Why:* on
     0.54 this is safe, and refused pockets ended second_box's run once rounds were added.
+126. **Refused fillets are kept as arcs per corner, not per radius, and the retry runs on every
+    route.** *(2026-12-03)* A radius group SolidCraft refuses is tried again corner by corner
+    (all slabs' edges at one sharp corner together), so one bad corner no longer takes the other
+    corners of that radius with it. The refused corners (their sharp-corner point in the sketch
+    plane) go back to the build, which keeps every arc within 0.5 mm of one of them, whatever
+    its radius in each slab (`profile::KEEP_WITHIN`, up to 24 corners). The retry
+    (`rebuild::keeping_refused_arcs`) now wraps the features and turned routes as well as the
+    several-sides route; before, a fillet refused there left a sharp corner. *Result:* goldens
+    unchanged (53/60, same trees and times). 18 DP is unchanged too: its 5 refused corners are
+    all of its rounded corners, and SolidCraft's reason is geometric ("larger than the faces
+    beside its edges allow"), not the slab-to-slab reading assumed in decision 122. *Else:*
+    keeping by radius (decision 121), which keeps good corners as arcs with the bad.
+127. **WP0.4's golden measurements are computed from the saved replies, and the kind mapping for
+    tree similarity is fixed as below.** *(2026-12-03)* `golden/run.py` records per part, and
+    REPORT.md shows with a summary table: tree similarity (Jaccard of feature-kind counts, with
+    side extrude/boss/post/rail → extrude, countersunk/counterbored → hole, both patterns →
+    pattern, edge round → fillet, edge chamfer → chamfer, outline trim/pocket/slot/window →
+    cut; "not made" left out), named-dimension recall, sketches at 0 dof, flex pass rate, slab
+    fallback, p95 and the share beyond tolerance. `--report` rebuilds the report without running
+    anything. Named sketch dimensions are not counted separately: the plugin's sketch
+    dimensions are expressions of its parameters, so the parameters cover them. *Baseline:*
+    tree 0.662 (19 of 59 the same mix), recall 42.0%, dof 0 100% (88 sketches), flex 97.6%
+    (164/168), slab fallback 1, beyond 1.20%, p95 0.030 mm. The low trees are real differences
+    (chamfers drawn in the sketch, one hole and a pattern for two holes, a shell built as
+    pockets), so the mapping isn't loosened to raise the number.
+

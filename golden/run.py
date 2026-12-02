@@ -185,7 +185,93 @@ def run_part(name, spec):
         "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count")},
     })
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
+    result["metrics"] = metrics(result)
     return result
+
+
+# Feature kinds on one scale, to compare the design's tree with the plugin's (WP0.4): what
+# SolidCraft would call each, not how the plugin found it.
+SAME_KIND = {
+    "side extrude": "extrude", "extrude_boss": "extrude", "boss": "extrude", "post": "extrude", "rail": "extrude",
+    "countersunk hole": "hole", "counterbored hole": "hole",
+    "rectangular pattern": "pattern", "circular pattern": "pattern",
+    "edge round": "fillet", "edge chamfer": "chamfer",
+    "outline trim": "cut", "pocket": "cut", "slot": "cut", "window": "cut",
+}
+
+
+def tree_similarity(original, rebuilt):
+    """The Jaccard index of the two trees' kinds, counted (sum of the smaller counts over sum of
+    the larger): 1 is the same mix of features. Kinds the plugin reports as "not made" are left out."""
+    def norm(kinds):
+        out = {}
+        for k, n in kinds.items():
+            if "not made" in k:
+                continue
+            k = SAME_KIND.get(k, k)
+            out[k] = out.get(k, 0) + n
+        return out
+    a, b = norm(original), norm(rebuilt)
+    top = sum(max(a.get(k, 0), b.get(k, 0)) for k in set(a) | set(b))
+    return sum(min(a.get(k, 0), b.get(k, 0)) for k in set(a) | set(b)) / top if top else 1.0
+
+
+def reply_of(r):
+    path = os.path.join(OUT, r["part"], f"{r['part']}.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def metrics(r):
+    """WP0.4's numbers for one part's result (from its saved reply where the result lacks them)."""
+    if r.get("status") != "ok":
+        return None
+    m = r.get("metrics")
+    if m:
+        return m
+    reply = reply_of(r)
+    dofs = [f["sketch_dof"] for f in reply.get("features", []) if "sketch_dof" in f]
+    flex = (r.get("flex_test") or {}).get("results", [])
+    dv = (r.get("plugin_check") or {}).get("deviation") or {}
+    ways = [dv.get("stl_to_rebuilt") or {}, dv.get("rebuilt_to_stl") or {}]
+    return {
+        "tree_similarity": tree_similarity(r["original"]["features"], r["rebuilt"]["features"]),
+        "dimension_recall": r["dimensions_found"] / len(r["dimensions"]) if r["dimensions"] else None,
+        "sketches": len(dofs),
+        "sketches_dof0": sum(1 for d in dofs if d == 0),
+        "flex": len(flex),
+        "flex_ok": sum(1 for x in flex if x.get("ok")),
+        "slab_fallback": r.get("mode") == "slabs",
+        "p95_mm": max((w.get("p95_mm") or 0.0) for w in ways),
+        "beyond_share": max((w.get("beyond_share") or 0.0) for w in ways),
+    }
+
+
+def summary(results):
+    """The set's WP0.4 numbers, as report lines."""
+    ms = [m for m in (metrics(r) for r in results) if m]
+    if not ms:
+        return []
+    mean = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    rec = [m["dimension_recall"] for m in ms if m["dimension_recall"] is not None]
+    sk, sk0 = sum(m["sketches"] for m in ms), sum(m["sketches_dof0"] for m in ms)
+    fx, fx0 = sum(m["flex"] for m in ms), sum(m["flex_ok"] for m in ms)
+    return [
+        "## The set in numbers", "",
+        "| Measure | Value |", "|---|---|",
+        f"| Match | {sum(1 for r in results if r.get('golden') == 'match')} of {len(PARTS)} |",
+        f"| Tree similarity (mean Jaccard of feature kinds) | {mean([m['tree_similarity'] for m in ms]):.3f} |",
+        f"| Trees the same mix of kinds | {sum(1 for m in ms if m['tree_similarity'] >= 0.999)} of {len(ms)} |",
+        f"| Named dimensions recovered (mean per part) | {100 * mean(rec):.1f}% |",
+        f"| Sketches at 0 degrees of freedom | {sk0} of {sk} ({100 * sk0 / sk if sk else 0:.1f}%) |",
+        f"| Flex test (+10% per parameter) passing | {fx0} of {fx} ({100 * fx0 / fx if fx else 0:.1f}%) |",
+        f"| Slab fallback used | {sum(1 for m in ms if m['slab_fallback'])} |",
+        f"| Share of STL beyond tolerance (mean, plugin's check) | {100 * mean([m['beyond_share'] for m in ms]):.3f}% |",
+        f"| p95 deviation (mean, plugin's check) | {mean([m['p95_mm'] for m in ms]):.4f} mm |",
+        "",
+    ]
 
 
 def fmt_faces(f):
@@ -199,18 +285,24 @@ def report(results):
              f"the original solid. Deviation is measured both ways on fine exports (chord {FINE} mm), with",
              "stlr-core's own nearest-point search, apart from the plugin's check. **Match** means within",
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
-             "| Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Time |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             *summary(results),
+             "Tree: the Jaccard index of feature kinds, original against rebuilt. Dof 0: sketches fully",
+             "constrained. Beyond: the share of the STL beyond tolerance in the plugin's check.", "",
+             "| Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Tree | Dof 0 | Flex | Beyond | Time |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         if r["status"] != "ok":
-            lines.append(f"| {r['part']} | **failed** | {r['error'][:120]} | | | | | | {r['seconds']} s |")
+            lines.append(f"| {r['part']} | **failed** | {r['error'][:120]} | | | | | | | | | | {r['seconds']} s |")
             continue
         g = r["geometry"]
+        m = metrics(r)
         o, b = r["original"]["features"], r["rebuilt"]["features"]
         lines.append(
             f"| {r['part']} | {'**match**' if r['golden'] == 'match' else 'differs'} | {r['plugin_verdict']} | "
             f"{g['max_deviation_mm']:.4f} mm | {g['volume_difference_percent']:+.4f}% | {'yes' if r['faces_match'] else 'no'} | "
-            f"{fmt_faces(o)} → {fmt_faces(b)} | {r['dimensions_found']}/{len(r['dimensions'])} | {r['seconds']} s |")
+            f"{fmt_faces(o)} → {fmt_faces(b)} | {r['dimensions_found']}/{len(r['dimensions'])} | "
+            f"{m['tree_similarity']:.2f}{' (slabs)' if m['slab_fallback'] else ''} | {m['sketches_dof0']}/{m['sketches']} | "
+            f"{m['flex_ok']}/{m['flex']} | {100 * m['beyond_share']:.2f}% | {r['seconds']} s |")
     lines += ["", "## Each part", ""]
     for r in results:
         lines += [f"### {r['part']}", "", r["what"] + ".", "", f"- STL: {r['stl_triangles']} triangles", f"- Plugin: {r['plugin_summary']}"]
@@ -253,7 +345,8 @@ def main():
 
     Each part's result is kept in golden/out/<part>/result.json, so parts can be run in small
     portions and only the ones with problems run again; the report is put together from every
-    part's latest result each time. With no part named, every part runs. --failing runs the
+    part's latest result each time. With no part named, every part runs; --report runs none and
+    only puts the report together again. --failing runs the
     parts whose last result is not a match (or that have none). --batch N --index K runs the
     K-th portion (from 0) of N parts of that list.
     """
@@ -261,6 +354,7 @@ def main():
     flag = lambda f: f in args and (args.remove(f) or True)
     value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
     failing = flag("--failing")
+    only_report = flag("--report")
     batch, index = value("--batch"), value("--index")
     unknown = [n for n in args if n not in PARTS]
     if unknown:
@@ -270,17 +364,20 @@ def main():
         names = [n for n in names if (saved(n) or {}).get("golden") != "match"]
     if batch:
         names = names[(index or 0) * batch:((index or 0) + 1) * batch]
+    if only_report:
+        names = []
     # The plugin rebuild.py installs is the zip: a build whose tests failed leaves an older one.
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     zip_path = os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
     wasm = os.path.join(ROOT, "stl-rebuild", "stl-rebuild.wasm")
-    if not os.path.exists(zip_path) or os.path.getmtime(zip_path) < os.path.getmtime(wasm):
+    if names and (not os.path.exists(zip_path) or os.path.getmtime(zip_path) < os.path.getmtime(wasm)):
         sys.exit(f"{zip_path} is older than the built plugin: run ./build.sh --zip (and see that its tests pass)")
     # This run's own copy of the plugin, so a rebuild while it runs changes nothing here.
     snapshot = os.path.join(ROOT, "out", f"golden-plugin-{os.getpid()}.zip")
-    os.makedirs(os.path.dirname(snapshot), exist_ok=True)
-    shutil.copyfile(zip_path, snapshot)
-    os.environ["STLR_ZIP"] = snapshot
+    if names:
+        os.makedirs(os.path.dirname(snapshot), exist_ok=True)
+        shutil.copyfile(zip_path, snapshot)
+        os.environ["STLR_ZIP"] = snapshot
     try:
         for n in names:
             print(f"{n} ...", flush=True)
@@ -295,7 +392,8 @@ def main():
                 json.dump(r, f, indent=1)
             print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
     finally:
-        os.remove(snapshot)
+        if os.path.exists(snapshot):
+            os.remove(snapshot)
     results = [r for r in (saved(n) for n in PARTS) if r]
     with open(os.path.join(REPORTS, "results.json"), "w", encoding="utf-8", newline=chr(10)) as f:
         json.dump(results, f, indent=1)

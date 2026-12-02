@@ -189,6 +189,28 @@ Decisions 122-125. **53 of 60 golden parts match**: filleted-cube now matches (0
 
 Still open: 18 DP's R1/R2 fillets are refused because the same corner is read differently slab by slab; second_box's cap edges are mostly off because of refused trims, not rounds (one note now lists them).
 
+## Golden measurements v2 and fillets per corner (2026-12-03)
+
+Decisions 126-127. REPORT.md now opens with the set's numbers (WP0.4); this is the baseline:
+
+| Measure | Baseline |
+|---|---|
+| Match | 53 of 60 |
+| Tree similarity (mean Jaccard of feature kinds) | 0.662; 19 of 59 trees the same mix |
+| Named dimensions recovered (mean per part) | 42.0% |
+| Sketches at 0 degrees of freedom | 88 of 88 |
+| Flex test passing | 164 of 168 (97.6%) |
+| Slab fallback | 1 (rail-frame) |
+| Share of STL beyond tolerance, p95 (plugin's check, mean) | 1.20%, 0.030 mm |
+
+The lowest trees (0.20-0.43: keyed-shaft, grooved-standoff, sloped-block, enclosure-lid,
+clamp-block, t-slot-block) are chamfers drawn into the sketch, one hole and a pattern where the
+design has two holes, and a shell built as pockets: the next gains in design intent.
+
+Refused fillets are now retried corner by corner and kept as arcs only at the corners
+SolidCraft refuses, on every route. No golden changed. 18 DP is unchanged: all 5 of its
+rounded corners are refused because the fillet is larger than the faces beside it.
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).

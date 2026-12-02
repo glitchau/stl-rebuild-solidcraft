@@ -488,9 +488,14 @@ pub fn remove_fillets(lp: &Loop) -> (Loop, Vec<Fillet>) {
     remove_fillets_keeping(lp, &[])
 }
 
-/// As [`remove_fillets`], leaving as arcs those whose radius is within 0.01 mm of one in `keep`
-/// (radii SolidCraft refused as Fillet features; decision 121).
-pub fn remove_fillets_keeping(lp: &Loop, keep: &[f64]) -> (Loop, Vec<Fillet>) {
+/// How near a corner must be to one in `keep` to stay an arc (mm). The sharp corner is where the
+/// two lines meet, so one corner read with different radii in two slabs (18 DP: R1 in one, R11
+/// in the next) is the same point.
+pub const KEEP_WITHIN: f64 = 0.5;
+
+/// As [`remove_fillets`], leaving as arcs those whose sharp corner is within [`KEEP_WITHIN`] of
+/// a point in `keep` (corners SolidCraft refused as Fillet features; decisions 121, 126).
+pub fn remove_fillets_keeping(lp: &Loop, keep: &[P2]) -> (Loop, Vec<Fillet>) {
     let mut segs = lp.segs.clone();
     let mut fillets = Vec::new();
     let mut i = 0;
@@ -515,7 +520,7 @@ pub fn remove_fillets_keeping(lp: &Loop, keep: &[f64]) -> (Loop, Vec<Fillet>) {
             // lines is a slot's end, not a fillet.
             // The lines must turn by 10 degrees or more: a nearly straight run is no corner, and a
             // fillet sent to an edge whose faces meet tangentially fails the whole run.
-            Some(corner) if !keep.iter().any(|k| (k - r).abs() < 0.01) && tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 && cross(dp, dn).abs() > 0.17 => {
+            Some(corner) if !keep.iter().any(|k| len(sub(*k, corner)) < KEEP_WITHIN) && tangent(dp, t0) && tangent(t1, dn) && sweep < std::f64::consts::PI - 0.01 && cross(dp, dn).abs() > 0.17 => {
                 // The corner must lie ahead of both lines' kept parts.
                 if dot(sub(corner, pa), dp) <= 0.0 || dot(sub(nb, corner), dn) <= 0.0 {
                     i += 1;
@@ -985,6 +990,15 @@ mod tests {
         let c = Loop { segs: vec![Seg::Circle { c: [1.0, 2.0], r: 3.0 }] };
         assert!((c.area() - std::f64::consts::PI * 9.0).abs() < 1e-12);
         assert!(lp.contains(lp.interior_point()));
+    }
+
+    #[test]
+    fn a_kept_corner_stays_an_arc_whatever_its_radius() {
+        // Decision 126: arcs are kept by their sharp corner, not their radius.
+        let (sharp, fillets) = remove_fillets_keeping(&rounded_rect(0.0), &[[80.2, 49.9], [f64::NAN; 2]]);
+        assert_eq!(fillets.len(), 3);
+        assert_eq!(sharp.segs.len(), 5);
+        assert!(fillets.iter().all(|f| len(sub(f.corner, [80.0, 50.0])) > 1.0));
     }
 
     #[test]
