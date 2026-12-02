@@ -502,13 +502,14 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             // stay arcs in the sketches and the side is built again (twice at most); after that,
             // or when the build fails over a fillet, every corner stays an arc, as before. A
             // refused fillet never leaves a sharp corner.
-            let checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+            let mut checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
             let mut keep = NO_ARCS;
             let mut kept = 0usize;
             let mut refusals: Vec<String> = Vec::new();
             for round in 0..3 {
                 let all_arcs = round == 2;
-                let c = Context { rounds: false, fillets: !all_arcs, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+                // The main side's cap edges rounded where the STL is (WP0.7, decision 123).
+                let c = Context { rounds: true, fillets: !all_arcs, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
                 let mut built = multi::build(&c, &rest);
                 let refused: Vec<(f64, String)> = match &built {
                     Ok(b) => b
@@ -523,19 +524,25 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 let room = refused.iter().all(|(r, _)| r.is_finite()) && kept + refused.len() <= keep.len();
                 if refused.is_empty() || all_arcs {
                     match &mut built {
-                        Ok(b) if !refusals.is_empty() => b.notes.push(format!(
-                            "{} fillet radius/radii stay arcs in the sketches, refused by SolidCraft: {}",
-                            refusals.len(),
-                            refusals.join("; ")
-                        )),
+                        Ok(b) => {
+                            if !refusals.is_empty() {
+                                b.notes.push(format!(
+                                    "{} fillet radius/radii stay arcs in the sketches, refused by SolidCraft: {}",
+                                    refusals.len(),
+                                    refusals.join("; ")
+                                ));
+                            }
+                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
+                        }
                         Err(_) => {
                             host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
                         }
-                        _ => {}
                     }
                     return Ok(built);
                 }
                 host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
+                // Restoring uses the checkpoint up: a new one for the next try.
+                checkpoint = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
                 for (r, why) in &refused {
                     refusals.push(format!("R{r} ({why})"));
                     if room && let Some(slot) = keep.get_mut(kept) {
@@ -545,10 +552,13 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 }
                 if !room {
                     // Can't name them all: go straight to all arcs.
-                    let c = Context { rounds: false, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
+                    let c = Context { rounds: true, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
                     let mut built = multi::build(&c, &rest);
                     match &mut built {
-                        Ok(b) => b.notes.push(format!("the rounded corners stay arcs in the sketches, refused by SolidCraft: {}", refusals.join("; "))),
+                        Ok(b) => {
+                            b.notes.push(format!("the rounded corners stay arcs in the sketches, refused by SolidCraft: {}", refusals.join("; ")));
+                            host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint, "forget": true}))?;
+                        }
                         Err(_) => {
                             host::run("edit.restore_checkpoint", &json!({"checkpoint": checkpoint}))?;
                         }

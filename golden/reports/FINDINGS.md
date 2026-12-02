@@ -175,6 +175,20 @@ The user's STLs on 0.54.0 (numbers from `tools/user_runs.py`, CSV outside the re
 
 The regions show where to work next. On 18 DP the largest are "mixed" bands around (121-148, 80-129, 0-33) and an "extra" block at x 161-169 (3.45 mm). Dyson's largest misses 9.55 mm at (-0.7, -14.3, 11.1). perno stond has three: 177 mm² extra along y 55-84 at z 6-8, and two smaller.
 
+## Rounds and arcs on the several-sides route (2026-12-03)
+
+Decisions 122-125. **53 of 60 golden parts match**: filleted-cube now matches (0.68 → 0.0099 mm), its rounded edge an Edge Round feature instead of two outline trims. No other golden part changed; the set runs in 204 s against 219 s.
+
+| STL | Before | Now |
+|---|---|---|
+| perno stond | +2.46%, 63% of vertices beyond tolerance, 8.7 s | +2.30%, 59%, one R2.2 edge round, 9.1 s |
+| Dyson V7 mount | +2.77%, 2 fillet radii refused, 27 s | +2.76%, no refusals (its semicircular end is one arc), 16.8 s |
+| 18 DP | +5.90%, 141 s with fillet retries | +5.90%, 103 s (retries stop after the main side) |
+| second_box | 232-331 s; one run failed with rounds | −0.23%, 251 s; pockets go through `timeline.add` |
+| HYDRO_5, cable holder | within tolerance | unchanged |
+
+Still open: 18 DP's R1/R2 fillets are refused because the same corner is read differently slab by slab; second_box's cap edges are mostly off because of refused trims, not rounds (one note now lists them).
+
 ## Next steps, by expected gain
 
 1. **Rounds on one edge of a slab's outline** (enclosure-lid's 49.65 → 50 with R 3), and snapped trims that don't lose small differences (decision 111).

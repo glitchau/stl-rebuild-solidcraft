@@ -472,7 +472,15 @@ pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
     let all = vec![SAMPLES.to_vec(); ctx.prism.slabs.len()];
     let sections: Vec<SlabSection> = features::read_sections_open(ctx, ctx.reference, &all, true, true)?.into_iter().map(|(s, _)| s).collect();
     let open = sections.iter().filter(|s| s.loops.is_empty()).count();
-    let main = features::build_from(ctx, &sections)?;
+    // The main side's edges are rounded last, after the other sides' features: cut into a
+    // rounded body, second_box's pockets were refused, which ended the run (decision 123).
+    let sharp = Context { rounds: false, fillets: ctx.fillets, keep_arcs: ctx.keep_arcs, mesh: ctx.mesh, prism: ctx.prism, reference: ctx.reference, settings: ctx.settings };
+    let main = features::build_from(&sharp, &sections)?;
+    // A refused fillet means the caller builds the side again with that radius as arcs: stop
+    // here rather than make the other sides' features first (minutes on second_box).
+    if main.features.iter().any(|f| f["kind"] == "fillet (not made)") {
+        return Ok(main);
+    }
     let body = main.body.clone();
     let features_out = main.features;
     let mut notes = main.notes;
@@ -484,6 +492,11 @@ pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
 
     let mut built = Built { body, features: features_out, parameters: params.0, notes };
     add_sides(ctx, &mut built, others)?;
+    if ctx.rounds && ctx.settings.round_edges {
+        let mut params = Params(std::mem::take(&mut built.parameters));
+        crate::rounds::build(ctx, &mut params, &built.body, &mut built.features, &mut built.notes)?;
+        built.parameters = params.0;
+    }
     Ok(built)
 }
 
@@ -557,6 +570,9 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             let kept_features = features_out.len();
             let made = build_trims(&side_ctx, &stl, &rebuilt, same, &body, add, (&mut features_out, &mut notes))?;
             if made == 0 {
+                // Checkpoints not used are forgotten: SolidCraft keeps only the last 16, and the
+                // callers' own would be dropped (decision 123).
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
                 continue;
             }
             let what = if add { "side extrusion(s)" } else { "outline trim(s)" };
@@ -564,6 +580,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             if better(&after, &current) {
                 notes.push(format!("{made} {what} from the {name} side"));
                 current = after;
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
             } else {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 features_out.truncate(kept_features);
@@ -583,6 +600,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             if better(&after, &current) {
                 notes.push(format!("{} feature(s) from the {name} side", features_out.len() - kept_features));
                 current = after;
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
             } else {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 let tried: Vec<String> = features_out[kept_features..].iter().map(|f| f["kind"].as_str().unwrap_or("feature").to_string() + f["why"].as_str().map(|w| format!(" ({w})")).unwrap_or_default().as_str()).collect();

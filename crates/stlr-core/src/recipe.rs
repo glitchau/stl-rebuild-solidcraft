@@ -268,7 +268,7 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
             let through = if down { clear_below } else { clear_above };
             let mid = 0.5 * (level_top(s.b) + level_bottom(s.a));
             if !s.fillets.is_empty() {
-                add_fillets(&mut recipe.pocket_fillets, &s.fillets, mid, o.snap);
+                add_fillets(&mut recipe.pocket_fillets, &s.fillets, mid, o.moves);
             }
             recipe.pockets.push(Pocket { lp: s.lp.clone(), level, down, depth: (!through).then_some(height) });
             continue;
@@ -303,11 +303,11 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
         let mut loops: Vec<Loop> = slab.iter().filter(|r| r.outer).map(|r| r.lp.clone()).collect();
         let mid = 0.5 * (level_bottom(a) + level_top(b));
         for r in slab.iter().filter(|r| r.outer) {
-            add_fillets(&mut recipe.fillets, &r.fillets, mid, o.snap);
+            add_fillets(&mut recipe.fillets, &r.fillets, mid, o.moves);
         }
         for (_, lp, fillets) in windows.iter().filter(|w| w.0 == k) {
             loops.push(lp.clone());
-            add_fillets(&mut recipe.fillets, fillets, mid, o.snap);
+            add_fillets(&mut recipe.fillets, fillets, mid, o.moves);
         }
         recipe.extrudes.push(Extrude { from: level_bottom(a), to: level_top(b), loops, side });
     }
@@ -374,10 +374,17 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
     recipe
 }
 
+/// Adds each rounded corner to the group of its radius: radii within `tol` (the distance a value
+/// may move, `o.moves`) are one Fillet, whose radius is the mean of its readings. One round read
+/// in several slabs comes out a little different in each (Dyson mount: R14.143, 14.155, 14.163),
+/// and as separate radius groups SolidCraft refused them (decision 122).
 fn add_fillets(groups: &mut Vec<FilletGroup>, fillets: &[Fillet], mid: f64, tol: f64) {
     for f in fillets {
         match groups.iter_mut().find(|g| (g.r - f.r).abs() <= tol) {
-            Some(g) => g.edges.push((f.corner, mid)),
+            Some(g) => {
+                g.edges.push((f.corner, mid));
+                g.r += (f.r - g.r) / g.edges.len() as f64;
+            }
             None => groups.push(FilletGroup { r: f.r, edges: vec![(f.corner, mid)] }),
         }
     }

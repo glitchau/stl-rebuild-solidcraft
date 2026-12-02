@@ -169,6 +169,8 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                         score(&after),
                         score(&before)
                     ));
+                } else {
+                    step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
                 }
             }
         }

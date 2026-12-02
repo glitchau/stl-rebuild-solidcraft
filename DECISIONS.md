@@ -645,3 +645,41 @@ open.
     refused, "larger than the faces beside its edges allow") 17 → 27 s, with identical geometry.
     Why those are refused is not yet known (follow-up: the picked edge is probably only one
     slab's height, or the corner is joined by a later side feature).
+122. **Arcs a section fit split in two are joined, and fillet radii are grouped within the
+    tolerance.** Dyson mount's bar end is a semicircle that SolidCraft's section fit returns as
+    R14.143, a 0.017 mm line and R14.155. `remove_fillets` read that as two quarter-round
+    fillets that only just fit side by side on a 28.3 mm face, which SolidCraft refused.
+    `profile::merge_split_arcs` now joins arcs on one circle (centres and radii within twice the
+    band, i.e. the tolerance) that run on smoothly (within 3°), directly or across a line up to
+    that long, never into a whole turn. Fillet groups now take radii within `o.moves` (the mean
+    is used), not `o.snap`. Dyson: no refused fillets and no extra build (27 s → 16 s), the
+    same geometry. Goldens: 52/60, none changed. *Tried and rejected:* refitting arcs to the
+    vertices of every height instead of the slab's own (it didn't help Dyson and changed 18 DP's
+    tree: 20 pockets, a kernel refusal, 141 → 275 s), and `as_circle`'s looser test for the
+    merge (up to 10× the band: Dyson −0.97% and 18 DP refused). *Left:* 18 DP's R1/R2 corners are
+    read differently slab by slab (a line in one, an R11 arc in the next), so one Fillet through
+    all of them is refused; keeping arcs per corner instead of per radius would fix that.
+123. **The several-sides route rounds its main side's cap edges (WP0.7), and arcs the tangent
+    plane can't measure are measured from their circle.** Rounds go through the checked trial,
+    safe on 0.54. A rounded edge that is an arc in plan is first measured as before (the tangent
+    plane at its middle); when that fails, against the circle through its ends and middle,
+    believing only a round, with vertices limited to the arc's own span. *Else:* the circle
+    first (decision 103's attempt: it misread rounded-plate's R5 corners as chamfers and broke
+    two plugin tests, as it did again here). Also fixed: checkpoints kept when a trial is kept
+    are now forgotten (only the last 16 are kept), and the fillet retry takes a new checkpoint
+    after each restore (restoring uses one up). That reuse is what failed perno stond's run.
+124. **On the several-sides route the main side's edges are rounded last, and a refused fillet
+    stops the side's first build early.** Rounded before the other sides' features, second_box's
+    pockets (made with `solid.extrude`, which still ends the run when refused) met the rounds
+    and the run failed. Rounds now come after every side's features. When any of the main
+    side's fillets is refused, `multi::build` returns straight after the main side, so the retry
+    with those radii as arcs doesn't pay for the other sides twice: 18 DP 141 → 103 s,
+    second_box 431 → 251 s. Unmeasurable cap edges are one note, not one each (second_box had
+    723). *Result:* golden filleted-cube now matches (0.68 → 0.0099 mm, an edge round instead
+    of two trims): 53 of 60. perno stond: +2.46% → +2.30%, one R2.2 round. *Next:* make pockets
+    go through `timeline.add` too, so a refused pocket is reported instead of ending the run.
+125. **Pockets go through `timeline.add`.** `build_pockets` now sends the definition
+    `solid.extrude` stores (extent `total_distance` with `through_all`, profiles `all`) through
+    `add_sized_checked`. A cut SolidCraft refuses comes back as "pocket (not made)" with its
+    reason, and its sketch and depth parameter are removed, instead of ending the run. *Why:* on
+    0.54 this is safe, and refused pockets ended second_box's run once rounds were added.

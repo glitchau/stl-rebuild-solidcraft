@@ -30,7 +30,16 @@ enum Cut {
 /// distances from it are measured as differences from the radius, and the corners all round it
 /// count (golden hex-bolt-blank's chamfered shank end read as a round from the flat plane).
 fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f64, straight: bool, gap: f64, circle: Option<(V3, f64)>, flat: f64) -> Option<Cut> {
-    let reach_t = if straight || circle.is_some() { half_length + 1e-6 } else { 2.0 * gap / (std::f64::consts::SQRT_2 - 1.0) };
+    // A whole circle (`half_length` infinite) or a straight edge: all along it; an arc: only near
+    // its middle, so the straight faces beside a short corner arc stay out.
+    let reach_t = if straight || half_length.is_infinite() {
+        half_length + 1e-6
+    } else if circle.is_some() {
+        // And within the arc's own ends (half its chord along the middle tangent).
+        (2.0 * gap / (std::f64::consts::SQRT_2 - 1.0)).min(half_length)
+    } else {
+        2.0 * gap / (std::f64::consts::SQRT_2 - 1.0)
+    };
     // The deepest a cut of this gap can reach into either face: a round's radius is 2.41 times
     // its gap, more than any chamfer's sides.
     let depth = 2.6 * gap;
@@ -76,6 +85,21 @@ fn cut_at(points: &[V3], corner: V3, along: V3, up: V3, side: V3, half_length: f
     Some(Cut::Round(radii.get(radii.len() / 2).copied().unwrap_or(r)))
 }
 
+/// The circle through three points: its centre and radius (`None` when they are in a line).
+fn circumcircle(a: V3, b: V3, c: V3) -> Option<(V3, f64)> {
+    let (ab, ac) = (geom::sub(b, a), geom::sub(c, a));
+    let n = geom::cross(ab, ac);
+    let nn = geom::dot(n, n);
+    if nn <= 1e-18 {
+        return None;
+    }
+    // a + (|ac|² (n × ab) + |ab|² (ac × n)) / (2 |n|²)
+    let t1 = geom::scale(geom::cross(n, ab), geom::dot(ac, ac));
+    let t2 = geom::scale(geom::cross(ac, n), geom::dot(ab, ab));
+    let centre = geom::add(a, geom::scale(geom::add(t1, t2), 0.5 / nn));
+    Some((centre, geom::norm(geom::sub(a, centre))))
+}
+
 /// A run of rounded edges: its root, edge middles, and the radii read on its straight and its
 /// curved edges.
 type Outline = (usize, Vec<V3>, Vec<f64>, Vec<f64>);
@@ -93,6 +117,8 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
     let mut rounded: Vec<(V3, f64, V3, V3, bool)> = Vec::new();
     // (edge middle, distance along the cap, along the side)
     let mut chamfers: Vec<(V3, f64, f64)> = Vec::new();
+    // Edges off the STL that could not be measured: one note for all (second_box had 723).
+    let mut unmeasured: Vec<V3> = Vec::new();
     for e in edges["edges"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         let (Some(a), Some(m), Some(b)) = (v3(&e["start"]), v3(&e["mid"]), v3(&e["end"])) else { continue };
         let h = geom::dot(m, d);
@@ -110,9 +136,15 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         // and the side face's normal: square to the edge and to the direction.
         let chord = geom::sub(b, a);
         let mut circle = None;
+        let mut arc_circle = None;
         let (along, straight_edge, half) = match geom::unit(chord) {
             Some(t) => {
                 let straight = geom::norm(geom::cross(geom::sub(m, a), t)) <= 1e-6 * (1.0 + geom::norm(chord));
+                // An arc in plan: its circle (through its ends and middle), for when the tangent
+                // plane can't measure it (perno stond's curved outline; decision 123).
+                if !straight {
+                    arc_circle = circumcircle(a, m, b);
+                }
                 (t, straight, 0.5 * geom::norm(chord))
             }
             // A closed edge (a full circle on a cap: a round bar's chamfered or rounded end, golden
@@ -131,8 +163,14 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         // chamfer, which SolidCraft refused, ending the run (#24815); arcs measured from their
         // circle broke the rounded-plate test. Both are left for later (decision 103).
         let flat = 1e-4;
-        let Some(cut) = cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, circle, flat) else {
-            notes.push(format!("the rounded edge at {:?} could not be measured", round3(m)));
+        // An arc the tangent plane at its middle can't measure (its side face curves away
+        // from that plane by more than `flat`): measured from its circle, and only a round is
+        // believed there (a chamfer read that way was a misreading on rounded-plate's corners).
+        let cut = cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, circle, flat).or_else(|| {
+            arc_circle.and_then(|c| cut_at(&ctx.mesh.vertices, m, along, d, side, half, straight_edge, gap, Some(c), flat)).filter(|c| matches!(c, Cut::Round(_)))
+        });
+        let Some(cut) = cut else {
+            unmeasured.push(round3(m));
             continue;
         };
         let _ = h;
@@ -144,6 +182,15 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
             }
         };
         rounded.push((m, r, a, b, straight_edge));
+    }
+    if !unmeasured.is_empty() {
+        let shown: Vec<String> = unmeasured.iter().take(5).map(|p| format!("{p:?}")).collect();
+        notes.push(format!(
+            "{} edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: {}{})",
+            unmeasured.len(),
+            shown.join(", "),
+            if unmeasured.len() > 5 { ", …" } else { "" }
+        ));
     }
     // Rounded edges that meet end to end are one round along an outline: one radius for all of
     // them (the median: a curved edge measures a little off), and one feature, since a second
@@ -240,4 +287,16 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_circle_through_three_points() {
+        let Some((c, r)) = circumcircle([5.0, 0.0, 2.0], [0.0, 5.0, 2.0], [-5.0, 0.0, 2.0]) else { panic!() };
+        assert!(geom::norm(geom::sub(c, [0.0, 0.0, 2.0])) < 1e-12 && (r - 5.0).abs() < 1e-12);
+        assert!(circumcircle([0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]).is_none());
+    }
 }

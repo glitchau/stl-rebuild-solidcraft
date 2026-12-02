@@ -8,20 +8,20 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 
 | Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Time |
 |---|---|---|---|---|---|---|---|---|
-| mount-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 2.2 s |
-| l-bracket | **match** | within tolerance | 0.0078 mm | +0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 1 fillet, 2 hole, 2 rectangular pattern | 4/7 | 3.3 s |
-| flanged-bushing | **match** | within tolerance | 0.0096 mm | -0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 4.2 s |
+| mount-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 2.3 s |
+| l-bracket | **match** | within tolerance | 0.0078 mm | +0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 1 fillet, 2 hole, 2 rectangular pattern | 4/7 | 3.5 s |
+| flanged-bushing | **match** | within tolerance | 0.0096 mm | -0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 4.1 s |
 | v-pulley | **match** | within tolerance | 0.0097 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/6 | 3.3 s |
 | stepped-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet | 1/8 | 5.4 s |
 | pillow-block | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 2.5 s |
-| clamp-block | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 2 outline trim, 1 counterbored hole | 4/9 | 3.9 s |
+| clamp-block | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 2 outline trim, 1 counterbored hole | 4/9 | 4.0 s |
 | hex-standoff | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 edge chamfer | 3/4 | 1.5 s |
 | slotted-link | **match** | within tolerance | 0.0083 mm | +0.0000% | yes | 2 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 4/6 | 1.7 s |
 | enclosure-lid | differs | outside tolerance | 1.0062 mm | -0.0130% | no | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 2 side extrude, 5 outline trim | 3/7 | 10.3 s |
 | u-channel | **match** | within tolerance | 0.0094 mm | -0.0000% | yes | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 4 extrude, 1 hole, 1 rectangular pattern, 2 edge round | 8/9 | 6.8 s |
 | ribbed-tray | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 4 extrude, 1 cut → 7 extrude | 2/6 | 1.5 s |
 | rail-frame | **match** | within tolerance | 0.0235 mm | -0.0000% | no | 3 extrude, 3 rail, 1 window → 3 extrude | 0/8 | 2.7 s |
-| arch-rack | differs | outside tolerance | 2.9911 mm | +0.0380% | no | 3 extrude, 6 post, 3 rail → 4 extrude, 1 side extrude, 1 outline trim | 1/7 | 18.2 s |
+| arch-rack | differs | outside tolerance | 2.9911 mm | +0.0380% | no | 3 extrude, 6 post, 3 rail → 4 extrude, 1 side extrude, 1 outline trim | 1/7 | 18.8 s |
 | star-plate | **match** | within tolerance | 0.0089 mm | -0.0084% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1.2 s |
 | keyhole-plate | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 fillet | 3/6 | 1.3 s |
 | countersunk-strip | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 4/6 | 2.6 s |
@@ -30,42 +30,42 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 | t-slot-block | **match** | within tolerance | 0.0088 mm | -0.0000% | yes | 1 extrude, 1 cut, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern | 2/6 | 1.8 s |
 | dovetail-slide | **match** | within tolerance | 0.0070 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 3/5 | 1.8 s |
 | gusset-angle | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude → 3 extrude | 2/4 | 1.2 s |
-| cross-plate | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 fillet, 1 hole, 1 circular pattern | 3/5 | 1.9 s |
+| cross-plate | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 fillet, 1 hole, 1 circular pattern | 3/5 | 1.8 s |
 | washer | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 revolve, 1 chamfer → 1 revolve | 0/4 | 1.6 s |
 | flatted-spacer | **match** | within tolerance | 0.0090 mm | +0.0000% | yes | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 2/4 | 1.5 s |
 | domed-knob | **match** | within tolerance | 0.0099 mm | -0.0073% | yes | 1 revolve, 1 hole → 1 revolve | 0/5 | 3.3 s |
 | keyed-pulley | differs | outside tolerance | 0.6000 mm | +0.0097% | no | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 2.4 s |
-| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 3.2 s |
+| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 3.3 s |
 | hex-bolt-blank | **match** | within tolerance | 0.0096 mm | +0.0002% | yes | 2 extrude, 1 chamfer → 2 extrude, 1 edge chamfer | 3/5 | 1.6 s |
-| flanged-pipe | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 3 extrude, 3 hole, 2 pattern → 3 extrude, 2 hole, 1 circular pattern | 3/6 | 3.6 s |
-| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 42.8 s |
+| flanged-pipe | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 3 extrude, 3 hole, 2 pattern → 3 extrude, 2 hole, 1 circular pattern | 3/6 | 3.7 s |
+| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 43.1 s |
 | round-end-pin | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 revolve → 1 revolve | 0/4 | 2.6 s |
 | open-box | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet, 1 pocket | 2/5 | 1.9 s |
 | drafted-boss | **failed** | drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by  | | | | | | 0.3 s |
-| chamfered-cube | differs | outside tolerance | 0.5807 mm | -0.0475% | no | 1 extrude, 1 chamfer → 1 extrude, 2 edge chamfer | 2/2 | 2.4 s |
-| filleted-cube | differs | outside tolerance | 0.6768 mm | +0.0510% | no | 1 extrude, 1 fillet → 1 extrude, 1 fillet, 2 outline trim | 2/2 | 23.1 s |
+| chamfered-cube | differs | outside tolerance | 0.5807 mm | -0.0475% | no | 1 extrude, 1 chamfer → 1 extrude, 2 edge chamfer | 2/2 | 2.3 s |
+| filleted-cube | **match** | within tolerance | 0.0099 mm | +0.0000% | no | 1 extrude, 1 fillet → 1 extrude, 1 fillet, 1 edge round | 2/2 | 7.0 s |
 | hinge-leaf | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 2.0 s |
 | bearing-housing | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 2 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/7 | 2.6 s |
 | lattice-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 pocket, 1 pattern → 1 extrude | 1/4 | 1.2 s |
 | slotted-disc | **match** | within tolerance | 0.0097 mm | -0.0016% | no | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 hole | 2/5 | 2.0 s |
 | cable-clip | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 2.0 s |
 | corner-bracket | **match** | within tolerance | 0.0056 mm | +0.0000% | yes | 3 extrude, 3 hole → 2 extrude, 3 hole | 2/3 | 2.7 s |
-| cross-drilled | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 2 hole | 2/3 | 3.7 s |
+| cross-drilled | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 2 hole | 2/3 | 3.8 s |
 | wedge | **match** | within tolerance | 0.0061 mm | -0.0000% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1.5 s |
 | rect-tube | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet | 2/5 | 2.1 s |
-| grooved-standoff | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 hole → 1 revolve | 0/6 | 3.5 s |
-| u-handle | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 3/6 | 1.9 s |
-| snap-hook | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude → 1 extrude | 1/5 | 1.0 s |
+| grooved-standoff | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 hole → 1 revolve | 0/6 | 3.4 s |
+| u-handle | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 3/6 | 1.8 s |
+| snap-hook | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude → 1 extrude | 1/5 | 1.1 s |
 | heat-sink | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude, 1 pattern → 1 extrude | 1/6 | 1.2 s |
 | sloped-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer, 1 pocket → 3 extrude | 0/5 | 1.2 s |
-| round-top-plate | differs | outside tolerance | 0.8354 mm | +0.2560% | no | 1 extrude, 2 fillet → 1 extrude, 1 fillet, 1 edge round | 3/5 | 3.0 s |
+| round-top-plate | differs | outside tolerance | 0.8350 mm | +0.2554% | no | 1 extrude, 2 fillet → 1 extrude, 1 fillet, 1 edge round | 3/5 | 3.1 s |
 | chamfer-top-block | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude, 1 edge chamfer | 2/4 | 1.1 s |
 | filleted-boss | **match** | within tolerance | 0.0094 mm | +0.0000% | yes | 2 extrude, 2 fillet → 2 extrude, 2 edge round | 4/6 | 1.7 s |
 | chamfered-holes | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 countersunk hole, 1 rectangular pattern | 3/5 | 3.5 s |
 | two-distance-chamfer | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude | 1/5 | 1.1 s |
 | filleted-pocket | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 pocket, 1 fillet, 1 edge round | 4/6 | 2.2 s |
 | round-and-chamfer | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet | 2/5 | 1.2 s |
-| bent-bracket | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 4/5 | 1.3 s |
+| bent-bracket | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 4/5 | 1.4 s |
 | rounded-slot | differs | outside tolerance | 0.6276 mm | +0.2192% | no | 1 extrude, 1 cut, 1 fillet → 1 extrude | 1/6 | 1.4 s |
 | round-puck | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 edge round, 1 edge chamfer | 3/4 | 1.8 s |
 
@@ -204,7 +204,7 @@ shelled lid, 2 mm walls, filleted top edges, two screw bosses inside.
 - Features: original 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole; rebuilt Base, Extrude 2, Extrude 3, Hole1, RectangularPattern1, X addition 2, X addition 3, X trim 1, X trim 2, X trim 3, X trim 4, X trim 5
 - Dimensions: lid_length 80 → **not found**; lid_width 50 → **not found**; lid_height 15 → **not found**; wall_thickness 2 → base_height; top_radius 3 → extrude_2_height; boss_diameter 7 → **not found**; boss_hole_diameter 2.5 → hole_1_diameter
 - Flex test: 6/6 ok
-- Notes: built from the Z side first / 2 side extrusion(s) from the X side / 5 outline trim(s) from the X side
+- Notes: built from the Z side first / 2 side extrusion(s) from the X side / 5 outline trim(s) from the X side / 8 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [40.0, 0.35, 13.0], [40.0, 0.036699, 13.0], [68.755, 2.54337, 12.999999], [73.3775, 2.086741, 13.0], [3.95, 1.675, 15.0], …)
 
 ### u-channel
 
@@ -256,7 +256,7 @@ U channel with three arches of round bars (posts and a top rail) standing on its
 - Features: original 3 extrude, 6 post, 3 rail; rebuilt Base, Extrude 2, Extrude 3, Extrude 4, X addition 2, X trim 1
 - Dimensions: channel_width 80 → **not found**; channel_length 100 → **not found**; base_thickness 4 → base_height; wall_thickness 6 → **not found**; wall_height 20 → **not found**; bar_diameter 6 → **not found**; arch_height 60 → **not found**
 - Flex test: 4/4 ok
-- Notes: built from the Z side first / 1 side extrusion(s) from the X side / 1 outline trim(s) from the X side
+- Notes: built from the Z side first / 1 side extrusion(s) from the X side / 1 outline trim(s) from the X side / 63 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [-34.680626, 18.116612, 60.0], [-34.679318, 21.881701, 60.0], [-34.680626, 48.116612, 60.0], [-34.679318, 51.881701, 60.0], [-34.680626, 78.116612, 60.0], …) / the R6.35 round on 6 edge(s) could not be made: invalid input: the fillet cannot be built: a face beside its edge narrows to a point at (34.000, 20.000, 60.000), where the edge touches another edge of that face tangentially, so no fillet of any size fits there (a picked edge continues tangentially into the edge at (34.648, 21.862, 60.000), which is not blended with it, and the blend cannot end there: with tangent propagation on, tangent_chain: true, its tangent chain is blended as one) / the R6.4 round on 3 edge(s) could not be made: invalid input: the fillet cannot be built: a face beside its edge narrows to a point at (34.000, 50.000, 60.000), where the edge touches another edge of that face tangentially, so no fillet of any size fits there (a picked edge continues tangentially into the edge at (34.648, 51.862, 60.000), which is not blended with it, and the blend cannot end there: with tangent propagation on, tangent_chain: true, its tangent chain is blended as one)
 
 ### star-plate
 
@@ -530,14 +530,14 @@ cube with all twelve edges chamfered.
 cube with all twelve edges rounded.
 
 - STL: 43798 triangles
-- Plugin:     extra        6.93 mm2, max 0.521 mm at [1.20395, 28.689093, 28.709145], box [0.137954, 27.546465, 27.566273]..[2.400928, 29.862045, 29.859764]
-- Deviation: original → rebuilt 0.5218 mm (at [1.295, 1.309, 1.202]), rebuilt → original 0.6768 mm (at [29.121, 29.121, 29.121])
-- Volume 26340.85 → 26354.28 mm³ (+0.0510%), area +0.2727%, bounding box within 0.0000 mm
-- Faces: original 12 cylinder, 6 plane, 8 sphere; rebuilt 12 cylinder, 6 plane
-- Features: original 1 extrude, 1 fillet; rebuilt Base, Fillet 1, Z trim 1, X trim 1
+- Plugin:     beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0053 mm; 0 residual regions
+- Deviation: original → rebuilt 0.0099 mm (at [0.875, 29.117, 5.644]), rebuilt → original 0.0099 mm (at [0.891, 24.356, 0.867])
+- Volume 26340.85 → 26340.85 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
+- Faces: original 12 cylinder, 6 plane, 8 sphere; rebuilt 12 cylinder, 8 other, 6 plane
+- Features: original 1 extrude, 1 fillet; rebuilt Base, Fillet 1, Round 1
 - Dimensions: cube_size 30 → base_height; edge_radius 3 → fillet_1_radius
-- Flex test: 1/2 ok (failed: fillet_1_radius +10%)
-- Notes: built from the Y side first / 1 outline trim(s) from the Z side / 1 outline trim(s) from the X side
+- Flex test: 2/3 ok (failed: base_height +10%)
+- Notes: built from the Z side first / Y trim 1 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::topology_intersector::p1::certified_vertex_gaps: imprinting on a face failed: a merged vertex needs tolerance 0.004897286896071405 to cover its certified gaps, which reaches a vertex it does not bound; a tolerance below 0.002408143501315268 fits","feature":9,"name":"Y trim 1"}]) / X trim 1 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::topology_intersector::p1::certified_vertex_gaps: imprinting on a face failed: a merged vertex needs tolerance 0.004897556538142307 to cover its certified gaps, which reaches a vertex it does not bound; a tolerance below 0.0024082782341411286 fits","feature":12,"name":"X trim 1"}])
 
 ### hinge-leaf
 
@@ -731,13 +731,13 @@ plate with rounded corners and its whole top edge rounded.
 
 - STL: 16742 triangles
 - Plugin:     extra       18.16 mm2, max 0.521 mm at [3.438374, 2.075377, 7.348209], box [0.260141, 0.131414, 6.467373]..[7.065842, 6.650887, 7.890109]
-- Deviation: original → rebuilt 0.5889 mm (at [76.462, 2.084, 7.41]), rebuilt → original 0.8354 mm (at [75.17, 49.342, 8.0])
-- Volume 31351.51 → 31431.78 mm³ (+0.2560%), area +0.8594%, bounding box within 0.0050 mm
+- Deviation: original → rebuilt 0.5882 mm (at [76.462, 2.084, 7.41]), rebuilt → original 0.8350 mm (at [75.169, 49.342, 8.0])
+- Volume 31351.51 → 31431.58 mm³ (+0.2554%), area +0.8587%, bounding box within 0.0050 mm
 - Faces: original 8 cylinder, 4 other, 6 plane; rebuilt 8 cylinder, 7 plane
 - Features: original 1 extrude, 2 fillet; rebuilt Base, Fillet 1, Round 1
 - Dimensions: plate_length 80 → **not found**; plate_width 50 → **not found**; plate_thickness 8 → base_height; corner_radius 8 → base_height; top_radius 2 → round_1_radius
 - Flex test: 3/3 ok
-- Notes: the rounded edge at [2.449358, 2.241156, 8.0] could not be measured / the rounded edge at [77.658319, 2.341682, 8.0] could not be measured / the rounded edge at [77.658319, 47.653319, 8.0] could not be measured / the rounded edge at [40.0, 49.995, 8.0] could not be measured / the rounded edge at [2.341681, 47.653319, 8.0] could not be measured
+- Notes: 5 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [2.449865, 2.241682, 8.0], [77.65777, 2.342231, 8.0], [77.65777, 47.65277, 8.0], [40.0, 49.995, 8.0], [2.34223, 47.65277, 8.0])
 
 ### chamfer-top-block
 
@@ -842,7 +842,7 @@ plate with a through slot whose top edges are rounded.
 - Features: original 1 extrude, 1 cut, 1 fillet; rebuilt Base
 - Dimensions: plate_length 70 → **not found**; plate_width 40 → **not found**; plate_thickness 8 → base_height; slot_length 40 → **not found**; slot_width 10 → **not found**; slot_edge_radius 1.5 → **not found**
 - Flex test: 1/1 ok
-- Notes: the rounded edge at [34.986343, 14.99873, 8.0] could not be measured / the rounded edge at [14.971642, 19.999493, 8.0] could not be measured / the rounded edge at [34.986342, 25.000256, 8.0] could not be measured / the rounded edge at [55.001043, 19.999493, 8.0] could not be measured
+- Notes: 4 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [34.986343, 14.99873, 8.0], [14.971642, 19.999493, 8.0], [34.986342, 25.000256, 8.0], [55.001043, 19.999493, 8.0])
 
 ### round-puck
 

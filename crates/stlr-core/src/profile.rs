@@ -395,6 +395,70 @@ pub fn as_circle(lp: Loop, tol: f64) -> Loop {
     lp
 }
 
+/// Arcs on one circle that a section fit split in two, side by side or joined by a short line
+/// lying on that circle, as the one arc they are. SolidCraft fits a bar's semicircular end that
+/// way (Dyson mount: R14.143, a 0.017 mm line, R14.155), and [`remove_fillets`] would then read
+/// two quarter-round fillets that only just fit side by side, which SolidCraft refuses
+/// (decision 122). Same circle as [`as_circle`] takes it; the joined arc's centre and radius are
+/// the means, its ends the outer ends.
+pub fn merge_split_arcs(lp: &Loop, tol: f64) -> Loop {
+    let mut segs = lp.segs.clone();
+    // Within twice the band each (the user's tolerance), tighter than `as_circle`'s test: a
+    // wrong merge moves material.
+    let same = |c1: P2, r1: f64, c2: P2, r2: f64| dist(c1, c2) <= 2.0 * tol && (r1 - r2).abs() <= 2.0 * tol;
+    let mut i = 0;
+    while segs.len() > 2 && i < segs.len() {
+        let n = segs.len();
+        let (j, k) = ((i + 1) % n, (i + 2) % n);
+        let (Some(Seg::Arc { c: c1, r: r1, a, ccw, .. }), Some(next)) = (segs.get(i).cloned(), segs.get(j).cloned()) else {
+            i += 1;
+            continue;
+        };
+        // The arc after it, directly or after a short line on the circle.
+        let (second, take) = match next {
+            Seg::Arc { .. } => (Some(next), 1),
+            Seg::Line { a: la, b: lb }
+                if dist(la, lb) <= 2.0 * tol && n > 3 =>
+            {
+                (segs.get(k).cloned(), 2)
+            }
+            _ => (None, 0),
+        };
+        match second {
+            // Not into a whole turn (a circle fitted in pieces is `as_circle`'s).
+            // And running on smoothly: the first's end tangent along the second's start tangent.
+            Some(second @ Seg::Arc { c: c2, r: r2, b, ccw: ccw2, .. })
+                if ccw2 == ccw
+                    && same(c1, r1, c2, r2)
+                    && dist(a, b) > 0.05 * r1
+                    && segs.len() > take + 1
+                    && segs.get(i).is_some_and(|first| {
+                        let (_, t1) = first.tangents();
+                        let (t0, _) = second.tangents();
+                        t1[0] * t0[0] + t1[1] * t0[1] >= 0.9986
+                    }) =>
+            {
+                let c = [(c1[0] + c2[0]) / 2.0, (c1[1] + c2[1]) / 2.0];
+                let r = (r1 + r2) / 2.0;
+                let merged = Seg::Arc { c, r, a, b, ccw };
+                // Remove the pieces after `i` (wrapping), then put the merged arc in `i`'s place.
+                let mut drop: Vec<usize> = (1..=take).map(|d| (i + d) % n).collect();
+                drop.sort_unstable_by(|x, y| y.cmp(x));
+                for d in &drop {
+                    segs.remove(*d);
+                }
+                let shift = drop.iter().filter(|d| **d < i).count();
+                if let Some(slot) = segs.get_mut(i - shift) {
+                    *slot = merged;
+                }
+                i = i.saturating_sub(shift);
+            }
+            _ => i += 1,
+        }
+    }
+    Loop { segs }
+}
+
 /// A rounded corner taken out of a loop: the sharp corner it rounds and its radius.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fillet {
@@ -814,6 +878,49 @@ mod tests {
     }
 
     /// An 80 × 50 rectangle with R6 corners, as a section fit lists it (noisy values).
+    #[test]
+    fn a_semicircle_split_in_two_is_one_arc() {
+        // A 28.3 mm wide bar's round end, fitted as two arcs joined by a 0.017 mm line.
+        let (r, w) = (14.15, 28.3);
+        let c = [100.0, w / 2.0];
+        let lp = Loop {
+            segs: vec![
+                Seg::Line { a: [0.0, 0.0], b: [100.0, 0.0] },
+                Seg::Arc { c: [100.0, 14.142], r: 14.142, a: [100.0, 0.0], b: [114.15, 14.141], ccw: true },
+                Seg::Line { a: [114.15, 14.141], b: [114.15, 14.158] },
+                Seg::Arc { c: [100.0, 14.158], r: 14.155, a: [114.15, 14.158], b: [100.0, w], ccw: true },
+                Seg::Line { a: [100.0, w], b: [0.0, w] },
+                Seg::Line { a: [0.0, w], b: [0.0, 0.0] },
+            ],
+        };
+        let m = merge_split_arcs(&lp, 0.01);
+        assert_eq!(m.segs.len(), 4, "{m:?}");
+        let Some(Seg::Arc { c: mc, r: mr, a, b, .. }) = m.segs.get(1) else { panic!("{m:?}") };
+        assert!(dist(*mc, c) < 0.01 && (mr - r).abs() < 0.01);
+        assert_eq!((*a, *b), ([100.0, 0.0], [100.0, w]));
+        // No fillets are read from it now: a half turn between parallel lines is a slot's end.
+        assert!(remove_fillets(&m).1.is_empty());
+        // Two arcs of different circles stay apart; a rounded rectangle is unchanged.
+        assert_eq!(merge_split_arcs(&rounded_rect(0.0), 0.01), rounded_rect(0.0));
+        // A circle fitted as two half arcs stays two arcs here (as_circle makes it a circle).
+        let halves = Loop {
+            segs: vec![
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [3.0, 0.0], b: [-3.0, 0.0], ccw: true },
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [-3.0, 0.0], b: [3.0, 0.0], ccw: true },
+            ],
+        };
+        assert_eq!(merge_split_arcs(&halves, 0.01), halves);
+        let thirds = Loop {
+            segs: vec![
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [3.0, 0.0], b: [-1.5, 2.598], ccw: true },
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [-1.5, 2.598], b: [-1.5, -2.598], ccw: true },
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [-1.5, -2.598], b: [3.0, 0.0], ccw: true },
+            ],
+        };
+        let m = merge_split_arcs(&thirds, 0.01);
+        assert!(m.segs.iter().all(|s| !matches!(s, Seg::Arc { a, b, .. } if dist(*a, *b) < 0.1)), "{m:?}");
+    }
+
     pub fn rounded_rect(noise: f64) -> Loop {
         let (w, h, r) = (80.0, 50.0, 6.0);
         let e = noise;

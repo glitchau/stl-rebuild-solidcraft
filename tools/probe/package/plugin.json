@@ -15,6 +15,8 @@
       "config.row",
       "config.rules",
       "config.table",
+      "edit.checkpoint",
+      "edit.restore_checkpoint",
       "inspect.measure",
       "inspect.parameter_variants",
       "model.edges",

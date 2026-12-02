@@ -124,11 +124,11 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
             let refine = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
             loops
                 .iter()
-                .map(|lp| profile::as_circle(refine(lp), band))
+                .map(|lp| profile::as_circle(profile::merge_split_arcs(&refine(lp), band), band))
                 .map(|lp| if lp.circle().is_some() { refine(&lp) } else { lp })
                 .collect()
         } else {
-            loops.into_iter().map(|lp| profile::as_circle(lp, band)).collect()
+            loops.into_iter().map(|lp| profile::as_circle(profile::merge_split_arcs(&lp, band), band)).collect()
         };
         out.push((SlabSection { from: slab.from, to: slab.to, loops }, used));
     }
@@ -728,13 +728,30 @@ pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, par
             features.push(json!({"feature": null, "kind": "pocket (not made)", "why": "its sketch has no closed profile"}));
             continue;
         }
-        let mut args = json!({"sketch": sketch_id, "operation": "cut", "direction": "negative", "targets": [body], "name": name});
-        match pocket.depth {
-            Some(depth) => args["distance"] = json!(params.add(format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1), depth)?),
-            None => args["through_all"] = json!(true),
+        // Through `timeline.add`, so a cut SolidCraft refuses (on second_box, into a rounded
+        // body) is reported instead of ending the run (SolidCraft 0.54; decision 125). The
+        // definition is the one `solid.extrude` stores.
+        let mut extent = json!({"convention": "total_distance", "direction": "negative", "distance": "0"});
+        let depth_param = match pocket.depth {
+            Some(depth) => {
+                let p = params.add(format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1), depth)?;
+                extent["distance"] = json!(p.clone());
+                Some((p, depth))
+            }
+            None => {
+                extent["through_all"] = json!(true);
+                None
+            }
+        };
+        let def = json!({"type": "extrude", "name": name, "sketch": sketch_id, "operation": "cut", "targets": [body], "extent": extent, "profiles": {"type": "all"}});
+        let sizes: Vec<(String, f64)> = depth_param.into_iter().collect();
+        match add_sized_checked(def, &sizes, params)? {
+            Ok(()) => features.push(json!({"feature": name, "kind": "pocket", "depth_mm": pocket.depth.map(round_len)})),
+            Err(why) => {
+                step("timeline.delete", json!({"feature": sketch_id}))?;
+                features.push(json!({"feature": null, "kind": "pocket (not made)", "why": why}));
+            }
         }
-        let made = step("solid.extrude", args)?;
-        features.push(json!({"feature": made["name"], "kind": "pocket", "depth_mm": pocket.depth.map(round_len)}));
     }
 
     Ok(())

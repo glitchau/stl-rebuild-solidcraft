@@ -1611,3 +1611,10 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP0.4, first part:** `tools/user_runs.py` appends one CSV row per user-STL run to `../stlr-user-runs/runs.csv`.
 - **WP0.7, first step:** the several-sides route makes Fillet features, keeping only refused radii as arcs (decisions 120-121). l-bracket and filleted-cube gain a fillet; the goldens are otherwise identical (52/60). The user's parts' fillet radii are all refused for now, which costs one extra build.
 - **Next:** find out why the user parts' fillets are refused; blends on the turned route's side features; WP0.4's golden metrics.
+
+### 2026-12-03: arcs, fillets and rounds on the several-sides route
+
+- **Split arcs joined** (decision 122): a bar's semicircular end read as two arcs no longer becomes two refused fillets. Fillet radii are grouped within the tolerance.
+- **Rounds on the several-sides route** (decisions 123-124): the main side's cap edges are rounded last, and arcs the tangent plane can't measure are measured from their circle. filleted-cube now matches: **53 of 60**.
+- **Fixes:** checkpoints are forgotten when a trial is kept, and a used one is never restored twice. A refused fillet stops the side's first build early, so retries are cheap again. Unmeasured edges are one note.
+- **Next:** pockets through `timeline.add`; arcs kept per corner rather than per radius (18 DP); the turned route's side features with blends.
