@@ -398,7 +398,7 @@ pub fn about_axis(s: &Sample, p: V3, a: V3, eps: f64) -> Vec<(Surface, f64)> {
 }
 
 /// [`about_axis`] for the kinds below `below` in rank (cylinder 1, cone 2, torus 4). Only a
-/// cylinder's or cone's starting guess already within 50 ε is refined: most known axes are not the face's, and each
+/// starting guess already within 50 ε (a torus: or a tenth of its tube's radius) is refined: most known axes are not the face's, and each
 /// refinement costs hundreds of distance evaluations per point (decision 130).
 pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(Surface, f64)> {
     let prof = profile(s.points, p, a);
@@ -436,10 +436,13 @@ pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(S
             let ax = tilt(a, q[0], q[1]);
             Surface::Torus { centre: geom::add(shift(p, a, q[2], q[3]), geom::scale(ax, q[4])), axis: ax, major: q[5], minor: q[6] }
         };
-        // Not gated: on a small patch of a blend the profile's circle fit starts well off, and
-        // only the refinement brings it in (golden filleted-boss).
+        // A looser gate: on a small patch of a blend the profile's circle fit starts well off,
+        // and only the refinement brings it in (golden filleted-boss); a tenth of the tube's
+        // radius still rules out the axes that are not the blend's.
         let start = vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], rr];
-        out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
+        if max_residual(&make(&start), s.points) <= (50.0 * eps).max(0.1 * rr) {
+            out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
+        }
     }
     out.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| r.is_finite() && *r <= eps).map(|(r, c)| (c, r)).collect()
 }
