@@ -394,34 +394,74 @@ fn signed(s: &Surface, x: V3) -> f64 {
 /// a chamfer's narrow cone band has too few normals to find its own), fitted on the profile and
 /// refined; those within `eps`.
 pub fn about_axis(s: &Sample, p: V3, a: V3, eps: f64) -> Vec<(Surface, f64)> {
+    about_axis_kinds(s, p, a, eps, 5)
+}
+
+/// [`about_axis`] for the kinds below `below` in rank (cylinder 1, cone 2, torus 4). Only a
+/// cylinder's or cone's starting guess already within 50 ε is refined: most known axes are not the face's, and each
+/// refinement costs hundreds of distance evaluations per point (decision 130).
+pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(Surface, f64)> {
     let prof = profile(s.points, p, a);
     let n = prof.len().max(1) as f64;
+    let near = |c: &Surface| max_residual(c, s.points) <= 50.0 * eps;
     let mut out: Vec<Surface> = Vec::new();
     // Cylinder: the mean radius.
-    let r = prof.iter().map(|q| q[0]).sum::<f64>() / n;
-    let make_cyl = |q: &[f64]| Surface::Cylinder { origin: shift(p, a, q[2], q[3]), axis: tilt(a, q[0], q[1]), radius: q[4] };
-    out.push(make_cyl(&refine(vec![0.0, 0.0, 0.0, 0.0, r], s.points, &|q, x| signed(&make_cyl(q), x))));
+    if below > 1 {
+        let r = prof.iter().map(|q| q[0]).sum::<f64>() / n;
+        let make_cyl = |q: &[f64]| Surface::Cylinder { origin: shift(p, a, q[2], q[3]), axis: tilt(a, q[0], q[1]), radius: q[4] };
+        if near(&make_cyl(&[0.0, 0.0, 0.0, 0.0, r])) {
+            out.push(make_cyl(&refine(vec![0.0, 0.0, 0.0, 0.0, r], s.points, &|q, x| signed(&make_cyl(q), x))));
+        }
+    }
     // Cone: a line in the profile.
-    if let Some((k, h0)) = line_rho(&prof)
+    if below > 2
+        && let Some((k, h0)) = line_rho(&prof)
         && k.abs() > 1e-6
     {
         let make = |q: &[f64]| {
             let ax = tilt(a, q[0], q[1]);
             Surface::Cone { apex: geom::add(shift(p, a, q[2], q[3]), geom::scale(ax, q[4])), axis: ax, half_angle: q[5].abs().atan() }
         };
-        out.push(make(&refine(vec![0.0, 0.0, 0.0, 0.0, h0, k.abs()], s.points, &|q, x| signed(&make(q), x))));
+        let start = vec![0.0, 0.0, 0.0, 0.0, h0, k.abs()];
+        if near(&make(&start)) {
+            out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
+        }
     }
     // Torus: a circle off the axis in the profile.
-    if let Some((m, rr)) = fit::circle_fit(&prof)
+    if below > 4
+        && let Some((m, rr)) = fit::circle_fit(&prof)
         && m[0] > 1e-9
     {
         let make = |q: &[f64]| {
             let ax = tilt(a, q[0], q[1]);
             Surface::Torus { centre: geom::add(shift(p, a, q[2], q[3]), geom::scale(ax, q[4])), axis: ax, major: q[5], minor: q[6] }
         };
-        out.push(make(&refine(vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], rr], s.points, &|q, x| signed(&make(q), x))));
+        // Not gated: on a small patch of a blend the profile's circle fit starts well off, and
+        // only the refinement brings it in (golden filleted-boss).
+        let start = vec![0.0, 0.0, 0.0, 0.0, m[1], m[0], rr];
+        out.push(make(&refine(start, s.points, &|q, x| signed(&make(q), x))));
     }
     out.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| r.is_finite() && *r <= eps).map(|(r, c)| (c, r)).collect()
+}
+
+/// The simplest surface of a kind ranked below `below` (plane 0, cylinder 1, cone 2, sphere 3,
+/// torus 4) that fits every point within `eps`: each kind is tried in turn, simplest first, and
+/// the first that fits is the answer.
+pub fn simplest_below(s: &Sample, eps: f64, below: u8) -> Option<Surface> {
+    let fits = |cands: Vec<Surface>| cands.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| *r <= eps).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c);
+    if below > 0 && let Some(p) = fits(plane(s.points).into_iter().collect()) {
+        return Some(p);
+    }
+    if below > 1 && let Some(c) = fits(cylinder(s)) {
+        return Some(c);
+    }
+    if below > 2 && let Some(c) = fits(cone(s)) {
+        return Some(c);
+    }
+    if below > 3 && let Some(c) = fits(sphere(s)) {
+        return Some(c);
+    }
+    None
 }
 
 /// The best surface of each kind that fits every point within `eps`, simplest kind first: a

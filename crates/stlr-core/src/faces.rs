@@ -186,8 +186,120 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     }
     merge(&ctx, &mut model);
     absorb(&ctx, &mut model);
+    swallow(&ctx, &mut model);
+    merge(&ctx, &mut model);
+    simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
     model
+}
+
+/// How complex a kind of surface is, simplest first. A band one facet wide (two circles of
+/// vertices) lies on a sphere as well as on a cone; a chamfer is far likelier (golden washer).
+fn rank(s: &Surface) -> u8 {
+    match s {
+        Surface::Plane { .. } => 0,
+        Surface::Cylinder { .. } => 1,
+        Surface::Cone { .. } => 2,
+        Surface::Sphere { .. } => 3,
+        Surface::Torus { .. } => 4,
+    }
+}
+
+/// Each curved face fitted again, whole, by every kind (about the known axes too): the simplest
+/// that fits all its vertices replaces a more complex one. Grown from a seed whose neighbourhood
+/// straddled two faces, a flat face can come out as a nearly flat cone (golden cross-plate), and a
+/// chamfer band as a sphere.
+fn simplify(ctx: &Ctx, model: &mut FaceModel) {
+    let axes = ctx.axes.borrow().clone();
+    for f in &mut model.faces {
+        let Some(cur) = f.surface.clone() else { continue };
+        let below = rank(&cur);
+        if below == 0 {
+            continue;
+        }
+        let (pts, sample, facets) = ctx.sample(&f.triangles);
+        let s = Sample { points: &sample, facets: &facets };
+        let all = |c: &Surface| fit3d::max_residual(c, &pts) <= ctx.eps;
+        // Free fits first, simplest first; then about the known axes.
+        let free = fit3d::simplest_below(&s, ctx.eps, below).filter(all);
+        let found = free.or_else(|| {
+            axes.iter()
+                .flat_map(|(p, a)| fit3d::about_axis_kinds(&s, *p, *a, ctx.eps, below))
+                .map(|(c, _)| c)
+                .filter(all)
+                .min_by_key(rank)
+        });
+        if let Some(simpler) = found {
+            f.surface = Some(simpler);
+        }
+    }
+}
+
+/// How far a face's facets' middles lie from its surface at most: its own chord sag.
+fn sag(ctx: &Ctx, f: &Face) -> f64 {
+    let Some(s) = &f.surface else { return f64::INFINITY };
+    let step = f.triangles.len().div_ceil(2000).max(1);
+    f.triangles.iter().step_by(step).filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|(c, _, _)| s.distance(c)).fold(0.0, f64::max)
+}
+
+/// Hands a small face to a much bigger neighbour (four times its triangles) that it lies on: every
+/// vertex within ε of the neighbour's surface, and every facet's middle no farther from it than
+/// the neighbour's own facets' (with ε to spare). Seeded before the neighbour was found, part of
+/// one face can be fitted as something else (golden flanged-bushing: a chamfer cone split by a
+/// tilted cylinder of 10 facets). A flat on a shaft has its corners on the shaft too, but its
+/// facets' middles lie well inside it, so it stays.
+fn swallow(ctx: &Ctx, model: &mut FaceModel) {
+    let mut order: Vec<usize> = (0..model.faces.len()).collect();
+    order.sort_by_key(|&i| model.faces[i].triangles.len());
+    let mut sags: HashMap<u32, f64> = HashMap::new();
+    let mut changed = false;
+    for id in order {
+        let tris = model.faces[id].triangles.clone();
+        if tris.is_empty() {
+            continue;
+        }
+        let mut around: Vec<u32> = tris
+            .iter()
+            .flat_map(|&t| ctx.neighbours.get(t as usize).map(|n| n.to_vec()).unwrap_or_default())
+            .flatten()
+            .filter_map(|u| model.of.get(u as usize).copied())
+            .filter(|&f| f as usize != id && model.faces.get(f as usize).is_some_and(|b| b.triangles.len() >= 4 * tris.len() && b.surface.is_some() && trusted(ctx, b)))
+            .collect();
+        around.sort_unstable();
+        around.dedup();
+        let verts = ctx.vertices(&tris);
+        let Some(to) = around.into_iter().find(|&b| {
+            let Some(s) = model.faces[b as usize].surface.clone() else { return false };
+            if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
+                return false;
+            }
+            let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
+            tris.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).all(|(c, _, _)| s.distance(c) <= own + ctx.eps)
+        }) else {
+            continue;
+        };
+        for &t in &tris {
+            model.of[t as usize] = to;
+        }
+        let area = model.faces[id].area;
+        model.faces[to as usize].triangles.extend(tris);
+        model.faces[to as usize].area += area;
+        model.faces[id].triangles.clear();
+        model.faces[id].area = 0.0;
+        sags.remove(&to);
+        changed = true;
+    }
+    if changed {
+        let old = std::mem::take(&mut model.faces);
+        model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
+        for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
+            let id = model.faces.len() as u32;
+            for &t in &f.triangles {
+                model.of[t as usize] = id;
+            }
+            model.faces.push(f);
+        }
+    }
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
@@ -358,18 +470,8 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
         }
         // Each kind that fits is grown, and the one that grows furthest is the face (a narrow
         // band of a cone fits a cylinder too, but the cylinder soon stops; golden keyed-shaft's
-        // chamfers). A more complex kind must grow clearly further than a simpler one: a cone of
-        // almost no angle fits a cylinder's facets and may take a triangle or two more.
-        let rank = |s: &Surface| match s {
-            Surface::Plane { .. } => 0,
-            Surface::Cylinder { .. } => 1,
-            // A band one facet wide (two circles of vertices) lies on a sphere as well as on a
-            // cone; a chamfer is far likelier (golden washer). A real spherical patch grows on
-            // past one band and wins anyway.
-            Surface::Cone { .. } => 2,
-            Surface::Sphere { .. } => 3,
-            Surface::Torus { .. } => 4,
-        };
+        // chamfers). A more complex kind (`rank`) must grow clearly further than a simpler one: a
+        // cone of almost no angle fits a cylinder's facets and may take a triangle or two more.
         cands.sort_by_key(rank);
         let mut best: Option<(Surface, Vec<u32>)> = None;
         for c in cands {
