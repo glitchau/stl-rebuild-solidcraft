@@ -885,3 +885,35 @@ open.
     135's guard; toward 5,000 the check missed more). User
     STLs all still finish (20mm 249 s, second_box 204 s); perno stond's volume error +2.30% →
     +1.59%.
+138. **A smooth patch of rounds all round a part is not a cross hole: the extrusions-with-rounds
+    route takes block-all-round.** *(2026-12-03)* `prism::fit_with_rounds` skipped any curved
+    patch whose normals cancel and lean across the direction, to keep holes across it from
+    being read as rounds (decision for l-bracket). Twelve rounds and eight corner spheres make
+    such a patch too. A tube has an axis across the direction that none of its normals has a
+    part along; the rule is now waived only when the patch's normals' least spread across the
+    direction is 10% or more (`least_across`) and its triangles fill all twelve 30° sectors
+    round its centre seen along the direction (`all_round`): arch-rack's arches, posts and a
+    rail of one radius touching tangentially, spread across it too but leave their underside
+    open (without this its fit along Y went to 1.0 and it was built as one extrude).
+    block-all-round's fit with rounds 0.73 → 1.0; l-bracket, cross-drilled, arch-rack unchanged.
+139. **Variable rounds and setback corners are recognised and built; a run of scraps in a smooth
+    patch leaves the rest freeform.** *(2026-12-03)*
+    - **Variable round:** a cone face tangent to two supports along its generators (balls
+      whose radius grows linearly along a line sweep a cone). Its radius at each end of the
+      sharp edge: the centre on the axis in the plane square to the edge there, times the sine
+      of the half angle (block-variable-round: 2.0000 and 6.0001). Built alone, `style: {type:
+      variable, radius2, start}` (as the timeline holds it).
+    - **Setback corner:** three or more straight fillets of one radius whose sharp edges meet
+      at a vertex beyond their ends by more than 1.2 r. The fillet's cylinder can grow into a
+      G2 patch but never stops short of it, so the group's setback is the furthest any corner
+      shows (5.64–6.00 → 6). Built as `corner: g2` with `setbacks`; outline corners at such a
+      vertex are left sharp for it, as at rolling corners.
+    - **Freeform rest:** after a patch has given a face of 32 triangles or 1% of it, 30 scraps
+      in a row end its fitting once 60% of the patch is in faces, the rest becoming freeform
+      faces (one per connected piece). Goldens' runs are at most 9 (block-setback-corners 909,
+      with two thirds fitted), HYDRO_5's 21 (it needs them: the merges tidy them into its 28
+      faces). Without the 60%, the user's over-split STLs (runs 126–247, perno stond's with
+      11% fitted) lost the rounds the builder had used (perno's volume error back from +1.59%
+      to +2.30%); with it their models are as before. block-setback-corners' model 274
+      million residuals → 14.2 million. The blend building cap is 16 million.
+    `blends_check.py` checks variable rounds (49 of 49 parts have every blend).

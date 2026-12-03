@@ -10,6 +10,9 @@
 //!   each support.
 //! - The **sharp edge** is where the supports meet: traced from the blend's own edge points, each
 //!   projected onto one support and then the other until it settles on both.
+//! - A **variable fillet** along a straight edge between planes is a cone tangent to both supports
+//!   along its generators (balls whose radius grows linearly along a line sweep a cone); its radius
+//!   at each end of the sharp edge is the ball's there.
 //! - **Chains** are blends of one kind and size joined tangentially end to end; a sphere fillet that
 //!   meets three or more fillets of its radius is a rolling-ball **corner**.
 
@@ -23,6 +26,10 @@ use crate::surface::Surface;
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlendKind {
     Fillet { r: f64 },
+    /// A fillet whose radius runs linearly from `r1` at the first point of the sharp edge to `r2`
+    /// at the last: a cone (spheres whose radius grows linearly as their centre moves along a
+    /// line sweep a cone about that line).
+    VariableFillet { r1: f64, r2: f64 },
     /// `d1` along the first support, `d2` along the second.
     Chamfer { d1: f64, d2: f64 },
 }
@@ -50,6 +57,19 @@ pub struct Blends {
     pub chains: Vec<BlendChain>,
     /// Sphere faces where three or more fillets of their radius meet (rolling-ball corners).
     pub corners: Vec<u32>,
+    /// Corners where three or more fillets of one radius stop short of the vertex their sharp
+    /// edges meet at, further than a rolling ball would (set back, filled by a freeform patch).
+    pub setbacks: Vec<Setback>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Setback {
+    /// Where the fillets' sharp edges meet.
+    pub vertex: V3,
+    /// How far from it each fillet stops, along its edge (their median).
+    pub distance: f64,
+    /// The fillets (indices into `Blends::blends`).
+    pub blends: Vec<usize>,
 }
 
 /// What a face touches: for each neighbour, the edge length shared, whether tangent, convex, and
@@ -213,6 +233,41 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 blend_of.insert(f as u32, out.blends.len());
                 out.blends.push(Blend { face: f as u32, kind: BlendKind::Fillet { r }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 });
             }
+            Surface::Cone { apex, axis, half_angle } if variable_fillet(&touch[f], *apex).is_some() => {
+                let Some((s1, s2)) = variable_fillet(&touch[f], *apex) else { continue };
+                let (Some(a), Some(b)) = (model.faces[s1 as usize].surface.clone(), model.faces[s2 as usize].surface.clone()) else { continue };
+                let (Some(t1), Some(t2)) = (touch[f].get(&s1), touch[f].get(&s2)) else { continue };
+                let pa = t1.points.first().copied();
+                let pb = t2.points.first().copied();
+                let (Some(na), Some(nb)) = (pa.and_then(|p| a.normal(p)), pb.and_then(|p| b.normal(p))) else { continue };
+                if geom::dot(na, nb).abs() > 0.9998 {
+                    continue;
+                }
+                let sharp = sharp_edge(&a, &b, &t1.points);
+                let (Some(&first), Some(&last)) = (sharp.first(), sharp.last()) else { continue };
+                let Some(e) = geom::unit(geom::sub(last, first)) else { continue };
+                // The ball for a point of the sharp edge has its centre on the axis in the plane
+                // square to the edge there, and its radius is that centre's distance from the
+                // apex times the sine of the half angle.
+                let along = geom::dot(*axis, e);
+                if along.abs() < 0.5 {
+                    continue;
+                }
+                let radius = |p: V3| (geom::dot(geom::sub(p, *apex), e) / along).abs() * half_angle.sin();
+                let (r1, r2) = (radius(first), radius(last));
+                if r1.min(r2) < smallest || (r1 - r2).abs() < 1e-3 * r1.max(r2) {
+                    continue;
+                }
+                let away = facets(f)
+                    .iter()
+                    .map(|(c, n)| {
+                        let v = geom::sub(*c, *apex);
+                        geom::dot(geom::sub(v, geom::scale(*axis, geom::dot(v, *axis))), *n).signum()
+                    })
+                    .sum::<f64>();
+                blend_of.insert(f as u32, out.blends.len());
+                out.blends.push(Blend { face: f as u32, kind: BlendKind::VariableFillet { r1, r2 }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 });
+            }
             Surface::Plane { .. } | Surface::Cone { .. } => {
                 // Two bends (not tangent) carrying most of its boundary.
                 let bends: Vec<&(u32, Touch)> = around.iter().filter(|(_, t)| !t.tangent).take(2).collect();
@@ -321,7 +376,107 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let mut chains: Vec<BlendChain> = groups.into_values().map(|blends| BlendChain { blends }).collect();
     chains.sort_by_key(|c| c.blends[0]);
     out.chains = chains;
+    out.setbacks = setbacks(&out.blends, crate::faces::eps(mesh));
     out
+}
+
+/// Setback corners: vertices where the straight sharp edges of three or more fillets of one
+/// radius meet (each line within `reach` of it), beyond each fillet's end by more than 1.2 r (a
+/// rolling ball's sphere starts r from a square corner's vertex).
+fn setbacks(blends: &[Blend], eps: f64) -> Vec<Setback> {
+    let reach = (50.0 * eps).max(1e-3);
+    // The straight fillets: (index, radius, first, last, direction).
+    let lines: Vec<(usize, f64, V3, V3, V3)> = blends
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let BlendKind::Fillet { r } = b.kind else { return None };
+            let (&a, &z) = (b.sharp_edge.first()?, b.sharp_edge.last()?);
+            let u = geom::unit(geom::sub(z, a))?;
+            let straight = b.sharp_edge.iter().all(|p| {
+                let w = geom::sub(*p, a);
+                geom::norm(geom::sub(w, geom::scale(u, geom::dot(w, u)))) <= reach
+            });
+            straight.then_some((i, r, a, z, u))
+        })
+        .collect();
+    // Where two lines meet: the middle of their closest points, when within reach of each other.
+    let meet = |(_, _, a, _, u): &(usize, f64, V3, V3, V3), (_, _, c, _, v): &(usize, f64, V3, V3, V3)| -> Option<V3> {
+        let w = geom::sub(*a, *c);
+        let (b, d, e) = (geom::dot(*u, *v), geom::dot(*u, w), geom::dot(*v, w));
+        let den = 1.0 - b * b;
+        if den < 1e-6 {
+            return None;
+        }
+        let (s, t) = ((b * e - d) / den, (e - b * d) / den);
+        let (p, q) = (geom::add(*a, geom::scale(*u, s)), geom::add(*c, geom::scale(*v, t)));
+        (geom::norm(geom::sub(p, q)) <= reach).then(|| geom::scale(geom::add(p, q), 0.5))
+    };
+    // How far past its nearer end a line's fillet stops short of `v` (None when `v` lies within
+    // the trace or is far from its ends).
+    let short = |(_, r, a, z, u): &(usize, f64, V3, V3, V3), v: V3| -> Option<f64> {
+        let len = geom::norm(geom::sub(*z, *a));
+        let s = geom::dot(geom::sub(v, *a), *u);
+        let past = if s < 0.0 { -s } else if s > len { s - len } else { return None };
+        (past <= 10.0 * r).then_some(past)
+    };
+    let mut out: Vec<Setback> = Vec::new();
+    for (k, x) in lines.iter().enumerate() {
+        for y in lines.iter().skip(k + 1) {
+            if (x.1 - y.1).abs() > 1e-3 * (1.0 + x.1) {
+                continue;
+            }
+            let Some(v) = meet(x, y) else { continue };
+            if short(x, v).is_none() || short(y, v).is_none() || out.iter().any(|s| geom::norm(geom::sub(s.vertex, v)) <= 2.0 * reach) {
+                continue;
+            }
+            // Every line of this radius through `v`.
+            let at: Vec<(usize, f64)> = lines
+                .iter()
+                .filter(|l| (l.1 - x.1).abs() <= 1e-3 * (1.0 + x.1))
+                .filter_map(|l| {
+                    let w = geom::sub(v, l.2);
+                    let off = geom::norm(geom::sub(w, geom::scale(l.4, geom::dot(w, l.4))));
+                    if off > reach {
+                        return None;
+                    }
+                    short(l, v).map(|d| (l.0, d))
+                })
+                .collect();
+            if at.len() < 3 {
+                continue;
+            }
+            let mut ds: Vec<f64> = at.iter().map(|x| x.1).collect();
+            ds.sort_by(f64::total_cmp);
+            let distance = ds[ds.len() / 2];
+            if distance <= 1.2 * x.1 {
+                continue;
+            }
+            out.push(Setback { vertex: v, distance, blends: at.iter().map(|x| x.0).collect() });
+        }
+    }
+    out
+}
+
+/// A cone face's two supports when it is a variable fillet: two tangent neighbours, each meeting
+/// it along one generator (80% of the shared points on one line through the apex), the longest
+/// such pair.
+fn variable_fillet(touch: &HashMap<u32, Touch>, apex: V3) -> Option<(u32, u32)> {
+    let mut found: Vec<(u32, f64)> = touch
+        .iter()
+        .filter(|(_, t)| t.tangent && t.points.len() >= 2)
+        .filter(|(_, t)| {
+            let dirs: Vec<V3> = t.points.iter().filter_map(|p| geom::unit(geom::sub(*p, apex))).collect();
+            let Some(&mid) = dirs.get(dirs.len() / 2) else { return false };
+            dirs.iter().filter(|d| geom::norm(geom::sub(**d, mid)) <= 1e-3).count() * 5 >= dirs.len() * 4
+        })
+        .map(|(k, t)| (*k, t.length))
+        .collect();
+    found.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    match found.as_slice() {
+        [a, b, ..] => Some((a.0, b.0)),
+        _ => None,
+    }
 }
 
 /// The sharp edge where supports `a` and `b` meet, traced from points along the blend's edge with

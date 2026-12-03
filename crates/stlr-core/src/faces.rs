@@ -651,6 +651,9 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
     let area = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
     let mut order: Vec<u32> = members.to_vec();
     order.sort_by(|a, b| area(*b).total_cmp(&area(*a)).then(a.cmp(b)));
+    let scrap = (members.len() / 100).max(32);
+    let mut tiny_run = 0usize;
+    let mut grown = false;
     for seed in order {
         if !free[seed as usize] {
             continue;
@@ -709,7 +712,49 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
             free[*t as usize] = false;
         }
         ctx.note_axis(&surface);
+        // A run of scraps: what is left is a freeform blend (golden block-setback-corners' G2
+        // corner patches, which no surface fits: hundreds of 4–100 triangle tori, 100,000
+        // residuals each).
+        // Counted only once the patch has given a face of some size: a long cone's first seeds
+        // give a few scraps before it grows whole (golden funnel).
+        grown |= face.len() >= scrap;
+        tiny_run = if face.len() < scrap && grown { tiny_run + 1 } else { 0 };
         push(model, ctx, Some(surface), face);
+        // ...once most of the patch is in faces: the user's over-split STLs reach such runs with
+        // most still to fit (perno stond 11%, whose rounds the blend builder then lost), the
+        // setback corners with two thirds fitted.
+        if tiny_run >= SCRAPS && 10 * members.iter().filter(|&&t| free[t as usize]).count() <= 4 * members.len() {
+            freeform_rest(ctx, members, &mut free, model);
+            return;
+        }
+    }
+}
+
+/// Faces in a row, each a scrap (fewer than 32 triangles or 1% of its patch), after the patch
+/// has given a bigger face, after which the rest of the patch is freeform. Every golden but
+/// block-setback-corners (909) has runs of at most 9 and HYDRO_5 21 (its 28 faces need them:
+/// the merges tidy them up); the user's over-split STLs have 126–247.
+const SCRAPS: usize = 30;
+
+/// The patch's triangles not yet in a face, as freeform faces: one per connected piece.
+fn freeform_rest(ctx: &Ctx, members: &[u32], free: &mut [bool], model: &mut FaceModel) {
+    for &seed in members {
+        if !free[seed as usize] {
+            continue;
+        }
+        free[seed as usize] = false;
+        let mut piece = vec![seed];
+        let mut k = 0;
+        while let Some(&t) = piece.get(k) {
+            k += 1;
+            for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                if free.get(u as usize) == Some(&true) {
+                    free[u as usize] = false;
+                    piece.push(u);
+                }
+            }
+        }
+        push(model, ctx, None, piece);
     }
 }
 

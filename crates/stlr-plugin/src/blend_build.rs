@@ -13,7 +13,9 @@
 //! - **Fallback ladder,** each step through a safe trial: the group, then each chain alone, then
 //!   each edge alone, then a note naming the edge and its size.
 //!
-//! Variable radii and setback corners are not recognised yet, so they are not built here.
+//! - **Variable rounds** (a cone tangent to its supports) are features of their own, `type:
+//!   variable` from the radius at their sharp edge's start; **setback corners** make their
+//!   group `corner: g2` with `setbacks`.
 
 use serde_json::{Value, json};
 use stlr_core::blends::{BlendKind, Blends};
@@ -29,16 +31,18 @@ use crate::rebuild::{Context, StlBlends, round_len, round3};
 
 /// The face-model work all of a run's blend building may spend (shared by its calls), well
 /// below the analyse entry's 55 million: a rebuild spends most of its fuel elsewhere, and each
-/// million residuals costs about 2e9 fuel (golden block-setback-corners went over 1e11 with 55
-/// and with 20 million; arch-rack fits only with the model limited to the STL near the edges
-/// off it). Every golden part's whole model needs at most 13.4 million. Past it the model is
-/// incomplete and the cap edges are rounded as before (`rounds.rs`).
-const FACE_WORK: u64 = 14_000_000;
+/// million residuals costs about 2e9 fuel (golden arch-rack fits only with the model limited to
+/// the STL near the edges off it). Every golden part's whole model needs at most 14.2 million
+/// (block-setback-corners, whose G2 patches are left freeform). Past it the model is incomplete
+/// and the cap edges are rounded as before (`rounds.rs`).
+const FACE_WORK: u64 = 16_000_000;
 
-/// What one level's group would build: kind and sizes (snapped), and the blends in it.
+/// What one level's group would build: kind and sizes (snapped), and the blends in it; for a
+/// variable fillet, where its first radius is (the start of its sharp edge).
 struct Group {
     kind: BlendKind,
     blends: Vec<usize>,
+    start: Option<V3>,
 }
 
 /// Fillet and chamfer features for the STL's blends on `body`. Returns how many blends were
@@ -76,13 +80,18 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         let edges = body_edges(body)?;
         // Each blend's picks: the middles of the edges along its sharp edge.
         let picks: Vec<Vec<V3>> = here.iter().map(|&i| matching(&found.blends[i].sharp_edge, &edges, reach)).collect();
+        // An edge goes to one group only: the first that matches it (a sliver face beside a blend
+        // can match its edge too).
+        let mut taken: Vec<V3> = Vec::new();
         for group in groups(found, &here, tol) {
+            let picks: Vec<Vec<V3>> = picks.iter().map(|p| p.iter().copied().filter(|q| !taken.contains(q)).collect()).collect();
             let members: Vec<(usize, &Vec<V3>)> = group.blends.iter().filter_map(|b| here.iter().position(|h| h == b).map(|k| (*b, &picks[k]))).filter(|(_, p)| !p.is_empty()).collect();
             if members.is_empty() {
                 continue;
             }
             // The ladder: the whole group, each chain, each edge.
             let all: Vec<V3> = dedup(members.iter().flat_map(|(_, p)| p.iter().copied()).collect());
+            taken.extend(all.iter().copied());
             let mut tries: Vec<Vec<Vec<V3>>> = vec![vec![all.clone()]];
             let chains: Vec<Vec<V3>> = chains_of(found, &members);
             if chains.len() > 1 {
@@ -157,7 +166,7 @@ fn near_off_edges(ctx: &Context, body: &str) -> Result<Option<(StlBlends, Vec<Bo
 
 /// Which of the outline's rounded corners (`groups`' edges, placed in the world by `place`) to
 /// leave sharp for [`build`]: those whose round meets a rolling-ball corner (a sphere of its
-/// radius) with the cap edges' rounds. Made first, as their own feature, the cap round runs round
+/// radius) or a setback corner with the cap edges' rounds. Made first, as their own feature, the cap round runs round
 /// them instead (golden block-all-round, filleted-cube: all twelve edges in one feature).
 pub fn for_rolling_corners(ctx: &Context, body: &str, groups: &[recipe::FilletGroup], place: &dyn Fn(P2, f64) -> V3) -> Result<Vec<Vec<bool>>, String> {
     let mut leave: Vec<Vec<bool>> = groups.iter().map(|g| vec![false; g.edges.len()]).collect();
@@ -182,11 +191,17 @@ pub fn for_rolling_corners(ctx: &Context, body: &str, groups: &[recipe::FilletGr
         for ((c, h), mark) in g.edges.iter().zip(marks.iter_mut()) {
             let p = place(*c, *h);
             // A square corner's sphere centre is r√2 from the sharp edge's line.
-            *mark = spheres.iter().any(|(centre, r)| {
-                let w = geom::sub(*centre, p);
-                let across = geom::norm(geom::sub(w, geom::scale(d, geom::dot(w, d))));
-                (r - g.r).abs() <= 0.05 * g.r && across <= 1.6 * g.r
+            let across = |q: V3| {
+                let w = geom::sub(q, p);
+                geom::norm(geom::sub(w, geom::scale(d, geom::dot(w, d))))
+            };
+            // ...or a setback corner, whose patch needs every edge at it rounded in one feature
+            // (golden block-setback-corners): its vertex lies on the corner's sharp edge.
+            let set_back = found.setbacks.iter().any(|s| {
+                across(s.vertex) <= (0.1 * g.r).max(2.0 * ctx.settings.tolerance)
+                    && s.blends.iter().any(|&i| matches!(found.blends[i].kind, BlendKind::Fillet { r } if (r - g.r).abs() <= 0.05 * g.r))
             });
+            *mark = set_back || spheres.iter().any(|(centre, r)| (r - g.r).abs() <= 0.05 * g.r && across(*centre) <= 1.6 * g.r);
         }
     }
     Ok(leave)
@@ -239,6 +254,7 @@ fn describe(kind: &BlendKind) -> String {
         BlendKind::Fillet { r } => format!("the R{} round", round_len(*r)),
         BlendKind::Chamfer { d1, d2 } if (d1 - d2).abs() < 1e-9 => format!("the {} mm chamfer", round_len(*d1)),
         BlendKind::Chamfer { d1, d2 } => format!("the {} × {} mm chamfer", round_len(*d1), round_len(*d2)),
+        BlendKind::VariableFillet { r1, r2 } => format!("the R{}–R{} variable round", round_len(*r1), round_len(*r2)),
     }
 }
 
@@ -283,7 +299,13 @@ fn groups(found: &Blends, here: &[usize], tol: f64) -> Vec<Group> {
         let kind = match found.blends[i].kind {
             BlendKind::Fillet { r } => BlendKind::Fillet { r: snap(r) },
             BlendKind::Chamfer { d1, d2 } => BlendKind::Chamfer { d1: snap(d1), d2: snap(d2) },
+            BlendKind::VariableFillet { r1, r2 } => BlendKind::VariableFillet { r1: snap(r1), r2: snap(r2) },
         };
+        // A variable round is a feature of its own: its radii belong to its own ends.
+        if matches!(kind, BlendKind::VariableFillet { .. }) {
+            out.push(Group { kind, blends: vec![i], start: found.blends[i].sharp_edge.first().copied() });
+            continue;
+        }
         let same = |g: &Group| match (&g.kind, &kind) {
             (BlendKind::Fillet { r: a }, BlendKind::Fillet { r: b }) => (a - b).abs() < 1e-9,
             // A chamfer's distances in either order: which face is first is decided per edge.
@@ -292,7 +314,7 @@ fn groups(found: &Blends, here: &[usize], tol: f64) -> Vec<Group> {
         };
         match out.iter_mut().find(|g| same(g)) {
             Some(g) => g.blends.push(i),
-            None => out.push(Group { kind, blends: vec![i] }),
+            None => out.push(Group { kind, blends: vec![i], start: None }),
         }
     }
     out
@@ -380,9 +402,40 @@ fn add(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, picks: &[V
             let k = count.0;
             let radius = params.add(format!("blend_round_{k}_radius"), r)?;
             let name = format!("Blend round {k}");
-            let def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "tangent_chain": false});
-            Ok(match add_sized_checked(def, &[(radius, r)], params)? {
-                Ok(()) => Some(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(r), "edges": picks.len()})),
+            let mut def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "tangent_chain": false});
+            let mut sizes = vec![(radius.clone(), r)];
+            // Setback corners among this group's fillets: G2 patches, set back as far as the
+            // furthest the STL shows (near the seam a G2 patch is all but the fillet's cylinder,
+            // which can grow into it, never short of it).
+            let corners: Vec<&stlr_core::blends::Setback> = found.setbacks.iter().filter(|s| s.blends.iter().any(|b| group.blends.contains(b))).collect();
+            let mut setback = None;
+            if let Some(far) = corners.iter().map(|s| s.distance).reduce(f64::max) {
+                let far = profile::snap(far, (0.05 * far).max(0.005));
+                let distance = params.add(format!("blend_round_{k}_setback"), far)?;
+                def["corner"] = json!("g2");
+                def["setbacks"] = json!(corners.iter().map(|s| json!({"vertex": round3(s.vertex), "distance": distance})).collect::<Vec<_>>());
+                sizes.push((distance, far));
+                setback = Some(far);
+            }
+            Ok(match add_sized_checked(def, &sizes, params)? {
+                Ok(()) => Some(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(r), "edges": picks.len(), "setback_mm": setback.map(round_len)})),
+                Err(_) => {
+                    count.0 -= 1;
+                    None
+                }
+            })
+        }
+        BlendKind::VariableFillet { r1, r2 } => {
+            count.0 += 1;
+            let k = count.0;
+            let radius = params.add(format!("blend_round_{k}_radius"), r1)?;
+            let radius2 = params.add(format!("blend_round_{k}_radius_2"), r2)?;
+            let name = format!("Blend round {k}");
+            let start = group.start.map(round3);
+            // As the timeline holds a variable fillet: its kind, second radius and start in `style`.
+            let def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "style": {"type": "variable", "radius2": radius2, "start": start}, "tangent_chain": false});
+            Ok(match add_sized_checked(def, &[(radius, r1), (radius2, r2)], params)? {
+                Ok(()) => Some(json!({"feature": name, "kind": "variable edge round", "radius_mm": round_len(r1), "radius_2_mm": round_len(r2), "edges": picks.len()})),
                 Err(_) => {
                     count.0 -= 1;
                     None
@@ -422,7 +475,7 @@ fn up_first(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, d1: f
     // The group's sizes may be in the other order from this blend's own.
     let (own1, own2) = match blend.kind {
         BlendKind::Chamfer { d1, d2 } => (d1, d2),
-        BlendKind::Fillet { .. } => (d1, d2),
+        BlendKind::Fillet { .. } | BlendKind::VariableFillet { .. } => (d1, d2),
     };
     let swapped = (own1 - d2).abs() + (own2 - d1).abs() < (own1 - d1).abs() + (own2 - d2).abs();
     let (s1, s2) = if swapped { (d2, d1) } else { (d1, d2) };

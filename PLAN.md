@@ -1656,3 +1656,11 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP3.5** (decision 135): golden tier B (parts 61–80) frozen and run; two runs that ended the plugin fixed (mesh transfer budget, grazing section plane).
 - **WP3.2/3.3 first cut** (decisions 136–137): `blend_build.rs` builds the face model's blends (R1 order, chains in one level, edges by position, one feature per kind and size, fallback ladder, rolling corners with the outline rounds). Goldens **72 of 80** (from 63); tier B **16 of 20** (gate met), and the WP3.5 targets filleted-cube, chamfered-cube, round-top-plate and rounded-slot all match. Face check 76 of 80.
 - **Next:** setback corners and variable radii (recognition, then `corner: g2`/`setbacks` and `type: variable`), R2–R7 and safe trials for ambiguous orders, the turned route (WP3.4), and block-all-round's route choice; then retire `rounds.rs` where the builder covers it.
+
+### 2026-12-03 (night): variable rounds, setback corners, all-round parts
+
+- **Recognition** (decision 139): variable rounds (cone faces tangent to their supports) and setback corners (fillet sharp edges meeting beyond their ends); a run of scraps in a mostly-fitted patch leaves the rest freeform (G2 corner patches). Blend check 49 of 49.
+- **Builder:** `type: variable` and `corner: g2` with `setbacks`; outline corners at setback vertices left for the builder.
+- **Routes** (decision 138): rounds all round a part no longer count as a cross hole.
+- Goldens **75 of 80**; tier B **19 of 20** (hex-cone-chamfer left: a cone intersect, not a blend). User STLs unchanged.
+- **Next:** WP3.4 (the turned route's blends: the user's new HYDRO_1/4/6_1 are turned parts), R2–R7 order rules with safe trials, `fit: reduce` in the ladder.

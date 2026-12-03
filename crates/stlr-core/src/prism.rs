@@ -398,6 +398,35 @@ pub fn best(mesh: &Mesh, merge: f64, min_fit: f64) -> Option<Prism> {
         })
 }
 
+/// The least of `u·nn·u` over unit vectors `u` square to `d`: for a patch's sum of `a n nᵀ`, its
+/// area-weighted normals' least spread across `d` (a tube's axis, if any).
+fn least_across(nn: &[f64; 9], d: V3) -> f64 {
+    let (u, v) = crate::prism::sketch_frame(d);
+    let q = |a: V3, b: V3| (0..3).map(|i| (0..3).map(|j| a[i] * nn[3 * i + j] * b[j]).sum::<f64>()).sum::<f64>();
+    let (a, c, b2) = (q(u, u), q(v, v), q(u, v));
+    0.5 * (a + c) - (0.25 * (a - c) * (a - c) + b2 * b2).sqrt()
+}
+
+/// Whether `tris` surround `d`: seen along it from their centre, each of 12 sectors of 30° holds
+/// some of them.
+fn all_round(mesh: &Mesh, tris: &[u32], d: V3) -> bool {
+    let (u, v) = crate::prism::sketch_frame(d);
+    let centres: Vec<V3> = tris.iter().filter_map(|&t| mesh.corners(t as usize)).map(|c| geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0)).collect();
+    if centres.is_empty() {
+        return false;
+    }
+    let mid = geom::scale(centres.iter().fold([0.0; 3], |s, c| geom::add(s, *c)), 1.0 / centres.len() as f64);
+    let mut sectors = [false; 12];
+    for c in &centres {
+        let w = geom::sub(*c, mid);
+        let a = geom::dot(w, v).atan2(geom::dot(w, u)).rem_euclid(std::f64::consts::TAU);
+        if let Some(s) = sectors.get_mut(((a / std::f64::consts::TAU * 12.0) as usize).min(11)) {
+            *s = true;
+        }
+    }
+    sectors.iter().all(|s| *s)
+}
+
 /// The share of the surface a 2.5D reading of `prism` explains when rounded edges along its caps
 /// are allowed: patches that are walls or caps, and patches that lie in a band beside a cap level
 /// (within less than half the slab there; a coarse round's facets can be flat strips that don't
@@ -441,8 +470,14 @@ pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
         // (n·d)² about 0.5). An upright cylinder joined smoothly to the rounds at its ends is a
         // full ring too, with normals mostly square to d: that is a wall with rounds (golden
         // filleted-boss and round-puck, refused by the first version of this rule).
+        // ...and only a tube, which has an axis across d that none of its normals have a part
+        // along: rounds all round a part (golden block-all-round: twelve rounds and eight
+        // corner spheres, one patch whose normals also cancel) face every way across d.
         let square = (0..3).map(|i| (0..3).map(|j| d[i] * p.nn[3 * i + j] * d[j]).sum::<f64>()).sum::<f64>() / p.area;
-        if geom::norm(p.n) < 0.3 * p.area && square > 0.25 {
+        // The rounds must also go all the way round d (golden arch-rack's arches, posts and a
+        // rail of one radius joined smoothly where they touch, spread across d too but leave
+        // their underside open).
+        if geom::norm(p.n) < 0.3 * p.area && square > 0.25 && !(least_across(&p.nn, d) / p.area >= 0.1 && all_round(mesh, tris, d)) {
             continue;
         }
         if in_band(tris) {

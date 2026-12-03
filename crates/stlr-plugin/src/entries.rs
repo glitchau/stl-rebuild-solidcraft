@@ -311,6 +311,7 @@ fn blends_json(found: &stlr_core::blends::Blends) -> Value {
             let mut v = match b.kind {
                 BlendKind::Fillet { r: radius } => json!({"kind": "fillet", "radius_mm": r(radius)}),
                 BlendKind::Chamfer { d1, d2 } => json!({"kind": "chamfer", "distance_mm": r(d1), "distance2_mm": r(d2)}),
+                BlendKind::VariableFillet { r1, r2 } => json!({"kind": "variable fillet", "radius_mm": r(r1), "radius2_mm": r(r2)}),
             };
             v["face"] = json!(b.face);
             v["convex"] = json!(b.convex);

@@ -76,8 +76,20 @@ def main():
             p = c["params"]
             if kind == "fillet":
                 if p.get("type") == "variable":
-                    # Variable radii are not recognised yet (E2): reported, not compared.
-                    misses.append(f"variable fillet {value(p['radius'], dims)} to {value(p['radius2'], dims)}: not recognised yet")
+                    # Found as [r at the sharp edge's first point, r at its last]: the radius
+                    # at the end nearer `start` must be `radius`.
+                    r1, r2 = value(p["radius"], dims), value(p["radius2"], dims)
+                    start = p.get("start")
+                    for pick in p["edges"]:
+                        cands = [b for b in found if b["kind"] == "variable fillet" and near_edge(pick, b["sharp_edge"]) <= NEAR]
+                        ok = False
+                        for b in cands:
+                            first, last = b["sharp_edge"][0], b["sharp_edge"][-1]
+                            near_first = start is None or math.dist(start, first) <= math.dist(start, last)
+                            got = b["size"] if near_first else b["size"][::-1]
+                            ok |= abs(got[0] - r1) <= SIZE and abs(got[1] - r2) <= SIZE
+                        if not ok:
+                            misses.append(f"variable fillet {r1} to {r2} at {pick}: found {[b['size'] for b in cands]}")
                     continue
                 want = [value(p["radius"], dims)]
             else:

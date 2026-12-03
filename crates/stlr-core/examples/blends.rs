@@ -16,6 +16,7 @@ fn main() {
             let (kind, size) = match b.kind {
                 BlendKind::Fillet { r } => ("fillet", format!("[{r}]")),
                 BlendKind::Chamfer { d1, d2 } => ("chamfer", format!("[{d1}, {d2}]")),
+                BlendKind::VariableFillet { r1, r2 } => ("variable fillet", format!("[{r1}, {r2}]")),
             };
             let pts: Vec<String> = b.sharp_edge.iter().map(|p| format!("[{}, {}, {}]", p[0], p[1], p[2])).collect();
             format!(
@@ -24,10 +25,16 @@ fn main() {
             )
         })
         .collect();
+    let setbacks: Vec<String> = found
+        .setbacks
+        .iter()
+        .map(|s| format!("{{\"vertex\": [{}, {}, {}], \"distance\": {}, \"fillets\": {}}}", s.vertex[0], s.vertex[1], s.vertex[2], s.distance, s.blends.len()))
+        .collect();
     println!(
-        "{{\"blends\": [{}], \"chains\": {}, \"corners\": {}}}",
+        "{{\"blends\": [{}], \"chains\": {}, \"corners\": {}, \"setbacks\": [{}]}}",
         list.join(", "),
         found.chains.len(),
-        found.corners.len()
+        found.corners.len(),
+        setbacks.join(", ")
     );
 }
