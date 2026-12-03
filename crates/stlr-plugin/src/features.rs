@@ -72,6 +72,32 @@ pub fn read_sections_at(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: 
     read_sections_open(ctx, body, samples, refit, false)
 }
 
+/// Whether the plane through `origin` spanned by `x` and `y` misses the STL or only grazes it:
+/// within `margin` of its extent along the normal. SolidCraft refuses a section that projects to
+/// nothing, and that refusal ends the run; a plane 0.004 mm inside a cylinder's side crosses
+/// only the facets' corners (golden turned-pin-blends, a side read on a tilted direction).
+pub fn plane_misses(mesh: &stlr_core::mesh::Mesh, origin: V3, x: V3, y: V3, margin: f64) -> bool {
+    let Some(n) = geom::unit(geom::cross(x, y)) else { return true };
+    let h = geom::dot(origin, n);
+    let (lo, hi) = mesh.vertices.iter().map(|v| geom::dot(*v, n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let margin = margin.max(1e-6 * (1.0 + (hi - lo).abs()));
+    !(h > lo + margin && h < hi - margin)
+}
+
+/// The section of `body` on the plane through `origin` spanned by `x` and `y`, as
+/// `sketch.inspect` reports it (the sketch is cancelled afterwards); `None` when the plane misses
+/// the STL or grazes it within half the tolerance ([`plane_misses`]).
+pub fn section(ctx: &Context, origin: V3, x: V3, y: V3, name: &str, body: &str) -> Result<Option<Value>, String> {
+    if plane_misses(ctx.mesh, origin, x, y, 0.5 * ctx.settings.tolerance) {
+        return Ok(None);
+    }
+    step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": x, "y_dir": y}, "name": name}))?;
+    step("sketch.fit_curves_to_section", json!({"body": body}))?;
+    let inspected = step("sketch.inspect", json!({}))?;
+    step("sketch.cancel", json!({}))?;
+    Ok(Some(inspected))
+}
+
 /// As [`read_sections_at`]; `skip_open`: a slab whose section never closes is left empty instead
 /// of failing.
 pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool) -> Result<Vec<(SlabSection, f64)>, String> {
@@ -85,10 +111,7 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         let mut best: Option<(f64, Vec<Loop>, f64)> = None;
         for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
             let h = slab.from + f * (slab.to - slab.from);
-            step("sketch.create", json!({"plane": {"origin": round3(geom::scale(pr.direction.d, h)), "x_dir": pr.x_dir, "y_dir": pr.y_dir}, "name": "Section"}))?;
-            step("sketch.fit_curves_to_section", json!({"body": body}))?;
-            let inspected = step("sketch.inspect", json!({}))?;
-            step("sketch.cancel", json!({}))?;
+            let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
             let Some(loops) = profile::chain(segments(&inspected), 1e-4) else { continue };
             let area = profile::material_area(&loops);
             if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
@@ -99,10 +122,7 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         if best.is_none() {
             for f in [0.35, 0.65, 0.1, 0.9] {
                 let h = slab.from + f * (slab.to - slab.from);
-                step("sketch.create", json!({"plane": {"origin": round3(geom::scale(pr.direction.d, h)), "x_dir": pr.x_dir, "y_dir": pr.y_dir}, "name": "Section"}))?;
-                step("sketch.fit_curves_to_section", json!({"body": body}))?;
-                let inspected = step("sketch.inspect", json!({}))?;
-                step("sketch.cancel", json!({}))?;
+                let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
                 if let Some(loops) = profile::chain(segments(&inspected), 1e-4) {
                     best = Some((profile::material_area(&loops), loops, f));
                     break;

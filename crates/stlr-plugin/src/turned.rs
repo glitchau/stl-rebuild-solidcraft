@@ -56,10 +56,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         host::progress(0.1 + 0.3 * k as f32 / ANGLES.len() as f32, &format!("Reading the profile at {deg}°"));
         let t = deg.to_radians();
         let e = geom::add(geom::scale(ex, t.cos()), geom::scale(ey, t.sin()));
-        step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": e, "y_dir": d}, "name": "STL profile"}))?;
-        step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
-        let inspected = step("sketch.inspect", json!({}))?;
-        step("sketch.cancel", json!({}))?;
+        let Some(inspected) = features::section(ctx, origin, e, d, "STL profile", ctx.reference)? else { continue };
         // An angle whose section doesn't close or crosses the axis on a curve is skipped.
         if let Some(h) = profile::chain(features::segments(&inspected), CHAIN).and_then(|loops| revolve::half(&loops, 1e-4)) {
             halves.push(h.iter().map(|lp| fit::refit_profile(lp, &projected, band)).collect());
@@ -236,10 +233,7 @@ fn build_lugs(
     // then in the slabs' own sections.
     let mut sectors: Vec<(f64, f64, f64)> = Vec::new();
     for h in heights {
-        step("sketch.create", json!({"plane": {"origin": round3(geom::scale(d, *h)), "x_dir": ctx.prism.x_dir, "y_dir": ctx.prism.y_dir}, "name": "STL lug section"}))?;
-        step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
-        let inspected = step("sketch.inspect", json!({}))?;
-        step("sketch.cancel", json!({}))?;
+        let Some(inspected) = features::section(ctx, geom::scale(d, *h), ctx.prism.x_dir, ctx.prism.y_dir, "STL lug section", ctx.reference)? else { continue };
         if let Some(loops) = profile::chain(features::segments(&inspected), CHAIN) {
             sectors = sectors_of(&loops);
         }
@@ -264,10 +258,10 @@ fn build_lugs(
 
     // The section through the axis at the lug's middle, and what it has beyond the profile.
     let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
-    step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": e, "y_dir": d}, "name": "STL lug profile"}))?;
-    step("sketch.fit_curves_to_section", json!({"body": ctx.reference}))?;
-    let inspected = step("sketch.inspect", json!({}))?;
-    step("sketch.cancel", json!({}))?;
+    let Some(inspected) = features::section(ctx, origin, e, d, "STL lug profile", ctx.reference)? else {
+        notes.push("the section through a lug could not be read".into());
+        return Ok(());
+    };
     let Some(half) = profile::chain(features::segments(&inspected), CHAIN).and_then(|l| revolve::half(&l, 1e-4)) else {
         notes.push("the section through a lug could not be read".into());
         return Ok(());

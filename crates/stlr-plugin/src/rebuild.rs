@@ -749,6 +749,10 @@ fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
         }
         host::progress(0.5 + 0.3 * i as f32 / count as f32, &format!("Slab {} of {count}", i + 1));
         let origin = round3(geom::scale(d, slab.mid()));
+        if features::plane_misses(ctx.mesh, origin, prism.x_dir, prism.y_dir, 0.5 * ctx.settings.tolerance) {
+            notes.push(format!("slab {} has an empty section", i + 1));
+            continue;
+        }
         let sketch_name = format!("Section {}", i + 1);
         let sketch = host::run(
             "sketch.create",
@@ -1021,8 +1025,10 @@ fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, 
     const AIM: f64 = 12_000.0;
     // SolidCraft refuses a mesh over 16,384 triangles, and that refusal ends the run (perno
     // stond: one jump to the chord a straight-line guess asked for gave 23,838). So the chord is
-    // halved at most each step, and only while twice the count still fits: halving a chord at
-    // most doubles a curved face's triangles.
+    // halved at most each step, and only to where the count predicted from the last one fits
+    // with room to spare: a doubly curved face's count grows as the chord ratio to the power 1
+    // or so, but tessellations jump (golden boss-fillet-chamfer: 18,410 from a doubling guard).
+    const LIMIT: f64 = 15_000.0;
     let coarse = (size * 2e-3).max(tolerance).clamp(0.001, 1.0);
     let target = (0.02 * tolerance).max(0.001);
     let mut chord = coarse;
@@ -1030,7 +1036,16 @@ fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, 
     while chord > 1.01 * target && (2 * tris.len()) as f64 <= AIM {
         // Where the straight-line guess already fits, go there; never more than halve.
         let guess = (chord * tris.len() as f64 / AIM).max(target);
-        let next = guess.max(0.5 * chord);
+        let mut next = guess.max(0.5 * chord);
+        // No finer than the predicted count, (chord / next)^2 times as many with 1.5 to spare,
+        // allows (an exponent of 1.5 let boss-fillet-chamfer reach 18,160).
+        let n = tris.len() as f64;
+        if 1.5 * n * (chord / next).powi(2) > LIMIT {
+            next = chord * (1.5 * n / LIMIT).sqrt();
+            if next >= 0.99 * chord {
+                break;
+            }
+        }
         tris = mesh_reply(body, next)?;
         chord = next;
     }

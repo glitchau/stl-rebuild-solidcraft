@@ -829,3 +829,22 @@ open.
     sloped-block's 30 mm chamfer; perno stond's R2.2 round is not found; chains don't pass
     through rolling corners; variable radii and setback corners are not recognised yet.
 
+135. **WP3.5: golden tier B (parts 61–80, 20 blend parts) is defined, frozen and run: 10 of 20
+    match after two fixes; all goldens 63 of 80.** *(2026-12-03)* `golden/definitions/batch6.py`
+    (G1 tier B, including F1's cover block); frozen with `golden/freeze.py` (goldens repo commit
+    not pushed). `blends_check.py` takes a traced sharp edge as within 0.05 mm (it is a chord
+    polygon), reads angle chamfers, and reports variable fillets as not recognised (49 of 50
+    blends found). Two parts ended the plugin run, both fixed:
+    - boss-fillet-chamfer: the rebuilt body's mesh went over SolidCraft's 16,384-triangle
+      transfer budget (18,160): the chord is now refined only as far as the count predicted
+      with the chord ratio squared, 1.5 to spare, stays under 15,000 (^1.5 still overshot);
+    - turned-pin-blends: a side section on a tilted direction lay 0.004 mm inside the Ø18
+      head's surface, crossing only facet corners, and SolidCraft refused it as projecting to
+      nothing: every section plane within half the tolerance of the STL's extent along its
+      normal is skipped (`features::plane_misses`, used at every section).
+    Found with a debug build that logs each section plane and, at call N, smuggles the log out
+    as the name in a `parameters.change` that SolidCraft refuses (a plugin's own error is lost
+    when another route takes over, and a panic's message isn't shown). *Not matching yet:*
+    block-all-chamfer and block-all-round (corners), block-chamfer-then-round (order),
+    block-setback-corners, block-variable-round, pocket-floor-and-rim, slot-round-and-chamfer,
+    star-plate-blends, hex-cone-chamfer, alternating-top-edges — the blend builder's targets.

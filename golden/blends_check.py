@@ -5,11 +5,12 @@ made (golden/originals/parts/*/build.json).
 
 Needs the blends example (cargo build --release -p stlr-core --example blends) and each part's
 STL (golden/run.py). For every edge picked by a solid.fillet or solid.chamfer command, a blend of
-that kind must have been found whose sharp edge passes within 0.01 mm of the pick, with its
+that kind must have been found whose sharp edge passes within 0.05 mm of the pick, with its
 size(s) within 1 µm (a chamfer's two distances in either order). Prints each miss and the count of
 parts with every blend found.
 """
 import glob
+import math
 import json
 import os
 import subprocess
@@ -19,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 EXE = os.path.join(ROOT, "target", "release", "examples", "blends.exe" if os.name == "nt" else "blends")
 SIZE = 1e-3
-NEAR = 0.01
+NEAR = 0.05  # the golden tolerance: a traced edge is a chord polygon of a curved one
 
 
 def seg_dist(p, a, b):
@@ -74,10 +75,21 @@ def main():
             kind = c["command"].split(".")[1]
             p = c["params"]
             if kind == "fillet":
+                if p.get("type") == "variable":
+                    # Variable radii are not recognised yet (E2): reported, not compared.
+                    misses.append(f"variable fillet {value(p['radius'], dims)} to {value(p['radius2'], dims)}: not recognised yet")
+                    continue
                 want = [value(p["radius"], dims)]
             else:
                 d1 = value(p["distance"], dims)
-                want = sorted([d1, value(p.get("distance2", d1), dims)])
+                if "angle" in p:
+                    # The angle from the first face: the second distance is d1 tan(angle).
+                    # A number, or an expression whose first word is a dimension's name.
+                    a = p["angle"]
+                    deg = a if isinstance(a, (int, float)) else dims[str(a).split("/")[0].split()[0]]
+                    want = sorted([d1, d1 * math.tan(math.radians(float(deg)))])
+                else:
+                    want = sorted([d1, value(p.get("distance2", d1), dims)])
             for pick in p["edges"]:
                 cands = [b for b in found if b["kind"] == kind and b["sharp_edge"] and near_edge(pick, b["sharp_edge"]) <= NEAR]
                 if not cands:
