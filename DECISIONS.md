@@ -1038,3 +1038,20 @@ open.
     STL beyond 73.1% → 72.6% only, so it stays at 16 million. Next steps when picked up: find
     the result-size limit (likely about 1 MiB, since a 16,384-triangle `model.mesh` reply fits),
     then skip a trial whose sketch would be too large, and bring the retry back.
+148. **SolidCraft issues filed from this round's findings.** *(2026-12-03)* Searched first; posted
+    with generic wording and reproductions built from scratch (no user files).
+    - tangency-labs/solidcraft#25864: `model.mesh`'s triangle count jumps about ×3 between close
+      tolerances (a keyed shaft: 1,896 → 5,666 between 0.045 and 0.038 mm; 7,696 → 19,196),
+      and once goes down as the chord gets finer; asks for `max_triangles` or a count-only query.
+    - Comment on tangency-labs/solidcraft#2963: a revolve cut whose sloped side is 1.15 µm off
+      a cone face of the part leaves a zero-thickness sheet of the cone across the slot (10 faces
+      instead of 8, +83.3 mm² area, a point on it classified "on"); exactly on the cone it is
+      clean. So HYDRO_4's sheet (decision 145) came from near-coincidence, which the 0.05 mm
+      clearance avoids.
+    - tangency-labs/solidcraft#25866: a reply over the 1 MiB host-result limit ends the run with
+      "command result size", naming no command or size; reproduced with the probe plugin:
+      `sketch.inspect` of a 4,000-segment polyline sketch (about 1.3 MB) ends the run, 1,500
+      segments give 495 KB. This confirms decision 147's suspicion: a trial sketch's
+      `sketch.inspect` is what ended second_box's run. A guard (skip a trial whose sketch has
+      more than about 2,500 segments) would let the join retry come back.
+    The probe plugin's manifest now allows `sketch.inspect` and `sketch.cancel`.
