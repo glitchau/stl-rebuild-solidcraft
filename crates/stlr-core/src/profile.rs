@@ -330,8 +330,11 @@ pub fn material_area(loops: &[Loop]) -> f64 {
         .sum()
 }
 
+/// The most an open chain of a section may span and be dropped as a sliver (mm).
+const SLIVER: f64 = 0.01;
+
 /// Chain loose segments (as a sketch lists them) into closed loops. `None` when some segment
-/// does not close into a loop.
+/// does not close into a loop, unless all it forms is a sliver of at most [`SLIVER`].
 pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
     let mut loops = Vec::new();
     segs.retain(|s| {
@@ -342,7 +345,7 @@ pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
             true
         }
     });
-    while let Some(first) = segs.pop() {
+    'chains: while let Some(first) = segs.pop() {
         let start = first.start();
         let mut lp = vec![first];
         loop {
@@ -350,7 +353,17 @@ pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
             if dist(end, start) <= tol && lp.len() > 1 {
                 break;
             }
-            let i = segs.iter().position(|s| dist(s.start(), end) <= tol || dist(s.end(), end) <= tol)?;
+            let Some(i) = segs.iter().position(|s| dist(s.start(), end) <= tol || dist(s.end(), end) <= tol) else {
+                // A chain that goes nowhere: a sliver of the mesh cut edge-on (the user's Dyson
+                // mount, 0.002 mm spurs at a corner) is dropped; anything bigger is an open
+                // section.
+                let pts: Vec<P2> = lp.iter().flat_map(|s| [s.start(), s.end()]).collect();
+                let (lo, hi) = pts.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+                if dist(lo, hi) <= SLIVER {
+                    continue 'chains;
+                }
+                return None;
+            };
             let s = segs.swap_remove(i);
             let s = if dist(s.start(), end) <= tol { s } else { s.reversed() };
             lp.push(s);
@@ -1071,5 +1084,17 @@ mod tests {
         let mut open = lp.segs.clone();
         open.pop();
         assert!(chain(open, 1e-6).is_none());
+    }
+
+    #[test]
+    fn a_sliver_spur_is_dropped_and_a_real_gap_is_not() {
+        let line = |a: P2, b: P2| Seg::Line { a, b };
+        let square = vec![line([0.0, 0.0], [10.0, 0.0]), line([10.0, 0.0], [10.0, 10.0]), line([10.0, 10.0], [0.0, 10.0]), line([0.0, 10.0], [0.0, 0.0])];
+        let mut with_spur = square.clone();
+        with_spur.push(line([10.02, 5.0], [10.02, 5.002]));
+        assert_eq!(chain(with_spur, 1e-4).map(|l| l.len()), Some(1));
+        let mut open = square;
+        open.pop();
+        assert!(chain(open, 1e-4).is_none());
     }
 }

@@ -6,9 +6,9 @@ As of 2026-12-03. A copy of the shared status doc, kept in step with it.
 
 Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 are not started. The plugin (v0.8.0 on SolidCraft 0.54.0) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts.
 
-- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%, and HYDRO_4 from 9.9% to 0.2%.
+- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%, HYDRO_4 from 9.9% to 0.2%, and the Dyson mount from 13% to 4.5%.
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Pushed:** up to db3731b; the HYDRO_4 work (lugs, slots, spokes) is one local commit.
+- **Pushed:** up to db3731b; the HYDRO_4 and Dyson work is two local commits.
 
 ## Priority key
 
@@ -68,9 +68,9 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | Nut3 | none | refused | – | – | Too complex for v1 (476 faces) | P4 |
 | second_box | sides | outside | 73% | 7.69 | Side features, blends | P3 |
 | perno stond | sides | outside | 61% | 1.64 | Blends on an over-split mesh | P2 |
-| 18 DP | sides | outside | 46% | 8.30 | Side features, residual loop | P3 |
+| 18 DP | sides | outside | 41% | 8.30 | Side features, residual loop | P3 |
 | 20mm | sides | outside | 37% | 6.32 | Side features, residual loop | P3 |
-| Dyson V7 wall mount | sides | outside | 13% | 9.55 | Side features | P2 |
+| Dyson V7 wall mount | sides | outside | 4.5% | 4.63 | Rounded corners and edges the rebuild leaves sharp | P2 |
 | HYDRO_6_1 | turned | outside | 1% | 2.60 | Three lugs and small windows near the top | P2 |
 | HYDRO_4 | turned | outside | 0.2% | 0.80 | Small rounds at the slot ends and spoke edges | P3 |
 | HYDRO_5 | turned | within | 0% | 0.008 | – |  |
@@ -82,7 +82,7 @@ HYDRO_6_1 revolves its exact rings and joins them with its own sections across t
 
 The P1 items first, in this order; each is roughly one session.
 
-1. **Push the HYDRO_4 commit** when you say so (goldens 75 of 80, user STLs checked).
-2. **WP8.1, the side-built STLs (P1):** classify the off regions of second_box, perno stond, 18 DP, 20mm and Dyson, and fix what the phases cover; perno stond (blends) and Dyson (13%) first.
+1. **Push the two local commits** when you say so (goldens 75 of 80, user STLs checked).
+2. **WP8.1, the side-built STLs (P1):** classify the off regions of second_box, perno stond, 18 DP, 20mm and Dyson, and fix what the phases cover; second_box (73%) and perno stond first; perno stond is a mesh-modeller export, which needs fitting at your tolerance rather than to exact surfaces.
 3. **WP3.4, blends on the turned route (P2):** turned profiles' fillets and chamfers become features (editability more than accuracy now).
 4. **Then the P2 items:** WP2.1/2.2 (exact outlines from faces, keyed-pulley), turned features about tilted axes (HYDRO_1), blend order rules, draft and shell (drafted-boss, enclosure-lid), and the residual loop.

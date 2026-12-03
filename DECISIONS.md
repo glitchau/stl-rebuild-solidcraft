@@ -1017,3 +1017,12 @@ open.
       its length times the bend to its smooth neighbours (under 30°) over 8, a chord's sag on a
       circle: a flat facet has none. Unbounded, a flat facet spanning a place the rebuild got
       wrong lifted the allowance to 2.5 mm and called HYDRO_4 within tolerance at −2% volume.
+146. **A section's open chain that spans at most 0.01 mm is dropped as a sliver, not a reason
+    to refuse the section.** *(2026-12-03)* The user's Dyson mount: its Z side was never read
+    ("the section of slab 1 does not close") because SolidCraft's section through the STL at
+    z 0.78 carried three dangling spurs of 0.001–0.002 mm at x ±40.872 (a mesh sliver cut
+    edge-on); SolidCraft's own profiles ignore them. `profile::chain` now drops an open chain
+    whose extent is within `SLIVER` (0.01 mm) and still refuses anything bigger. The Dyson mount
+    is then built from the Z side first: STL vertices beyond tolerance 13.3% → 4.5%, volume
+    +2.76% → +0.07%, worst STL point 9.55 → 1.11 mm. This was WP2.2's "the Dyson mount's Z side
+    was not read" item.
