@@ -819,6 +819,55 @@ thread_local! {
     static STL_GRID: std::cell::RefCell<Option<(MeshKey, std::rc::Rc<Grid>)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// A piece of the STL, its face model and the blends found in it.
+pub type StlBlends = std::rc::Rc<(Mesh, stlr_core::faces::FaceModel, stlr_core::blends::Blends)>;
+
+/// Which piece of which STL: the mesh's key and the piece's triangles.
+type PieceKey = (MeshKey, Vec<usize>);
+
+thread_local! {
+    /// The last piece's face model and blends, kept for the run as the tree is: each route that
+    /// rounds its edges asks for them, mostly for the same piece.
+    static STL_BLENDS: std::cell::RefCell<Option<(PieceKey, StlBlends)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The face model of a piece of the STL holding `triangles` (sorted) and the blends found in it
+/// (none when the model is incomplete). The routes of one run ask for nearly the same pieces
+/// (golden arch-rack: three, 23 million residuals together), so a piece inside the last one
+/// reuses its model, and any other is fitted with the last one's triangles added. All the fits
+/// of a run share `budget`: once it is spent, every model is incomplete.
+pub fn stl_blends(mesh: &Mesh, triangles: Vec<usize>, budget: u64) -> StlBlends {
+    let key = mesh_key(mesh);
+    STL_BLENDS.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let mut wanted = triangles;
+        if let Some(((k, had), found)) = cell.as_ref()
+            && *k == key
+        {
+            if wanted.iter().all(|t| had.binary_search(t).is_ok()) {
+                return found.clone();
+            }
+            wanted.extend(had.iter().copied());
+            wanted.sort_unstable();
+            wanted.dedup();
+        }
+        let left = BLEND_WORK.with(|w| budget.saturating_sub(w.get()));
+        let start = stlr_core::fit3d::work();
+        let piece = mesh.subset(&wanted);
+        let model = stlr_core::faces::faces_within(&piece, left);
+        BLEND_WORK.with(|w| w.set(w.get() + stlr_core::fit3d::work().saturating_sub(start)));
+        let found = if model.complete { stlr_core::blends::blends(&piece, &model) } else { stlr_core::blends::Blends::default() };
+        let found = std::rc::Rc::new((piece, model, found));
+        *cell = Some(((key, wanted), found.clone()));
+        found
+    })
+}
+
+thread_local! {
+    /// The face-model work [`stl_blends`] has spent in this run.
+    static BLEND_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn mesh_key(mesh: &Mesh) -> MeshKey {
     let first = mesh.vertices.first().copied().unwrap_or([0.0; 3]).map(f64::to_bits);
     (mesh.vertices.len(), mesh.triangles.len(), first)
@@ -1022,29 +1071,24 @@ fn surfaces(reply: &Value) -> Vec<Surface> {
 /// the chord decides which faces are near a point (near a fillet a finer one tells the fillet
 /// from the face beside it) and how densely the rebuilt-to-STL direction is sampled.
 fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, f64), PluginError> {
-    const AIM: f64 = 12_000.0;
-    // SolidCraft refuses a mesh over 16,384 triangles, and that refusal ends the run (perno
-    // stond: one jump to the chord a straight-line guess asked for gave 23,838). So the chord is
-    // halved at most each step, and only to where the count predicted from the last one fits
-    // with room to spare: a doubly curved face's count grows as the chord ratio to the power 1
-    // or so, but tessellations jump (golden boss-fillet-chamfer: 18,410 from a doubling guard).
-    const LIMIT: f64 = 15_000.0;
+    // SolidCraft refuses a mesh over 16,384 triangles, and that refusal ends the run. Counts
+    // don't follow the chord smoothly (perno stond: 23,838 from a straight-line guess;
+    // boss-fillet-chamfer 18,160 and slot-round-and-chamfer 16,608 from guards predicting 15,000
+    // with the chord ratio to the power 1.5, then 2). So the chord is refined in small steps, at
+    // most 15% finer each, and only while the last reply was under 40% of the budget: one step
+    // would have to multiply the count by 2.5 to go over.
+    const BUDGET: f64 = 16_384.0;
     let coarse = (size * 2e-3).max(tolerance).clamp(0.001, 1.0);
     let target = (0.02 * tolerance).max(0.001);
     let mut chord = coarse;
     let mut tris = mesh_reply(body, chord)?;
-    while chord > 1.01 * target && (2 * tris.len()) as f64 <= AIM {
-        // Where the straight-line guess already fits, go there; never more than halve.
-        let guess = (chord * tris.len() as f64 / AIM).max(target);
-        let mut next = guess.max(0.5 * chord);
-        // No finer than the predicted count, (chord / next)^2 times as many with 1.5 to spare,
-        // allows (an exponent of 1.5 let boss-fillet-chamfer reach 18,160).
-        let n = tris.len() as f64;
-        if 1.5 * n * (chord / next).powi(2) > LIMIT {
-            next = chord * (1.5 * n / LIMIT).sqrt();
-            if next >= 0.99 * chord {
-                break;
-            }
+    while chord > 1.01 * target && 2.5 * tris.len() as f64 <= BUDGET {
+        // Where the straight-line guess (toward 8,000) is gentler, go there. Fewer triangles
+        // check less (golden keyed-pulley's 0.6 mm keyway trim passed at about 5,000).
+        let guess = (chord * tris.len() as f64 / 8_000.0).max(target);
+        let next = guess.max(0.85 * chord);
+        if next >= 0.99 * chord {
+            break;
         }
         tris = mesh_reply(body, next)?;
         chord = next;

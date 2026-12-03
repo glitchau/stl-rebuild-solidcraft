@@ -1651,3 +1651,8 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **WP3.1** (decision 134): `blends.rs` finds fillets (radius, convex or concave), chamfers (two distances), their supports and sharp edges, chains and rolling corners. `golden/blends_check.py`: **30 of 30** parts with blends have every one found within 1 µm. The face check is now **60 of 60**. `analyse` reports blends.
 - **Next:** WP3.2 (blend order) and WP3.3 (one blend builder replacing `rounds.rs` and the recipe's fillets), or WP3.5 (golden tier B: 20 blend parts) first, to have harder cases to measure them on.
 
+### 2026-12-03 (evening): WP3.5 tier B, WP3.2/3.3 first cut
+
+- **WP3.5** (decision 135): golden tier B (parts 61–80) frozen and run; two runs that ended the plugin fixed (mesh transfer budget, grazing section plane).
+- **WP3.2/3.3 first cut** (decisions 136–137): `blend_build.rs` builds the face model's blends (R1 order, chains in one level, edges by position, one feature per kind and size, fallback ladder, rolling corners with the outline rounds). Goldens **72 of 80** (from 63); tier B **16 of 20** (gate met), and the WP3.5 targets filleted-cube, chamfered-cube, round-top-plate and rounded-slot all match. Face check 76 of 80.
+- **Next:** setback corners and variable radii (recognition, then `corner: g2`/`setbacks` and `type: variable`), R2–R7 and safe trials for ambiguous orders, the turned route (WP3.4), and block-all-round's route choice; then retire `rounds.rs` where the builder covers it.

@@ -494,6 +494,7 @@ pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
     add_sides(ctx, &mut built, others)?;
     if ctx.rounds && ctx.settings.round_edges {
         let mut params = Params(std::mem::take(&mut built.parameters));
+        crate::blend_build::build(ctx, &mut params, &built.body, &mut built.features, &mut built.notes)?;
         crate::rounds::build(ctx, &mut params, &built.body, &mut built.features, &mut built.notes)?;
         built.parameters = params.0;
     }

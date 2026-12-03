@@ -10,7 +10,11 @@ fn main() {
     let soup = stl::parse(&std::fs::read(path).expect("read")).expect("parse");
     let mesh = Mesh::weld(&soup, 1e-9);
     let t = Instant::now();
-    let model = faces::faces(&mesh);
+    // STLR_WORK: a work budget, as the plugin uses (55000000).
+    let model = match std::env::var("STLR_WORK").ok().and_then(|w| w.parse().ok()) {
+        Some(budget) => faces::faces_within(&mesh, budget),
+        None => faces::faces(&mesh),
+    };
     let ms = t.elapsed().as_secs_f64() * 1e3;
     eprintln!("work {}", stlr_core::fit3d::work());
     if args.iter().any(|a| a == "--json") {

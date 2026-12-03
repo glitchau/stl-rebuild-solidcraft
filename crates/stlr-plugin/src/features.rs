@@ -725,12 +725,24 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
 
     // A designer's order: the outline's rounded corners before the pockets and holes that
     // could eat into the faces beside them.
-    build_fillets(ctx, &recipe.fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
+    // Corners whose round meets a rolling-ball corner are left to the blend builder, to be made
+    // with the cap edges' rounds.
+    let leave = crate::blend_build::for_rolling_corners(ctx, &body, &recipe.fillets, &|c, h| world(ctx, c, h))?;
+    let fillets: Vec<recipe::FilletGroup> = recipe
+        .fillets
+        .iter()
+        .zip(&leave)
+        .map(|(g, l)| recipe::FilletGroup { r: g.r, edges: g.edges.iter().zip(l).filter(|(_, l)| !**l).map(|(e, _)| *e).collect() })
+        .filter(|g| !g.edges.is_empty())
+        .collect();
+    build_fillets(ctx, &fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
     build_pockets(ctx, &recipe.pockets, "Pocket", &mut params, &body, &mut features)?;
     build_fillets(ctx, &recipe.pocket_fillets, &|c, h| world(ctx, c, h), &mut params, &body, &mut features)?;
     build_holes(ctx, &recipe.holes, &mut params, &body, &mut features)?;
     if ctx.rounds && ctx.settings.round_edges {
         host::progress(0.8, "Rounding the edges");
+        // The face model's blends first (WP3.3), then the cap edges it left measured as before.
+        crate::blend_build::build(ctx, &mut params, &body, &mut features, &mut notes)?;
         crate::rounds::build(ctx, &mut params, &body, &mut features, &mut notes)?;
     }
     Ok(Built { body, features, parameters: params.0, notes })

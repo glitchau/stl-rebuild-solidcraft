@@ -247,7 +247,12 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
         eps: eps(mesh),
     };
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
-    for members in smooth_patches(&ctx) {
+    // Largest first: their axes are then known when the small patches round them are fitted
+    // (golden pocket-floor-and-rim's rim chamfer turns round the pocket's R5 corners on cones about
+    // the corners' axes; fitted first, its 12-facet pieces took tilted cylinders).
+    let mut patches = smooth_patches(&ctx);
+    patches.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for members in patches {
         if members.is_empty() {
             continue;
         }
@@ -261,7 +266,7 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             push(&mut model, &ctx, Some(s), members);
             continue;
         }
-        grow_patch(&ctx, &members, &mut model);
+        grow_patch(&ctx, &members, &mut model, &spent);
     }
     if spent() {
         // The tidying passes refit too: skipped, with what was found so far reported as is.
@@ -633,7 +638,10 @@ fn push(model: &mut FaceModel, ctx: &Ctx, surface: Option<Surface>, tris: Vec<u3
 }
 
 /// Splits one curved patch into faces.
-fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
+/// `spent`: the work budget is used up; what is still free in the patch is then left as one
+/// freeform face (golden block-setback-corners: one smooth patch of setback corners and the rounds
+/// round them took 274 million residuals of the 55 million allowed).
+fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn() -> bool) {
     // Free: in this patch and not yet in a face (a flag per triangle of the mesh, set for the
     // patch's own; flat arrays, not hash sets, for speed).
     let mut free = vec![false; ctx.mesh.triangles.len()];
@@ -646,6 +654,12 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel) {
     for seed in order {
         if !free[seed as usize] {
             continue;
+        }
+        if spent() {
+            let rest: Vec<u32> = members.iter().copied().filter(|&t| free[t as usize]).collect();
+            model.complete = false;
+            push(model, ctx, None, rest);
+            return;
         }
         // A flat face of few triangles beside a blend (an export with two triangles to a face):
         // the coplanar triangles round the seed, when clearly wider than the triangles around

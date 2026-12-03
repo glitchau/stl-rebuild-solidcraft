@@ -848,3 +848,40 @@ open.
     block-all-chamfer and block-all-round (corners), block-chamfer-then-round (order),
     block-setback-corners, block-variable-round, pocket-floor-and-rim, slot-round-and-chamfer,
     star-plate-blends, hex-cone-chamfer, alternating-top-edges — the blend builder's targets.
+136. **WP3.2/3.3 first cut: a blend builder makes fillet and chamfer features from the face
+    model's blends, before `rounds.rs`; goldens 63 → 72 of 80.** *(2026-12-03)*
+    `stlr-plugin/src/blend_build.rs`, called on the 2.5D and sides routes where cap edges were
+    rounded:
+    - **where:** only the STL near the rebuilt body's edges that are off it (middle more than the
+      tolerance, ends more than half: a chord's sagitta on arch-rack's arches is not a blend) is
+      given a face model; none off, nothing is fitted;
+    - **order (R1 only):** a blend resting on another blend's face comes a level after it; a
+      chain's blends share its highest level (a tangent chain split between two features left
+      rounded-plate's corners wrong); blends the body already has (outline corners rounded in
+      the sketch) are dropped;
+    - **edges** are matched by position (middle within 2 tolerances of the traced sharp edge,
+      running its way), re-read after each level;
+    - **features:** one per kind and size per level (snapped as designers size them), all edges
+      picked, `tangent_chain` off; an unequal chamfer's first distance along the support facing
+      up most (SolidCraft's first face); refused → each chain → each edge → a note;
+    - **rolling corners:** an outline corner whose round meets a sphere of its radius is left
+      sharp in the sketch, to be rounded with the cap edges in one feature (filleted-cube).
+    New matches: block-all-chamfer, block-chamfer-then-round, chamfered-cube, filleted-cube,
+    round-top-plate, rounded-slot, slot-round-and-chamfer, star-plate-blends,
+    alternating-top-edges, pocket-floor-and-rim (with decision 137's face order). Tier B 16 of
+    20, the phase's gate. *Not yet:* R2–R7, setbacks, variable radii, `fit: reduce`, the
+    turned route (WP3.4); block-all-round goes the sides route (trims for the cap rounds).
+137. **Fuel and the face model in a rebuild: all of a run's blend building shares 14 million
+    residuals; the model of one piece is reused for pieces inside it; fitting checks the budget
+    inside a patch, and fits the largest patches first.** *(2026-12-03)* Each million residuals
+    costs about 2e9 fuel. With 55 million, then 20, block-setback-corners (one smooth patch of
+    G2 corners took 274 million, the budget being checked only between patches) and arch-rack
+    (three routes, three models) went over 1e11; every golden part's whole model needs at most
+    13.4 million. Past the budget the model is incomplete and `rounds.rs` alone rounds the
+    edges. Largest patches first gives the small ones their axes: pocket-floor-and-rim's rim
+    chamfer cones had been fitted as tilted cylinders (face check 72 → 76 of 80). The rebuilt
+    mesh is refined at most 15% per step, toward 8,000 triangles, and only while under 40% of
+    the 16,384-triangle transfer budget (slot-round-and-chamfer reached 16,608 under decision
+    135's guard; toward 5,000 the check missed more). User
+    STLs all still finish (20mm 249 s, second_box 204 s); perno stond's volume error +2.30% →
+    +1.59%.

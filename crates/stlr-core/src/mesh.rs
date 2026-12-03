@@ -102,6 +102,20 @@ impl Mesh {
         Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }
     }
 
+    /// The mesh of only the given triangles (in that order), on the same vertices: an open piece
+    /// of this one, for analysing a region (the plugin's blend builder fits faces only near the
+    /// edges that need them).
+    pub fn subset(&self, triangles: &[usize]) -> Mesh {
+        Mesh {
+            vertices: self.vertices.clone(),
+            triangles: triangles.iter().filter_map(|&t| self.triangles.get(t).copied()).collect(),
+            dropped_degenerate: 0,
+            weld: self.weld,
+            sharp_patches: std::sync::OnceLock::new(),
+            directions_cache: std::sync::OnceLock::new(),
+        }
+    }
+
     pub fn corners(&self, t: usize) -> Option<[V3; 3]> {
         let ids = self.triangles.get(t)?;
         Some([
