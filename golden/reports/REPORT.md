@@ -27,9 +27,9 @@ constrained. Beyond: the share of the STL beyond tolerance in the plugin's check
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | mount-plate | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 1 fillet, 2 hole, 1 rectangular pattern | 4/7 | 1.00 | 1/1 | 6/6 | 0.00% | 2.6 s |
 | l-bracket | **match** | within tolerance | 0.0078 mm | +0.0000% | yes | 1 extrude, 1 fillet, 4 hole → 1 extrude, 1 fillet, 2 hole, 2 rectangular pattern | 4/7 | 0.50 | 1/1 | 6/6 | 0.00% | 4.1 s |
-| flanged-bushing | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 0.75 | 1/1 | 1/1 | 0.00% | 5.5 s |
-| v-pulley | **match** | within tolerance | 0.0097 mm | -0.0047% | yes | 1 revolve → 1 revolve | 0/6 | 1.00 | 1/1 | 0/0 | 0.00% | 4.3 s |
-| stepped-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet | 1/8 | 0.50 | 1/1 | 1/1 | 0.00% | 6.2 s |
+| flanged-bushing | **match** | within tolerance | 0.0096 mm | +0.0000% | yes | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 circular pattern | 1/7 | 0.75 | 1/1 | 1/1 | 0.00% | 5.6 s |
+| v-pulley | **match** | within tolerance | 0.0097 mm | -0.0047% | yes | 1 revolve → 1 revolve | 0/6 | 1.00 | 1/1 | 0/0 | 0.00% | 4.4 s |
+| stepped-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet | 1/8 | 0.50 | 1/1 | 1/1 | 0.00% | 6.4 s |
 | pillow-block | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 extrude, 3 hole → 1 extrude, 2 hole, 1 rectangular pattern | 4/8 | 0.60 | 1/1 | 4/4 | 0.00% | 2.9 s |
 | clamp-block | **match** | within tolerance | 0.0098 mm | +0.0000% | yes | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 2 outline trim, 1 counterbored hole | 4/9 | 0.29 | 1/1 | 4/4 | 0.00% | 4.7 s |
 | hex-standoff | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 edge chamfer | 3/4 | 0.75 | 1/1 | 3/3 | 0.00% | 1.8 s |
@@ -48,17 +48,17 @@ constrained. Beyond: the share of the STL beyond tolerance in the plugin's check
 | dovetail-slide | **match** | within tolerance | 0.0070 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 1 hole, 1 rectangular pattern | 3/5 | 0.50 | 1/1 | 3/3 | 0.00% | 1.8 s |
 | gusset-angle | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude → 3 extrude | 2/4 | 0.67 | 3/3 | 3/3 | 0.00% | 1.2 s |
 | cross-plate | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 fillet, 1 hole, 1 circular pattern | 3/5 | 1.00 | 1/1 | 3/3 | 0.00% | 1.9 s |
-| washer | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 revolve, 1 chamfer → 1 revolve | 0/4 | 0.50 | 1/1 | 0/0 | 0.00% | 2.2 s |
+| washer | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 revolve, 1 chamfer → 1 revolve | 0/4 | 0.50 | 1/1 | 0/0 | 0.00% | 2.3 s |
 | flatted-spacer | **match** | within tolerance | 0.0090 mm | +0.0000% | yes | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 2/4 | 0.50 | 1/1 | 2/2 | 0.00% | 1.5 s |
-| domed-knob | **match** | within tolerance | 0.0099 mm | -0.0073% | yes | 1 revolve, 1 hole → 1 revolve | 0/5 | 0.50 | 1/1 | 0/0 | 0.00% | 4.5 s |
-| keyed-pulley | differs | outside tolerance | 0.6000 mm | +0.0097% | no | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1.00 | 1/1 | 0/0 | 1.57% | 3.2 s |
-| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 0.20 | 1/1 | 1/1 | 0.00% | 3.9 s |
+| domed-knob | **match** | within tolerance | 0.0099 mm | -0.0073% | yes | 1 revolve, 1 hole → 1 revolve | 0/5 | 0.50 | 1/1 | 0/0 | 0.00% | 4.7 s |
+| keyed-pulley | differs | outside tolerance | 0.6000 mm | +0.0097% | no | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1.00 | 1/1 | 0/0 | 1.57% | 3.3 s |
+| keyed-shaft | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 pocket, 2 chamfer → 1 revolve, 1 pocket | 1/6 | 0.20 | 1/1 | 1/1 | 0.00% | 4.0 s |
 | hex-bolt-blank | **match** | within tolerance | 0.0096 mm | +0.0002% | yes | 2 extrude, 1 chamfer → 2 extrude, 1 edge chamfer | 3/5 | 1.00 | 2/2 | 3/3 | 0.00% | 1.7 s |
 | flanged-pipe | **match** | within tolerance | 0.0099 mm | -0.0000% | yes | 3 extrude, 3 hole, 2 pattern → 3 extrude, 2 hole, 1 circular pattern | 3/6 | 0.75 | 3/3 | 5/5 | 0.00% | 3.8 s |
-| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 1.00 | 1/1 | 0/0 | 0.00% | 46.7 s |
-| round-end-pin | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/4 | 1.00 | 1/1 | 0/0 | 0.00% | 2.9 s |
+| funnel | **match** | within tolerance | 0.0100 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/5 | 1.00 | 1/1 | 0/0 | 0.00% | 45.7 s |
+| round-end-pin | **match** | within tolerance | 0.0095 mm | -0.0000% | yes | 1 revolve → 1 revolve | 0/4 | 1.00 | 1/1 | 0/0 | 0.00% | 3.4 s |
 | open-box | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet, 1 pocket | 2/5 | 0.40 | 1/1 | 4/4 | 0.00% | 1.9 s |
-| drafted-boss | **failed** | drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by  | | | | | | | | | | 0.3 s |
+| drafted-boss | **failed** | drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by  | | | | | | | | | | 0.4 s |
 | chamfered-cube | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude, 1 chamfer → 1 extrude, 1 edge chamfer | 2/2 | 1.00 | 1/1 | 2/2 | 0.00% | 1.3 s |
 | filleted-cube | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 extrude, 1 fillet → 1 extrude, 1 edge round | 2/2 | 1.00 | 1/1 | 2/2 | 0.00% | 2.7 s |
 | hinge-leaf | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 0.60 | 3/3 | 4/4 | 0.00% | 2.2 s |
@@ -70,7 +70,7 @@ constrained. Beyond: the share of the STL beyond tolerance in the plugin's check
 | cross-drilled | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 2 hole → 1 extrude, 2 hole | 2/3 | 1.00 | 1/1 | 3/3 | 0.00% | 3.8 s |
 | wedge | **match** | within tolerance | 0.0061 mm | -0.0000% | yes | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1.00 | 1/1 | 3/3 | 0.00% | 1.5 s |
 | rect-tube | **match** | within tolerance | 0.0088 mm | +0.0000% | yes | 1 extrude, 1 fillet, 1 shell → 1 extrude, 2 fillet | 2/5 | 0.50 | 1/1 | 3/3 | 0.00% | 2.1 s |
-| grooved-standoff | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 hole → 1 revolve | 0/6 | 0.20 | 1/1 | 0/0 | 0.00% | 3.9 s |
+| grooved-standoff | **match** | within tolerance | 0.0099 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 hole → 1 revolve | 0/6 | 0.20 | 1/1 | 0/0 | 0.00% | 4.5 s |
 | u-handle | **match** | within tolerance | 0.0095 mm | +0.0000% | yes | 1 extrude, 1 fillet, 2 hole → 3 extrude, 1 hole, 1 rectangular pattern, 1 edge round | 3/6 | 0.43 | 3/3 | 6/6 | 0.00% | 2.1 s |
 | snap-hook | **match** | within tolerance | 0.0000 mm | -0.0000% | yes | 1 extrude → 1 extrude | 1/5 | 1.00 | 1/1 | 1/1 | 0.00% | 1.3 s |
 | heat-sink | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 2 extrude, 1 pattern → 1 extrude | 1/6 | 0.33 | 1/1 | 1/1 | 0.00% | 1.3 s |
@@ -94,12 +94,12 @@ constrained. Beyond: the share of the STL beyond tolerance in the plugin's check
 | block-variable-round | **match** | within tolerance | 0.0000 mm | +0.0000% | yes | 1 extrude, 1 fillet → 1 extrude, 1 variable edge round | 3/5 | 0.33 | 1/1 | 3/3 | 0.00% | 1.8 s |
 | pocket-floor-and-rim | **match** | within tolerance | 0.0115 mm | +0.0002% | no | 1 extrude, 1 pocket, 2 fillet, 1 chamfer → 1 extrude, 1 pocket, 1 fillet, 1 edge round, 1 edge chamfer | 5/9 | 1.00 | 1/1 | 4/5 | 0.00% | 36.9 s |
 | boss-fillet-chamfer | **match** | within tolerance | 0.0093 mm | -0.0000% | yes | 2 extrude, 1 fillet, 1 chamfer → 2 extrude, 1 edge round, 1 edge chamfer | 4/6 | 1.00 | 2/2 | 4/4 | 0.00% | 1.9 s |
-| turned-pin-blends | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet | 4/9 | 0.60 | 1/1 | 2/2 | 0.00% | 5.9 s |
+| turned-pin-blends | **match** | within tolerance | 0.0097 mm | +0.0000% | yes | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet | 4/9 | 0.60 | 1/1 | 2/2 | 0.00% | 6.6 s |
 | l-bracket-blends | **match** | within tolerance | 0.0097 mm | -0.0000% | yes | 2 extrude, 2 fillet, 2 hole, 1 chamfer → 1 extrude, 2 fillet, 1 countersunk hole, 1 rectangular pattern | 5/8 | 0.50 | 1/1 | 6/6 | 0.00% | 3.1 s |
 | slot-round-and-chamfer | **match** | within tolerance | 0.0097 mm | +0.0000% | no | 1 extrude, 1 cut, 1 fillet, 1 chamfer → 1 extrude, 1 edge round, 1 edge chamfer | 4/7 | 0.75 | 1/1 | 3/3 | 0.00% | 2.2 s |
 | star-plate-blends | **match** | within tolerance | 0.0068 mm | -0.0059% | yes | 1 extrude, 2 fillet → 1 extrude, 1 fillet, 1 edge round | 3/5 | 1.00 | 1/1 | 3/3 | 0.00% | 6.2 s |
 | angle-chamfer | **match** | within tolerance | 0.0005 mm | -0.0002% | yes | 1 extrude, 1 chamfer → 1 extrude | 1/5 | 0.50 | 1/1 | 1/1 | 0.00% | 1.1 s |
-| hex-cone-chamfer | differs | outside tolerance | 0.7760 mm | +0.1847% | no | 1 extrude, 1 revolve → 1 extrude | 1/3 | 0.50 | 1/1 | 1/1 | 2.94% | 1.2 s |
+| hex-cone-chamfer | differs | outside tolerance | 0.7760 mm | +0.1847% | no | 1 extrude, 1 revolve → 1 extrude | 1/3 | 0.50 | 1/1 | 1/1 | 2.94% | 1.3 s |
 | ridge-round | **match** | within tolerance | 0.0035 mm | +0.0095% | yes | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/5 | 1.00 | 1/1 | 2/2 | 0.00% | 1.2 s |
 | t-slot-inside-rounds | **match** | within tolerance | 0.0059 mm | +0.0000% | yes | 1 extrude, 2 cut, 1 fillet → 1 extrude, 1 fillet | 2/6 | 0.50 | 1/1 | 2/2 | 0.00% | 1.5 s |
 | patterned-filleted-bosses | **match** | within tolerance | 0.0094 mm | +0.0000% | yes | 2 extrude, 1 fillet, 1 pattern → 2 extrude, 1 edge round | 3/8 | 0.75 | 2/2 | 3/3 | 0.00% | 1.9 s |
@@ -476,7 +476,7 @@ round shaft with a keyway milled along its top and chamfered ends.
 - Features: original 1 extrude, 1 pocket, 2 chamfer; rebuilt Revolve, Z pocket 1
 - Dimensions: shaft_diameter 16 → **not found**; shaft_length 60 → **not found**; key_width 5 → **not found**; key_depth 3 → z_pocket_1_depth; key_length 30 → **not found**; end_chamfer 1 → **not found**
 - Flex test: 1/1 ok
-- Notes: material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average (0.0810 mm against 0.0808 mm), so it is not a straight prism / outline trim(s) from the Y side were tried and taken out again: they made the rebuild no closer to the STL / 1 feature(s) from the Z side
+- Notes: material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average (0.0815 mm against 0.0812 mm), so it is not a straight prism / outline trim(s) from the Y side were tried and taken out again: they made the rebuild no closer to the STL / 1 feature(s) from the Z side
 
 ### hex-bolt-blank
 

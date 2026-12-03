@@ -974,3 +974,22 @@ open.
     decision 142's coarser meshes HYDRO_5 (the same geometry: identical volume) went from 0.036
     to 0.064 mm and outside the 0.05 tolerance; measured from the surfaces it is 0.0083 mm. The
     STL → rebuilt direction already used the exact surfaces.
+144. **Rings the faces give apart are revolved, then joined by the STL's own sections across
+    the axis; junctions keep the path whose weakest piece is better covered.** *(2026-12-03)*
+    - **Rings:** a profile of separate loops (the user's HYDRO_6_1: an inner flange and an outer
+      sleeve, a 2 mm gap between them, joined by spokes at the bottom) revolves into separate
+      bodies. Each slab across the axis whose section has material in a gap between the rings
+      (a section boundary point at a radius no ring covers at that height, with rings inside and
+      outside it) is extruded through its height and joined to all of them; a join that targets
+      several bodies fuses them. If they don't end as one body, everything is undone and the
+      sections' vote is used, as before.
+    - **Why not the vote:** HYDRO_6_1's flange carries 54 holes, so most sections through the
+      axis cut holes and the vote (2 of 8) made the flange a set of separate rings: a 2,511 mm²
+      region off by up to 3.2 mm. From faces the flange is solid and the holes are drilled.
+    - **Junctions** (decision 141's rule changed): at a corner on three pieces, the way out
+      whose path to the next junction has the least covered weakest piece goes. HYDRO_6_1's
+      lugs: lug path 0.80/0.30, ring path 0.40/0.98; the least covered single piece (0.40) was
+      the ring's, which left three lug-shaped "extra" regions round the ring.
+    - **HYDRO_6_1:** STL vertices beyond tolerance 38% → 0.95%, rebuilt beyond 0%; worst
+      3.2 → 2.6 mm (3 small regions left: lugs and windows near h 33). Goldens unchanged
+      (75 of 80); HYDRO_4 and HYDRO_5 unchanged.

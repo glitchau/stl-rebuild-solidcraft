@@ -67,78 +67,64 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     let mut notes = Vec::new();
     let same = |a: &[Loop], b: &[Loop]| a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same(y, options.same)));
     let voted = revolve::majority(&halves, options.same).and_then(|(b, v)| halves.get(b).cloned().map(|h| (h, v)));
-    let (half, agreed_by) = match (profile_from_faces(ctx, origin, d), voted) {
-        (Ok(h), _) => {
+    // The sections across the axis: for joining rings the faces give apart, and for the holes.
+    host::progress(0.42, "Reading the sections across the axis");
+    let sections = features::read_sections(ctx);
+    let frame = Frame { origin, d, ex, options, band, positions };
+    let mut bridges: Vec<serde_json::Value> = Vec::new();
+    let mut from_faces: Option<(Vec<Loop>, Revolved, String)> = None;
+    match profile_from_faces(ctx, origin, d) {
+        Ok(h) => {
             let agree = halves.iter().filter(|x| same(x, &h)).count();
-            (h, format!("faces ({agree} of {} sections agree)", halves.len()))
-        }
-        (Err(why), Some((h, v))) => {
-            notes.push(format!("the profile was voted from sections, not read from faces: {why}"));
-            (h, format!("{v} of {}", halves.len()))
-        }
-        (Err(why), None) => return Err(format!("no profile: none from faces ({why}), and no section through the axis could be read")),
-    };
-
-    let mut loops = Vec::new();
-    let mut fillets = Vec::new();
-    for lp in &half {
-        let (sharp, found) = if lp.circle().is_some() || !ctx.fillets { (lp.clone(), Vec::new()) } else { profile::remove_fillets_keeping(lp, &ctx.keep_arcs) };
-        let moves = options.moves.max(band);
-        let Some(snapped) = profile::snap_loop(&sharp, options.snap, moves, positions).or_else(|| profile::snap_loop(&sharp, 0.0, moves, positions)) else {
-            // Keep the loop as read, rounded corners and all.
-            loops.push(lp.clone());
-            continue;
-        };
-        let joints: Vec<P2> = snapped.segs.iter().map(profile::Seg::end).collect();
-        for f in found {
-            let corner = joints
-                .iter()
-                .copied()
-                .min_by(|a, b| dist2(*a, f.corner).total_cmp(&dist2(*b, f.corner)))
-                .unwrap_or(f.corner);
-            let r = profile::snap(f.r, options.snap);
-            match fillets.iter_mut().find(|g: &&mut FilletGroup| (g.r - r).abs() <= options.snap) {
-                Some(g) => g.edges.push((corner, 0.0)),
-                None => fillets.push(FilletGroup { r, edges: vec![(corner, 0.0)] }),
+            let agreed = format!("faces ({agree} of {} sections agree)", halves.len());
+            let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+            let r = revolve_profile(ctx, &frame, &h)?;
+            if r.bodies.len() == 1 {
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
+                from_faces = Some((h, r, agreed));
+            } else {
+                // Rings joined by material that doesn't turn (spokes, webs): joined by the STL's
+                // own sections across the axis where they cross the gap between the rings.
+                let joined = match &sections {
+                    Ok(secs) => bridge(ctx, secs, &h, &frame, &r.bodies)?,
+                    Err(_) => None,
+                };
+                match joined {
+                    Some(made) => {
+                        bridges = made;
+                        step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
+                        let body = r.bodies.first().cloned().unwrap_or_default();
+                        from_faces = Some((h, Revolved { bodies: vec![body], ..r }, format!("{agreed}; {} rings joined by sections across the axis", 1 + bridges.len().min(1))));
+                    }
+                    None => {
+                        step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                        notes.push(format!("the faces give {} separate rings, and no section across the axis joins them: the profile was voted from sections", r.bodies.len()));
+                    }
+                }
             }
         }
-        loops.push(snapped);
+        Err(why) => notes.push(format!("the profile was voted from sections, not read from faces: {why}")),
     }
-
-    // The profile sketch, on the world plane through the axis when there is one.
-    host::progress(0.45, "Revolving the profile");
-    let at_origin = origin.iter().all(|v| *v == 0.0);
-    let plane = match (at_origin, world_axis(d), world_axis(ex)) {
-        (true, Some(a), Some(b)) => {
-            let mut names = [a, b];
-            names.sort_unstable();
-            json!(format!("{}{}", names[0], names[1]))
+    let (half, revolved, agreed_by) = match (from_faces, voted) {
+        (Some(x), _) => x,
+        (None, Some((h, v))) => {
+            let r = revolve_profile(ctx, &frame, &h)?;
+            (h, r, format!("{v} of {}", halves.len()))
         }
-        _ => json!({"origin": round3(origin), "x_dir": ex, "y_dir": d}),
+        (None, None) => return Err("no profile: none from the faces, and no section through the axis could be read".into()),
     };
+    let Revolved { loops, fillets, sketch_dof: dof, feature, bodies } = revolved;
+    let body = bodies.first().cloned().unwrap_or_else(|| ctx.settings.body_name.clone());
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
-    let sketch = Sketch::open(plane, "Profile")?;
-    for lp in &loops {
-        sketch.draw_mapped(lp, &place)?;
-    }
-    let (sketch_id, dof) = sketch.finish()?;
-    let axis_arg = match (at_origin, world_axis(d)) {
-        (true, Some(name)) => json!(name),
-        _ => json!({"origin": round3(origin), "dir": d}),
-    };
-    let made = step(
-        "solid.revolve",
-        json!({"sketch": sketch_id, "axis": axis_arg, "operation": "new", "body_name": ctx.settings.body_name, "name": "Revolve"}),
-    )?;
-    let body = made["created_bodies"][0].as_str().map_or_else(|| ctx.settings.body_name.clone(), str::to_string);
     let mut features_out = vec![json!({
-        "feature": made["name"],
+        "feature": feature,
         "kind": "revolve",
         "sketch_dof": dof,
         "profile_agreed_by": agreed_by,
         "profile": loops.iter().map(describe_loop).collect::<Vec<_>>(),
         "profiles_read": halves.iter().map(|h| h.iter().map(describe_loop).collect::<Vec<_>>()).collect::<Vec<_>>(),
     })];
+    features_out.extend(bridges);
     if dof != 0 && !crate::features::loose() {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
@@ -147,7 +133,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
 
     // Holes along the axis, off it: read from the sections across the axis, as for 2.5D parts.
     host::progress(0.65, "Reading holes along the axis");
-    match features::read_sections(ctx) {
+    match sections {
         Ok(sections) => {
             let recipe = recipe::build(&sections, options);
             let axis_uv = [geom::dot(origin, ctx.prism.x_dir), geom::dot(origin, ctx.prism.y_dir)];
@@ -189,18 +175,148 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     Ok(Built { body, features: features_out, parameters: params.0, notes })
 }
 
-/// The half profile from the faces turning about the axis, when they close into one: loops that
-/// are apart would revolve into separate bodies (rings joined by spokes, which don't turn).
+/// The half profile from the faces turning about the axis: loops that are apart revolve into
+/// separate bodies (rings joined by spokes, which don't turn), which [`bridge`] joins.
 fn profile_from_faces(ctx: &Context, origin: V3, d: V3) -> Result<Vec<Loop>, String> {
     let all: Vec<usize> = (0..ctx.mesh.triangles.len()).collect();
     let found = crate::rebuild::stl_blends(ctx.mesh, all, crate::blend_build::FACE_WORK);
     let (piece, model, _) = &*found;
     let loops = stlr_core::turn_faces::half_profile(piece, model, origin, d, ctx.settings.tolerance)?;
-    let outer = loops.iter().enumerate().filter(|(i, l)| !loops.iter().enumerate().any(|(j, o)| j != *i && o.contains(l.interior_point()))).count();
-    if outer != 1 {
-        return Err(format!("the faces give {outer} separate profiles, joined by material that doesn't turn"));
-    }
     Ok(loops)
+}
+
+/// What the profile is revolved with: the axis frame and the snapping.
+struct Frame {
+    origin: V3,
+    d: V3,
+    ex: V3,
+    options: Options,
+    band: f64,
+    positions: bool,
+}
+
+/// A revolved profile: its loops as drawn (rounded corners taken out), the corners to round
+/// afterwards, the sketch's degrees of freedom, the feature's name and the bodies it made.
+struct Revolved {
+    loops: Vec<Loop>,
+    fillets: Vec<FilletGroup>,
+    sketch_dof: i64,
+    feature: serde_json::Value,
+    bodies: Vec<String>,
+}
+
+/// Revolves `half` about the axis: its rounded corners taken out for Fillet features, its values
+/// snapped to round numbers.
+fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, String> {
+    let (origin, d, ex, options, band, positions) = (f.origin, f.d, f.ex, f.options, f.band, f.positions);
+    let mut loops = Vec::new();
+    let mut fillets = Vec::new();
+    for lp in half {
+        let (sharp, found) = if lp.circle().is_some() || !ctx.fillets { (lp.clone(), Vec::new()) } else { profile::remove_fillets_keeping(lp, &ctx.keep_arcs) };
+        let moves = options.moves.max(band);
+        let Some(snapped) = profile::snap_loop(&sharp, options.snap, moves, positions).or_else(|| profile::snap_loop(&sharp, 0.0, moves, positions)) else {
+            // Keep the loop as read, rounded corners and all.
+            loops.push(lp.clone());
+            continue;
+        };
+        let joints: Vec<P2> = snapped.segs.iter().map(profile::Seg::end).collect();
+        for f in found {
+            let corner = joints
+                .iter()
+                .copied()
+                .min_by(|a, b| dist2(*a, f.corner).total_cmp(&dist2(*b, f.corner)))
+                .unwrap_or(f.corner);
+            let r = profile::snap(f.r, options.snap);
+            match fillets.iter_mut().find(|g: &&mut FilletGroup| (g.r - r).abs() <= options.snap) {
+                Some(g) => g.edges.push((corner, 0.0)),
+                None => fillets.push(FilletGroup { r, edges: vec![(corner, 0.0)] }),
+            }
+        }
+        loops.push(snapped);
+    }
+
+    // The profile sketch, on the world plane through the axis when there is one.
+    host::progress(0.45, "Revolving the profile");
+    let at_origin = origin.iter().all(|v| *v == 0.0);
+    let plane = match (at_origin, world_axis(d), world_axis(ex)) {
+        (true, Some(a), Some(b)) => {
+            let mut names = [a, b];
+            names.sort_unstable();
+            json!(format!("{}{}", names[0], names[1]))
+        }
+        _ => json!({"origin": round3(origin), "x_dir": ex, "y_dir": d}),
+    };
+    let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
+    let sketch = Sketch::open(plane, "Profile")?;
+    for lp in &loops {
+        sketch.draw_mapped(lp, &place)?;
+    }
+    let (sketch_id, sketch_dof) = sketch.finish()?;
+    let made = step(
+        "solid.revolve",
+        json!({"sketch": sketch_id, "axis": axis_arg(origin, d), "operation": "new", "body_name": ctx.settings.body_name, "name": "Revolve"}),
+    )?;
+    let bodies: Vec<String> = made["created_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    Ok(Revolved { loops, fillets, sketch_dof, feature: made["name"].clone(), bodies })
+}
+
+fn axis_arg(origin: V3, d: V3) -> serde_json::Value {
+    match (origin.iter().all(|v| *v == 0.0), world_axis(d)) {
+        (true, Some(name)) => json!(name),
+        _ => json!({"origin": round3(origin), "dir": d}),
+    }
+}
+
+/// Joins the separate bodies a revolve of rings made (`bodies`) with the STL's own sections
+/// across the axis: each slab whose section has material in a gap between the rings (spokes, a
+/// web) is extruded through its height and joined to them all. The features made, when the
+/// bodies end as one; `None` (with nothing undone: the caller restores) when they don't, or the
+/// sections aren't along the axis.
+fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Frame, bodies: &[String]) -> Result<Option<Vec<serde_json::Value>>, String> {
+    let prism = ctx.prism;
+    if geom::dot(prism.direction.d, f.d) < 1.0 - 1e-9 {
+        return Ok(None);
+    }
+    let h0 = geom::dot(f.origin, f.d);
+    let axis_uv = [geom::dot(f.origin, prism.x_dir), geom::dot(f.origin, prism.y_dir)];
+    let reach = half.iter().flat_map(|l| l.segs.iter().map(|s| s.start()[0])).fold(0.0, f64::max);
+    let covered = |r: f64, h: f64| half.iter().any(|l| l.contains([r, h]));
+    let mut left: Vec<String> = bodies.to_vec();
+    let mut made = Vec::new();
+    for (i, sec) in sections.iter().enumerate() {
+        if left.len() < 2 {
+            break;
+        }
+        let h = 0.5 * (sec.from + sec.to) - h0;
+        // Material in a gap: a section boundary point whose radius no ring covers at this height,
+        // with ring material both inside and outside that radius.
+        let rings: Vec<f64> = (0..=400).map(|k| reach * k as f64 / 400.0).filter(|r| covered(*r, h)).collect();
+        let (Some(lo), Some(hi)) = (rings.first().copied(), rings.last().copied()) else { continue };
+        let in_gap = sec.loops.iter().flat_map(|l| l.segs.iter()).any(|s| {
+            let (a, b) = (s.start(), s.end());
+            let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+            let r = (m[0] - axis_uv[0]).hypot(m[1] - axis_uv[1]);
+            r > lo && r < hi && !covered(r, h) && !covered(r - f.band, h) && !covered(r + f.band, h)
+        });
+        if !in_gap {
+            continue;
+        }
+        let origin = round3(geom::scale(prism.direction.d, 0.5 * (sec.from + sec.to)));
+        let name = format!("Bridge {}", made.len() + 1);
+        let sketch = Sketch::open(json!({"origin": origin, "x_dir": prism.x_dir, "y_dir": prism.y_dir}), &format!("{name} sketch"))?;
+        for lp in &sec.loops {
+            sketch.draw(ctx, lp, 0.5 * (sec.from + sec.to))?;
+        }
+        let (sketch_id, _) = sketch.finish()?;
+        let joined = step(
+            "solid.extrude",
+            json!({"sketch": sketch_id, "distance": crate::rebuild::round_len(sec.to - sec.from), "direction": "symmetric", "operation": "join", "targets": left, "name": name}),
+        )?;
+        let removed: Vec<&str> = joined["removed_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str()).collect()).unwrap_or_default();
+        left.retain(|b| !removed.contains(&b.as_str()));
+        made.push(json!({"feature": joined["name"], "kind": "bridge (section across the axis)", "slab": i + 1, "from_mm": crate::rebuild::round_len(sec.from), "to_mm": crate::rebuild::round_len(sec.to)}));
+    }
+    Ok((left.len() == 1).then_some(made))
 }
 
 fn dist2(a: P2, b: P2) -> f64 {

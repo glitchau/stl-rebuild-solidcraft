@@ -719,7 +719,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 5.5,
+  "seconds": 5.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -847,7 +847,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 24853.25856852194
      },
-     "ms": 239.6,
+     "ms": 223.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -908,7 +908,7 @@
    "p95_mm": 0.00840338537474786,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:56:26"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "v-pulley",
@@ -939,7 +939,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0013/0.0017 mm; 0 residual regions",
-  "seconds": 4.3,
+  "seconds": 4.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -1083,7 +1083,7 @@
    "p95_mm": 0.00804650909901624,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:56:26"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "stepped-shaft",
@@ -1117,7 +1117,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 6.2,
+  "seconds": 6.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -1248,7 +1248,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40520.6953829157
      },
-     "ms": 41.5,
+     "ms": 41.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -1311,7 +1311,7 @@
    "p95_mm": 0.012545067054768502,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:56:26"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "pillow-block",
@@ -6893,7 +6893,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 2.2,
+  "seconds": 2.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -6981,21 +6981,21 @@
    "deviation": {
     "faces_measured_exactly": 5,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.001056964189372191,
+    "rebuilt_mesh_chord_mm": 0.001721089663134038,
     "rebuilt_to_stl": {
      "at": [
-      -13.410186,
-      1.25,
-      -6.720633
+      0.584054,
+      0.75,
+      -6.473707
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.0075668798360011835,
-     "mean_mm": 0.0012955048950336885,
-     "p50_mm": 4.717860154276829e-07,
-     "p95_mm": 0.004384682164040497,
-     "p99_mm": 0.005052035485838406,
-     "samples": 8448
+     "max_mm": 0.0072776050159686426,
+     "mean_mm": 0.0010776411414659263,
+     "p50_mm": 3.063280256121459e-07,
+     "p95_mm": 0.004592627604575803,
+     "p99_mm": 0.005307417829637199,
+     "samples": 6724
     },
     "stl_facet_sag_mm": 0.007185352843380066,
     "stl_to_rebuilt": {
@@ -7026,10 +7026,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.004384682164040497,
+   "p95_mm": 0.004592627604575803,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "flatted-spacer",
@@ -7289,7 +7289,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0008/0.0012/0.0012 mm; 0 residual regions",
-  "seconds": 4.5,
+  "seconds": 4.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -7381,21 +7381,21 @@
    "deviation": {
     "faces_measured_exactly": 7,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.013976262863848064,
+    "rebuilt_mesh_chord_mm": 0.016442662192762428,
     "rebuilt_to_stl": {
      "at": [
-      -0.272945,
-      9.0,
-      -2.974958
+      9.454472,
+      9.599627,
+      -11.645298
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.01179328854134212,
-     "mean_mm": 0.0022052829893708546,
-     "p50_mm": 0.001321874128370428,
-     "p95_mm": 0.007991828739304,
-     "p99_mm": 0.009634226940877417,
-     "samples": 9822
+     "max_mm": 0.009807000857140202,
+     "mean_mm": 0.0025403435889054145,
+     "p50_mm": 0.0016300815514853845,
+     "p95_mm": 0.008416615642647748,
+     "p99_mm": 0.009480838491824713,
+     "samples": 8889
     },
     "stl_facet_sag_mm": 0.008720451573021037,
     "stl_to_rebuilt": {
@@ -7407,7 +7407,7 @@
      "beyond": 0,
      "beyond_share": 0.0,
      "max_mm": 0.0012440490722660513,
-     "mean_mm": 0.0005674766842643037,
+     "mean_mm": 0.0005674771984315992,
      "p50_mm": 0.0008427421947097002,
      "p95_mm": 0.001241544083818269,
      "p99_mm": 0.0012429339054982336,
@@ -7426,10 +7426,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.007991828739304,
+   "p95_mm": 0.008416615642647748,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "keyed-pulley",
@@ -7460,7 +7460,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 3.2,
+  "seconds": 3.3,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "turned",
@@ -7569,9 +7569,9 @@
      "beyond": 142,
      "beyond_share": 0.015725359911406424,
      "max_mm": 0.599999721605045,
-     "mean_mm": 0.007650819207470144,
-     "p50_mm": 0.0005096740673946684,
-     "p95_mm": 0.009986394023302507,
+     "mean_mm": 0.008024371744974442,
+     "p50_mm": 0.0008970641657619984,
+     "p95_mm": 0.010457758267469962,
      "p99_mm": 0.2249998956018917,
      "samples": 9030
     },
@@ -7604,10 +7604,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.009986394023302507,
+   "p95_mm": 0.010457758267469962,
    "beyond_share": 0.015725359911406424
   },
-  "plugin_zip_time": "2026-12-03 15:50:24"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "keyed-shaft",
@@ -7640,7 +7640,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 3.9,
+  "seconds": 4.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -7762,14 +7762,14 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23116.74057565291
      },
-     "ms": 18.7,
+     "ms": 18.5,
      "name": "z_pocket_1_depth +10%",
      "ok": true
     }
    ]
   },
   "notes": [
-   "material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average (0.0810 mm against 0.0808 mm), so it is not a straight prism",
+   "material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average (0.0815 mm against 0.0812 mm), so it is not a straight prism",
    "outline trim(s) from the Y side were tried and taken out again: they made the rebuild no closer to the STL",
    "1 feature(s) from the Z side"
   ],
@@ -7780,17 +7780,17 @@
     "rebuilt_mesh_chord_mm": 0.0349467771091332,
     "rebuilt_to_stl": {
      "at": [
-      0.5,
-      -0.727852,
-      -7.433222
+      46.336791,
+      -4.514411,
+      6.604552
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.02175033420651429,
-     "mean_mm": 0.00281257003153979,
-     "p50_mm": 0.0026621549834691463,
-     "p95_mm": 0.007727856836862613,
-     "p99_mm": 0.009834524049082213,
+     "max_mm": 0.011453888328032439,
+     "mean_mm": 0.0026451575475377517,
+     "p50_mm": 0.0027203157331246695,
+     "p95_mm": 0.006278751715603083,
+     "p99_mm": 0.008881612152095058,
      "samples": 6403
     },
     "stl_facet_sag_mm": 0.010893553268436662,
@@ -7822,10 +7822,10 @@
    "flex": 1,
    "flex_ok": 1,
    "slab_fallback": false,
-   "p95_mm": 0.007727856836862613,
+   "p95_mm": 0.006278751715603083,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:50:24"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "hex-bolt-blank",
@@ -8433,7 +8433,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 46.7,
+  "seconds": 45.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -8530,7 +8530,7 @@
    "deviation": {
     "faces_measured_exactly": 6,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.008982049649780648,
+    "rebuilt_mesh_chord_mm": 0.028018376790235496,
     "rebuilt_to_stl": {
      "at": [
       4.242641,
@@ -8539,12 +8539,12 @@
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.018761533879100248,
-     "mean_mm": 0.003630769742539597,
-     "p50_mm": 0.0029867876354723938,
-     "p95_mm": 0.009596603953273275,
-     "p99_mm": 0.012438009926039238,
-     "samples": 11983
+     "max_mm": 0.018761533879099613,
+     "mean_mm": 0.004048995760161807,
+     "p50_mm": 0.0033941877619583336,
+     "p95_mm": 0.010141940535245985,
+     "p99_mm": 0.013133208564741747,
+     "samples": 8216
     },
     "stl_facet_sag_mm": 0.017045180776442237,
     "stl_to_rebuilt": {
@@ -8556,7 +8556,7 @@
      "beyond": 0,
      "beyond_share": 0.0,
      "max_mm": 2.3486839317274813e-06,
-     "mean_mm": 3.8933103741972103e-07,
+     "mean_mm": 3.893406028005463e-07,
      "p50_mm": 2.2318594439241224e-07,
      "p95_mm": 1.3138330286223534e-06,
      "p99_mm": 1.8284172934581458e-06,
@@ -8575,10 +8575,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.009596603953273275,
+   "p95_mm": 0.010141940535245985,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "round-end-pin",
@@ -8609,7 +8609,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 2.9,
+  "seconds": 3.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -8697,21 +8697,21 @@
    "deviation": {
     "faces_measured_exactly": 6,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.010680137346273292,
+    "rebuilt_mesh_chord_mm": 0.020459788261679417,
     "rebuilt_to_stl": {
      "at": [
-      4.184978,
-      8.0,
-      -2.736049
+      4.381567,
+      5.75,
+      -2.408707
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.009327751632217501,
-     "mean_mm": 0.002699928210690066,
-     "p50_mm": 0.002378427500184162,
-     "p95_mm": 0.0063227434493823035,
-     "p99_mm": 0.008092044682463717,
-     "samples": 9730
+     "max_mm": 0.009604649484302858,
+     "mean_mm": 0.0033340689756973674,
+     "p50_mm": 0.003088226646323316,
+     "p95_mm": 0.006972814622742769,
+     "p99_mm": 0.00831714638911178,
+     "samples": 8930
     },
     "stl_facet_sag_mm": 0.009197009474895879,
     "stl_to_rebuilt": {
@@ -8742,10 +8742,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.0063227434493823035,
+   "p95_mm": 0.006972814622742769,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "open-box",
@@ -9060,10 +9060,10 @@
    }
   },
   "plugin_summary": "drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 90.8% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 90.8% of the surface; this version needs 70%)",
-  "seconds": 0.3,
+  "seconds": 0.4,
   "status": "failed",
   "error": "drafted-boss: FAILED error: step 1 (plugin.run): STL Rebuild does not support this: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 90.8% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 90.8% of the surface; this version needs 70%)",
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:19:26"
  },
  {
   "part": "chamfered-cube",
@@ -11870,7 +11870,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 3.9,
+  "seconds": 4.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -11966,21 +11966,21 @@
    "deviation": {
     "faces_measured_exactly": 11,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.0060217414087985885,
+    "rebuilt_mesh_chord_mm": 0.009805400217868658,
     "rebuilt_to_stl": {
      "at": [
-      -5.841256,
-      0.8,
-      -1.371031
+      3.535534,
+      21.0,
+      -3.535534
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.006877823877728955,
-     "mean_mm": 0.0014050627200200634,
-     "p50_mm": 0.0011017458366471362,
-     "p95_mm": 0.004302345525746333,
-     "p99_mm": 0.005609916856011616,
-     "samples": 22196
+     "max_mm": 0.006699604686368968,
+     "mean_mm": 0.0017705966282248915,
+     "p50_mm": 0.0015673901764022438,
+     "p95_mm": 0.004680139159718596,
+     "p99_mm": 0.005659162382638752,
+     "samples": 12614
     },
     "stl_facet_sag_mm": 0.005997144917778474,
     "stl_to_rebuilt": {
@@ -11992,8 +11992,8 @@
      "beyond": 0,
      "beyond_share": 0.0,
      "max_mm": 8.041689091790481e-07,
-     "mean_mm": 1.2843409498355488e-07,
-     "p50_mm": 6.952019049322189e-08,
+     "mean_mm": 1.2979140408339967e-07,
+     "p50_mm": 7.13962058362938e-08,
      "p95_mm": 3.883607311294668e-07,
      "p99_mm": 4.4897047857261896e-07,
      "samples": 12393
@@ -12011,10 +12011,10 @@
    "flex": 0,
    "flex_ok": 0,
    "slab_fallback": false,
-   "p95_mm": 0.004302345525746333,
+   "p95_mm": 0.004680139159718596,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "u-handle",
@@ -18096,7 +18096,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of STL vertices; p50/p95/p99 0.0000/0.0000/0.0000 mm; 0 residual regions",
-  "seconds": 5.9,
+  "seconds": 6.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -18236,7 +18236,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13858.157008433504
      },
-     "ms": 102.1,
+     "ms": 104.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -18256,7 +18256,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13859.222839418377
      },
-     "ms": 52.7,
+     "ms": 54.8,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -18270,21 +18270,21 @@
    "deviation": {
     "faces_measured_exactly": 13,
     "points_measured_by_mesh": 0,
-    "rebuilt_mesh_chord_mm": 0.008332017413610475,
+    "rebuilt_mesh_chord_mm": 0.018778268321072843,
     "rebuilt_to_stl": {
      "at": [
-      -2.895739,
-      49.0,
-      -8.521426
+      -8.652591,
+      42.25,
+      -2.476424
      ],
      "beyond": 0,
      "beyond_share": 0.0,
-     "max_mm": 0.01084783711131619,
-     "mean_mm": 0.0024428290098681207,
-     "p50_mm": 0.0019762627559625013,
-     "p95_mm": 0.005991056684510203,
-     "p99_mm": 0.007988873666647089,
-     "samples": 9211
+     "max_mm": 0.010583255238714543,
+     "mean_mm": 0.0023270192113347818,
+     "p50_mm": 0.002135635524049543,
+     "p95_mm": 0.006397816375629128,
+     "p99_mm": 0.008591977726452623,
+     "samples": 7352
     },
     "stl_facet_sag_mm": 0.009660433100245669,
     "stl_to_rebuilt": {
@@ -18296,9 +18296,9 @@
      "beyond": 0,
      "beyond_share": 0.0,
      "max_mm": 1.6447152724197167e-06,
-     "mean_mm": 5.2534010655424e-07,
-     "p50_mm": 5.680012424846836e-07,
-     "p95_mm": 8.516715830353405e-07,
+     "mean_mm": 5.278077194735026e-07,
+     "p50_mm": 5.708275175875244e-07,
+     "p95_mm": 8.534803903614829e-07,
      "p99_mm": 1.019564848547816e-06,
      "samples": 11875
     }
@@ -18315,10 +18315,10 @@
    "flex": 2,
    "flex_ok": 2,
    "slab_fallback": false,
-   "p95_mm": 0.005991056684510203,
+   "p95_mm": 0.006397816375629128,
    "beyond_share": 0.0
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:24:47"
  },
  {
   "part": "l-bracket-blends",
@@ -19433,7 +19433,7 @@
    }
   },
   "plugin_summary": "    extra        1.94 mm2, max 0.447 mm at [-5.609889, -9.19769, 14.553418], box [-6.350412, -9.77001, 14.394348]..[-3.326459, -8.329392, 14.825283]",
-  "seconds": 1.2,
+  "seconds": 1.3,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "features",
@@ -19539,7 +19539,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 10904.188294592452
      },
-     "ms": 6.7,
+     "ms": 7.0,
      "name": "base_height +10%",
      "ok": true
     }
@@ -19560,10 +19560,10 @@
      "beyond": 90,
      "beyond_share": 0.013017066820943014,
      "max_mm": 0.775703708585414,
-     "mean_mm": 0.007874306375069211,
+     "mean_mm": 0.007874306375069178,
      "p50_mm": 3.805992072614117e-07,
      "p95_mm": 0.0024317417380662803,
-     "p99_mm": 0.28267866188698043,
+     "p99_mm": 0.2826786618869789,
      "samples": 6914
     },
     "stl_facet_sag_mm": 0.1910159615884116,
@@ -19879,7 +19879,7 @@
    "p95_mm": 0.0024317417380662803,
    "beyond_share": 0.02939166097060834
   },
-  "plugin_zip_time": "2026-12-03 15:45:45"
+  "plugin_zip_time": "2026-12-03 16:19:26"
  },
  {
   "part": "ridge-round",

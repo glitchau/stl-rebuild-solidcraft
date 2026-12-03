@@ -6,9 +6,9 @@ As of 2026-12-03. A copy of the shared status doc, kept in step with it.
 
 Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 are not started. The plugin (v0.8.0 on SolidCraft 0.54.0) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts.
 
-- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, and HYDRO_5 is back within tolerance.
+- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%.
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Not pushed:** the last three commits, including today's Phase 2 work (committed locally).
+- **Not pushed:** the last four commits, including today's Phase 2 work (committed locally).
 
 ## Priority key
 
@@ -37,7 +37,7 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | 1 | WP1.3 | Speed and memory | Partly done | P4 |
 | 2 | WP2.1 | 2.5D sections from wall faces (exact outlines) | Not started | P2 |
 | 2 | WP2.2 | Other sides from faces (keyed-pulley's keyway) | Not started | P2 |
-| 2 | WP2.3 | Turned profile from faces: multi-ring parts joined by spokes (HYDRO_6_1), meshes that break the face model (HYDRO_5) | Partly done | P1 |
+| 2 | WP2.3 | Turned profile from faces: done for one ring and for rings joined by spokes; left: meshes that break the face model (HYDRO_5) | Partly done | P1 |
 | 2 | WP2.4 | Sharp levels (rounds no longer split slabs) | Not started | P3 |
 | 3 | WP3.1 | Blend recognition (fillets, chamfers, variable, setbacks) | Done |  |
 | 3 | WP3.2 | Blend order: rules R2–R7 and trials where ambiguous | Partly done | P2 |
@@ -70,20 +70,20 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | perno stond | sides | outside | 61% | 1.64 | Blends on an over-split mesh | P2 |
 | 18 DP | sides | outside | 46% | 8.30 | Side features, residual loop | P3 |
 | 20mm | sides | outside | 41% | 6.32 | Side features, residual loop | P3 |
-| HYDRO_6_1 | turned | outside | 38% | 3.22 | Two rings joined by spokes; 54-hole pattern | P1 |
 | Dyson V7 wall mount | sides | outside | 13% | 9.55 | Side features | P2 |
 | HYDRO_4 | turned | outside | 10% | 2.51 | Lugs and slots off the profile; turned blends | P1 |
+| HYDRO_6_1 | turned | outside | 1% | 2.60 | Three lugs and small windows near the top | P2 |
 | HYDRO_5 | turned | within | 0% | 0.008 | – |  |
 | Extruder Cable Holder MK3 | features | within | 0% | 0.011 | – |  |
 
-All re-run with today's changes: unchanged except perno stond, which took a different tree (volume error 2.30% → 1.59%, worst point 1.22 → 1.64 mm).
+HYDRO_6_1 now revolves its exact rings and joins them with its own sections across the axis, and its 54-hole pattern is drilled. perno stond took a different tree today (volume error 2.30% → 1.59%, worst point 1.22 → 1.64 mm).
 
 ## Recommended next steps
 
 The P1 items first, in this order; each is roughly one session.
 
-1. **Push the three local commits** when you say so (goldens 75 of 80, user STLs checked).
-2. **WP2.3, multi-ring turned parts (P1):** revolve rings joined by spokes as one body, then add the spokes (HYDRO_6_1).
-3. **WP3.4, blends on the turned route (P1):** turned profiles' fillets and chamfers become features (HYDRO_4, HYDRO_5).
-4. **WP8.1, your STLs (P1):** classify each one's off regions and fix what the phases above cover.
+1. **Push the four local commits** when you say so (goldens 75 of 80, user STLs checked).
+2. **WP3.4, blends on the turned route (P1):** turned profiles' fillets and chamfers become features (HYDRO_4, HYDRO_5).
+3. **WP8.1, HYDRO_4 (P1):** the lugs and slots that leave 10% of it off.
+4. **WP8.1, your other STLs (P1):** classify each one's off regions and fix what the phases above cover.
 5. **Then the P2 items:** WP2.1/2.2 (exact outlines from faces, keyed-pulley), turned features about tilted axes (HYDRO_1), blend order rules, draft and shell (drafted-boss, enclosure-lid), and the residual loop.

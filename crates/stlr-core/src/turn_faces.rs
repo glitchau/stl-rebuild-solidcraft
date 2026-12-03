@@ -350,7 +350,28 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
                 }
             }
         }
-        let over = at.iter().find(|v| v.len() > 2).and_then(|v| v.iter().copied().min_by(|a, b| pieces.get(*a).map_or(0.0, |p| p.covered).total_cmp(&pieces.get(*b).map_or(0.0, |p| p.covered))));
+        // At a junction, the way out whose path (on to the next junction) is least covered at its
+        // weakest piece: a lug's walls are partial all along, a ring's wall only where the lugs
+        // stand on it (the user's HYDRO_6_1: 0.30 against 0.40, where the single least covered
+        // piece at the junction was the ring's).
+        let path = |j: usize, k: usize| -> f64 {
+            let cov = |k: usize| pieces.get(k).map_or(0.0, |p| p.covered);
+            let mut score = cov(k);
+            let (mut node, mut piece) = (j, k);
+            for _ in 0..pieces.len() {
+                let Some(p) = pieces.get(piece) else { break };
+                node = if p.a == node { p.b } else { p.a };
+                let Some(v) = at.get(node) else { break };
+                if node == j || v.len() != 2 {
+                    break;
+                }
+                let Some(&next) = v.iter().find(|x| **x != piece) else { break };
+                piece = next;
+                score = score.min(cov(piece));
+            }
+            score
+        };
+        let over = at.iter().enumerate().find(|(_, v)| v.len() > 2).and_then(|(j, v)| v.iter().copied().min_by(|a, b| path(j, *a).total_cmp(&path(j, *b))));
         let hanging = || at.iter().enumerate().find(|(n, v)| *n < corners && v.len() == 1).and_then(|(_, v)| v.first().copied());
         match hanging().or(over) {
             Some(k) => {
