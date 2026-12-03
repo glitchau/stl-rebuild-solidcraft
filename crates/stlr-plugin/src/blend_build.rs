@@ -35,7 +35,7 @@ use crate::rebuild::{Context, StlBlends, round_len, round3};
 /// the STL near the edges off it). Every golden part's whole model needs at most 14.2 million
 /// (block-setback-corners, whose G2 patches are left freeform). Past it the model is incomplete
 /// and the cap edges are rounded as before (`rounds.rs`).
-const FACE_WORK: u64 = 16_000_000;
+pub const FACE_WORK: u64 = 16_000_000;
 
 /// What one level's group would build: kind and sizes (snapped), and the blends in it; for a
 /// variable fillet, where its first radius is (the start of its sharp edge).

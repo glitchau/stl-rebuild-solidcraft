@@ -193,6 +193,19 @@ pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<
     Some(if exact.is_finite() { (exact, true) } else { ((mesh_d - chord).max(0.0), false) })
 }
 
+/// `p`, a point of a body's mesh made with chord tolerance `chord`, moved onto the nearest of
+/// the body's exact surfaces within that chord (itself when none is): a facet's middle lies
+/// inside a curved face by up to the chord, and measured as it is it makes the body look
+/// farther from what it is compared with the coarser its mesh.
+pub fn onto(p: V3, surfaces: &[Surface], chord: f64) -> V3 {
+    surfaces
+        .iter()
+        .map(|s| (s.distance(p), s))
+        .filter(|(d, _)| *d <= chord + 1e-6)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(p, |(_, s)| s.project(p))
+}
+
 /// [`distance`] for many points, summed up.
 pub fn one_way_exact(points: &[V3], tree: &Tree, surfaces: &[Surface], chord: f64, tolerance: f64) -> OneWay {
     OneWay::of(points.iter().filter_map(|&p| Some((p, distance(p, tree, surfaces, chord)?.0))), tolerance)
@@ -219,6 +232,14 @@ mod tests {
 
     use super::*;
     use crate::mesh::tests::box_soup;
+
+    #[test]
+    fn a_facet_point_goes_onto_its_cylinder_and_a_far_one_stays() {
+        let c = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 5.0 };
+        let p = onto([4.99, 0.0, 1.0], std::slice::from_ref(&c), 0.02);
+        assert!((p[0] - 5.0).abs() < 1e-12 && p[1].abs() < 1e-12 && (p[2] - 1.0).abs() < 1e-12, "{p:?}");
+        assert_eq!(onto([4.9, 0.0, 1.0], &[c], 0.02), [4.9, 0.0, 1.0]);
+    }
 
     #[test]
     fn repeated_surfaces_count_once() {

@@ -933,3 +933,44 @@ open.
       million residuals (Nut: 440 cones and 576 tori, likely a thread). Out of v1's scope.
     The 18 DP slowdown seen (79 → 207 s) was the machine's load: with and without the blend
     builder it takes 110 and 111 s.
+141. **WP2.3: a turned part's half profile is read from its faces; the sections' vote is the
+    fallback.** *(2026-12-03)* `stlr_core::turn_faces::half_profile`.
+    - **Which faces:** coaxial cylinders (constant radius), planes square to the axis (constant
+      height), coaxial cones (a slanted line, the nappe set from the face's vertices), coaxial
+      tori and spheres centred on the axis (arcs). Faces on one curve whose extents meet are one
+      group; a group counts only if its vertices reach 24 of 36 sectors round the axis, so lug,
+      slot and hole walls take no part.
+    - **Corners** are where two groups' edges are, clustered (two faces may meet more than once):
+      on a CAD STL those vertices lie on both surfaces, so the corners are exact (the goldens'
+      to 1e-7 mm). A corner off either curve by more than the tolerance is an error.
+    - **Pieces:** each group is cut at its corners (and where its curve reaches the axis), and a
+      piece is kept when its faces cover at least 20% of the surface it turns into (area by
+      sub-triangle samples, 16 to a triangle: a disk fanned from its rim has no middle near the
+      axis). A band of spokes covers less.
+    - **Junctions:** where lugs or slots leave a corner on three pieces, pieces left hanging go
+      first, then the least covered piece at the junction. (Junctions first wiped HYDRO_6_1's
+      outer loop through a chain of hanging pieces.)
+    - **Walk:** chains from axis end to axis end, closed along the axis, then closed loops.
+    - **Use:** the turned route takes the faces' profile when it is one loop (or loops inside
+      one): separate loops would revolve into separate bodies (HYDRO_6_1's two rings joined by
+      spokes), so the vote is kept there and the report says why. The face model is the run's
+      shared one (`stl_blends`, budget `FACE_WORK`), so the blend builder reuses it.
+    - **Natively:** all 12 turned goldens with an axis read exactly; drafted-boss now has none
+      (it is a square plate with a boss, not a turned part: the vote's profile was wrong).
+      HYDRO_4 reads as one 22-segment loop where only 3 of 8 sections agreed. HYDRO_5 fails:
+      its mesh has triangles running from the bottom face across the r 37.5 cylinder into the
+      fillet, so the face model has no such cylinder (a mesh that isn't face-conforming there).
+142. **The rebuilt mesh is refined only while under 2/7 of SolidCraft's 16,384-triangle cap
+    (was 40%).** *(2026-12-03)* With WP2.3 keyed-shaft's rebuild became exact (radius 8 rather
+    than 8.0000006), and a 15%-finer step took its mesh from about 6,500 to 17,770 triangles:
+    a refused `model.mesh` ends the run. The golden's own original does the same (1,896 → 5,666
+    between chords 0.045 and 0.038 mm, 7,696 → 19,196 later): SolidCraft's tessellation jumps,
+    up to ×3 per step. `model.mesh` has no cap of its own to ask for. A step may now multiply the
+    count by 3.5 before it can go over. The checks run on meshes of roughly 4,700–16,000.
+143. **The check measures rebuilt → STL from the rebuild's exact surfaces, not its facets.**
+    *(2026-12-03)* Each point of the rebuilt mesh (with long triangles split) is moved onto the
+    nearest of the body's own surfaces within the chord (`surface::onto`) before its distance to
+    the STL is taken. A facet's middle lies inside a curved face by up to the chord, so with
+    decision 142's coarser meshes HYDRO_5 (the same geometry: identical volume) went from 0.036
+    to 0.064 mm and outside the 0.05 tolerance; measured from the surfaces it is 0.0083 mm. The
+    STL → rebuilt direction already used the exact surfaces.

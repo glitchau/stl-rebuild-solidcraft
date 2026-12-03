@@ -977,7 +977,10 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
             .filter_map(|(_, t)| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
             .fold(0.0, f64::max)
     };
-    let rebuilt_to_stl = deviation::one_way(&deviation::vertices(&rebuilt_tris), &stl_tree(mesh), tolerance + sag);
+    // Measured from the rebuild's exact surfaces, not its facets: the mesh's chord then doesn't
+    // count against it (HYDRO_5 went from 0.036 to 0.064 mm with a coarser mesh, decision 143).
+    let rebuilt_points: Vec<V3> = deviation::vertices(&rebuilt_tris).into_iter().map(|p| surface::onto(p, &surfaces, chord)).collect();
+    let rebuilt_to_stl = deviation::one_way(&rebuilt_points, &stl_tree(mesh), tolerance + sag);
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
     let one = |w: &OneWay| {
         json!({
@@ -1074,15 +1077,18 @@ fn rebuilt_mesh(body: &str, tolerance: f64, size: f64) -> Result<(Vec<[V3; 3]>, 
     // SolidCraft refuses a mesh over 16,384 triangles, and that refusal ends the run. Counts
     // don't follow the chord smoothly (perno stond: 23,838 from a straight-line guess;
     // boss-fillet-chamfer 18,160 and slot-round-and-chamfer 16,608 from guards predicting 15,000
-    // with the chord ratio to the power 1.5, then 2). So the chord is refined in small steps, at
-    // most 15% finer each, and only while the last reply was under 40% of the budget: one step
-    // would have to multiply the count by 2.5 to go over.
+    // with the chord ratio to the power 1.5, then 2). Nor does one small step keep it small: the
+    // keyed shaft's exact body goes from 1,896 to 5,666 triangles between chords of 0.045 and
+    // 0.038 mm, and from 7,696 to 19,196 a little finer (a 6,500 reply became 17,770 in the
+    // plugin). So the chord is refined in small steps, at most 15% finer each, and only while the
+    // last reply was under 2/7 of the budget: one step would have to multiply the count by 3.5
+    // to go over.
     const BUDGET: f64 = 16_384.0;
     let coarse = (size * 2e-3).max(tolerance).clamp(0.001, 1.0);
     let target = (0.02 * tolerance).max(0.001);
     let mut chord = coarse;
     let mut tris = mesh_reply(body, chord)?;
-    while chord > 1.01 * target && 2.5 * tris.len() as f64 <= BUDGET {
+    while chord > 1.01 * target && 3.5 * tris.len() as f64 <= BUDGET {
         // Where the straight-line guess (toward 8,000) is gentler, go there. Fewer triangles
         // check less (golden keyed-pulley's 0.6 mm keyway trim passed at about 5,000).
         let guess = (chord * tris.len() as f64 / 8_000.0).max(target);

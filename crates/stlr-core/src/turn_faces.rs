@@ -1,0 +1,501 @@
+//! A turned part's half profile from its faces (E4, WP2.3): each face that turns all the way
+//! round the axis is one exact segment in (radius, height). A coaxial cylinder is a line at
+//! constant radius, a plane square to the axis a line at constant height, a coaxial cone a
+//! slanted line, a coaxial torus or a sphere centred on the axis an arc. The segments are chained
+//! through the face graph, and their ends are where the faces meet: on a CAD STL the vertices of
+//! that edge lie on both surfaces, so the corner is exact. Faces that don't turn all the way
+//! round (holes, lugs, flats, keyways) take no part.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::faces::FaceModel;
+use crate::geom::{self, V3};
+use crate::mesh::Mesh;
+use crate::profile::{Loop, P2, Seg};
+use crate::surface::Surface;
+
+/// How many angular bins round the axis a face's vertices must reach (of [`BINS`]) to turn all
+/// the way round: holes and slots through it leave gaps, lugs and flats cover a part only.
+const BINS: usize = 36;
+const FULL_BINS: usize = 24;
+
+/// The middles of a triangle's 16 sub-triangles (4 to a side), as (u, v) along its two sides
+/// from the first corner.
+const SUBS: [(f64, f64); 16] = {
+    let mut out = [(0.0, 0.0); 16];
+    let mut k = 0;
+    let mut i = 0;
+    while i < 4 {
+        let mut j = 0;
+        while i + j < 4 {
+            // The upright sub-triangle at (i, j), then the inverted one beside it.
+            out[k] = ((3 * i + 1) as f64 / 12.0, (3 * j + 1) as f64 / 12.0);
+            k += 1;
+            if i + j < 3 {
+                out[k] = ((3 * i + 2) as f64 / 12.0, (3 * j + 2) as f64 / 12.0);
+                k += 1;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+};
+
+/// A profile curve: where a face lies in (radius, height).
+#[derive(Debug, Clone, Copy)]
+enum Curve {
+    /// Constant height (a plane square to the axis).
+    Height(f64),
+    /// Constant radius (a coaxial cylinder).
+    Radius(f64),
+    /// A slanted line through the axis at height `h` along the unit direction `u` (a cone):
+    /// `u[1]`'s sign is whichever nappe the face is on, set from its vertices.
+    Slant { h: f64, u: P2 },
+    /// A circle about `c` (a torus, or a sphere centred on the axis).
+    Round { c: P2, r: f64 },
+}
+
+impl Curve {
+    fn distance(&self, p: P2) -> f64 {
+        match *self {
+            Curve::Height(h) => (p[1] - h).abs(),
+            Curve::Radius(r) => (p[0] - r).abs(),
+            Curve::Slant { h, u } => (p[0] * u[1] - (p[1] - h) * u[0]).abs(),
+            Curve::Round { c, r } => ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs(),
+        }
+    }
+
+    /// Where `p` is along the curve: radius, height, distance from the axis, or the angle about
+    /// the circle's centre measured from `mid` (so an arc never wraps round).
+    fn param(&self, p: P2, mid: P2) -> f64 {
+        match *self {
+            Curve::Height(_) => p[0],
+            Curve::Radius(_) => p[1],
+            Curve::Slant { h, u } => p[0] * u[0] + (p[1] - h) * u[1],
+            Curve::Round { c, .. } => {
+                let (v, m) = ([p[0] - c[0], p[1] - c[1]], [mid[0] - c[0], mid[1] - c[1]]);
+                (m[0] * v[1] - m[1] * v[0]).atan2(m[0] * v[0] + m[1] * v[1])
+            }
+        }
+    }
+
+    fn same(&self, other: &Curve, tol: f64) -> bool {
+        match (*self, *other) {
+            (Curve::Height(a), Curve::Height(b)) | (Curve::Radius(a), Curve::Radius(b)) => (a - b).abs() <= tol,
+            (Curve::Slant { h: a, u: ua }, Curve::Slant { h: b, u: ub }) => (a - b).abs() <= tol && (ua[0] * ub[1] - ua[1] * ub[0]).abs() <= 1e-4,
+            (Curve::Round { c: a, r: ra }, Curve::Round { c: b, r: rb }) => (a[0] - b[0]).hypot(a[1] - b[1]) <= tol && (ra - rb).abs() <= tol,
+            _ => false,
+        }
+    }
+
+    /// Where the curve meets the axis nearest `near`, if it does.
+    fn on_axis(&self, near: P2) -> Option<P2> {
+        match *self {
+            Curve::Height(h) => Some([0.0, h]),
+            Curve::Slant { h, .. } => Some([0.0, h]),
+            Curve::Round { c, r } if c[0].abs() < r => {
+                let dh = (r * r - c[0] * c[0]).sqrt();
+                let (lo, hi) = ([0.0, c[1] - dh], [0.0, c[1] + dh]);
+                Some(if (near[1] - lo[1]).abs() < (near[1] - hi[1]).abs() { lo } else { hi })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The curve a surface traces in (radius, height) about the axis through `origin` along `d`,
+/// when it turns about that axis (within `tol`).
+fn curve(s: &Surface, origin: V3, d: V3, tol: f64) -> Option<Curve> {
+    let parallel = |a: V3| geom::norm(geom::cross(a, d)) <= 1e-3;
+    let rh = |p: V3| -> P2 {
+        let w = geom::sub(p, origin);
+        let h = geom::dot(w, d);
+        [geom::norm(geom::sub(w, geom::scale(d, h))), h]
+    };
+    match *s {
+        Surface::Plane { point, normal } => parallel(normal).then(|| Curve::Height(rh(point)[1])),
+        Surface::Cylinder { origin: o, axis, radius } => (parallel(axis) && rh(o)[0] <= tol).then_some(Curve::Radius(radius)),
+        Surface::Cone { apex, axis, half_angle } => {
+            if !parallel(axis) || rh(apex)[0] > tol {
+                return None;
+            }
+            // Which nappe (up or down from the apex) is set from the face's vertices.
+            Some(Curve::Slant { h: rh(apex)[1], u: [half_angle.sin(), half_angle.cos()] })
+        }
+        Surface::Torus { centre, axis, major, minor } => {
+            (parallel(axis) && rh(centre)[0] <= tol).then(|| Curve::Round { c: [major, rh(centre)[1]], r: minor })
+        }
+        Surface::Sphere { centre, radius } => (rh(centre)[0] <= tol).then(|| Curve::Round { c: [0.0, rh(centre)[1]], r: radius }),
+    }
+}
+
+/// Where two groups (by index) meet: their shared edges' points in (radius, height).
+type Meets = HashMap<(usize, usize), Vec<P2>>;
+
+fn rh_of(p: V3, origin: V3, d: V3) -> P2 {
+    let w = geom::sub(p, origin);
+    let h = geom::dot(w, d);
+    [geom::norm(geom::sub(w, geom::scale(d, h))), h]
+}
+
+/// A group of faces on one profile curve, which together turn all the way round.
+struct Turn {
+    curve: Curve,
+    faces: Vec<usize>,
+    /// Their vertices in (radius, height).
+    points: Vec<P2>,
+    /// Their triangles' middles in (radius, height), and areas.
+    middles: Vec<(P2, f64)>,
+    /// The mean of `points`.
+    mid: P2,
+    lo: P2,
+    hi: P2,
+}
+
+fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec<Turn>, Meets) {
+    let (ex, ey) = crate::prism::sketch_frame(d);
+    let rh = |p: V3| rh_of(p, origin, d);
+
+    // The faces on a curve about the axis, grouped by curve where their extents meet.
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut bins: Vec<[bool; BINS]> = Vec::new();
+    for (i, f) in model.faces.iter().enumerate() {
+        let Some(mut c) = f.surface.as_ref().and_then(|s| curve(s, origin, d, close)) else { continue };
+        let mut seen = HashSet::new();
+        let mut points = Vec::new();
+        let mut middles = Vec::new();
+        let mut hit = [false; BINS];
+        for t in &f.triangles {
+            let Some(tri) = mesh.triangles.get(*t as usize) else { continue };
+            // The middles of the triangle's 16 sub-triangles (4 to a side), each a sixteenth of
+            // its area: a disk fanned from its rim has no vertex, and its triangles no middle,
+            // near the axis.
+            if let (Some([p, q, r]), Some((_, area))) = (mesh.corners(*t as usize), mesh.normal_area(*t as usize)) {
+                for (i, j) in SUBS {
+                    let at = |u: f64, v: f64| geom::add(p, geom::add(geom::scale(geom::sub(q, p), u), geom::scale(geom::sub(r, p), v)));
+                    middles.push((rh(at(i, j)), area / SUBS.len() as f64));
+                }
+            }
+            for v in tri {
+                if !seen.insert(*v) {
+                    continue;
+                }
+                let Some(p) = mesh.vertices.get(*v as usize) else { continue };
+                let w = geom::sub(*p, origin);
+                let a = geom::dot(w, ey).atan2(geom::dot(w, ex));
+                let k = (((a + std::f64::consts::PI) / std::f64::consts::TAU * BINS as f64) as usize).min(BINS - 1);
+                if let Some(b) = hit.get_mut(k) {
+                    *b = true;
+                }
+                points.push(rh(*p));
+            }
+        }
+        if let Curve::Slant { h, u } = c {
+            let below = points.iter().map(|p| p[1] - h).sum::<f64>() < 0.0;
+            c = Curve::Slant { h, u: [u[0], if below { -u[1] } else { u[1] }] };
+        }
+        let lo = points.iter().fold([f64::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = points.iter().fold([f64::NEG_INFINITY; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        let overlaps = |t: &Turn| lo[0] <= t.hi[0] + close && t.lo[0] <= hi[0] + close && lo[1] <= t.hi[1] + close && t.lo[1] <= hi[1] + close;
+        match turns.iter().position(|t| t.curve.same(&c, close) && overlaps(t)) {
+            Some(k) => {
+                if let (Some(t), Some(b)) = (turns.get_mut(k), bins.get_mut(k)) {
+                    t.faces.push(i);
+                    t.points.extend(points);
+                    t.middles.extend(middles);
+                    t.lo = [t.lo[0].min(lo[0]), t.lo[1].min(lo[1])];
+                    t.hi = [t.hi[0].max(hi[0]), t.hi[1].max(hi[1])];
+                    for (x, y) in b.iter_mut().zip(hit) {
+                        *x |= y;
+                    }
+                }
+            }
+            None => {
+                turns.push(Turn { curve: c, faces: vec![i], points, middles, mid: [0.0; 2], lo, hi });
+                bins.push(hit);
+            }
+        }
+    }
+    // Only the groups that turn all the way round.
+    let mut full: Vec<Turn> = turns.into_iter().zip(bins).filter(|(_, b)| b.iter().filter(|x| **x).count() >= FULL_BINS).map(|(t, _)| t).collect();
+    for t in &mut full {
+        let n = t.points.len().max(1) as f64;
+        t.mid = t.points.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0] / n, s[1] + p[1] / n]);
+    }
+    let group: HashMap<usize, usize> = full.iter().enumerate().flat_map(|(g, t)| t.faces.iter().map(move |f| (*f, g))).collect();
+
+    // Where two groups meet: their shared edges' points.
+    let mut meet: Meets = HashMap::new();
+    for e in &model.edges {
+        let (Some(&a), Some(&b)) = (group.get(&(e.faces[0] as usize)), group.get(&(e.faces[1] as usize))) else { continue };
+        if a == b {
+            continue;
+        }
+        meet.entry((a.min(b), a.max(b))).or_default().extend(e.polyline.iter().map(|p| rh(*p)));
+    }
+    (full, meet)
+}
+
+/// Points within `close` of each other, as clusters' means.
+fn clusters(pts: &[P2], close: f64) -> Vec<P2> {
+    let mut out: Vec<(P2, P2, f64)> = Vec::new();
+    for p in pts {
+        match out.iter_mut().find(|c| (c.0[0] - p[0]).hypot(c.0[1] - p[1]) <= close) {
+            Some(c) => {
+                c.1 = [c.1[0] + p[0], c.1[1] + p[1]];
+                c.2 += 1.0;
+            }
+            None => out.push((*p, *p, 1.0)),
+        }
+    }
+    out.into_iter().map(|(_, s, n)| [s[0] / n, s[1] / n]).collect()
+}
+
+/// For debugging: each group that turns all the way round (its curve, faces and extent) and
+/// where the groups meet.
+pub fn explain(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Vec<String> {
+    let close = tol.max(1e-3);
+    let (full, meet) = groups(mesh, model, origin, d, close);
+    let mut out: Vec<String> = full.iter().enumerate().map(|(i, t)| format!("group {i}: {:?} faces {:?} from {:?} to {:?}", t.curve, t.faces, t.lo, t.hi)).collect();
+    let mut m: Vec<_> = meet.iter().collect();
+    m.sort_by_key(|x| *x.0);
+    for ((a, b), pts) in m {
+        let cs: Vec<String> = clusters(pts, close).iter().map(|c| format!("({:.4}, {:.4})", c[0], c[1])).collect();
+        out.push(format!("meet {a}-{b}: {} points at {}", pts.len(), cs.join(" ")));
+    }
+    out
+}
+
+/// A segment of the profile: from node `a` to node `b` (corners, or ends on the axis).
+struct Piece {
+    a: usize,
+    b: usize,
+    seg: Seg,
+    /// How much of the surface the segment turns into its faces cover, by area.
+    covered: f64,
+}
+
+/// The least a piece's faces must cover of the surface it turns into to be part of the profile
+/// at first: less is a hole's or a lug's wall, or a band of spokes.
+const COVERED: f64 = 0.2;
+
+/// The half profile of `mesh` about the axis through `origin` along `d`: closed loops in
+/// (radius, height), closed along the axis where they reach it. An error says why there is none
+/// (a face model that doesn't close into a profile is left to the section reader).
+pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<Vec<Loop>, String> {
+    let close = tol.max(1e-3);
+    let (full, meet) = groups(mesh, model, origin, d, close);
+    if full.is_empty() {
+        return Err("no face turns all the way round the axis".into());
+    }
+    // The corners: where two groups meet, on both their curves.
+    let mut nodes: Vec<P2> = Vec::new();
+    let mut on: Vec<Vec<usize>> = vec![Vec::new(); full.len()];
+    let mut pairs: Vec<_> = meet.iter().collect();
+    pairs.sort_by_key(|x| *x.0);
+    for ((a, b), pts) in pairs {
+        let (Some(ta), Some(tb)) = (full.get(*a), full.get(*b)) else { continue };
+        for m in clusters(pts, close) {
+            if ta.curve.distance(m) > close || tb.curve.distance(m) > close {
+                return Err(format!("a corner at ({:.4}, {:.4}) is off its faces' surfaces", m[0], m[1]));
+            }
+            let id = nodes.len();
+            nodes.push(m);
+            for g in [*a, *b] {
+                if let Some(v) = on.get_mut(g) {
+                    v.push(id);
+                }
+            }
+        }
+    }
+    let corners = nodes.len();
+    // Each group's pieces: between consecutive corners along its curve (and the axis, where the
+    // curve reaches it), where its faces cover the surface that piece turns into.
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (g, t) in full.iter().enumerate() {
+        let mut ids = on.get(g).cloned().unwrap_or_default();
+        if ids.len() % 2 == 1 {
+            let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
+            if let Some(p) = t.curve.on_axis(near) {
+                ids.push(nodes.len());
+                nodes.push(p);
+            }
+        }
+        let param = |i: &usize| nodes.get(*i).map_or(0.0, |p| t.curve.param(*p, t.mid));
+        ids.sort_by(|x, y| param(x).total_cmp(&param(y)));
+        for w in ids.windows(2) {
+            let [x, y] = w else { continue };
+            let (Some(a), Some(b)) = (nodes.get(*x).copied(), nodes.get(*y).copied()) else { continue };
+            let seg = segment(t, a, b);
+            let (lo, hi) = (param(x), param(y));
+            let area: f64 = t.middles.iter().filter(|(m, _)| (lo..=hi).contains(&t.curve.param(*m, t.mid))).map(|(_, a)| a).sum();
+            let whole = turned_area(&seg);
+            let covered = if whole > 0.0 { area / whole } else { 0.0 };
+            if covered >= COVERED {
+                pieces.push(Piece { a: *x, b: *y, seg, covered });
+            }
+        }
+    }
+    // Every corner joins two pieces, every end on the axis one. Where lugs or slots leave a
+    // corner joining three, the least covered piece goes (the profile is what most of the turn
+    // has), and then whatever that leaves hanging.
+    let mut kept = vec![true; pieces.len()];
+    loop {
+        let mut at: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for (k, p) in pieces.iter().enumerate().filter(|(k, _)| kept.get(*k).copied().unwrap_or(false)) {
+            for n in [p.a, p.b] {
+                if let Some(v) = at.get_mut(n) {
+                    v.push(k);
+                }
+            }
+        }
+        let over = at.iter().find(|v| v.len() > 2).and_then(|v| v.iter().copied().min_by(|a, b| pieces.get(*a).map_or(0.0, |p| p.covered).total_cmp(&pieces.get(*b).map_or(0.0, |p| p.covered))));
+        let hanging = || at.iter().enumerate().find(|(n, v)| *n < corners && v.len() == 1).and_then(|(_, v)| v.first().copied());
+        match hanging().or(over) {
+            Some(k) => {
+                if let Some(x) = kept.get_mut(k) {
+                    *x = false;
+                }
+            }
+            None => break,
+        }
+    }
+    let pieces: Vec<Piece> = pieces.into_iter().zip(kept).filter(|(_, k)| *k).map(|(p, _)| p).collect();
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (k, p) in pieces.iter().enumerate() {
+        for n in [p.a, p.b] {
+            if let Some(v) = at.get_mut(n) {
+                v.push(k);
+            }
+        }
+    }
+    if pieces.is_empty() {
+        return Err("no piece of the profile is left".into());
+    }
+    // Walk them: open chains from one end on the axis to another (closed along the axis), then
+    // closed loops.
+    let mut used = vec![false; pieces.len()];
+    let mut loops = Vec::new();
+    let starts: Vec<usize> = (corners..nodes.len()).chain(0..corners).collect();
+    for s in starts {
+        let Some(&first) = at.get(s).and_then(|v| v.iter().find(|k| !used.get(**k).copied().unwrap_or(true))) else { continue };
+        let mut segs = Vec::new();
+        let (mut node, mut k) = (s, first);
+        while let Some(p) = pieces.get(k) {
+            if let Some(u) = used.get_mut(k) {
+                *u = true;
+            }
+            let (seg, to) = if p.a == node { (p.seg.clone(), p.b) } else { (p.seg.reversed(), p.a) };
+            segs.push(seg);
+            node = to;
+            match at.get(node).and_then(|v| v.iter().find(|k| !used.get(**k).copied().unwrap_or(true))) {
+                Some(&n) => k = n,
+                None => break,
+            }
+        }
+        if node != s {
+            if node < corners || s < corners {
+                return Err("the profile doesn't close".into());
+            }
+            let (Some(a), Some(b)) = (nodes.get(node).copied(), nodes.get(s).copied()) else { return Err("no end".into()) };
+            if (a[1] - b[1]).abs() > close {
+                segs.push(Seg::Line { a, b });
+            }
+        }
+        let lp = Loop { segs };
+        if lp.area() <= close * close {
+            return Err("a profile loop has no area".into());
+        }
+        loops.push(if lp.signed_area() < 0.0 { lp.reversed() } else { lp });
+    }
+    Ok(loops)
+}
+
+/// The area a segment sweeps turning once about the axis (Pappus: 2π times the integral of the
+/// radius along it).
+fn turned_area(seg: &Seg) -> f64 {
+    const N: usize = 32;
+    let pts: Vec<P2> = (0..=N).map(|i| point_on(seg, i as f64 / N as f64)).collect();
+    pts.windows(2).map(|w| if let [p, q] = w { std::f64::consts::PI * (p[0] + q[0]) * (p[0] - q[0]).hypot(p[1] - q[1]) } else { 0.0 }).sum()
+}
+
+/// The point a fraction `f` along a line or arc.
+fn point_on(seg: &Seg, f: f64) -> P2 {
+    match seg {
+        Seg::Arc { c, r, a, b, ccw } => {
+            let ta = (a[1] - c[1]).atan2(a[0] - c[0]);
+            let t = ta + f * sweep(*c, *a, *b, *ccw);
+            [c[0] + r * t.cos(), c[1] + r * t.sin()]
+        }
+        _ => {
+            let (a, b) = (seg.start(), seg.end());
+            [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
+        }
+    }
+}
+
+/// The signed angle an arc from `a` to `b` about `c` turns through, counter-clockwise or not.
+fn sweep(c: P2, a: P2, b: P2, ccw: bool) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let s = (b[1] - c[1]).atan2(b[0] - c[0]) - (a[1] - c[1]).atan2(a[0] - c[0]);
+    if ccw { s.rem_euclid(tau) } else { -(-s).rem_euclid(tau) }
+}
+
+/// The group's segment from `a` to `b`: a line, or the arc about its circle's centre (either
+/// way round) whose middle is nearer the group's vertices.
+fn segment(t: &Turn, a: P2, b: P2) -> Seg {
+    match t.curve {
+        Curve::Round { c, r } => {
+            let gap = |ccw: bool| {
+                let m = point_on(&Seg::Arc { c, r, a, b, ccw }, 0.5);
+                t.points.iter().map(|p| (p[0] - m[0]).hypot(p[1] - m[1])).fold(f64::INFINITY, f64::min)
+            };
+            let ccw = gap(true) <= gap(false);
+            Seg::Arc { c, r, a, b, ccw }
+        }
+        _ => Seg::Line { a, b },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// A tube (radii `r0` < `r1`, height `h`, `n` facets round) with flat annular ends, about Z.
+    fn tube(r0: f64, r1: f64, h: f64, n: usize) -> Soup {
+        let mut soup = Soup::default();
+        let at = |r: f64, i: usize, z: f64| {
+            let t = std::f64::consts::TAU * i as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        for i in 0..n {
+            let j = (i + 1) % n;
+            soup.triangles.push([at(r1, i, 0.0), at(r1, j, 0.0), at(r1, j, h)]);
+            soup.triangles.push([at(r1, i, 0.0), at(r1, j, h), at(r1, i, h)]);
+            soup.triangles.push([at(r0, j, 0.0), at(r0, i, 0.0), at(r0, j, h)]);
+            soup.triangles.push([at(r0, j, h), at(r0, i, 0.0), at(r0, i, h)]);
+            soup.triangles.push([at(r0, i, 0.0), at(r1, j, 0.0), at(r1, i, 0.0)]);
+            soup.triangles.push([at(r0, i, 0.0), at(r0, j, 0.0), at(r1, j, 0.0)]);
+            soup.triangles.push([at(r0, i, h), at(r1, i, h), at(r1, j, h)]);
+            soup.triangles.push([at(r0, i, h), at(r1, j, h), at(r0, j, h)]);
+        }
+        soup
+    }
+
+    #[test]
+    fn a_tube_is_its_rectangle_exactly() {
+        let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 48), 1e-9);
+        let model = crate::faces::faces(&mesh);
+        let loops = half_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01).expect("a profile");
+        assert_eq!(loops.len(), 1);
+        let lp = &loops[0];
+        assert_eq!(lp.segs.len(), 4, "{lp:?}");
+        assert!((lp.area() - 24.0).abs() < 1e-6, "{}", lp.area());
+        for s in &lp.segs {
+            let p = s.start();
+            assert!([3.0, 5.0].iter().any(|r| (p[0] - r).abs() < 1e-6) && [0.0, 12.0].iter().any(|h| (p[1] - h).abs() < 1e-6), "{p:?}");
+        }
+    }
+}

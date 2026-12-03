@@ -62,8 +62,22 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             halves.push(h.iter().map(|lp| fit::refit_profile(lp, &projected, band)).collect());
         }
     }
-    let (best, votes) = revolve::majority(&halves, options.same).ok_or("no section through the axis could be read")?;
-    let half = halves.get(best).cloned().ok_or("no profile")?;
+    // The profile from the faces that turn about the axis (WP2.3): exact, and blind to holes,
+    // lugs and flats. The sections' vote is the fallback.
+    let mut notes = Vec::new();
+    let same = |a: &[Loop], b: &[Loop]| a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same(y, options.same)));
+    let voted = revolve::majority(&halves, options.same).and_then(|(b, v)| halves.get(b).cloned().map(|h| (h, v)));
+    let (half, agreed_by) = match (profile_from_faces(ctx, origin, d), voted) {
+        (Ok(h), _) => {
+            let agree = halves.iter().filter(|x| same(x, &h)).count();
+            (h, format!("faces ({agree} of {} sections agree)", halves.len()))
+        }
+        (Err(why), Some((h, v))) => {
+            notes.push(format!("the profile was voted from sections, not read from faces: {why}"));
+            (h, format!("{v} of {}", halves.len()))
+        }
+        (Err(why), None) => return Err(format!("no profile: none from faces ({why}), and no section through the axis could be read")),
+    };
 
     let mut loops = Vec::new();
     let mut fillets = Vec::new();
@@ -121,11 +135,10 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         "feature": made["name"],
         "kind": "revolve",
         "sketch_dof": dof,
-        "profile_agreed_by": format!("{votes} of {}", halves.len()),
+        "profile_agreed_by": agreed_by,
         "profile": loops.iter().map(describe_loop).collect::<Vec<_>>(),
         "profiles_read": halves.iter().map(|h| h.iter().map(describe_loop).collect::<Vec<_>>()).collect::<Vec<_>>(),
     })];
-    let mut notes = Vec::new();
     if dof != 0 && !crate::features::loose() {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
@@ -174,6 +187,20 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         Err(why) => notes.push(format!("holes along the axis were not read: {why}")),
     }
     Ok(Built { body, features: features_out, parameters: params.0, notes })
+}
+
+/// The half profile from the faces turning about the axis, when they close into one: loops that
+/// are apart would revolve into separate bodies (rings joined by spokes, which don't turn).
+fn profile_from_faces(ctx: &Context, origin: V3, d: V3) -> Result<Vec<Loop>, String> {
+    let all: Vec<usize> = (0..ctx.mesh.triangles.len()).collect();
+    let found = crate::rebuild::stl_blends(ctx.mesh, all, crate::blend_build::FACE_WORK);
+    let (piece, model, _) = &*found;
+    let loops = stlr_core::turn_faces::half_profile(piece, model, origin, d, ctx.settings.tolerance)?;
+    let outer = loops.iter().enumerate().filter(|(i, l)| !loops.iter().enumerate().any(|(j, o)| j != *i && o.contains(l.interior_point()))).count();
+    if outer != 1 {
+        return Err(format!("the faces give {outer} separate profiles, joined by material that doesn't turn"));
+    }
+    Ok(loops)
 }
 
 fn dist2(a: P2, b: P2) -> f64 {
