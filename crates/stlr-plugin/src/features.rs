@@ -607,11 +607,30 @@ pub fn add_sized_checked(definition: Value, sizes: &[(String, f64)], params: &mu
 
 pub struct Params(pub Vec<(String, f64)>);
 
+/// `name` as a parameter name: each run of other characters one `_`, no `_` at either end, and
+/// `p_` in front unless it starts with a letter.
+pub fn param_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.starts_with(|c: char| c.is_ascii_alphabetic()) { out } else { format!("p_{out}") }
+}
+
 impl Params {
     /// Add a length parameter; a name already used gets `_2`, `_3`… (adding one SolidCraft has
     /// already would end the run).
     pub fn add(&mut self, name: String, value: f64) -> Result<String, String> {
         let value = round_len(value);
+        // A name SolidCraft takes (letters, digits and _, starting with a letter): a refused one
+        // ends the run (a pocket label made from a tilted side, `(0.98, 0.00, 0.17) Pocket`, on
+        // the user's HYDRO_6_1).
+        let name = param_name(&name);
         let mut unique = name.clone();
         let mut k = 2;
         while self.0.iter().any(|(n, _)| *n == unique) {
@@ -1045,4 +1064,16 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
         .collect();
     let reply = host::run("inspect.parameter_variants", &json!({"variants": variants}))?;
     Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::param_name;
+
+    #[test]
+    fn parameter_names_are_ones_solidcraft_takes() {
+        assert_eq!(param_name("(0.98, 0.00, 0.17)_pocket_1_depth"), "p_0_98_0_00_0_17_pocket_1_depth");
+        assert_eq!(param_name("pocket_1_depth"), "pocket_1_depth");
+        assert_eq!(param_name("Side pocket 2"), "Side_pocket_2");
+    }
 }

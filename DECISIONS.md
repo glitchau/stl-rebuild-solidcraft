@@ -917,3 +917,19 @@ open.
       to +2.30%); with it their models are as before. block-setback-corners' model 274
       million residuals → 14.2 million. The blend building cap is 16 million.
     `blends_check.py` checks variable rounds (49 of 49 parts have every blend).
+140. **The user's five new real-world STLs (HYDRO_1, HYDRO_4, HYDRO_6_1, Nut, Nut3) join the
+    user runs; one plugin bug fixed, the rest logged for later phases.** *(2026-12-03)* They live
+    in `C:\dev-ai\stlr-user-runs\runs` (outside the repo, never committed).
+    - **Fixed:** HYDRO_6_1 ended the run on a parameter named after a tilted side's label,
+      `(0.98,_0.00,_0.17)_pocket_1_depth`. `Params::add` now makes every name one SolidCraft
+      takes (`features::param_name`). It then builds (turned, outside tolerance: 3.2 mm).
+    - **HYDRO_1** is a hub along Y with three pipe branches at 45° round it (53% of the
+      surface): no route takes it (turned share 0.46, extrusions 0.40). Needs revolves about
+      tilted axes (a later phase: several turned axes).
+    - **HYDRO_4, HYDRO_6_1** take the turned route but only 2–3 of 8 sections agree on the
+      profile; lugs and a 54-hole pattern on a face the rebuild lacks. Phase 2 (sections and
+      profiles from the face model) is where these belong, not Phase 3.
+    - **Nut, Nut3** are refused (extrusions 0.24 and 0.44); their face models need 150–190
+      million residuals (Nut: 440 cones and 576 tori, likely a thread). Out of v1's scope.
+    The 18 DP slowdown seen (79 → 207 s) was the machine's load: with and without the blend
+    builder it takes 110 and 111 s.
