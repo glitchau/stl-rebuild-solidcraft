@@ -8,7 +8,7 @@ Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 
 
 - **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%, HYDRO_4 from 9.9% to 0.2%, and the Dyson mount from 13% to 4.5%.
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Pushed:** up to db3731b; the HYDRO_4 and Dyson work is two local commits.
+- **Pushed:** up to db3731b; the HYDRO_4 and Dyson work and a note on second_box are three local commits.
 
 ## Priority key
 
@@ -66,7 +66,7 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | HYDRO_1 | none | refused | – | – | Revolves about tilted axes (three 45° branches) | P2 |
 | Nut | none | refused | – | – | Threads (out of v1's scope) | P4 |
 | Nut3 | none | refused | – | – | Too complex for v1 (476 faces) | P4 |
-| second_box | sides | outside | 73% | 7.69 | Side features, blends | P3 |
+| second_box | sides | outside | 73% | 7.69 | A slab the kernel won't join (vertices 1e-5 mm apart); retrying it trips SolidCraft's command result size limit | P3 |
 | perno stond | sides | outside | 61% | 1.64 | Blends on an over-split mesh | P2 |
 | 18 DP | sides | outside | 41% | 8.30 | Side features, residual loop | P3 |
 | 20mm | sides | outside | 37% | 6.32 | Side features, residual loop | P3 |
@@ -82,7 +82,7 @@ HYDRO_6_1 revolves its exact rings and joins them with its own sections across t
 
 The P1 items first, in this order; each is roughly one session.
 
-1. **Push the two local commits** when you say so (goldens 75 of 80, user STLs checked).
+1. **Push the three local commits** when you say so (goldens 75 of 80, user STLs checked).
 2. **WP8.1, the side-built STLs (P1):** classify the off regions of second_box, perno stond, 18 DP, 20mm and Dyson, and fix what the phases cover; second_box (73%) and perno stond first; perno stond is a mesh-modeller export, which needs fitting at your tolerance rather than to exact surfaces.
 3. **WP3.4, blends on the turned route (P2):** turned profiles' fillets and chamfers become features (editability more than accuracy now).
 4. **Then the P2 items:** WP2.1/2.2 (exact outlines from faces, keyed-pulley), turned features about tilted axes (HYDRO_1), blend order rules, draft and shell (drafted-boss, enclosure-lid), and the residual loop.

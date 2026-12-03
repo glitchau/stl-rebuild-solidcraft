@@ -1026,3 +1026,15 @@ open.
     is then built from the Z side first: STL vertices beyond tolerance 13.3% → 4.5%, volume
     +2.76% → +0.07%, worst STL point 9.55 → 1.11 mm. This was WP2.2's "the Dyson mount's Z side
     was not read" item.
+147. **Open: second_box's lost slab, left as it is for now.** *(2026-12-03)* Its "Extrude 10
+    could not be joined" (the kernel couldn't merge two vertices 1e-5 mm apart: "a merged vertex
+    needs tolerance 0.0000437 … a tolerance below 0.0000087 fits") costs a whole slab. Retrying
+    the join with the outline on a 0.001 mm grid on a plane works, but then the Z side's trials
+    end the run with "plugin limit exceeded: command result size" (bisected: after the Z side's
+    sections are read, during its additions, trims or openings; most likely a `sketch.inspect`
+    of a trial sketch holding two large outlines, which has no option to return less). That
+    limit isn't in `--plugin-limits` and a breach can't be caught by the plugin, so the retry is
+    backed out. Also tried: the face-model cap at 32 million residuals (second_box needs 26):
+    STL beyond 73.1% → 72.6% only, so it stays at 16 million. Next steps when picked up: find
+    the result-size limit (likely about 1 MiB, since a 16,384-triangle `model.mesh` reply fits),
+    then skip a trial whose sketch would be too large, and bring the retry back.
