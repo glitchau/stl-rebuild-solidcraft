@@ -993,3 +993,27 @@ open.
     - **HYDRO_6_1:** STL vertices beyond tolerance 38% → 0.95%, rebuilt beyond 0%; worst
       3.2 → 2.6 mm (3 small regions left: lugs and windows near h 33). Goldens unchanged
       (75 of 80); HYDRO_4 and HYDRO_5 unchanged.
+145. **Turned parts: every lug set, slots cut, spokes from sections, and an honest facet-sag
+    allowance.** *(2026-12-03)* All for the user's HYDRO_4 (STL vertices beyond tolerance 9.9% →
+    0.2%, rebuilt beyond 1.7%, volume −3.2% → −0.15%).
+    - **Lug sectors are tried in turn** (up to 6 sets, one per height read): the first height's
+      sectors were the bottom ring's slots, whose section through the axis has no lug, so the
+      bore lugs were never built. A set is taken when some bump in its section spans the height
+      its sectors came from; then every new bump in that section is its (a lug and the rib below
+      it). Every distinct set is built (HYDRO_4 has two), each its own parameter.
+    - **Bumps close round corners:** a run that leaves the profile and rejoins it on another
+      side is closed back along the profile through its corners, the shorter way (lines only),
+      not with a chord across the part (the rib standing in the corner of the bore's floor).
+    - **Slots:** a bump inside the profile's material is a cut (a partial revolve cut), not a
+      join. Its sides along the profile's own boundary are moved 0.05 mm (at least the
+      tolerance) out into the empty space beyond: a cut face exactly on a body face left a sheet
+      of no thickness (HYDRO_4's slots kept the skirt's sloped top, 2.5 mm off the STL).
+    - **Spokes:** the turned route's section bridging (decision 144) also runs on a profile that
+      is one body, kept only if the check improves. Material whose every vertex lies on the
+      rebuild's surfaces (HYDRO_4's four bottom spokes between the tube and the wall, 3% of its
+      volume) shows only in the volume, so the trials' score adds 0.01 mm per percent of
+      volume off to the mean deviations.
+    - **Facet sag:** the check's allowance for the STL's own facet sag is bounded per facet by
+      its length times the bend to its smooth neighbours (under 30°) over 8, a chord's sag on a
+      circle: a flat facet has none. Unbounded, a flat facet spanning a place the rebuild got
+      wrong lifted the allowance to 2.5 mm and called HYDRO_4 within tolerance at −2% volume.

@@ -933,6 +933,10 @@ pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, Plu
     check_with(mesh, body, tolerance, false)
 }
 
+/// Facets meeting at less than this bend are one smooth surface (a curved face's facets); more is
+/// an edge of the part, which says nothing about how much a facet sags.
+const SMOOTH_DEG: f64 = 30.0;
+
 fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
@@ -967,14 +971,35 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
     let by_mesh = measured.iter().filter(|m| m.is_some_and(|(_, exact)| !exact)).count();
     let stl_to_rebuilt = OneWay::of(mesh.vertices.iter().zip(&measured).filter_map(|(p, m)| Some((*p, m.as_ref()?.0))), tolerance);
     let within = |v: u32| measured.get(v as usize).copied().flatten().is_some_and(|(d, _)| d <= tolerance);
+    // The STL's own facet sag: how far its facets' middles lie from the rebuild where their
+    // corners are on it. Each facet's is bounded by how much it can sag at all, its length times
+    // the bend to its smooth neighbours over 8 (a chord's sag on a circle): a flat facet has none.
+    // Unbounded, one flat facet spanning a place the rebuild got wrong (the user's HYDRO_4, the
+    // bottom ring 2% short) lifted the allowance to 2.5 mm and passed the rebuild.
     let sag = if !full {
         0.0
     } else {
+        let neighbours = mesh.neighbours();
+        let smooth = SMOOTH_DEG.to_radians();
         mesh.triangles
             .iter()
+            .enumerate()
             .zip(&stl_tris)
-            .filter(|(ids, _)| ids.iter().all(|v| within(*v)))
-            .filter_map(|(_, t)| exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)))
+            .filter(|((_, ids), _)| ids.iter().all(|v| within(*v)))
+            .filter_map(|((i, _), t)| {
+                let off = exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0))?;
+                let (n, _) = mesh.normal_area(i)?;
+                let bend = neighbours
+                    .get(i)?
+                    .iter()
+                    .flatten()
+                    .filter_map(|u| mesh.normal_area(*u as usize))
+                    .map(|(m, _)| geom::dot(n, m).clamp(-1.0, 1.0).acos())
+                    .filter(|a| *a < smooth)
+                    .fold(0.0, f64::max);
+                let long = [(0, 1), (1, 2), (2, 0)].iter().map(|&(a, b)| geom::norm(geom::sub(t[a], t[b]))).fold(0.0, f64::max);
+                Some(off.min(long * bend / 8.0 + 1e-6))
+            })
             .fold(0.0, f64::max)
     };
     // Measured from the rebuild's exact surfaces, not its facets: the mesh's chord then doesn't

@@ -16,6 +16,56 @@ use crate::rebuild::{Built, Context, round3};
 /// How far apart two fitted curve ends may be and still join.
 const CHAIN: f64 = 1e-4;
 
+/// How far past the profile's boundary a cut's sides along it are pushed (mm, at least the
+/// tolerance).
+const CUT_CLEARANCE: f64 = 0.05;
+
+/// `lp` (lines only; anything else is returned as it is) with each side that lies on one of
+/// `reference`'s boundaries moved `by` outward, away from `lp`'s inside, and its corners where
+/// the moved and unmoved sides meet again.
+fn clear_of(lp: &Loop, reference: &[Loop], by: f64) -> Loop {
+    if lp.segs.iter().any(|s| !matches!(s, profile::Seg::Line { .. })) {
+        return lp.clone();
+    }
+    let lp = if lp.signed_area() < 0.0 { lp.reversed() } else { lp.clone() };
+    let on = |p: P2| reference.iter().any(|r| r.boundary_distance(p) <= 0.5 * by);
+    // Each side as a point and direction, moved when it lies on the reference.
+    let lines: Vec<(P2, P2)> = lp
+        .segs
+        .iter()
+        .map(|s| {
+            let (a, b) = (s.start(), s.end());
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let len = d[0].hypot(d[1]).max(1e-12);
+            let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+            // Outward of a counter-clockwise loop is to the right of each side.
+            let shift = if on(a) && on(b) && on(m) { by } else { 0.0 };
+            ([a[0] + shift * d[1] / len, a[1] - shift * d[0] / len], [d[0] / len, d[1] / len])
+        })
+        .collect();
+    let n = lines.len();
+    let mut corners: Vec<P2> = Vec::with_capacity(n);
+    for k in 0..n {
+        let (Some(&(p, u)), Some(&(q, v))) = (lines.get((k + n - 1) % n), lines.get(k)) else { return lp };
+        let cross = u[0] * v[1] - u[1] * v[0];
+        if cross.abs() < 1e-9 {
+            // Straight on: the corner stays where the side starts.
+            corners.push(q);
+            continue;
+        }
+        let t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / cross;
+        corners.push([p[0] + t * u[0], p[1] + t * u[1]]);
+    }
+    Loop { segs: (0..n).filter_map(|k| Some(profile::Seg::Line { a: *corners.get(k)?, b: *corners.get((k + 1) % n)? })).collect() }
+}
+
+/// A lug's sector across the axis: its middle angle, its angular width and its area.
+type Sector = (f64, f64, f64);
+
+/// How many candidate lug sector sets (one per height read) are tried, each with one section
+/// through the axis.
+const LUG_TRIES: usize = 6;
+
 /// Angles the profile is read at, in degrees: off the round numbers holes are usually at.
 const ANGLES: [f64; 8] = [7.0, 52.0, 97.0, 142.0, 187.0, 232.0, 277.0, 322.0];
 
@@ -86,7 +136,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                 // Rings joined by material that doesn't turn (spokes, webs): joined by the STL's
                 // own sections across the axis where they cross the gap between the rings.
                 let joined = match &sections {
-                    Ok(secs) => bridge(ctx, secs, &h, &frame, &r.bodies)?,
+                    Ok(secs) => bridge(ctx, secs, &h, &frame, &r.bodies, false)?,
                     Err(_) => None,
                 };
                 match joined {
@@ -113,6 +163,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         }
         (None, None) => return Err("no profile: none from the faces, and no section through the axis could be read".into()),
     };
+    let faces_used = agreed_by.starts_with("faces");
     let Revolved { loops, fillets, sketch_dof: dof, feature, bodies } = revolved;
     let body = bodies.first().cloned().unwrap_or_else(|| ctx.settings.body_name.clone());
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
@@ -124,12 +175,35 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         "profile": loops.iter().map(describe_loop).collect::<Vec<_>>(),
         "profiles_read": halves.iter().map(|h| h.iter().map(describe_loop).collect::<Vec<_>>()).collect::<Vec<_>>(),
     })];
+    let bridges_none = bridges.is_empty();
     features_out.extend(bridges);
     if dof != 0 && !crate::features::loose() {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
     let mut params = Params(Vec::new());
     features::build_fillets(ctx, &fillets, &|c, _| place(c), &mut params, &body, &mut features_out)?;
+
+    // Material across a gap of a profile that is already one body (the user's HYDRO_4: four
+    // spokes at the bottom between the inner tube and the wall, 3% of its volume): the same
+    // sections across the axis, kept only if they bring the rebuild closer to the STL.
+    if let (Ok(secs), true, true) = (&sections, faces_used, bridges_none) {
+        let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+        let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+        let made = bridge(ctx, secs, &half, &frame, std::slice::from_ref(&body), true)?.unwrap_or_default();
+        let better = !made.is_empty() && {
+            let after = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            score(&after) < score(&before)
+        };
+        if better {
+            step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
+            features_out.extend(made);
+        } else {
+            step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+            if !made.is_empty() {
+                notes.push(format!("{} section(s) across the axis with material between the profile's walls were tried and taken out again: no closer to the STL", made.len()));
+            }
+        }
+    }
 
     // Holes along the axis, off it: read from the sections across the axis, as for 2.5D parts.
     host::progress(0.65, "Reading holes along the axis");
@@ -145,10 +219,6 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             features::build_holes(ctx, &off_axis, &mut params, &body, &mut features_out)?;
             // Kept only if they bring the rebuild closer to the STL on average: lugs with a
             // ramp or a twist are not prisms, and a prism for them can add more than it fixes.
-            let score = |c: &serde_json::Value| {
-                let dv = &c["deviation"];
-                dv["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + dv["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY)
-            };
             let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
@@ -272,7 +342,7 @@ fn axis_arg(origin: V3, d: V3) -> serde_json::Value {
 /// web) is extruded through its height and joined to them all. The features made, when the
 /// bodies end as one; `None` (with nothing undone: the caller restores) when they don't, or the
 /// sections aren't along the axis.
-fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Frame, bodies: &[String]) -> Result<Option<Vec<serde_json::Value>>, String> {
+fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Frame, bodies: &[String], all: bool) -> Result<Option<Vec<serde_json::Value>>, String> {
     let prism = ctx.prism;
     if geom::dot(prism.direction.d, f.d) < 1.0 - 1e-9 {
         return Ok(None);
@@ -284,7 +354,7 @@ fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Fr
     let mut left: Vec<String> = bodies.to_vec();
     let mut made = Vec::new();
     for (i, sec) in sections.iter().enumerate() {
-        if left.len() < 2 {
+        if !all && left.len() < 2 {
             break;
         }
         let h = 0.5 * (sec.from + sec.to) - h0;
@@ -316,7 +386,16 @@ fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Fr
         left.retain(|b| !removed.contains(&b.as_str()));
         made.push(json!({"feature": joined["name"], "kind": "bridge (section across the axis)", "slab": i + 1, "from_mm": crate::rebuild::round_len(sec.from), "to_mm": crate::rebuild::round_len(sec.to)}));
     }
-    Ok((left.len() == 1).then_some(made))
+    Ok((all || left.len() == 1).then_some(made))
+}
+
+/// A quick check's mean deviation both ways, plus 0.01 mm for each percent of volume off: lower
+/// is closer to the STL. Material whose every vertex lies on the rebuild's surfaces already (the
+/// user's HYDRO_4: spokes between two walls, 3% of its volume) shows only in the volume.
+fn score(c: &serde_json::Value) -> f64 {
+    let dv = &c["deviation"];
+    let volume = c["volume_mm3"]["difference_percent"].as_f64().map_or(0.0, f64::abs);
+    dv["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + dv["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + 0.01 * volume
 }
 
 fn dist2(a: P2, b: P2) -> f64 {
@@ -374,22 +453,90 @@ fn build_lugs(
     // Lug sectors: first across the axis at the heights where some profile bulged from the
     // agreed one (lugs with ramps have no flat faces, so no slab is cut through their middle),
     // then in the slabs' own sections.
-    let mut sectors: Vec<(f64, f64, f64)> = Vec::new();
+    // Each height's sectors are a candidate set; the first whose section through the axis at
+    // its middle shows material beyond the profile is taken. (The user's HYDRO_4: the first
+    // height's sectors were the bottom ring's slots, whose section has no lug.)
+    // Each with the heights it was read at (relative to the profile's origin): only material
+    // there counts as its lugs.
+    let h0 = geom::dot(origin, d);
+    let mut candidates: Vec<(Vec<Sector>, f64, f64)> = Vec::new();
     for h in heights {
         let Some(inspected) = features::section(ctx, geom::scale(d, *h), ctx.prism.x_dir, ctx.prism.y_dir, "STL lug section", ctx.reference)? else { continue };
         if let Some(loops) = profile::chain(features::segments(&inspected), CHAIN) {
-            sectors = sectors_of(&loops);
-        }
-        if !sectors.is_empty() {
-            break;
+            let found = sectors_of(&loops);
+            if !found.is_empty() {
+                candidates.push((found, *h, *h));
+            }
         }
     }
-    for sec in sections {
-        if !sectors.is_empty() {
-            break;
-        }
-        sectors = sectors_of(&sec.loops);
+    candidates.extend(sections.iter().map(|sec| (sectors_of(&sec.loops), sec.from - h0, sec.to - h0)).filter(|f| !f.0.is_empty()));
+    if candidates.is_empty() {
+        return Ok(());
     }
+    // Every distinct set of lugs (the user's HYDRO_4 has two: three in the bore and three on
+    // the bottom ring).
+    let mut chosen: Vec<(Vec<Sector>, Vec<Loop>)> = Vec::new();
+    let mut tried: Vec<f64> = Vec::new();
+    for (sectors, lo, hi) in candidates.into_iter().take(LUG_TRIES) {
+        let Some(&(mid, _, _)) = sectors.first() else { continue };
+        if tried.iter().any(|t| (t - mid).abs() < 1e-3) {
+            continue;
+        }
+        tried.push(mid);
+        // The section through the axis at the lug's middle, and what it has beyond the profile.
+        let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
+        let Some(inspected) = features::section(ctx, origin, e, d, "STL lug profile", ctx.reference)? else { continue };
+        let Some(half) = profile::chain(features::segments(&inspected), CHAIN).and_then(|l| revolve::half(&l, 1e-4)) else { continue };
+        // The section is this set's when some bump spans the height its sectors were read at;
+        // then every bump in it is (a lug and a rib below it, at the same angle).
+        let mut bumps = Vec::new();
+        let mut at_height = false;
+        for lp in &half {
+            let lp = fit::refit_profile(lp, projected, band);
+            for reference in profile_loops {
+                for b in revolve::bumps(&lp, reference, band.max(options.same)) {
+                    let hs = b.segs.iter().map(|s| s.start()[1]);
+                    let (blo, bhi) = hs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, z), h| (a.min(h), z.max(h)));
+                    at_height |= bhi >= lo - band && blo <= hi + band;
+                    if let Some(b) = profile::snap_loop(&b, options.snap, options.moves.max(band), true).or_else(|| profile::snap_loop(&b, 0.0, options.moves.max(band), false)) {
+                        let seen = chosen.iter().flat_map(|(_, bs)| bs.iter()).any(|x| x.same(&b, band.max(options.same)));
+                        if !seen {
+                            bumps.push(b);
+                        }
+                    }
+                }
+            }
+        }
+        if at_height && !bumps.is_empty() {
+            chosen.push((sectors, bumps));
+        }
+    }
+    if chosen.is_empty() {
+        notes.push(format!("material inside the bore (lugs) was found, but no section through the axis at {} of its sectors showed its profile", tried.len()));
+        return Ok(());
+    }
+    for (k, (sectors, bumps)) in chosen.iter().enumerate() {
+        build_lug_set(ctx, k, sectors, bumps, profile_loops, origin, params, body, features_out, notes)?;
+    }
+    Ok(())
+}
+
+/// One set of lugs: the bumps revolved through the sector's width about its middle, joined, and
+/// patterned round the axis when the sectors are equal and evenly spaced.
+#[allow(clippy::too_many_arguments)]
+fn build_lug_set(
+    ctx: &Context,
+    k: usize,
+    sectors: &[Sector],
+    bumps: &[Loop],
+    profile_loops: &[Loop],
+    origin: V3,
+    params: &mut Params,
+    body: &str,
+    features_out: &mut Vec<serde_json::Value>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let d = ctx.prism.direction.d;
     let Some(&(mid, width, area)) = sectors.first() else { return Ok(()) };
     let equal: Vec<f64> = sectors.iter().filter(|s| (s.2 - area).abs() <= 0.02 * area && (s.1 - width).abs() < 0.01).map(|s| s.0).collect();
     let mut angles = equal.clone();
@@ -398,55 +545,47 @@ fn build_lugs(
     let even = equal.len() >= 2
         && angles.windows(2).all(|w| ((w[1] - w[0]) - pitch).abs() < 0.01)
         && angles.first().zip(angles.last()).is_some_and(|(a, b)| ((a + std::f64::consts::TAU - b) - pitch).abs() < 0.01);
-
-    // The section through the axis at the lug's middle, and what it has beyond the profile.
     let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
-    let Some(inspected) = features::section(ctx, origin, e, d, "STL lug profile", ctx.reference)? else {
-        notes.push("the section through a lug could not be read".into());
-        return Ok(());
-    };
-    let Some(half) = profile::chain(features::segments(&inspected), CHAIN).and_then(|l| revolve::half(&l, 1e-4)) else {
-        notes.push("the section through a lug could not be read".into());
-        return Ok(());
-    };
-    let mut bumps = Vec::new();
-    for lp in &half {
-        let lp = fit::refit_profile(lp, projected, band);
-        for reference in profile_loops {
-            for b in revolve::bumps(&lp, reference, band.max(options.same)) {
-                if let Some(b) = profile::snap_loop(&b, options.snap, options.moves.max(band), true).or_else(|| profile::snap_loop(&b, 0.0, options.moves.max(band), false)) {
-                    bumps.push(b);
-                }
-            }
-        }
-    }
-    if bumps.is_empty() {
-        notes.push("material inside the bore (lugs) was found, but not its profile".into());
-        return Ok(());
-    }
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(e, p[0]), geom::scale(d, p[1])));
-    let sketch = Sketch::open(json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), "Lug sketch")?;
-    for b in &bumps {
-        sketch.draw_mapped(b, &place)?;
-    }
-    let (sketch_id, _) = sketch.finish()?;
+    let (name, param) = if k == 0 { ("Lug".to_string(), "lug_angle".to_string()) } else { (format!("Lug {}", k + 1), format!("lug_{}_angle", k + 1)) };
     let deg = profile::snap_steps(width.to_degrees(), 0.05, &[5.0, 1.0, 0.5, 0.1, 0.01]);
-    step("parameters.add", json!({"name": "lug_angle", "expression": format!("{deg} deg")}))?;
-    params.0.push(("lug_angle".into(), deg));
+    step("parameters.add", json!({"name": param, "expression": format!("{deg} deg")}))?;
+    params.0.push((param.clone(), deg));
     let axis_arg = match world_axis(d) {
         Some(name) if origin.iter().all(|v| *v == 0.0) => json!(name),
         _ => json!({"origin": round3(origin), "dir": d}),
     };
-    let made = step(
-        "solid.revolve",
-        json!({"sketch": sketch_id, "axis": axis_arg, "angle": "lug_angle", "direction": "symmetric", "operation": "join", "targets": [body], "name": "Lug"}),
-    )?;
-    features_out.push(json!({"feature": made["name"], "kind": "lug (partial revolve)", "angle_deg": deg, "count": if even { equal.len() } else { 1 }}));
-    if even {
-        let pattern = step("solid.pattern.circular", json!({"features": [made["name"]], "axis": axis_arg, "count": equal.len()}))?;
-        features_out.push(json!({"feature": pattern["name"], "kind": "circular pattern"}));
-    } else if sectors.len() > 1 {
-        notes.push(format!("{} lugs were found but are not equal and evenly spaced; only one was built", sectors.len()));
+    // A bump inside the profile's material is where the section has less (a slot through a
+    // ring, the user's HYDRO_4): cut, not joined.
+    let (cuts, joins): (Vec<&Loop>, Vec<&Loop>) = bumps.iter().partition(|b| profile_loops.iter().any(|r| r.contains(b.interior_point())));
+    // A cut's sides along the profile's own boundary are pushed out past it into the empty
+    // space beyond: a cut face lying exactly on a face of the body leaves a sheet of no
+    // thickness behind (HYDRO_4's slots kept the skirt's top as one, 2.5 mm off the STL).
+    let cuts: Vec<Loop> = cuts.into_iter().map(|b| clear_of(b, profile_loops, CUT_CLEARANCE.max(ctx.settings.tolerance))).collect();
+    let joins: Vec<Loop> = joins.into_iter().cloned().collect();
+    for (group, cut) in [(joins, false), (cuts, true)] {
+        if group.is_empty() {
+            continue;
+        }
+        let name = if cut { format!("{name} slot") } else { name.clone() };
+        let sketch = Sketch::open(json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), &format!("{name} sketch"))?;
+        for b in &group {
+            sketch.draw_mapped(b, &place)?;
+        }
+        let (sketch_id, _) = sketch.finish()?;
+        let op = if cut { "cut" } else { "join" };
+        let made = step(
+            "solid.revolve",
+            json!({"sketch": sketch_id, "axis": axis_arg, "angle": param, "direction": "symmetric", "operation": op, "targets": [body], "name": name}),
+        )?;
+        let kind = if cut { "slot (partial revolve cut)" } else { "lug (partial revolve)" };
+        features_out.push(json!({"feature": made["name"], "kind": kind, "angle_deg": deg, "count": if even { equal.len() } else { 1 }, "at_deg": crate::rebuild::round_len(mid.to_degrees()), "profile": group.iter().map(describe_loop).collect::<Vec<_>>()}));
+        if even {
+            let pattern = step("solid.pattern.circular", json!({"features": [made["name"]], "axis": axis_arg, "count": equal.len()}))?;
+            features_out.push(json!({"feature": pattern["name"], "kind": "circular pattern"}));
+        } else if sectors.len() > 1 {
+            notes.push(format!("{} lugs were found but are not equal and evenly spaced; only one was built", sectors.len()));
+        }
     }
     Ok(())
 }

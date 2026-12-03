@@ -6,9 +6,9 @@ As of 2026-12-03. A copy of the shared status doc, kept in step with it.
 
 Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 are not started. The plugin (v0.8.0 on SolidCraft 0.54.0) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts.
 
-- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%.
+- **Done today:** turned parts now read their profile from the STL's faces (WP2.3, first cut). HYDRO_4's worst error fell from 5.7 mm to 2.5 mm, HYDRO_5 is back within tolerance, and HYDRO_6_1 went from 38% of its vertices beyond tolerance to 1%, and HYDRO_4 from 9.9% to 0.2%.
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Not pushed:** the last four commits, including today's Phase 2 work (committed locally).
+- **Pushed:** up to db3731b; the HYDRO_4 work (lugs, slots, spokes) is one local commit.
 
 ## Priority key
 
@@ -69,21 +69,20 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | second_box | sides | outside | 73% | 7.69 | Side features, blends | P3 |
 | perno stond | sides | outside | 61% | 1.64 | Blends on an over-split mesh | P2 |
 | 18 DP | sides | outside | 46% | 8.30 | Side features, residual loop | P3 |
-| 20mm | sides | outside | 41% | 6.32 | Side features, residual loop | P3 |
+| 20mm | sides | outside | 37% | 6.32 | Side features, residual loop | P3 |
 | Dyson V7 wall mount | sides | outside | 13% | 9.55 | Side features | P2 |
-| HYDRO_4 | turned | outside | 10% | 2.51 | Lugs and slots off the profile; turned blends | P1 |
 | HYDRO_6_1 | turned | outside | 1% | 2.60 | Three lugs and small windows near the top | P2 |
+| HYDRO_4 | turned | outside | 0.2% | 0.80 | Small rounds at the slot ends and spoke edges | P3 |
 | HYDRO_5 | turned | within | 0% | 0.008 | – |  |
 | Extruder Cable Holder MK3 | features | within | 0% | 0.011 | – |  |
 
-HYDRO_6_1 now revolves its exact rings and joins them with its own sections across the axis, and its 54-hole pattern is drilled. perno stond took a different tree today (volume error 2.30% → 1.59%, worst point 1.22 → 1.64 mm).
+HYDRO_6_1 revolves its exact rings and joins them with its own sections across the axis. HYDRO_4 now builds both its lug sets, cuts its three slots and adds its four bottom spokes. The tolerance check got stricter today (a flat STL facet no longer counts as curved), so the rebuild-side shares rose a little on the other parts with no change in their geometry.
 
 ## Recommended next steps
 
 The P1 items first, in this order; each is roughly one session.
 
-1. **Push the four local commits** when you say so (goldens 75 of 80, user STLs checked).
-2. **WP3.4, blends on the turned route (P1):** turned profiles' fillets and chamfers become features (HYDRO_4, HYDRO_5).
-3. **WP8.1, HYDRO_4 (P1):** the lugs and slots that leave 10% of it off.
-4. **WP8.1, your other STLs (P1):** classify each one's off regions and fix what the phases above cover.
-5. **Then the P2 items:** WP2.1/2.2 (exact outlines from faces, keyed-pulley), turned features about tilted axes (HYDRO_1), blend order rules, draft and shell (drafted-boss, enclosure-lid), and the residual loop.
+1. **Push the HYDRO_4 commit** when you say so (goldens 75 of 80, user STLs checked).
+2. **WP8.1, the side-built STLs (P1):** classify the off regions of second_box, perno stond, 18 DP, 20mm and Dyson, and fix what the phases cover; perno stond (blends) and Dyson (13%) first.
+3. **WP3.4, blends on the turned route (P2):** turned profiles' fillets and chamfers become features (editability more than accuracy now).
+4. **Then the P2 items:** WP2.1/2.2 (exact outlines from faces, keyed-pulley), turned features about tilted axes (HYDRO_1), blend order rules, draft and shell (drafted-boss, enclosure-lid), and the residual loop.

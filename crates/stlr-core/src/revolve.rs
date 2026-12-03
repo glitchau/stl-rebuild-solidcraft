@@ -232,9 +232,10 @@ pub fn lugs(lp: &Loop, c: P2, tol: f64) -> Option<Vec<Loop>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// What one loop has beyond another along a straight stretch of the other's boundary: each run
-/// of `lp`'s segments that leaves `reference` (a lug seen in a section through the axis), closed
-/// back with a straight line where it left. Only where that line lies on `reference` too.
+/// What one loop has beyond another: each run of `lp`'s segments that leaves `reference` (a lug
+/// seen in a section through the axis), closed back along `reference` from where it rejoined to
+/// where it left: straight when that stretch is straight, else through the reference's corners
+/// the shorter way (lines only).
 pub fn bumps(lp: &Loop, reference: &Loop, tol: f64) -> Vec<Loop> {
     let on_ref = |p: P2| reference.boundary_distance(p) <= tol;
     // A line that runs on along the reference (a lug's ramp continuing a chamfer) is split where
@@ -295,15 +296,84 @@ pub fn bumps(lp: &Loop, reference: &Loop, tol: f64) -> Vec<Loop> {
         if let (Some(first), Some(last)) = (run.first(), run.last()) {
             let (a, b) = (first.start(), last.end());
             let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-            if on_ref(a) && on_ref(b) && on_ref(m) {
-                let mut segs = std::mem::take(&mut run);
-                segs.push(Seg::Line { a: b, b: a });
-                out.push(Loop { segs });
+            if on_ref(a) && on_ref(b) {
+                // Closed back along the reference: straight when it runs straight between the
+                // ends, else through its corners the shorter way (a lug standing in a corner of
+                // the profile: the user's HYDRO_4, a rib from the floor round to the wall).
+                let back = if on_ref(m) { Some(vec![Seg::Line { a: b, b: a }]) } else { along(reference, b, a, tol) };
+                if let Some(back) = back {
+                    let mut segs = std::mem::take(&mut run);
+                    segs.extend(back);
+                    out.push(Loop { segs });
+                }
             }
         }
         run.clear();
     }
     out
+}
+
+/// The way along `reference` from `from` to `to` (both on it, within `tol`) the shorter way
+/// round, as lines through its corners; `None` when that way has an arc in it.
+fn along(reference: &Loop, from: P2, to: P2, tol: f64) -> Option<Vec<Seg>> {
+    let n = reference.segs.len();
+    // The line segment a point lies on.
+    let on_seg = |p: P2| -> Option<usize> {
+        reference.segs.iter().position(|s| {
+            let Seg::Line { a, b } = s else { return false };
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            if len2 <= 0.0 {
+                return false;
+            }
+            let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2;
+            let q = [a[0] + d[0] * t, a[1] + d[1] * t];
+            let tl = tol / len2.sqrt();
+            (p[0] - q[0]).hypot(p[1] - q[1]) <= tol && t >= -tl && t <= 1.0 + tl
+        })
+    };
+    let i = on_seg(from)?;
+    let j = on_seg(to)?;
+    let path = |forward: bool| -> Option<(Vec<P2>, f64)> {
+        let mut pts = vec![from];
+        let mut k = i;
+        for _ in 0..n {
+            if k == j {
+                break;
+            }
+            let s = reference.segs.get(k)?;
+            if !matches!(s, Seg::Line { .. }) {
+                return None;
+            }
+            if forward {
+                pts.push(s.end());
+                k = (k + 1) % n;
+            } else {
+                pts.push(s.start());
+                k = (k + n - 1) % n;
+            }
+        }
+        if k != j {
+            return None;
+        }
+        pts.push(to);
+        let len = pts.windows(2).map(|w| if let [p, q] = w { (p[0] - q[0]).hypot(p[1] - q[1]) } else { 0.0 }).sum();
+        Some((pts, len))
+    };
+    let best = match (path(true), path(false)) {
+        (Some(f), Some(b)) => {
+            if f.1 <= b.1 {
+                f
+            } else {
+                b
+            }
+        }
+        (Some(f), None) => f,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let segs: Vec<Seg> = best.0.windows(2).filter_map(|w| if let [p, q] = w { ((p[0] - q[0]).hypot(p[1] - q[1]) > 1e-9).then_some(Seg::Line { a: *p, b: *q }) } else { None }).collect();
+    (!segs.is_empty()).then_some(segs)
 }
 
 fn sweep_of(s: &Seg) -> f64 {
@@ -455,5 +525,15 @@ mod tests {
         let holed = vec![rect(15.0, 0.0, 20.0, 40.0), rect(16.0, 10.0, 19.0, 12.0)];
         let halves = vec![holed.clone(), plain.clone(), plain.clone(), holed, plain];
         assert_eq!(majority(&halves, 1e-6), Some((1, 3)));
+    }
+
+    #[test]
+    fn a_bump_in_a_corner_closes_round_the_corner() {
+        let poly = |pts: &[[f64; 2]]| Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() };
+        let reference = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [4.0, 4.0], [4.0, 10.0], [0.0, 10.0]]);
+        let lp = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0], [4.0, 10.0], [0.0, 10.0]]);
+        let found = bumps(&lp, &reference, 1e-6);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!((found[0].area() - 4.0).abs() < 1e-9, "{}", found[0].area());
     }
 }
