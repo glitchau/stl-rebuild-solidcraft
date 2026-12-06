@@ -1099,3 +1099,42 @@ open.
     - **arch-rack needs 1.06e11 fuel on 0.56.0** (0.75–1e11 on 0.54.0), over the 1e11 cap, so it
       now fails instead of differing. Left open: it was outside tolerance already; trimming its
       fuel (or the user raising the cap) is a later job.
+151. **The four golden regressions fixed: goldens back to 75 of 80 (tier B 19 of 20) on 0.56.0.**
+    *(2026-12-06)* Found with decision 150's bisect; each fix keeps the parts that commit was for.
+    - **Cones are classified last, and a variable fillet must rest on two faces of the part**
+      (stlr-core `blends`). Since 18934d9 a cone that `variable_fillet` liked but a later test
+      rejected was skipped, never reaching the chamfer test: a chamfer carried round a rounded
+      end or corner (slot-round-and-chamfer's slot ends, pocket-floor-and-rim's rim corners) was
+      lost, and its edges came back as unmeasured cap edges. The variable-fillet tests now fall
+      through to the chamfer test. And a cone between two blends (block-round-then-chamfer: the
+      2 mm chamfer over the R5 corners, whose "sharp edge" rose above the top) is that chamfer's
+      corner, not a variable round: with cones classified after the planes and cylinders, its
+      neighbours are known to be blends by then. Recognition is again as at 5c899ad on all
+      three; block-variable-round and block-setback-corners still match; blends_check 49/49.
+      *Else:* keep face order and drop such cones afterwards (tried: it lost the rim corners,
+      which pass the variable test with the chamfer planes as supports).
+    - **A turned slot's or lug's straight sides must point at the axis (within 5°).** keyed-shaft's
+      keyway (sides 19° off radial) was cut as a partial revolve ("Lug slot", since 93d791a),
+      trial-kept because it beat no keyway at all, then the Y-side trim cut the real keyway and
+      the revolve's overcut stayed (48 mm², 1.16 mm). A partial revolve always has radial sides;
+      arcs (a rounded lug) aren't judged. HYDRO_4/HYDRO_6_1 unchanged.
+    - **Outline trims draw a rebuild-only straight piece 0.05 mm outward where the part's surface
+      curves away from it** (`multi::clear_of_part`), as turned slots already do (decision 145):
+      on 0.56.0 keyed-shaft's keyway top, closed along the shaft's 7.998 mm chord, left a skin
+      0.75 mm off (tangency-labs/solidcraft#2963). "Curves away": two points off the piece along
+      the extrusion (a quarter of its length each way) are both outside the body. Pieces within
+      the tolerance of the STL's outline stay (keyed-pulley's bore chords vs circle), and two moved
+      pieces meeting at a corner meet where their moved lines cross (else the region doesn't
+      close: keyed-pulley's trim was lost on the first try). When the moved drawing leaves no
+      region to cut, the trim is drawn as read. keyed-pulley is closer too (0.60 → 0.36 mm),
+      though still outside. *Else, tried:* moving every rebuild-only piece: the user's perno
+      stond then lost its X trim (no closer to the STL) and with it all three Y trims (54.6% →
+      59.2% of its vertices beyond tolerance).
+    - **A trim or addition left out for having no region now says so** (it was silent), with the
+      sketch's three largest regions.
+    - **Results:** goldens 75 of 80 (tier B 19 of 20); the five still off are the ones off before
+      3 Dec (enclosure-lid, arch-rack, keyed-pulley, drafted-boss, hex-cone-chamfer). The user's 12
+      STLs are as after decision 150. arch-rack sits on the fuel cap (about 1.06e11): one full run
+      fitted, the next did not; still to trim. Timing: the golden total went 354 → 504 s, but the
+      previous commit's build is as slow on this machine today (block-setback-corners 127 s both);
+      pocket-floor-and-rim is back to building its eight chamfers (74 s).

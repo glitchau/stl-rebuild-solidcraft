@@ -67,6 +67,80 @@ fn outline(s: &SlabSection) -> Vec<&Loop> {
         .collect()
 }
 
+/// How far past the part a trim's sides along the rebuild's own outline are drawn (mm).
+const CUT_CLEARANCE: f64 = 0.05;
+
+/// A trim's segments with each straight piece of the rebuild's outline that the STL's doesn't
+/// share, and that the part's surface curves away from, drawn `CUT_CLEARANCE` outward, joined back to the STL's outline by short lines: a cut
+/// whose side lies on the part's own surface leaves a sheet of no thickness where it touches
+/// a curved face along a line (golden keyed-shaft on SolidCraft 0.56: the keyway's top at the
+/// shaft's 7.998 mm chord radius left a 0.75 mm skin; tangency-labs/solidcraft#2963). Arcs are
+/// left as they are, and so is a piece within `tol` of the STL's outline; the regions are still
+/// chosen by the true outlines.
+fn clear_of_part(segs: Vec<Seg>, keep: &[&Loop], have: &[&Loop], tol: f64, curves_away: &dyn Fn(P2) -> Result<bool, String>) -> Result<Vec<Seg>, String> {
+    const ON: f64 = 1e-6;
+    let on = |loops: &[&Loop], p: P2| loops.iter().any(|l| l.boundary_distance(p) <= ON);
+    let inside = |loops: &[&Loop], p: P2| loops.iter().any(|l| l.contains(p));
+    let same = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]) <= ON;
+    let mut out = Vec::new();
+    // The pieces to move: their ends and outward unit normal.
+    let mut moved: Vec<(P2, P2, P2)> = Vec::new();
+    for s in segs {
+        let Seg::Line { a, b } = s else {
+            out.push(s);
+            continue;
+        };
+        let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+        let (d, len) = ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).hypot(b[1] - a[1]));
+        // Within the tolerance of the STL's outline is the same edge read twice (a bore's chords
+        // and its circle: golden keyed-pulley), not material the trim takes away.
+        let near_keep = keep.iter().any(|l| l.boundary_distance(m) <= tol);
+        // Only where the part's surface curves away from the piece along the extrusion: a flat
+        // face under it is cut cleanly as it is (the user's perno stond lost its trims when
+        // every piece was moved).
+        if len <= 1e-9 || !on(have, m) || near_keep || !curves_away(m)? {
+            out.push(s);
+            continue;
+        }
+        // Outward: the side of the piece away from the rebuild's inside.
+        let n = [d[1] / len, -d[0] / len];
+        let n = if inside(have, [m[0] + 1e-3 * n[0], m[1] + 1e-3 * n[1]]) { [-n[0], -n[1]] } else { n };
+        moved.push((a, b, n));
+    }
+    let shifted = |(a, b, n): (P2, P2, P2)| -> (P2, P2) { ([a[0] + CUT_CLEARANCE * n[0], a[1] + CUT_CLEARANCE * n[1]], [b[0] + CUT_CLEARANCE * n[0], b[1] + CUT_CLEARANCE * n[1]]) };
+    // Where piece `i`'s moved line meets the moved line of another piece sharing its end `e`
+    // (a corner of the rebuild's outline both sides of which move); `None` when none does.
+    let corner = |i: usize, e: P2| -> Option<P2> {
+        let (p, q) = shifted(moved[i]);
+        let u = [q[0] - p[0], q[1] - p[1]];
+        moved.iter().enumerate().find(|(j, m)| *j != i && (same(m.0, e) || same(m.1, e))).map(|(_, &m)| {
+            let (r, t) = shifted(m);
+            let v = [t[0] - r[0], t[1] - r[1]];
+            let cross = u[0] * v[1] - u[1] * v[0];
+            if cross.abs() <= 1e-12 * (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-300) {
+                // In line: the moved ends meet already.
+                return if same(moved[i].0, e) { p } else { q };
+            }
+            let k = ((r[0] - p[0]) * v[1] - (r[1] - p[1]) * v[0]) / cross;
+            [p[0] + k * u[0], p[1] + k * u[1]]
+        })
+    };
+    for (i, &m) in moved.iter().enumerate() {
+        let (a, b, _) = m;
+        let (a2, b2) = shifted(m);
+        let mut ends = [a2, b2];
+        for (k, e) in [a, b].into_iter().enumerate() {
+            match corner(i, e) {
+                Some(c) => ends[k] = c,
+                // Joined back to the outline it leaves (the STL's, or an arc of the rebuild's).
+                None => out.push(Seg::Line { a: e, b: ends[k] }),
+            }
+        }
+        out.push(Seg::Line { a: ends[0], b: ends[1] });
+    }
+    Ok(out)
+}
+
 /// The segments of `loops` with no edge twice: lines are cut where another line's end lies on
 /// them, and pieces or arcs that repeat are dropped.
 fn distinct_segments<'a>(loops: impl Iterator<Item = &'a Loop>) -> Vec<Seg> {
@@ -314,15 +388,82 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
         let o = crate::rebuild::round3(geom::scale(pr.direction.d, mid));
         let origin: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], pr.direction.d[i])).collect();
         let plane = json!({"origin": origin, "x_dir": pr.x_dir, "y_dir": pr.y_dir});
-        let sketch = features::Sketch::open(plane, &format!("{name} sketch"))?;
         let (keep, have) = (outline(s), outline(r));
         // Each edge once: where the two outlines share one, drawing it twice makes the tool's
         // faces have coincident edges, which the kernel refuses even with the tool parked
         // (second_box). A refusal there ends the run.
-        for seg in distinct_segments(keep.iter().chain(&have).copied()) {
-            sketch.draw(ctx, &Loop { segs: vec![seg] }, mid)?;
+        let plain = distinct_segments(keep.iter().chain(&have).copied());
+        // A trim is drawn clear of the part first (`clear_of_part`), and as read when that leaves
+        // no region to cut (the user's perno stond: its Y trims' regions then judged wrongly).
+        let mut drawings = vec![plain.clone()];
+        if !add {
+            // Off the piece along the extrusion (a quarter of its length each way), the part is
+            // outside where its surface curves away (a shaft's top under a keyway's).
+            let curves_away = |p: P2| -> Result<bool, String> {
+                let w = geom::add(geom::scale(pr.direction.d, mid), geom::add(geom::scale(pr.x_dir, p[0]), geom::scale(pr.y_dir, p[1])));
+                let h = 0.25 * (to - from);
+                let probes = [geom::add(w, geom::scale(pr.direction.d, h)), geom::add(w, geom::scale(pr.direction.d, -h))];
+                Ok(features::classify(body, &probes)?.iter().all(|c| c == "outside"))
+            };
+            let moved = clear_of_part(plain, &keep, &have, tol, &curves_away)?;
+            if moved != drawings[0] {
+                drawings.insert(0, moved);
+            }
         }
-        let (sketch_id, _, profiles) = sketch.finish_counted()?;
+        let mut chosen: Option<(Value, Vec<Value>)> = None;
+        let mut why = String::new();
+        for segs in drawings {
+            let sketch = features::Sketch::open(plane.clone(), &format!("{name} sketch"))?;
+            for seg in segs {
+                sketch.draw(ctx, &Loop { segs: vec![seg] }, mid)?;
+            }
+            let (sketch_id, _, profiles) = sketch.finish_counted()?;
+            if profiles == 0 {
+                why = format!("{name} was left out: its sketch has no closed region");
+                step("timeline.delete", json!({"feature": sketch_id}))?;
+                continue;
+            }
+            // The regions to cut, by a point inside each: its centroid (the sketch's frame is the
+            // side's, so its coordinates are the sections'). A region whose centroid falls outside
+            // it (a bent sliver) is judged wrongly; the check after the side catches that.
+            let inspected = step("sketch.inspect", json!({"sketch": sketch_id}))?;
+            let cut: Vec<Value> = inspected["profiles"]
+                .as_array()
+                .map(|ps| {
+                    ps.iter()
+                        .filter(|p| {
+                            let c = [p["centroid_sketch"][0].as_f64().unwrap_or(f64::NAN), p["centroid_sketch"][1].as_f64().unwrap_or(f64::NAN)];
+                            // No slivers: two readings a few microns apart make regions the kernel
+                            // can't cut (18 DP: an edge 0.4 µm long), and its refusal ends the run.
+                            let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol) && !thin(&inspected, p, tol);
+                            let (inside, outside) = if add { (&keep, &have) } else { (&have, &keep) };
+                            big && within(inside, c, 0.0) && !within(outside, c, 0.0)
+                        })
+                        .map(|p| p["curves"].clone())
+                        // A region is named by its curves, and SolidCraft refuses a name that fits two
+                        // regions (second_box), which ends the run: such a region is left out.
+                        .filter(|c| features::unique_curves(&inspected, c))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if cut.is_empty() {
+                // The largest three regions, enough to see what was there (funnel's had 84).
+                let mut regions: Vec<(f64, String)> = inspected["profiles"].as_array().map(|ps| ps.iter().map(|p| (p["area_mm2"].as_f64().unwrap_or(0.0), p["centroid_sketch"].to_string())).collect()).unwrap_or_default();
+                let count = regions.len();
+                regions.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let largest: Vec<String> = regions.iter().take(3).map(|(a, c)| format!("{a:.3} mm2 at {c}")).collect();
+                why = format!("{name} was left out: none of its sketch's {count} region(s) is one to {} (largest: {})", if add { "add" } else { "cut" }, largest.join("; "));
+                step("timeline.delete", json!({"feature": sketch_id}))?;
+                continue;
+            }
+            chosen = Some((sketch_id, cut));
+            break;
+        }
+        let Some((sketch_id, cut)) = chosen else {
+            notes.push(why);
+            step("parameters.delete", json!({"name": offset}))?;
+            continue;
+        };
         let give_up = |feature: Option<&Value>| -> Result<(), String> {
             if let Some(f) = feature {
                 step("timeline.delete", json!({"feature": f}))?;
@@ -331,37 +472,6 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
             step("parameters.delete", json!({"name": offset}))?;
             Ok(())
         };
-        if profiles == 0 {
-            give_up(None)?;
-            continue;
-        }
-        // The regions to cut, by a point inside each: its centroid (the sketch's frame is the
-        // side's, so its coordinates are the sections'). A region whose centroid falls outside
-        // it (a bent sliver) is judged wrongly; the check after the side catches that.
-        let inspected = step("sketch.inspect", json!({"sketch": sketch_id}))?;
-        let cut: Vec<Value> = inspected["profiles"]
-            .as_array()
-            .map(|ps| {
-                ps.iter()
-                    .filter(|p| {
-                        let c = [p["centroid_sketch"][0].as_f64().unwrap_or(f64::NAN), p["centroid_sketch"][1].as_f64().unwrap_or(f64::NAN)];
-                        // No slivers: two readings a few microns apart make regions the kernel
-                        // can't cut (18 DP: an edge 0.4 µm long), and its refusal ends the run.
-                        let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol) && !thin(&inspected, p, tol);
-                        let (inside, outside) = if add { (&keep, &have) } else { (&have, &keep) };
-                        big && within(inside, c, 0.0) && !within(outside, c, 0.0)
-                    })
-                    .map(|p| p["curves"].clone())
-                    // A region is named by its curves, and SolidCraft refuses a name that fits two
-                    // regions (second_box), which ends the run: such a region is left out.
-                    .filter(|c| features::unique_curves(&inspected, c))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if cut.is_empty() {
-            give_up(None)?;
-            continue;
-        }
         let def = json!({
             "type": "extrude", "name": name, "sketch": sketch_id, "operation": if add { "join" } else { "cut" }, "targets": [body],
             "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", crate::rebuild::round_len(to - from))},

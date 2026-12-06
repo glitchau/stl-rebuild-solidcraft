@@ -140,11 +140,65 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let smallest = (20.0 * crate::faces::eps(mesh)).max(0.05);
     let mut out = Blends::default();
     let mut blend_of: HashMap<u32, usize> = HashMap::new();
-    for (f, face) in model.faces.iter().enumerate() {
+    // Cones last: whether one is a variable fillet depends on its neighbours being blends or not.
+    let is_cone = |f: usize| matches!(model.faces[f].surface, Some(Surface::Cone { .. }));
+    let order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
+    for f in order {
+        let face = &model.faces[f];
         let Some(surface) = &face.surface else { continue };
         let mut around: Vec<(u32, Touch)> = touch[f].iter().map(|(k, v)| (*k, v.clone())).collect();
         around.sort_by(|a, b| b.1.length.total_cmp(&a.1.length).then(a.0.cmp(&b.0)));
         let perimeter: f64 = around.iter().map(|(_, t)| t.length).sum();
+        // A cone is a variable fillet when it passes every test below; otherwise it may still be
+        // a chamfer carried round a rounded edge (golden slot-round-and-chamfer, pocket-floor-and-rim),
+        // read by the chamfer arm.
+        if let Surface::Cone { apex, axis, half_angle } = surface {
+            let variable = (|| -> Option<Blend> {
+                    let (s1, s2) = variable_fillet(&touch[f], *apex)?;
+                // It rests on two faces of the part. A cone between two blends is a chamfer or
+                // round carried round a rounded corner (golden block-round-then-chamfer: the 2 mm
+                // chamfer over the R5 corners; pocket-floor-and-rim), read by the chamfer arm.
+                if blend_of.contains_key(&s1) || blend_of.contains_key(&s2) {
+                    return None;
+                }
+                    let (Some(a), Some(b)) = (model.faces[s1 as usize].surface.clone(), model.faces[s2 as usize].surface.clone()) else { return None };
+                    let (Some(t1), Some(t2)) = (touch[f].get(&s1), touch[f].get(&s2)) else { return None };
+                    let pa = t1.points.first().copied();
+                    let pb = t2.points.first().copied();
+                    let (Some(na), Some(nb)) = (pa.and_then(|p| a.normal(p)), pb.and_then(|p| b.normal(p))) else { return None };
+                    if geom::dot(na, nb).abs() > 0.9998 {
+                        return None;
+                    }
+                    let sharp = sharp_edge(&a, &b, &t1.points);
+                    let (Some(&first), Some(&last)) = (sharp.first(), sharp.last()) else { return None };
+                    let e = geom::unit(geom::sub(last, first))?;
+                    // The ball for a point of the sharp edge has its centre on the axis in the plane
+                    // square to the edge there, and its radius is that centre's distance from the
+                    // apex times the sine of the half angle.
+                    let along = geom::dot(*axis, e);
+                    if along.abs() < 0.5 {
+                        return None;
+                    }
+                    let radius = |p: V3| (geom::dot(geom::sub(p, *apex), e) / along).abs() * half_angle.sin();
+                    let (r1, r2) = (radius(first), radius(last));
+                    if r1.min(r2) < smallest || (r1 - r2).abs() < 1e-3 * r1.max(r2) {
+                        return None;
+                    }
+                    let away = facets(f)
+                        .iter()
+                        .map(|(c, n)| {
+                            let v = geom::sub(*c, *apex);
+                            geom::dot(geom::sub(v, geom::scale(*axis, geom::dot(v, *axis))), *n).signum()
+                        })
+                        .sum::<f64>();
+                    Some(Blend { face: f as u32, kind: BlendKind::VariableFillet { r1, r2 }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 })
+            })();
+            if let Some(blend) = variable {
+                blend_of.insert(f as u32, out.blends.len());
+                out.blends.push(blend);
+                continue;
+            }
+        }
         match surface {
             Surface::Cylinder { .. } | Surface::Torus { .. } | Surface::Sphere { .. } => {
                 // The supports meet a fillet along its length: a cylinder along lines parallel to
@@ -233,41 +287,6 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 blend_of.insert(f as u32, out.blends.len());
                 out.blends.push(Blend { face: f as u32, kind: BlendKind::Fillet { r }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 });
             }
-            Surface::Cone { apex, axis, half_angle } if variable_fillet(&touch[f], *apex).is_some() => {
-                let Some((s1, s2)) = variable_fillet(&touch[f], *apex) else { continue };
-                let (Some(a), Some(b)) = (model.faces[s1 as usize].surface.clone(), model.faces[s2 as usize].surface.clone()) else { continue };
-                let (Some(t1), Some(t2)) = (touch[f].get(&s1), touch[f].get(&s2)) else { continue };
-                let pa = t1.points.first().copied();
-                let pb = t2.points.first().copied();
-                let (Some(na), Some(nb)) = (pa.and_then(|p| a.normal(p)), pb.and_then(|p| b.normal(p))) else { continue };
-                if geom::dot(na, nb).abs() > 0.9998 {
-                    continue;
-                }
-                let sharp = sharp_edge(&a, &b, &t1.points);
-                let (Some(&first), Some(&last)) = (sharp.first(), sharp.last()) else { continue };
-                let Some(e) = geom::unit(geom::sub(last, first)) else { continue };
-                // The ball for a point of the sharp edge has its centre on the axis in the plane
-                // square to the edge there, and its radius is that centre's distance from the
-                // apex times the sine of the half angle.
-                let along = geom::dot(*axis, e);
-                if along.abs() < 0.5 {
-                    continue;
-                }
-                let radius = |p: V3| (geom::dot(geom::sub(p, *apex), e) / along).abs() * half_angle.sin();
-                let (r1, r2) = (radius(first), radius(last));
-                if r1.min(r2) < smallest || (r1 - r2).abs() < 1e-3 * r1.max(r2) {
-                    continue;
-                }
-                let away = facets(f)
-                    .iter()
-                    .map(|(c, n)| {
-                        let v = geom::sub(*c, *apex);
-                        geom::dot(geom::sub(v, geom::scale(*axis, geom::dot(v, *axis))), *n).signum()
-                    })
-                    .sum::<f64>();
-                blend_of.insert(f as u32, out.blends.len());
-                out.blends.push(Blend { face: f as u32, kind: BlendKind::VariableFillet { r1, r2 }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 });
-            }
             Surface::Plane { .. } | Surface::Cone { .. } => {
                 // Two bends (not tangent) carrying most of its boundary.
                 let bends: Vec<&(u32, Touch)> = around.iter().filter(|(_, t)| !t.tangent).take(2).collect();
@@ -336,6 +355,8 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
             out.corners.push(f as u32);
         }
     }
+    // In face order, as before cones were classified last.
+    out.blends.sort_by_key(|b| b.face);
     out.blends.retain(|b| !b.sharp_edge.is_empty());
     blend_of = out.blends.iter().enumerate().map(|(i, b)| (b.face, i)).collect();
     // Chains: blends of one kind and size joined tangentially.

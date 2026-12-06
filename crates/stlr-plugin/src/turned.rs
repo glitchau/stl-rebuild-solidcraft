@@ -5,7 +5,7 @@
 use serde_json::json;
 use stlr_core::fit;
 use stlr_core::geom::{self, V3};
-use stlr_core::profile::{self, Loop, P2};
+use stlr_core::profile::{self, Loop, P2, Seg};
 use stlr_core::recipe::{self, FilletGroup, Options};
 use stlr_core::revolve::{self, Axis};
 
@@ -444,6 +444,7 @@ fn build_lugs(
             .filter(|l| l.circle().is_none())
             .filter_map(|lp| revolve::lugs(lp, axis_uv, (4.0 * band).max(0.05)))
             .flatten()
+            .filter(|l| radial_sides(l, axis_uv))
             .map(|l| {
                 let (mid, width) = revolve::sector(&l, axis_uv);
                 (mid, width, l.area())
@@ -588,6 +589,27 @@ fn build_lug_set(
         }
     }
     Ok(())
+}
+
+/// Whether a sector's straight sides point at the axis, as a partial revolve's do: a keyway or
+/// flat seen across the axis has sides parallel to each other instead (golden keyed-shaft: 19°
+/// off radial, cut as a turned slot under the side trim's own keyway). A side that is an arc (a
+/// lug's rounded edge) is not judged.
+fn radial_sides(l: &Loop, c: P2) -> bool {
+    // The sector's last segment is the closing arc on the bore; its sides are the first segment
+    // and the one before that arc.
+    let n = l.segs.len();
+    if n < 3 {
+        return true;
+    }
+    [&l.segs[0], &l.segs[n - 2]].iter().all(|s| match s {
+        Seg::Line { a, b } => {
+            let (d, r) = ([b[0] - a[0], b[1] - a[1]], [a[0] - c[0], a[1] - c[1]]);
+            let (ld, lr) = (d[0].hypot(d[1]), r[0].hypot(r[1]));
+            ld <= 1e-9 || lr <= 1e-9 || (d[0] * r[1] - d[1] * r[0]).abs() / (ld * lr) <= 5f64.to_radians().sin()
+        }
+        _ => true,
+    })
 }
 
 /// The heights (along the axis) at the middle of each bulge some profile has beyond the agreed

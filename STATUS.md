@@ -3,12 +3,12 @@
 As of 2026-12-06. A copy of the shared status doc, kept in step with it.
 
 ## Summary
-Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 are not started. The plugin (v0.8.0, now on SolidCraft **0.56.0**) rebuilds **71 of 80** golden test parts within tolerance, and **16 of the 20** blend-heavy parts.
+Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 are not started. The plugin (v0.8.0, now on SolidCraft **0.56.0**) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts.
 
 - **Done today:** switched to SolidCraft 0.56.0. It now refuses a hole started off a face and returned a list of second_box's edges too big for a plugin, so the plugin puts each hole's start on the face and skips listing more than 2,800 edges. second_box went from 73% of its vertices beyond tolerance to 46.5%.
-- **Regressions found:** a full golden run gives 71 of 80, not 75. The 75 came from partial runs. Three blend parts broke at the variable-rounds commit and keyed-shaft at the lug-and-slot commit, on 0.54.0 too. arch-rack now needs 1.06e11 fuel, just over the 1e11 cap.
+- **Regressions fixed (6 Dec):** the full golden run had dropped to 71 of 80. Three blend parts broke when chamfers carried round rounded corners stopped being recognised, and keyed-shaft when its keyway was cut as a turned slot. Both are fixed, and outline trims now stay clear of curved surfaces, which also helped keyed-pulley. arch-rack sits right at the 1e11 fuel cap (about 1.06e11).
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Pushed:** up to db3731b; four local commits plus today's are not pushed.
+- **Pushed:** up to db3731b; six local commits are not pushed.
 
 ## Priority key
 
@@ -92,13 +92,12 @@ Rechecked 2026-12-06 by rerunning each issue's reproduction on SolidCraft 0.56.0
 | #2963 | Cut leaves a zero-thickness sheet | Open; unchanged | Keep the 0.05 mm clearance |
 | #26185 | A panic's message and earlier log lines are lost | Open; unchanged | Debugging needs the refused-name trick |
 | #26187 | `files.read-file` has no offset/length | Claimed, no fix yet | STLs over 1 MiB need the folder field |
-| #24816 / PR #25116 | File field with Browse… | PR reworked as a `file` control; one check fails (`tr` → `tr_by_id` in `controls.rs`) | Needed so `rebuild` can pick an STL from a dialog |
+| #24816 / PR #25116 | File field with Browse… | PR reworked as a `file` control; the `tr_by_id` fix is committed | Needed so `rebuild` can pick an STL from a dialog |
 
 ## Recommended next steps
 The P1 items first, in this order; each is roughly one session.
 
-1. **Fix the golden regressions:** the three blend parts that broke at the variable-rounds commit, and keyed-shaft at the lug-and-slot commit. That gets the goldens back to 75 of 80.
-2. **Fix the failing check on PR #25116** (`tr` → `tr_by_id`, two lines) so the file picker can merge.
-3. **WP8.1, the side-built STLs (P1):** classify the off regions of perno stond, second_box, 18 DP, 20mm and Dyson, and fix what the phases cover.
-4. **WP3.4, blends on the turned route (P1).**
-5. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
+1. **Push the local commits** when you say so.
+2. **WP8.1, the side-built STLs (P1):** classify the off regions of perno stond, second_box, 18 DP, 20mm and Dyson, and fix what the phases cover.
+3. **WP3.4, blends on the turned route (P1).**
+4. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
