@@ -498,7 +498,16 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
         if !(clean && changes) {
             notes.push(format!(
                 "{name} was tried in a copy and left out: {}",
-                if !clean { format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"]) } else { "it changes nothing".to_string() }
+                if result["ok"].as_bool() != Some(true) {
+                    format!("it would not rebuild cleanly ({})", result["error"].as_str().map(str::to_string).unwrap_or_else(|| result["diagnostics"]["failed"].to_string()))
+                } else if result["metrics"]["bodies"] != pre["body_count"] {
+                    // 18 DP's Z trim 4: a cut that leaves a piece of its own (decision 152).
+                    format!("it would leave {} bodies where there are {}", result["metrics"]["bodies"], pre["body_count"])
+                } else if !clean {
+                    format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"])
+                } else {
+                    "it changes nothing".to_string()
+                }
             ));
             give_up(Some(&added["feature"]))?;
             continue;

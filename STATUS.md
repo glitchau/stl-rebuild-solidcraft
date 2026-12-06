@@ -97,7 +97,6 @@ Rechecked 2026-12-06 by rerunning each issue's reproduction on SolidCraft 0.56.0
 ## Recommended next steps
 The P1 items first, in this order; each is roughly one session.
 
-1. **Push the local commits** when you say so.
-2. **WP8.1, the side-built STLs (P1):** classify the off regions of perno stond, second_box, 18 DP, 20mm and Dyson, and fix what the phases cover.
-3. **WP3.4, blends on the turned route (P1).**
-4. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
+1. **WP8.1 continued (P1):** first pass done (decision 152): the off regions are classified. Next, build the base outline as the union of section heights (perno stond's full round with a pin hole through it loses 0.8 mm), then trims that split off a piece (18 DP's R20 arc wall). Dyson already meets its target.
+2. **WP3.4, blends on the turned route (P1).**
+3. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
