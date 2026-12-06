@@ -554,6 +554,64 @@ pub fn remove_fillets_keeping(lp: &Loop, keep: &[P2]) -> (Loop, Vec<Fillet>) {
     (Loop { segs }, fillets)
 }
 
+/// An equal-leg chamfer taken out of a corner: the sharp corner and the leg along each line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chamfer {
+    pub corner: P2,
+    pub d: f64,
+}
+
+/// Replace each short line cutting a convex square corner of a turned profile by the sharp
+/// corner, and list the chamfers taken out (WP3.4). In the profile's frame (x across the axis, y
+/// along it) the lines on either side must run one along the axis and one square to it, both
+/// legs must be equal (within `same`), and each line must keep some length of its own. Corners
+/// within [`KEEP_WITHIN`] of a point in `keep` stay as drawn (SolidCraft refused them).
+pub fn remove_chamfers_keeping(lp: &Loop, keep: &[P2], same: f64) -> (Loop, Vec<Chamfer>) {
+    let mut segs = lp.segs.clone();
+    let mut chamfers = Vec::new();
+    let axial = |d: P2| d[0].abs() < 1e-6 || d[1].abs() < 1e-6;
+    let mut i = 0;
+    while i < segs.len() && segs.len() >= 4 {
+        let n = segs.len();
+        let (prev, next) = ((i + n - 1) % n, (i + 1) % n);
+        let (Some(Seg::Line { a: pa, b: pb }), Some(Seg::Line { a: ca, b: cb }), Some(Seg::Line { a: na, b: nb })) = (segs.get(prev).cloned(), segs.get(i).cloned(), segs.get(next).cloned()) else {
+            i += 1;
+            continue;
+        };
+        let (Some(dp), Some(dc), Some(dn)) = (unit(sub(pb, pa)), unit(sub(cb, ca)), unit(sub(nb, na))) else {
+            i += 1;
+            continue;
+        };
+        // Neighbours square to each other and to the axis; the cut itself neither.
+        let square = axial(dp) && axial(dn) && dot(dp, dn).abs() < 1e-6 && !axial(dc);
+        let corner = if square { line_intersection(pa, dp, nb, dn) } else { None };
+        let Some(corner) = corner else {
+            i += 1;
+            continue;
+        };
+        let (l1, l2) = (len(sub(corner, pb)), len(sub(na, corner)));
+        // Convex: the corner lies ahead of the previous line's end and behind the next line's
+        // start, and turning there keeps the loop's sense (material on the same side).
+        let ahead = dot(sub(corner, pb), dp) > 0.0 && dot(sub(na, corner), dn) > 0.0;
+        let convex = cross(dp, dn) * lp.signed_area() > 0.0;
+        let kept_len = dot(sub(pb, pa), dp) > l1 && dot(sub(nb, na), dn) > l2;
+        let kept = keep.iter().any(|k| len(sub(*k, corner)) < KEEP_WITHIN);
+        if !(ahead && convex && kept_len && !kept && (l1 - l2).abs() <= same && corner[0] > same) {
+            i += 1;
+            continue;
+        }
+        if let Some(Seg::Line { b, .. }) = segs.get_mut(prev) {
+            *b = corner;
+        }
+        if let Some(Seg::Line { a, .. }) = segs.get_mut(next) {
+            *a = corner;
+        }
+        segs.remove(i);
+        chamfers.push(Chamfer { corner, d: 0.5 * (l1 + l2) });
+    }
+    (Loop { segs }, chamfers)
+}
+
 /// The step sizes values are snapped to, coarsest first.
 const STEPS: [f64; 11] = [10.0, 5.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.01, 0.005, 0.001, 0.0005];
 
@@ -875,6 +933,31 @@ fn snap_loop_with(lp: &Loop, value: &dyn Fn(f64) -> f64, move_tol: f64, position
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn polyline(pts: &[P2]) -> Loop {
+        Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() }
+    }
+
+    #[test]
+    fn a_turned_end_chamfer_is_taken_out() {
+        // Half profile of a shaft r 10, length 50, its bottom end chamfered 1 × 45°.
+        let lp = polyline(&[[0.0, 0.0], [9.0, 0.0], [10.0, 1.0], [10.0, 50.0], [0.0, 50.0]]);
+        let (sharp, found) = remove_chamfers_keeping(&lp, &[], 1e-6);
+        assert_eq!(found.len(), 1);
+        assert!(len(sub(found[0].corner, [10.0, 0.0])) < 1e-9 && (found[0].d - 1.0).abs() < 1e-9);
+        assert_eq!(sharp.segs.len(), 4);
+        // Kept as drawn when SolidCraft refused it.
+        assert!(remove_chamfers_keeping(&lp, &[[10.0, 0.0]], 1e-6).1.is_empty());
+    }
+
+    #[test]
+    fn unequal_legs_and_concave_cuts_stay() {
+        let unequal = polyline(&[[0.0, 0.0], [9.0, 0.0], [10.0, 2.0], [10.0, 50.0], [0.0, 50.0]]);
+        assert!(remove_chamfers_keeping(&unequal, &[], 1e-6).1.is_empty());
+        // A shoulder: r 10 up to y 20, then r 6; the inside corner at (6, 20) cut 1 × 45° is concave.
+        let shoulder = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 20.0], [7.0, 20.0], [6.0, 21.0], [6.0, 50.0], [0.0, 50.0]]);
+        assert!(remove_chamfers_keeping(&shoulder, &[], 1e-6).1.is_empty());
+    }
 
     #[test]
     fn a_line_between_arcs_that_turn_opposite_ways_snaps() {

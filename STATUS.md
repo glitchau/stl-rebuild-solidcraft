@@ -42,7 +42,7 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | 3 | WP3.1 | Blend recognition (fillets, chamfers, variable, setbacks) | Done |  |
 | 3 | WP3.2 | Blend order: rules R2–R7 and trials where ambiguous | Partly done | P2 |
 | 3 | WP3.3 | Blend builder: `fit: reduce` in the fallback ladder | Partly done | P3 |
-| 3 | WP3.4 | Blend builder on the turned route | Not started | P1 |
+| 3 | WP3.4 | Blend builder on the turned route | Done | P1 |
 | 3 | WP3.5 | Golden tier B: 20 blend parts | Done |  |
 | 4 | WP4.1–4.3 | Program (feature IR) and one builder | Not started | P3 |
 | 5 | WP5.1–5.3 | Design intent: named dimensions, patterns, snapping | Not started | P3 |
@@ -98,5 +98,4 @@ Rechecked 2026-12-06 by rerunning each issue's reproduction on SolidCraft 0.56.0
 The P1 items first, in this order; each is roughly one session.
 
 1. **WP8.1 continued (P1):** first pass done (decision 152): the off regions are classified. Next, build the base outline as the union of section heights (perno stond's full round with a pin hole through it loses 0.8 mm), then trims that split off a piece (18 DP's R20 arc wall). Dyson already meets its target.
-2. **WP3.4, blends on the turned route (P1).**
-3. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
+2. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).

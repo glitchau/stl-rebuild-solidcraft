@@ -164,7 +164,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         (None, None) => return Err("no profile: none from the faces, and no section through the axis could be read".into()),
     };
     let faces_used = agreed_by.starts_with("faces");
-    let Revolved { loops, fillets, sketch_dof: dof, feature, bodies } = revolved;
+    let Revolved { loops, fillets, chamfers, sketch_dof: dof, feature, bodies } = revolved;
     let body = bodies.first().cloned().unwrap_or_else(|| ctx.settings.body_name.clone());
     let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
     let mut features_out = vec![json!({
@@ -182,6 +182,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     }
     let mut params = Params(Vec::new());
     features::build_fillets(ctx, &fillets, &|c, _| place(c), &mut params, &body, &mut features_out)?;
+    build_chamfers(&chamfers, &|c| place(c), &mut params, &body, &mut features_out)?;
 
     // Material across a gap of a profile that is already one body (the user's HYDRO_4: four
     // spokes at the bottom between the inner tube and the wall, 3% of its volume): the same
@@ -242,6 +243,37 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         }
         Err(why) => notes.push(format!("holes along the axis were not read: {why}")),
     }
+
+    // Blends the profile doesn't hold (WP3.4): rounds and chamfers along lugs, slots and spokes,
+    // from the face model, as on the other routes. Kept only if they bring the rebuild closer.
+    // (Only the user's setting: a turned choice's `rounds` is the 2.5D rounded route's flag.)
+    if ctx.settings.round_edges {
+        host::progress(0.8, "Rounding and chamfering edges");
+        let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+        let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
+        let (kept_features, kept_params, kept_notes) = (features_out.len(), params.0.len(), notes.len());
+        let made = crate::blend_build::build(ctx, &mut params, &body, &mut features_out, &mut notes)?;
+        let keep = features_out.len() > kept_features && {
+            let after = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let better = score(&after) < score(&before);
+            if !better {
+                notes.truncate(kept_notes);
+                notes.push(format!(
+                    "{made} blend(s) along edges off the profile were tried and taken out again: no closer to the STL ({:.4} mm against {:.4} mm)",
+                    score(&after),
+                    score(&before)
+                ));
+            }
+            better
+        };
+        if keep {
+            step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
+        } else {
+            step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+            features_out.truncate(kept_features);
+            params.0.truncate(kept_params);
+        }
+    }
     Ok(Built { body, features: features_out, parameters: params.0, notes })
 }
 
@@ -270,6 +302,8 @@ struct Frame {
 struct Revolved {
     loops: Vec<Loop>,
     fillets: Vec<FilletGroup>,
+    /// Equal-leg chamfers, by size (`r` is the leg).
+    chamfers: Vec<FilletGroup>,
     sketch_dof: i64,
     feature: serde_json::Value,
     bodies: Vec<String>,
@@ -281,8 +315,12 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, 
     let (origin, d, ex, options, band, positions) = (f.origin, f.d, f.ex, f.options, f.band, f.positions);
     let mut loops = Vec::new();
     let mut fillets = Vec::new();
+    let mut chamfers = Vec::new();
     for lp in half {
         let (sharp, found) = if lp.circle().is_some() || !ctx.fillets { (lp.clone(), Vec::new()) } else { profile::remove_fillets_keeping(lp, &ctx.keep_arcs) };
+        // Square corners cut at 45° become Chamfer features too (WP3.4); one SolidCraft refuses
+        // is kept drawn, as a refused fillet is kept an arc.
+        let (sharp, cut) = if lp.circle().is_some() || !ctx.fillets { (sharp, Vec::new()) } else { profile::remove_chamfers_keeping(&sharp, &ctx.keep_arcs, 1e-3) };
         let moves = options.moves.max(band);
         let Some(snapped) = profile::snap_loop(&sharp, options.snap, moves, positions).or_else(|| profile::snap_loop(&sharp, 0.0, moves, positions)) else {
             // Keep the loop as read, rounded corners and all.
@@ -300,6 +338,14 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, 
             match fillets.iter_mut().find(|g: &&mut FilletGroup| (g.r - r).abs() <= options.snap) {
                 Some(g) => g.edges.push((corner, 0.0)),
                 None => fillets.push(FilletGroup { r, edges: vec![(corner, 0.0)] }),
+            }
+        }
+        for c in cut {
+            let corner = joints.iter().copied().min_by(|a, b| dist2(*a, c.corner).total_cmp(&dist2(*b, c.corner))).unwrap_or(c.corner);
+            let size = profile::snap(c.d, options.snap);
+            match chamfers.iter_mut().find(|g: &&mut FilletGroup| (g.r - size).abs() <= options.snap) {
+                Some(g) => g.edges.push((corner, 0.0)),
+                None => chamfers.push(FilletGroup { r: size, edges: vec![(corner, 0.0)] }),
             }
         }
         loops.push(snapped);
@@ -327,7 +373,24 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, 
         json!({"sketch": sketch_id, "axis": axis_arg(origin, d), "operation": "new", "body_name": ctx.settings.body_name, "name": "Revolve"}),
     )?;
     let bodies: Vec<String> = made["created_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    Ok(Revolved { loops, fillets, sketch_dof, feature: made["name"].clone(), bodies })
+    Ok(Revolved { loops, fillets, chamfers, sketch_dof, feature: made["name"].clone(), bodies })
+}
+
+/// The profile's chamfers as Chamfer features, one per size, each through a safe trial. One
+/// SolidCraft refuses is reported as a "fillet (not made)" with its corners, so the route is
+/// built again with them kept drawn in the profile (`rebuild::keeping_refused_arcs`).
+fn build_chamfers(groups: &[FilletGroup], place: &dyn Fn(P2) -> V3, params: &mut Params, body: &str, features: &mut Vec<serde_json::Value>) -> Result<(), String> {
+    for (k, g) in groups.iter().enumerate() {
+        let name = format!("Chamfer {}", k + 1);
+        let distance = params.add(format!("chamfer_{}_distance", k + 1), g.r)?;
+        let world: Vec<V3> = g.edges.iter().map(|(c, _)| round3(place(*c))).collect();
+        let def = json!({"type": "chamfer", "name": name, "body": body, "edges": world, "distance": distance});
+        match features::add_sized_checked(def, &[(distance, g.r)], params)? {
+            Ok(()) => features.push(json!({"feature": name, "kind": "chamfer", "distance_mm": crate::rebuild::round_len(g.r), "edges": world.len()})),
+            Err(why) => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": crate::rebuild::round_len(g.r), "why": format!("chamfer: {why}"), "corners": g.edges.iter().map(|(c, _)| [crate::rebuild::round_len(c[0]), crate::rebuild::round_len(c[1])]).collect::<Vec<_>>()})),
+        }
+    }
+    Ok(())
 }
 
 fn axis_arg(origin: V3, d: V3) -> serde_json::Value {
