@@ -224,8 +224,19 @@ pub fn perimeter(loops: &[Loop]) -> f64 {
 /// (well below the tolerance: the sections' joints are exact to about 1e-9). `None` when the
 /// pieces don't chain into closed loops.
 pub fn union(sections: &[Vec<Loop>], eps: f64) -> Option<Vec<Loop>> {
+    combine(sections, eps, &|inside: &[bool]| inside.iter().any(|x| *x))
+}
+
+/// The material `a` has and `b` doesn't, as loops (decision 155: a trim's region is checked
+/// against it). `None` when the pieces don't chain into closed loops.
+pub fn difference(a: &[Loop], b: &[Loop], eps: f64) -> Option<Vec<Loop>> {
+    combine(&[a.to_vec(), b.to_vec()], eps, &|inside: &[bool]| inside.first() == Some(&true) && inside.get(1) != Some(&true))
+}
+
+/// The region `rule` gives from which sections have material at a point, as loops.
+fn combine(sections: &[Vec<Loop>], eps: f64, rule: &dyn Fn(&[bool]) -> bool) -> Option<Vec<Loop>> {
     let segs: Vec<Vec<Seg>> = sections.iter().map(|s| s.iter().flat_map(split_circles).collect()).collect();
-    let inside = |p: P2| sections.iter().any(|s| in_material(s, p));
+    let inside = |p: P2| rule(&sections.iter().map(|s| in_material(s, p)).collect::<Vec<bool>>());
     let probe = (10.0 * eps).max(1e-6);
     let mut kept: Vec<Seg> = Vec::new();
     for (i, own) in segs.iter().enumerate() {
@@ -365,6 +376,20 @@ mod tests {
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Loop {
         let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         Loop { segs: (0..4).map(|i| Seg::Line { a: p[i], b: p[(i + 1) % 4] }).collect() }
+    }
+
+    #[test]
+    fn an_l_shaped_difference() {
+        // A 10 x 10 square less its bottom-left 6 x 6: an L of 64.
+        let a = vec![rect(0.0, 0.0, 10.0, 10.0)];
+        let b = vec![rect(-1.0, -1.0, 6.0, 6.0)];
+        let d = difference(&a, &b, 1e-9).unwrap();
+        let area: f64 = d.iter().map(Loop::signed_area).sum::<f64>().abs();
+        assert_eq!(d.len(), 1);
+        assert!((area - 64.0).abs() < 1e-9, "{area}");
+        // Nothing left where b covers a.
+        let d = difference(&b, &[rect(-2.0, -2.0, 7.0, 7.0)], 1e-9).unwrap();
+        assert!(d.is_empty());
     }
 
     #[test]

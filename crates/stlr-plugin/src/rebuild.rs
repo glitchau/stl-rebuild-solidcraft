@@ -511,23 +511,37 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         // the outline seen from the side). A big part keeps its first build: each try of
         // second_box takes minutes.
         let mut last_err = String::new();
-        let mut best: Option<(f64, usize)> = None;
+        // Why each side tried before the one kept could not be the main one.
+        let mut failed: Vec<String> = Vec::new();
+        // Maxima within the tolerance of each other are a tie, settled by the mean deviation
+        // both ways: on the user's Dyson mount both sides' builds had their worst point at one
+        // spot (4.6313 and 4.6314 mm), and a few microns there chose the build with 60% more
+        // vertices off the STL (decision 156).
+        let mean = |c: &Value| -> f64 {
+            let d = &c["deviation"];
+            d["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + d["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY)
+        };
+        let mut best: Option<(f64, f64, usize)> = None;
         let mut kept: Option<(usize, Built, Value)> = None;
         for k in 0..tries {
             let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
             let built = match attempt(k)? {
                 Ok(b) => b,
                 Err(why) => {
+                    if let Some(d) = order.get(k) {
+                        failed.push(format!("built from the {} side first, the part could not be made: {}", multi::axis_name(d.d), why.chars().take(300).collect::<String>()));
+                    }
                     last_err = why;
                     continue;
                 }
             };
             host::progress(0.8, "Checking the rebuild against the STL");
             let checked = check(&mesh, &built.body, settings.tolerance)?;
-            let dev = deviation(&checked);
-            let improved = best.is_none_or(|(b, _)| dev < b);
+            let (dev, m) = (deviation(&checked), mean(&checked));
+            let tie = settings.tolerance;
+            let improved = best.is_none_or(|(b, bm, _)| dev < b - tie || ((dev - b).abs() <= tie && m < bm));
             if improved {
-                best = Some((dev, k));
+                best = Some((dev, m, k));
             }
             let small = built.features.len() <= MAX_FEATURES_TO_RETRY;
             if checked["verdict"] == "within tolerance" || !small || (improved && k + 1 == tries) {
@@ -540,12 +554,14 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let (k, built, checked) = match kept {
             Some(x) => x,
             None => {
-                let Some((_, k)) = best else { return Err(PluginError::Unsupported(last_err)) };
+                let Some((_, _, k)) = best else { return Err(PluginError::Unsupported(last_err)) };
                 let built = attempt(k)?.map_err(PluginError::Unsupported)?;
                 let checked = check(&mesh, &built.body, settings.tolerance)?;
                 (k, built, checked)
             }
         };
+        let mut built = built;
+        built.notes.splice(0..0, failed);
         let main_used = order.get(k).cloned().unwrap_or_else(|| prism.direction.clone());
         used.route = Route::Sides;
         used.direction = Some(main_used.d);

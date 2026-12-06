@@ -108,6 +108,12 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
 /// heights where another adds more than the tolerance all round to the fullest one (decision
 /// 154): a slab's stock, before other sides' features and blends take material away.
 pub fn read_sections_with(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool, union: bool) -> Result<Vec<(SlabSection, f64)>, String> {
+    Ok(read_sections_both(ctx, body, samples, refit, skip_open)?.into_iter().map(|(fullest, united, used)| (if union { united } else { fullest }, used)).collect())
+}
+
+/// Each slab's fullest section and the union of its sections (as [`read_sections_with`] gives
+/// them), from one reading, and the height the fullest was read at.
+pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool) -> Result<Vec<(SlabSection, SlabSection, f64)>, String> {
     let pr = ctx.prism;
     let mut out = Vec::with_capacity(pr.slabs.len());
     let projected = fit::Projected::new(ctx.mesh, pr.direction.d, pr.x_dir, pr.y_dir);
@@ -131,15 +137,17 @@ pub fn read_sections_with(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
                 others.push(loops);
             }
         }
-        if let (true, Some(b)) = (union, best.as_mut()) {
+        // The union: None while it is the fullest section itself.
+        let mut united: Option<(f64, Vec<Loop>)> = None;
+        if let Some(b) = best.as_ref() {
             for other in &others {
-                let Some(u) = stlr_core::union::union(&[b.1.clone(), other.clone()], 1e-7) else { continue };
-                let gain = profile::material_area(&u) - b.0;
+                let (area, loops) = united.as_ref().map_or((b.0, &b.1), |u| (u.0, &u.1));
+                let Some(u) = stlr_core::union::union(&[loops.clone(), other.clone()], 1e-7) else { continue };
+                let gain = profile::material_area(&u) - area;
                 // Fitting noise between heights adds about nothing; a real difference adds more
                 // than the tolerance all round (perno stond's end: 0.8 mm).
-                if gain > ctx.settings.tolerance * stlr_core::union::perimeter(&b.1) {
-                    b.0 += gain;
-                    b.1 = stlr_core::union::tidy(&u, 0.5 * ctx.settings.tolerance);
+                if gain > ctx.settings.tolerance * stlr_core::union::perimeter(loops) {
+                    united = Some((area + gain, stlr_core::union::tidy(&u, 0.5 * ctx.settings.tolerance)));
                 }
             }
         }
@@ -157,25 +165,33 @@ pub fn read_sections_with(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         let Some((_, loops, used)) = best else {
             if skip_open {
                 // Left out (its material is missing from the rebuild, and the check shows it).
-                out.push((SlabSection { from: slab.from, to: slab.to, loops: Vec::new() }, 0.5));
+                let empty = SlabSection { from: slab.from, to: slab.to, loops: Vec::new() };
+                out.push((empty.clone(), empty, 0.5));
                 continue;
             }
             return Err(format!("the section of slab {} does not close", i + 1));
         };
-        let loops = if refit {
-            // Refitted to the STL's vertices, first within a wide band (a cut through a coarse
-            // mesh can be a few hundredths off), then a narrow one; a circle cut in pieces made
-            // whole.
-            let refine = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
-            loops
-                .iter()
-                .map(|lp| profile::as_circle(profile::merge_split_arcs(&refine(lp), band), band))
-                .map(|lp| if lp.circle().is_some() { refine(&lp) } else { lp })
-                .collect()
-        } else {
-            loops.into_iter().map(|lp| profile::as_circle(profile::merge_split_arcs(&lp, band), band)).collect()
+        let tidy = |loops: Vec<Loop>| -> Vec<Loop> {
+            if refit {
+                // Refitted to the STL's vertices, first within a wide band (a cut through a coarse
+                // mesh can be a few hundredths off), then a narrow one; a circle cut in pieces made
+                // whole.
+                let refine = |lp: &Loop| fit::refine(&fit::refine(lp, &projected, slab.from, slab.to, wide), &projected, slab.from, slab.to, band);
+                loops
+                    .iter()
+                    .map(|lp| profile::as_circle(profile::merge_split_arcs(&refine(lp), band), band))
+                    .map(|lp| if lp.circle().is_some() { refine(&lp) } else { lp })
+                    .collect()
+            } else {
+                loops.into_iter().map(|lp| profile::as_circle(profile::merge_split_arcs(&lp, band), band)).collect()
+            }
         };
-        out.push((SlabSection { from: slab.from, to: slab.to, loops }, used));
+        let fullest = tidy(loops);
+        let united = match united {
+            Some((_, u)) => tidy(u),
+            None => fullest.clone(),
+        };
+        out.push((SlabSection { from: slab.from, to: slab.to, loops: fullest }, SlabSection { from: slab.from, to: slab.to, loops: united }, used));
     }
     Ok(out)
 }
