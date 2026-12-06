@@ -9,7 +9,8 @@ Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 
 - **Regressions fixed (6 Dec):** the full golden run had dropped to 71 of 80. Three blend parts broke when chamfers carried round rounded corners stopped being recognised, and keyed-shaft when its keyway was cut as a turned slot. Both are fixed, and outline trims now stay clear of curved surfaces, which also helped keyed-pulley. arch-rack sits right at the 1e11 fuel cap (about 1.06e11).
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
 - **WP8.1 continued (6 Dec):** the side route's base is the union of its sections (decision 154); a side's trims are checked against the exact change (155: 18 DP's arc wall), and read the union of the slab's sections with finer arcs (156: perno stond's full round). Vertices beyond tolerance: perno 54.6% → 37.9%, 18 DP 38.8% → 34.3%, 20mm 37% → 35.1%. Dyson moved the other way (4.5% → 7.25%, over its < 5% target) because a different main side now builds first. Goldens unchanged at 75 of 80.
-- **Pushed:** up to 4bb1b37; the WP8.1 commits since are local.
+- **Scope (decision 157):** any single part, never assemblies; the goldens and your STLs are examples only. A part the plugin can't fully convert is to be built as far as it goes, with notes on what is still wrong. Also this round: section gaps at small corner rounds bridged, an empty slab no longer taken as the base, and a main side that only partly reads tried last (20mm had run out of fuel on it). Results unchanged.
+- **Pushed:** up to 3321a8f; decision 157 is local.
 
 ## Priority key
 
@@ -22,7 +23,7 @@ Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 
 
 ## Work packages: done vs to do
 
-Every work package in PLAN.md with its status and priority; 10 are done, 6 partly done and 15 not started. Sorted by phase.
+Every work package in PLAN.md with its status and priority; 10 are done, 6 partly done and 16 not started. Sorted by phase.
 
 | Phase | WP | What | Status | Priority |
 | --- | --- | --- | --- | --- |
@@ -55,6 +56,7 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | 6 | new | Turned features about tilted axes (HYDRO_1's branches) | Not started | P2 |
 | 7 | WP7.1–7.3 | Residual loop: candidates, pruning, budget | Not started | P2 |
 | 8 | WP8.1 | Your STLs: classify what is off, hit the targets | Partly done | P1 |
+| 8 | new | No refusals: build what it can, note what is still wrong (decision 157) | Not started | P1 |
 | 8 | WP8.2 | Report panel in SolidCraft | Not started | P4 |
 | 8 | WP8.3 | Leftover regions listed, optional verdict | Not started | P4 |
 
@@ -68,9 +70,9 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | Nut3 | none | refused | – | – | Too complex for v1 (476 faces) | P4 |
 | second_box | sides | outside | 46.3% | 3.00 | A slab the kernel won't join | P3 |
 | perno stond | sides | outside | 37.9% | 0.86 | Its two corner rounds at the full round's ends | P2 |
-| 20mm | sides | outside | 35.1% | 4.48 | Side features, residual loop | P3 |
+| 20mm | sides | outside | 35.1% | 4.48 | Curved walls as stair steps: its Z side doesn't fully read (slab 31) and costs more than the fuel cap | P3 |
 | 18 DP | sides | outside | 34.3% | 4.00 | Side features, residual loop | P3 |
-| Dyson V7 wall mount | sides | outside | 7.25% | 0.89 | Its main side: X now builds first and is kept, Z was closer | P2 |
+| Dyson V7 wall mount | sides | outside | 7.25% | 0.89 | Blends SolidCraft refuses (R3 on a thin lip, R1.5, a chamfer); X is the right main side (420 mm² off vs Z's 3,378) | P3 |
 | HYDRO_6_1 | turned | outside | 1% | 2.60 | Three lugs and small windows near the top | P2 |
 | HYDRO_4 | turned | outside | 0.2% | 0.50 | Small rounds at the slot ends and spoke edges | P3 |
 | HYDRO_5 | turned | within | 0% | 0.005 | – |  |
@@ -98,5 +100,6 @@ Rechecked 2026-12-06 by rerunning each issue's reproduction on SolidCraft 0.56.0
 ## Recommended next steps
 The P1 items first, in this order; each is roughly one session.
 
-1. **WP8.1 continued (P1):** done this round (decisions 154 to 156): the union base outline, trim regions checked against the exact change, and trims reading the union with finer arcs. Next: Dyson's main side (a cheap way to compare X and Z within the fuel cap, to get back under 5%), then 20mm and second_box's long wall bands.
-2. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).
+1. **No refusals (P1, decision 157):** replace each refusal (no route fits, too many levels, no side builds, open surface) with the best partial build and notes on what is still wrong; HYDRO_1, Nut, Nut3 and golden drafted-boss are refused today.
+2. **WP8.1 continued (P1):** 20mm's Z side (its last open slab, and fewer tiny levels so it fits the fuel cap), then second_box's long wall bands.
+3. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).

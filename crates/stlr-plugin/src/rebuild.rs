@@ -490,7 +490,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let tries = if fixed_main { 1 } else { order.len() };
         // Build with side `k` as the main one: the built part, or why it couldn't be built (and
         // then nothing it made is left in the design).
-        let attempt = |k: usize| -> Result<Result<Built, String>, PluginError> {
+        let attempt = |k: usize, allow_open: bool| -> Result<Result<Built, String>, PluginError> {
             let Some(main) = order.get(k).cloned() else { return Ok(Err(String::new())) };
             let rest: Vec<prism::Direction> = order.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
             let main_prism = prism::slabs(&mesh, main, merge);
@@ -499,7 +499,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             // STL is (WP0.7, decision 123).
             keeping_refused_arcs(|keep, fillets| {
                 let c = Context { rounds: true, fillets, keep_arcs: keep, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
-                multi::build(&c, &rest)
+                multi::build(&c, &rest, allow_open)
             })
         };
         let deviation = |c: &Value| -> f64 {
@@ -523,10 +523,18 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         };
         let mut best: Option<(f64, f64, usize)> = None;
         let mut kept: Option<(usize, Built, Value)> = None;
+        // Sides with slabs they could not read, tried only when no side reads whole (decision
+        // 157); a recipe's fixed side is built whatever it reads.
+        let mut deferred: Vec<usize> = Vec::new();
         for k in 0..tries {
             let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
-            let built = match attempt(k)? {
+            let built = match attempt(k, fixed_main)? {
                 Ok(b) => b,
+                Err(why) if why.starts_with(multi::OPEN_SLABS) => {
+                    deferred.push(k);
+                    last_err = why;
+                    continue;
+                }
                 Err(why) => {
                     if let Some(d) = order.get(k) {
                         failed.push(format!("built from the {} side first, the part could not be made: {}", multi::axis_name(d.d), why.chars().take(300).collect::<String>()));
@@ -551,11 +559,35 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             // Try the next side from where this one started; the best is built again at the end.
             host::run("edit.restore_checkpoint", &json!({"checkpoint": before}))?;
         }
+        // No side read whole: the first deferred one that builds, with its open slabs left out.
+        if kept.is_none() && best.is_none() {
+            for &k in &deferred {
+                match attempt(k, true)? {
+                    Ok(built) => {
+                        let checked = check(&mesh, &built.body, settings.tolerance)?;
+                        kept = Some((k, built, checked));
+                        break;
+                    }
+                    Err(why) => {
+                        if let Some(d) = order.get(k) {
+                            failed.push(format!("built from the {} side first, the part could not be made: {}", multi::axis_name(d.d), why.chars().take(300).collect::<String>()));
+                        }
+                        last_err = why;
+                    }
+                }
+            }
+        } else {
+            for &k in &deferred {
+                if let Some(d) = order.get(k) {
+                    failed.push(format!("the {} side was not used as the main one: some of its sections would not close, and another side's all do", multi::axis_name(d.d)));
+                }
+            }
+        }
         let (k, built, checked) = match kept {
             Some(x) => x,
             None => {
                 let Some((_, _, k)) = best else { return Err(PluginError::Unsupported(last_err)) };
-                let built = attempt(k)?.map_err(PluginError::Unsupported)?;
+                let built = attempt(k, fixed_main)?.map_err(PluginError::Unsupported)?;
                 let checked = check(&mesh, &built.body, settings.tolerance)?;
                 (k, built, checked)
             }

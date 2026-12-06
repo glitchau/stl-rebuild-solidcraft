@@ -626,11 +626,22 @@ fn score(check: &Value) -> f64 {
     dv["stl_to_rebuilt"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY) + dv["rebuilt_to_stl"]["mean_mm"].as_f64().unwrap_or(f64::INFINITY)
 }
 
-pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
+/// How [`build`]'s error starts when the main side has slabs it could not read and `allow_open`
+/// is false: the caller tries the other sides first (decision 157).
+pub const OPEN_SLABS: &str = "its sections would not close in ";
+
+/// The part built from the main side, then the others'. `allow_open`: build even when some of
+/// the main side's slabs could not be read (they are left out, and said so); otherwise refuse
+/// before making anything, so a side that reads whole is tried first: the user's 20mm, read
+/// from Z with slabs open, ran out of fuel where X builds it.
+pub fn build(ctx: &Context, others: &[Direction], allow_open: bool) -> Result<Built, String> {
 
     let all = vec![SAMPLES.to_vec(); ctx.prism.slabs.len()];
     let sections: Vec<SlabSection> = features::read_sections_with(ctx, ctx.reference, &all, true, true, true)?.into_iter().map(|(s, _)| s).collect();
     let open = sections.iter().filter(|s| s.loops.is_empty()).count();
+    if open > 0 && !allow_open {
+        return Err(format!("{OPEN_SLABS}{open} of its {} slabs", sections.len()));
+    }
     // The main side's edges are rounded last, after the other sides' features: cut into a
     // rounded body, second_box's pockets were refused, which ended the run (decision 123).
     let sharp = Context { rounds: false, fillets: ctx.fillets, keep_arcs: ctx.keep_arcs, mesh: ctx.mesh, prism: ctx.prism, reference: ctx.reference, settings: ctx.settings };

@@ -123,10 +123,23 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         host::progress(0.1 + 0.3 * i as f32 / pr.slabs.len().max(1) as f32, &format!("Reading section {} of {}", i + 1, pr.slabs.len()));
         let mut best: Option<(f64, Vec<Loop>, f64)> = None;
         let mut others: Vec<Vec<Loop>> = Vec::new();
+        // The first section that closes only with SolidCraft's fit gaps at small corner rounds
+        // bridged (up to 2.5 tolerances), from the cuts already made: used only when none closes
+        // as it is (decision 157: the user's 20mm, gaps of up to 0.1 mm at every height).
+        let bridge = 2.5 * ctx.settings.tolerance;
+        let mut bridged: Option<(f64, Vec<Loop>, f64)> = None;
+        let mut bridge_from = |inspected: &Value, f: f64| {
+            if bridged.is_none() {
+                bridged = profile::chain_bridged(segments(inspected), 1e-4, bridge).map(|l| (profile::material_area(&l), l, f));
+            }
+        };
         for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
             let h = slab.from + f * (slab.to - slab.from);
             let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
-            let Some(loops) = profile::chain(segments(&inspected), 1e-4) else { continue };
+            let Some(loops) = profile::chain(segments(&inspected), 1e-4) else {
+                bridge_from(&inspected, *f);
+                continue;
+            };
             let area = profile::material_area(&loops);
             if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
                 if let Some(b) = best.take() {
@@ -160,7 +173,11 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
                     best = Some((profile::material_area(&loops), loops, f));
                     break;
                 }
+                bridge_from(&inspected, f);
             }
+        }
+        if best.is_none() {
+            best = bridged;
         }
         let Some((_, loops, used)) = best else {
             if skip_open {

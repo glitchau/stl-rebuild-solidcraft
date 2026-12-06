@@ -299,7 +299,9 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
         area * (level_top(run.1) - level_bottom(run.0))
     };
     let pieces = |k: usize| runs.get(k).map_or(usize::MAX, |r| outers(r.0).len());
-    let fewest = (0..runs.len()).map(pieces).min().unwrap_or(0);
+    // A run with no section (a slab that never closed, left empty) has no pieces at all: never
+    // the base (decision 157: the user's 20mm, a 0.02 mm slab at its top).
+    let fewest = (0..runs.len()).map(pieces).filter(|&n| n > 0).min().unwrap_or(0);
     let base = (0..runs.len())
         .filter(|&k| pieces(k) == fewest)
         .max_by(|&a, &b| volume(runs.get(a).copied().unwrap_or((0, 0)), a).total_cmp(&volume(runs.get(b).copied().unwrap_or((0, 0)), b)))

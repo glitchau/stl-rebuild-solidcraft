@@ -335,7 +335,14 @@ const SLIVER: f64 = 0.01;
 
 /// Chain loose segments (as a sketch lists them) into closed loops. `None` when some segment
 /// does not close into a loop, unless all it forms is a sliver of at most [`SLIVER`].
-pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
+pub fn chain(segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
+    chain_bridged(segs, tol, 0.0)
+}
+
+/// As [`chain`], with a chain that goes nowhere carried on by a straight line to the nearest
+/// other end within `bridge`: SolidCraft's fitted section of the user's 20mm leaves gaps of up
+/// to 0.1 mm at small corner rounds, at every height of a slab (decision 157).
+pub fn chain_bridged(mut segs: Vec<Seg>, tol: f64, bridge: f64) -> Option<Vec<Loop>> {
     let mut loops = Vec::new();
     segs.retain(|s| {
         if matches!(s, Seg::Circle { .. }) {
@@ -353,7 +360,49 @@ pub fn chain(mut segs: Vec<Seg>, tol: f64) -> Option<Vec<Loop>> {
             if dist(end, start) <= tol && lp.len() > 1 {
                 break;
             }
-            let Some(i) = segs.iter().position(|s| dist(s.start(), end) <= tol || dist(s.end(), end) <= tol) else {
+            let found = segs.iter().position(|s| dist(s.start(), end) <= tol || dist(s.end(), end) <= tol);
+            if found.is_none() && bridge > tol {
+                // The nearest end within the bridge: another segment's or this chain's start.
+                let near = segs.iter().enumerate().flat_map(|(i, s)| [(dist(s.start(), end), Some(i), false), (dist(s.end(), end), Some(i), true)]);
+                let own = (lp.len() > 1).then(|| (dist(start, end), None, false));
+                let best = near.chain(own).filter(|(d, _, _)| *d <= bridge).min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, which, flip)) = best {
+                    // A straight side next to the gap is stretched across it (the joints are
+                    // made exact below, so a line after the gap starts where it ends); only two
+                    // arcs get a short line between them. The 0.1 mm lines alone left
+                    // SolidCraft finding no closed profile in 20mm's base.
+                    let ends_line = matches!(lp.last(), Some(Seg::Line { .. }));
+                    match which {
+                        None => {
+                            let first_line = matches!(lp.first(), Some(Seg::Line { .. }));
+                            if !first_line {
+                                if let Some(Seg::Line { b, .. }) = lp.last_mut() {
+                                    *b = start;
+                                } else {
+                                    lp.push(Seg::Line { a: end, b: start });
+                                }
+                            }
+                            break;
+                        }
+                        Some(i) => {
+                            let s = segs.swap_remove(i);
+                            let s = if flip { s.reversed() } else { s };
+                            if !matches!(s, Seg::Line { .. }) {
+                                if ends_line {
+                                    if let Some(Seg::Line { b, .. }) = lp.last_mut() {
+                                        *b = s.start();
+                                    }
+                                } else {
+                                    lp.push(Seg::Line { a: end, b: s.start() });
+                                }
+                            }
+                            lp.push(s);
+                            continue;
+                        }
+                    }
+                }
+            }
+            let Some(i) = found else {
                 // A chain that goes nowhere: a sliver of the mesh cut edge-on (the user's Dyson
                 // mount, 0.002 mm spurs at a corner) is dropped; anything bigger is an open
                 // section.
@@ -1167,6 +1216,19 @@ mod tests {
         let mut open = lp.segs.clone();
         open.pop();
         assert!(chain(open, 1e-6).is_none());
+    }
+
+    #[test]
+    fn small_gaps_are_bridged() {
+        // A 10 x 6 rectangle with a 0.08 mm gap at two corners, one segment reversed.
+        let l = |a: P2, b: P2| Seg::Line { a, b };
+        let segs = vec![l([0.0, 0.0], [9.95, 0.0]), l([10.0, 0.08], [10.0, 6.0]), l([0.0, 6.0], [10.0, 6.0]), l([0.0, 6.0], [0.0, 0.06])];
+        assert!(chain(segs.clone(), 1e-6).is_none());
+        let loops = chain_bridged(segs.clone(), 1e-6, 0.1).expect("bridged");
+        assert_eq!(loops.len(), 1);
+        assert!((loops[0].area().abs() - 60.0).abs() < 0.5);
+        // A gap wider than the bridge stays open.
+        assert!(chain_bridged(segs, 1e-6, 0.05).is_none());
     }
 
     #[test]
