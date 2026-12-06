@@ -8,7 +8,8 @@ Phases 0, 1 and 3 are essentially done; Phase 2 has just started; Phases 4 to 8 
 - **Done today:** switched to SolidCraft 0.56.0. It now refuses a hole started off a face and returned a list of second_box's edges too big for a plugin, so the plugin puts each hole's start on the face and skips listing more than 2,800 edges. second_box went from 73% of its vertices beyond tolerance to 46.5%.
 - **Regressions fixed (6 Dec):** the full golden run had dropped to 71 of 80. Three blend parts broke when chamfers carried round rounded corners stopped being recognised, and keyed-shaft when its keyway was cut as a turned slot. Both are fixed, and outline trims now stay clear of curved surfaces, which also helped keyed-pulley. arch-rack sits right at the 1e11 fuel cap (about 1.06e11).
 - **Biggest gap:** real-world parts. 2 of the 12 user STLs fully meet tolerance; the HYDRO parts need multi-ring turned profiles and tilted axes.
-- **Pushed:** up to db3731b; six local commits are not pushed.
+- **WP8.1 union outline (6 Dec):** the side route's base is the union of its sections, so perno stond's pin hole no longer shortens it; perno 54.6% → 46% of vertices beyond tolerance, goldens unchanged at 75 of 80.
+- **Pushed:** up to 4bb1b37; the union-outline commit is local.
 
 ## Priority key
 
@@ -65,10 +66,10 @@ Every work package in PLAN.md with its status and priority; 10 are done, 6 partl
 | HYDRO_1 | none | refused | – | – | Revolves about tilted axes (three 45° branches) | P2 |
 | Nut | none | refused | – | – | Threads (out of v1's scope) | P4 |
 | Nut3 | none | refused | – | – | Too complex for v1 (476 faces) | P4 |
-| perno stond | sides | outside | 54.5% | 0.82 | Blends on an over-split mesh | P2 |
-| second_box | sides | outside | 46.5% | 3.00 | A slab the kernel won't join; now 446 s | P3 |
-| 18 DP | sides | outside | 39% | 3.45 | Side features, residual loop | P3 |
-| 20mm | sides | outside | 37% | 4.48 | Side features, residual loop | P3 |
+| perno stond | sides | outside | 46% | 1.09 | Its R4 full round, built before the trims | P2 |
+| second_box | sides | outside | 46.3% | 3.00 | A slab the kernel won't join | P3 |
+| 18 DP | sides | outside | 39% | 4.00 | Side features, residual loop | P3 |
+| 20mm | sides | outside | 36% | 4.48 | Side features, residual loop | P3 |
 | Dyson V7 wall mount | sides | outside | 4.4% | 1.11 | Rounded corners and edges the rebuild leaves sharp | P2 |
 | HYDRO_6_1 | turned | outside | 1% | 2.60 | Three lugs and small windows near the top | P2 |
 | HYDRO_4 | turned | outside | 0.2% | 0.50 | Small rounds at the slot ends and spoke edges | P3 |
@@ -97,5 +98,5 @@ Rechecked 2026-12-06 by rerunning each issue's reproduction on SolidCraft 0.56.0
 ## Recommended next steps
 The P1 items first, in this order; each is roughly one session.
 
-1. **WP8.1 continued (P1):** first pass done (decision 152): the off regions are classified. Next, build the base outline as the union of section heights (perno stond's full round with a pin hole through it loses 0.8 mm), then trims that split off a piece (18 DP's R20 arc wall). Dyson already meets its target.
+1. **WP8.1 continued (P1):** the off regions are classified (decision 152) and the base outline is now the union of the section heights (decision 154: perno stond 54.6% → 46%, 20mm 37% → 36%). Next, trims that split off a piece (18 DP's R20 arc wall). perno stond's R4 full round is measured but SolidCraft won't make it as a fillet; it needs a side-profile round built before the trims (P2). Dyson already meets its target.
 2. **Then the P2 items:** WP2.1/2.2, tilted axes (HYDRO_1), blend order rules, draft and shell, the residual loop, and arch-rack's fuel (1.06e11 against the 1e11 cap).

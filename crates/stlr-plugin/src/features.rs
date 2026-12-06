@@ -101,6 +101,13 @@ pub fn section(ctx: &Context, origin: V3, x: V3, y: V3, name: &str, body: &str) 
 /// As [`read_sections_at`]; `skip_open`: a slab whose section never closes is left empty instead
 /// of failing.
 pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool) -> Result<Vec<(SlabSection, f64)>, String> {
+    read_sections_with(ctx, body, samples, refit, skip_open, false)
+}
+
+/// As [`read_sections_open`]; `union`: each slab's section is the union of those read at its
+/// heights where another adds more than the tolerance all round to the fullest one (decision
+/// 154): a slab's stock, before other sides' features and blends take material away.
+pub fn read_sections_with(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool, union: bool) -> Result<Vec<(SlabSection, f64)>, String> {
     let pr = ctx.prism;
     let mut out = Vec::with_capacity(pr.slabs.len());
     let projected = fit::Projected::new(ctx.mesh, pr.direction.d, pr.x_dir, pr.y_dir);
@@ -109,13 +116,31 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
     for (i, slab) in pr.slabs.iter().enumerate() {
         host::progress(0.1 + 0.3 * i as f32 / pr.slabs.len().max(1) as f32, &format!("Reading section {} of {}", i + 1, pr.slabs.len()));
         let mut best: Option<(f64, Vec<Loop>, f64)> = None;
+        let mut others: Vec<Vec<Loop>> = Vec::new();
         for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
             let h = slab.from + f * (slab.to - slab.from);
             let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
             let Some(loops) = profile::chain(segments(&inspected), 1e-4) else { continue };
             let area = profile::material_area(&loops);
             if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
+                if let Some(b) = best.take() {
+                    others.push(b.1);
+                }
                 best = Some((area, loops, *f));
+            } else {
+                others.push(loops);
+            }
+        }
+        if let (true, Some(b)) = (union, best.as_mut()) {
+            for other in &others {
+                let Some(u) = stlr_core::union::union(&[b.1.clone(), other.clone()], 1e-7) else { continue };
+                let gain = profile::material_area(&u) - b.0;
+                // Fitting noise between heights adds about nothing; a real difference adds more
+                // than the tolerance all round (perno stond's end: 0.8 mm).
+                if gain > ctx.settings.tolerance * stlr_core::union::perimeter(&b.1) {
+                    b.0 += gain;
+                    b.1 = stlr_core::union::tidy(&u, 0.5 * ctx.settings.tolerance);
+                }
             }
         }
         // None of the heights asked for closed: try a few more before giving up.

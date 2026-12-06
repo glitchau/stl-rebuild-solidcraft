@@ -80,6 +80,24 @@ fn cut_at(points: &[V3], grid: &Grid, corner: V3, along: V3, up: V3, side: V3, h
         }
     }
     if !a.is_finite() || !b.is_finite() {
+        // A full round (perno stond's end: R4 across an 8 mm plate) has no side face, only the
+        // line it touches at mid-height, a few microns off a refitted outline; and its cap side
+        // can be unread too (perno stond's bottom face has vertices only at the part's corners,
+        // out of reach). Then the gap gives the radius, if enough of the round's own vertices
+        // read it and whichever side was read agrees (decision 154).
+        if !inside.is_empty() {
+            let radii: Vec<f64> = inside.iter().map(|[u, v]| u + v + (2.0 * u * v).sqrt()).collect();
+            // The radius the gap at the corner gives, confirmed by the vertices that read it
+            // (within 2%): the round's near half reads it exactly; its far half (past the
+            // touching line) and other features' vertices (a pin hole) scatter.
+            let from_gap = gap / (std::f64::consts::SQRT_2 - 1.0);
+            let on: Vec<f64> = radii.iter().copied().filter(|y| (y - from_gap).abs() <= 0.02 * from_gap).collect();
+            let r = on.iter().sum::<f64>() / on.len().max(1) as f64;
+            let agrees = |x: f64| !x.is_finite() || (r - x).abs() <= 0.1 * r;
+            if on.len() >= 6 && 8 * on.len() >= radii.len() && agrees(a) && agrees(b) {
+                return Some(Cut::Round(r));
+            }
+        }
         return None;
     }
     // What each reading predicts for the gap at the sharp corner.

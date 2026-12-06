@@ -19,3 +19,4 @@ pub mod segment;
 pub mod stl;
 pub mod surface;
 pub mod turn_faces;
+pub mod union;

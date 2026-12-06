@@ -589,7 +589,7 @@ fn score(check: &Value) -> f64 {
 pub fn build(ctx: &Context, others: &[Direction]) -> Result<Built, String> {
 
     let all = vec![SAMPLES.to_vec(); ctx.prism.slabs.len()];
-    let sections: Vec<SlabSection> = features::read_sections_open(ctx, ctx.reference, &all, true, true)?.into_iter().map(|(s, _)| s).collect();
+    let sections: Vec<SlabSection> = features::read_sections_with(ctx, ctx.reference, &all, true, true, true)?.into_iter().map(|(s, _)| s).collect();
     let open = sections.iter().filter(|s| s.loops.is_empty()).count();
     // The main side's edges are rounded last, after the other sides' features: cut into a
     // rounded body, second_box's pockets were refused, which ended the run (decision 123).
