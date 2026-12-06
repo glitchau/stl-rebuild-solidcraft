@@ -1,9 +1,11 @@
 # STL Rebuild: plan and roadmap
 
-**Status, 2026-12-02.**
-- Version 0.8.0. It now targets SolidCraft 0.54.0 (decision 119), where a failing feature added with `timeline.add` no longer ends a plugin run. It still runs on 0.53.0 and 0.52.0, where such a failure ends the run.
-- On the golden set, 52 of 60 parts match.
-- This document was rewritten after a deep review of the code and its results, so that other agents can carry on the work. The plan written before any code existed is condensed in Appendix A. Its full text is in git history (commit `01697c8` and earlier).
+**Status, 2026-12-07.**
+- Version 0.8.0 (unchanged since 1 Dec, though the code has moved a long way). It targets SolidCraft **0.57.0** (decision 158).
+- On the golden set, **75 of 80** parts match (tier A 56 of 60, tier B 19 of 20). The five that don't each need a feature type or route that isn't built yet.
+- Of the user's 12 real-world STLs, 2 are within tolerance, 3 are refused, and the five built from several sides leave 1% to 7% (by area; 7% to 46% of their vertices) of their surface beyond tolerance.
+- **What to do next is in D0** (decision 159). Phases 0, 1 and 3 are essentially done; Phase 2 is next, after measuring by area and ending refusals.
+- This document was rewritten on 2026-12-01 after a deep review of the code and its results, so that other agents can carry on the work. Parts A and B describe the plugin as it was then; the progress log (Appendix C), DECISIONS.md and STATUS.md carry it forward. The plan written before any code existed is condensed in Appendix A. Its full text is in git history (commit `01697c8` and earlier).
 
 How to read it:
 
@@ -429,6 +431,52 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 
 ## Part D. Roadmap
 
+### D0. Priorities (2026-12-07)
+
+**Next: measure the user's STLs by area, end refusals, then read every outline from the face model (WP2.1, WP2.2, WP2.4).** Fixing the sampled-section side route one STL at a time has stopped paying: the last round (decision 157) changed no result. This section overrides the priorities and the single-implementer order in D1 (decision 159).
+
+**Assessment**
+
+1. **The goldens no longer guide the work.** 75 of 80 match, and each of the five that don't needs a missing capability: a shell (enclosure-lid), outlines from faces (keyed-pulley), draft (drafted-boss), revolved cuts on prisms (hex-cone-chamfer), and fuel headroom plus side features (arch-rack). Tiers C and D, which would test those capabilities on known originals, aren't frozen yet.
+2. **The user-STL measure misleads.** The share of vertices beyond tolerance overweights finely tessellated blends, and a reply lists only the 10 largest residual regions, so the total area off is never reported. By area the side-built STLs are much closer than their vertex shares say (table below). Dyson's move from 4.5% to 7.25% of vertices was mostly this effect: the X main side leaves 420 mm² off the STL against the Z side's 3,378 mm².
+3. **WP8.1 has reached diminishing returns.** Decisions 152–157 patched how sections are sampled (fullest section, union of sections, bridged gaps, sliver spurs, grazing planes, empty runs). Four side-built STLs got closer, one got worse, and the last round changed nothing. What is left is stair-stepped curved walls (20mm, 18 DP, second_box's wall bands), blends SolidCraft refuses (Dyson, perno stond's corner rounds) and side features. Those are Phase 2, Phase 6 and kernel work; more fixes aimed at single STLs would tune the plugin to examples (decision 157).
+4. **A run can still end with nothing, in three ways:** a refusal (14 places in the code), the fuel cap (arch-rack needs about 1.06e11 against the 1e11 cap; 20mm's Z side runs out), and a SolidCraft command refused outside a trial (tangency-labs/solidcraft#25682, unanswered since 2 Dec). Decision 157 makes ending all three the first job.
+5. **The face model is done but little used.** WP1.1 reads the faces of 76 of 80 goldens, yet only the blends and the turned profile use it. The 2.5D and side routes still read sampled sections. Those are behind the patches in point 3, most of the host calls, and so most of the fuel pressure.
+6. **The phase order had a knot.** Phase 7 (residual loop, P2) needs Phase 4 (Program, P3). And each route has its own builder (`rebuild.rs`, `features.rs`, `multi.rs`, `turned.rs`), so a new feature type such as draft or shell would be built into each. Phase 4 moves to P2, before Phase 6.
+7. **SolidCraft 0.57.0** (6 Dec) includes PR #26521, the fix for #22139 (coplanar joins failing `certified_vertex_gaps`). It changes nothing measurable here: goldens and user STLs give the same results as on 0.56.0, and no user STL needed the loose-sketch retry on either version. Its fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail (decision 158).
+
+**User STLs by area** (SolidCraft 0.57.0; "≥" where only the 10 largest regions are listed, so the true area is larger):
+
+| STL | Route | Area beyond tolerance | Vertices beyond tolerance | Worst deviation (mm) |
+|---|---|---|---|---|
+| second_box | sides | ≥ 7.2% (≥ 6,056 of 84,190 mm²) | 46.3% | 3.00 |
+| 20mm | sides | ≥ 6.6% (≥ 2,204 of 33,599 mm²) | 35.1% | 4.48 |
+| 18 DP | sides | ≥ 5.6% (≥ 1,062 of 18,936 mm²) | 34.3% | 4.00 |
+| perno stond | sides | 3.8% (57 of 1,487 mm²) | 37.9% | 0.86 |
+| Dyson V7 wall mount | sides | ≥ 1.0% (≥ 420 of 41,846 mm²) | 7.2% | 0.89 |
+| HYDRO_6_1 | turned | 0.7% (218 of 32,085 mm²) | 1.0% | 2.60 |
+| HYDRO_4 | turned | < 0.01% (single vertices) | 0.2% | 0.50 |
+
+**Priorities**
+
+| # | Priority | Work | Size | Done when |
+|---|---|---|---|---|
+| 1 | P1 | **Measure by area.** Check v2 reports the total area beyond tolerance and its share of the STL's surface, over every region, not only the 10 listed; `tools/user_runs.py` and `golden/run.py` record it; the WP8.1 targets in D10 are restated by area. | S | The CSV and REPORT.md carry the area share; D10's targets are by area. |
+| 2 | P1 | **No refusals** (decision 157). Every refusal becomes the best partial build, with notes on what is still wrong (where, what kind, how far off). A work budget stops trying improvements with headroom left under the fuel cap and keeps the best build so far. Commands SolidCraft may refuse run only as trials. | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each come back with a body and notes; no golden or user-STL run ends without a body; no golden gets worse. |
+| 3 | P1 | **Outlines from faces** (WP2.1, WP2.2, WP2.4). Each slab's outline and each side's outline are traced from the wall faces; levels come from caps and blend supports; sampled sections stay as the fallback. | M + M + S | enclosure-lid's base is 80 × 50; keyed-pulley matches; the Dyson mount's "Z side not read" note is gone; 20mm's and 18 DP's curved walls are no longer stair steps; host calls and fuel per part are down (arch-rack under 0.8e11); the side-built STLs' area share drops; no golden regresses. |
+| 4 | P2 | **Golden tier C** (parts 81–96, G1) defined and frozen, before the feature work it measures. Can run alongside 1–3. | S–M | 16 parts frozen in `golden/originals`; their results in REPORT.md. |
+| 5 | P2 | **Program and one builder** (WP4.1–4.3). | L | As D1's Phase 4 gate. |
+| 6 | P2 | **New feature types, built through the Program:** draft (WP6.1), shell (WP6.2), hole stacks (counterbore, countersink, drill point: WP6.3 without threads), side features (WP6.4), turned features about tilted axes (HYDRO_1's branches). | L | drafted-boss and enclosure-lid match; tier C ≥ 75%; HYDRO_1 builds its branches. |
+| 7 | P2 | **Residual loop** (WP7.1–7.3). | L | As D1's Phase 7 gate, measured by area. |
+| 8 | P2 | **Blend order** R2–R7 (WP3.2); the turned route's leftovers (WP2.3: HYDRO_6_1's lugs and windows). | M | As in D5 and D4. |
+| 9 | P2 | **Speed** (G5). | M | second_box under 120 s (450 s today); a golden part's median under 5 s. |
+| 10 | P3 | `fit: reduce` (WP3.3); design intent (WP5); revolved cuts on prisms (WP6.5); the Dyson mount's refused blends; version 0.9.0 with a release zip; the loose-sketch retry, which no user STL needed on 0.56.0 or 0.57.0 (remove it once #22139 is closed). | – | – |
+| 11 | P4 | Code health (WP0.5), the rest of WP1.3, threads (the rest of WP6.3), the report panel (WP8.2), leftovers in the verdict (WP8.3: the notes in item 2 cover most of it). | – | – |
+
+**WP8.1 changes role:** no more fixes aimed at one STL. After each P1 or P2 item, all 12 user STLs are rerun and compared by area.
+
+**Upstream:** if #25682 stays unanswered, a fix PR (the latch in craft-plugin-wasm's `State::fail`) would unblock shell and `model.mesh` trials; opening one is the user's call.
+
 ### D1. Phases
 
 | Phase | Theme | Main work packages | Gate to pass |
@@ -458,7 +506,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 | C, evaluation | WP0.3, WP0.4, golden tiers B–D |
 | D, intent | 5, after WP4.1 |
 
-**Order for a single implementer:** WP0.1 → WP0.2 → WP0.3 → WP0.4 → WP0.5 → WP0.6 → WP0.7 → WP1.1 → WP2.1 → WP3.1–3.3 → WP4 → WP2.2–2.4 → WP5 → WP6 → WP7 → WP8.
+**Order for a single implementer** (the original order, now superseded by D0): WP0.1 → WP0.2 → WP0.3 → WP0.4 → WP0.5 → WP0.6 → WP0.7 → WP1.1 → WP2.1 → WP3.1–3.3 → WP4 → WP2.2–2.4 → WP5 → WP6 → WP7 → WP8.
 
 **Sizes:** S is about one session, M two or three, L four or more.
 
@@ -684,15 +732,15 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 - **WP8.1 (M) The user's STLs:**
   - Profile each one's residual regions with check v2, and classify them: blend, side feature, text, freeform, kernel refusal.
   - Fix what the phases above should cover, and document the rest.
-  - Targets for the share of vertices outside tolerance:
+  - Targets, by area since 2026-12-07 (decision 159). The share of vertices beyond tolerance overweights finely tessellated blends, so it is reported but no longer a target.
 
-    | STL | Target |
-    |---|---|
-    | perno stond | < 10% |
-    | Dyson | < 5% |
-    | 18 DP | < 15% |
-    | second_box | < 20% |
-    | 20mm | builds, if 0.53.0's kernel allows |
+    | STL | Area of the STL's surface beyond tolerance | Worst deviation |
+    |---|---|---|
+    | Built from several sides (perno stond, Dyson, 18 DP, second_box, 20mm) | < 2% | < 1 mm |
+    | Turned (HYDRO_4, HYDRO_5, HYDRO_6_1) | < 0.5% | < 1 mm |
+    | Refused today (HYDRO_1, Nut, Nut3) | A body and notes (D0 item 2) | – |
+
+    The vertex targets they replace were perno stond < 10%, Dyson < 5%, 18 DP < 15%, second_box < 20%, and 20mm builds.
 - **WP8.2 (M) Report panel:** a docked panel (0.53.0's UI-kit tree panels) showing:
   - the verdict, residual regions (click to view) and features with their provenance;
   - the flex results;
@@ -1677,3 +1725,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **Next:** HYDRO_5's face model (its mesh runs triangles from the bottom across the r 37.5 wall into the fillet: tolerate a group the face model missed), turned parts whose rings are joined by spokes (HYDRO_6_1: revolve the joined profile and cut the gaps, or revolve each ring and join with the spokes), then WP2.1 (2.5D sections from wall faces), WP2.2 and WP2.4.
 - **Later:** turned rings joined by spokes (decision 144): the face profile's rings are revolved and joined by the STL's sections across the axis; junctions keep the better-covered path. HYDRO_6_1: vertices beyond tolerance 38% → 0.95%. Goldens 75 of 80 unchanged.
 - **Later still** (decision 145): HYDRO_4's two lug sets, its slots (partial revolve cuts clear of the profile), its spokes (section bridging on one body, scored with volume), and a check whose facet-sag allowance is bounded per facet. HYDRO_4: STL vertices beyond tolerance 9.9% → 0.2%, volume −3.2% → −0.15%. Goldens 75 of 80 unchanged.
+
+### 2026-12-07: assessment and new priorities; SolidCraft 0.57.0
+
+- **SolidCraft 0.57.0** (decision 158): goldens 75 of 80 and all 12 user STLs exactly as on 0.56.0. Its coplanar-join fix covers a single displaced corner; 3 of 30 four-corner cases still fail.
+- **Assessment and priorities** (decision 159, D0): measured by area, the side-built user STLs leave 1% to 7% of their surface beyond tolerance (7% to 46% of their vertices). WP8.1's per-STL fixes have stopped paying. Next: measure by area, no refusals, outlines from faces (WP2.1, WP2.2, WP2.4); then golden tier C, Phase 4, the new feature types, the residual loop. D10's targets are now by area.
+- **SolidCraft requests** are collected in a separate shared doc, written to paste into GitHub: six feature requests and five updates to open issues, each checked on 0.57.0.
