@@ -932,7 +932,12 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         };
         let made = match seed {
             Some(seed) => {
-                hole["position"] = json!(round3(world(ctx, seed, g.level)));
+                // On the rebuild's face, as the starts above are: SolidCraft 0.56 refuses a
+                // position on no face (the level can sit a hair off the face that was built:
+                // the user's perno stond and Dyson mount).
+                let at = world(ctx, seed, g.level);
+                let at = onto_surface(body, &[at], geom::scale(ctx.prism.direction.d, into), (0.5 * ctx.settings.tolerance).max(1e-3))?[0];
+                hole["position"] = json!(round3(at));
                 step("solid.hole", hole)?
             }
             None => {

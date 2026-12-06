@@ -1055,3 +1055,47 @@ open.
       `sketch.inspect` is what ended second_box's run. A guard (skip a trial whose sketch has
       more than about 2,500 segments) would let the join retry come back.
     The probe plugin's manifest now allows `sketch.inspect` and `sketch.cancel`.
+149. **Five more SolidCraft issues filed, one candidate dropped.** *(2026-12-04, at the user's
+    request)* Each reproduced on 0.54.0 first and searched for duplicates; worded without the
+    plugin. #26185 a panic's message and earlier log lines are lost (only the trap shows);
+    #26186 `component.links` refused from a read entry; #26187 `files.read-file` has no
+    offset/length (1 MiB); #26188 Auto Constrain rounds dimensions to 6 decimals and moves drawn
+    points (~1e-7 mm; its 1-degree snap is documented, so left out); #26189 a finished run
+    doesn't report its fuel. *Dropped:* "a section plane grazing the surface is refused":
+    `sketch.fit_curves_to_section` on a meshed cylinder works 1 um inside the top vertices and
+    is refused only exactly through them, so `features::plane_misses` stays as a guard but is
+    not an upstream bug. The probe plugin gained `log` and `panic` steps for this.
+150. **SolidCraft 0.56.0 is the target now; two plugin fixes it needed; four golden regressions
+    found that are older than it.** *(2026-12-06)* 0.56.0 (pre-release, 5 Dec) CLI downloaded and
+    checked against SHA256SUMS.txt; build.sh, golden/run.py, tools/rebuild.py and
+    tools/probe/run_probe.py default to it. Plugin tests 48/48.
+    - **Upstream issues rerun on 0.56.0** (repros from the issues, probe plugin): fixed #26188
+      (Auto Constrain keeps 10.1234567891), #26189 (`plugin.run` returns `usage`: fuel, host calls,
+      memory, time beside their limits; tools/rebuild.py now prints the fuel), #26186. #25866
+      partly: the error now names the command and its size ("model.edges returned 1418059
+      bytes") but still ends the run. Unchanged: #25682, #22706, #25864, #22139 (fix PR #26521
+      open), #2963, #26185, #26187.
+    - **`solid.hole` now refuses a `position` on no face.** The perno stond and the Dyson mount
+      failed ("[78.525, 58.35, 4] is not on a face of a body"). A pattern's seed is now put on
+      the rebuild's surface along the hole's direction (`onto_surface`), as the hole starts
+      already were for the checks. *Else:* `direction` + `depth` (moves an outside position, but
+      not for through holes), or `from_position`.
+    - **`model.edges` is skipped above 2,800 edges.** second_box's body reached a 1.4 MB reply,
+      over the 1 MiB result limit, which ends the run and can't be caught. `inspect.measure`
+      gives the edge count first; replies run about 300 bytes an edge (18 DP: 2,664 edges,
+      832 KB; names up to 570 characters), so 2,800 keeps under 1 MiB. Above it the cap rounds
+      are not read (noted) and the blend builder sees no edges.
+    - **User STLs on 0.56.0:** the same as on 0.54.0, except second_box 73% → 46.5% of STL
+      vertices beyond tolerance (volume +0.47%, but 446 s), perno stond 61% → 54.5%, Dyson
+      4.5% → 4.4%, 18 DP 41% → 39%. Still 2 of 12 within tolerance.
+    - **Goldens 71 of 80 (tier B 16 of 20), not 75.** The 75 was a results.json stitched from
+      partial runs; bisected with scratch worktrees on the four new failures:
+      block-round-then-chamfer, pocket-floor-and-rim and slot-round-and-chamfer pass at 5c899ad
+      and fail from 18934d9 (variable rounds/setback corners: "edges off the STL along the caps
+      could not be measured as rounds or chamfers"), on 0.54.0 and 0.56.0 alike. keyed-shaft
+      broke at 93d791a (a 48 mm² trim missing along the keyway); at db3731b it matches on 0.54.0
+      but on 0.56.0 has 6 of 30,329 samples 0.75 mm off at the keyway's end. Lesson: after a
+      change, run every golden, not the failing ones.
+    - **arch-rack needs 1.06e11 fuel on 0.56.0** (0.75–1e11 on 0.54.0), over the 1e11 cap, so it
+      now fails instead of differing. Left open: it was outside tolerance already; trimming its
+      fuel (or the user raising the cap) is a later job.

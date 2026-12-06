@@ -132,9 +132,23 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
 /// An edge of the rebuilt body: its start, middle and end.
 type BodyEdge = (V3, V3, V3);
 
-/// The body's edges.
+/// At most this many edges are listed: `model.edges` gives about 300 bytes an edge (up to 570
+/// with long blend names), and a reply over SolidCraft's 1 MiB result limit ends the run, which
+/// the plugin can't catch (tangency-labs/solidcraft#25866; the user's second_box on 0.56).
+pub const MAX_LISTED_EDGES: u64 = 2_800;
+
+/// `model.edges` of `body`, or `None` when it has too many edges for one reply.
+pub fn list_edges(body: &str) -> Result<Option<Value>, String> {
+    let measured = step("inspect.measure", json!({"bodies": [body]}))?;
+    if measured["bodies"][0]["edges"].as_u64().is_some_and(|n| n > MAX_LISTED_EDGES) {
+        return Ok(None);
+    }
+    step("model.edges", json!({"body": body})).map(Some)
+}
+
+/// The body's edges (none when there are too many to list).
 fn body_edges(body: &str) -> Result<Vec<BodyEdge>, String> {
-    let edges = step("model.edges", json!({"body": body}))?;
+    let Some(edges) = list_edges(body)? else { return Ok(Vec::new()) };
     Ok(edges["edges"]
         .as_array()
         .map(Vec::as_slice)

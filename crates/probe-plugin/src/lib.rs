@@ -22,6 +22,14 @@ impl Guest for Probe {
         };
         let mut out = Vec::new();
         for step in steps.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            if let Some(message) = step["log"].as_str() {
+                craft::plugin::log::log(craft::plugin::log::Level::Error, message);
+                continue;
+            }
+            if let Some(message) = step["panic"].as_str() {
+                // Shows what the user sees when a plugin panics.
+                panic!("{message}");
+            }
             let command = step["command"].as_str().unwrap_or_default();
             let args = step.get("params").cloned().unwrap_or(json!({}));
             match commands::run(command, &args.to_string()) {

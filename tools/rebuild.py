@@ -27,7 +27,7 @@ KERNEL_REFUSAL = "certified_vertex_gaps"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.54.0", "cli", "solidcraft-cli-0.54.0-windows-x64", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.56.0", "cli", "solidcraft-cli-0.56.0-windows-x64", "solidcraft-cli.exe"
 )
 
 
@@ -136,6 +136,8 @@ def main():
             reply = json.load(open(reply_path, encoding="utf-8"))
             reply = reply[-1:] if isinstance(reply, list) else reply
             result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
+            # SolidCraft 0.55+ reports what a finished run used beside its limits (#26189).
+            usage = reply[0].get("usage") if isinstance(reply, list) else None
             with open(reply_path, "w", encoding="utf-8") as r:
                 json.dump(result, r, indent=1)
             check = result.get("check", {})
@@ -156,6 +158,7 @@ def main():
                 + (f"fallback: {result.get('fallback_reason')}; " if result.get("fallback_reason") else "")
                 + ("sketches unconstrained (kernel refusal); " if loose else "")
                 + f"{time.time() - start:.1f} s"
+                + (f"; fuel {usage['fuel_consumed']:.3g} of {usage['fuel_limit']:.3g}" if usage and "fuel_consumed" in usage else "")
             )
             # Check v2 (WP0.3): the share of the STL beyond tolerance, p95, and the largest
             # residual regions, so a reader sees where the rebuild is still off.

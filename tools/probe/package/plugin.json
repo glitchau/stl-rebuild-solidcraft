@@ -21,6 +21,7 @@
       "inspect.parameter_variants",
       "model.edges",
       "model.faces",
+      "model.mesh",
       "parameters.add",
       "parameters.change",
       "sketch.arc.center_point",

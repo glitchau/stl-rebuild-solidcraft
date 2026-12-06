@@ -1351,6 +1351,10 @@ Every new `stlr-core` module comes with tests on synthetic exact meshes, plus de
 | tangency-labs/solidcraft#22706 | `model.mesh`'s 16,384-triangle cap. | "Rebuild open STL" takes any mesh, and the check samples finer. |
 | tangency-labs/solidcraft#24816 | A file field for command plugins. | One Browse… in the file entry. |
 | tangency-labs/solidcraft#22139 | Coplanar joins refused (`certified_vertex_gaps`). | 20mm and constrained second_box. |
+| tangency-labs/solidcraft#26185 | A panic's message and earlier log lines are lost. | Debug text without the refused-`parameters.change` trick. |
+| tangency-labs/solidcraft#26187 | `files.read-file` has no range (1 MiB). | STLs over 1 MiB without the folder field. |
+| tangency-labs/solidcraft#26188 | Auto Constrain rounds dimensions to 6 decimals. | Sketches stay exactly on faces after constraining. |
+| tangency-labs/solidcraft#26189 | No fuel figure for a finished run. | A fuel budget test (G5) without debug zips. |
 
 **Requests worth filing**, each after searching first and worded generically:
 1. A dry-run command that evaluates a feature definition and returns its error without adding it.

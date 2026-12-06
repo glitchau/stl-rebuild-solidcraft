@@ -7,7 +7,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::index::Grid;
 use stlr_core::profile;
 
-use crate::features::{Params, add_sized_checked, step};
+use crate::features::{Params, add_sized_checked};
 use crate::rebuild::{Context, round3, round_len};
 
 /// What the STL has at a 90° edge, measured from the sharp corner, with `u` the distance from
@@ -120,7 +120,10 @@ type Outline = (usize, Vec<V3>, Vec<f64>, Vec<f64>);
 pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<Value>, notes: &mut Vec<String>) -> Result<(), String> {
     let d = ctx.prism.direction.d;
     let tol = ctx.settings.tolerance;
-    let edges = step("model.edges", json!({"body": body}))?;
+    let Some(edges) = crate::blend_build::list_edges(body)? else {
+        notes.push(format!("the cap edges' rounds and chamfers were not read: the body has more than {} edges, too many to list in one reply", crate::blend_build::MAX_LISTED_EDGES));
+        return Ok(());
+    };
     let tree = crate::rebuild::stl_tree(ctx.mesh);
     let grid = crate::rebuild::stl_grid(ctx.mesh);
     let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
