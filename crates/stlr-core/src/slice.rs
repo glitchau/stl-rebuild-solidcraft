@@ -78,8 +78,14 @@ pub fn polygons(mesh: &Mesh, d: V3, x: V3, y: V3, h: f64) -> Option<Vec<Vec<P2>>
                 None => follow_same(&at, &next, &same)?,
             };
         }
-        // Points closer than a nanometre are one.
-        poly.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
+        // Points closer than a nanometre are one, the last and the first too (a loop that comes
+        // back to its start through a facet of no area repeats it, and the repeat, with no length
+        // to its neighbour, would read as straight and take the corner with it).
+        let same_point = |a: &P2, b: &P2| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
+        poly.dedup_by(|a, b| same_point(a, b));
+        while poly.len() > 1 && poly.first().zip(poly.last()).is_some_and(|(a, b)| same_point(a, b)) {
+            poly.pop();
+        }
         if poly.len() >= 3 {
             out.push(poly);
         }
@@ -140,10 +146,7 @@ fn arc(pts: &[P2], band: f64) -> Option<(P2, f64, bool)> {
     // diagonal close to a vertex. Three points always fit some circle, and one through a long
     // straight side and the ends of the rounds beside it (a huge radius) is not a curve of the
     // part: no piece may be much longer than the run's typical (lower median) piece.
-    let mut lengths: Vec<f64> = pts.windows(2).map(|w| dist(w[0], w[1])).collect();
-    lengths.sort_by(f64::total_cmp);
-    let (typical, long) = (lengths[(lengths.len() - 1) / 2], lengths[lengths.len() - 1]);
-    if long > 3.0 * typical {
+    if !even_pieces(pts) {
         return None;
     }
     // Every step turns the same way about the centre, and the whole run under a full turn.
@@ -167,6 +170,16 @@ fn arc(pts: &[P2], band: f64) -> Option<(P2, f64, bool)> {
         sweep += s;
     }
     (sign != 0.0 && sweep.abs() < std::f64::consts::TAU - 1e-6).then_some((c, r, sign > 0.0))
+}
+
+/// Whether no piece of the run `pts` is much longer than its typical (lower median) piece.
+fn even_pieces(pts: &[P2]) -> bool {
+    let mut lengths: Vec<f64> = pts.windows(2).map(|w| dist(w[0], w[1])).collect();
+    lengths.sort_by(f64::total_cmp);
+    match (lengths.get(lengths.len().saturating_sub(1) / 2), lengths.last()) {
+        (Some(typical), Some(long)) => *long <= 3.0 * typical,
+        _ => false,
+    }
 }
 
 /// The polygon's turning at each point, in radians (0 on a straight run).
@@ -224,6 +237,10 @@ pub fn read_loop(pts: &[P2], band: f64) -> Loop {
     // a point on the chord between two of the wall's own vertices, which says nothing and lies
     // off an arc's circle by the facet's sag.
     let mut pts: Vec<P2> = pts.to_vec();
+    // A polygon given closed (its first point again at the end) is the same polygon.
+    while pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
     loop {
         let turn = turning(&pts);
         let keep: Vec<P2> = pts.iter().zip(&turn).filter(|(_, t)| **t > STRAIGHT).map(|(p, _)| *p).collect();
@@ -234,7 +251,12 @@ pub fn read_loop(pts: &[P2], band: f64) -> Loop {
     }
     let pts = &pts[..];
     let n = pts.len();
+    // A faceted circle: many even pieces, none turning like a corner. The corners of a square
+    // with equal chamfers (golden chamfered-cube) lie on one circle too.
+    let closed: Vec<P2> = pts.iter().chain(pts.first()).copied().collect();
     if n >= 8
+        && even_pieces(&closed)
+        && turning(pts).iter().all(|t| *t <= SHARP)
         && let Some((c, r)) = fit::circle_fit(pts)
         && pts.iter().all(|p| (dist(*p, c) - r).abs() <= band)
     {
@@ -286,14 +308,61 @@ pub fn read_loop(pts: &[P2], band: f64) -> Loop {
         }
     }
     tidy(&ring, &corner, &mut pieces, band);
-    let segs = pieces
+    let mut segs: Vec<Seg> = pieces
         .iter()
         .map(|&(is_arc, a, b)| match arc(&ring[a..=b], band) {
             Some((c, r, ccw)) if is_arc => Seg::Arc { c, r, a: ring[a], b: ring[b], ccw },
             _ => Seg::Line { a: ring[a], b: ring[b] },
         })
         .collect();
+    true_up(&mut segs);
     Loop { segs }
+}
+
+/// Each end of an arc moved onto its circle, and the piece beside it with it. An arc's ends are
+/// polygon points, within the band of the fitted circle but not on it, and SolidCraft draws an
+/// arc from its centre, start and end with the start's radius: the end then moves, the loop opens,
+/// and the sketch has no closed profile (perno stond's base). Where two arcs meet, the point goes
+/// to where their circles cross nearest it.
+fn true_up(segs: &mut [Seg]) {
+    let n = segs.len();
+    let circle = |s: &Seg| if let Seg::Arc { c, r, .. } = s { Some((*c, *r)) } else { None };
+    let onto = |(c, r): (P2, f64), p: P2| {
+        let d = dist(p, c);
+        if d > 0.0 { [c[0] + (p[0] - c[0]) * r / d, c[1] + (p[1] - c[1]) * r / d] } else { p }
+    };
+    for k in 0..n {
+        let (Some(here), Some(next)) = (segs.get(k), segs.get((k + 1) % n)) else { continue };
+        let p = match here {
+            Seg::Line { b, .. } | Seg::Arc { b, .. } => *b,
+            Seg::Circle { .. } => continue,
+        };
+        let q = match (circle(here), circle(next)) {
+            (None, None) => continue,
+            (Some(a), None) | (None, Some(a)) => onto(a, p),
+            (Some(a), Some(b)) => crossing(a, b, p).unwrap_or_else(|| onto(a, p)),
+        };
+        if let Some(Seg::Line { b, .. } | Seg::Arc { b, .. }) = segs.get_mut(k) {
+            *b = q;
+        }
+        if let Some(Seg::Line { a, .. } | Seg::Arc { a, .. }) = segs.get_mut((k + 1) % n) {
+            *a = q;
+        }
+    }
+}
+
+/// Where two circles cross, the point nearest `p`.
+fn crossing((c0, r0): (P2, f64), (c1, r1): (P2, f64), p: P2) -> Option<P2> {
+    let d = dist(c0, c1);
+    if d <= 0.0 || d > r0 + r1 || d < (r0 - r1).abs() {
+        return None;
+    }
+    let a = (r0 * r0 - r1 * r1 + d * d) / (2.0 * d);
+    let h = (r0 * r0 - a * a).max(0.0).sqrt();
+    let (ux, uy) = ((c1[0] - c0[0]) / d, (c1[1] - c0[1]) / d);
+    let m = [c0[0] + a * ux, c0[1] + a * uy];
+    let (s, t) = ([m[0] - h * uy, m[1] + h * ux], [m[0] + h * uy, m[1] - h * ux]);
+    Some(if dist(s, p) <= dist(t, p) { s } else { t })
 }
 
 /// The greedy read's pieces, tidied: neighbours that are one arc together (not across a sharp
@@ -461,6 +530,47 @@ mod tests {
             let polys = polygons(&mesh, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], h).expect("closes");
             assert_eq!(polys.len(), 1, "at {h}: {polys:?}");
             assert!((shoelace(&polys[0]) - 400.0).abs() < 1e-9, "at {h}: {polys:?}");
+        }
+    }
+
+    #[test]
+    fn a_polygon_given_closed_keeps_its_first_corner() {
+        // The L of golden side-profile, its first point repeated at the end: the repeat, with no
+        // length to its neighbour, once read as straight and took the corner at (8, 25) with it.
+        let l = [[8.0, 25.0], [0.0, 25.0], [0.0, 0.0], [30.0, 0.0], [30.0, 5.0], [8.0, 5.0], [8.0, 15.0], [8.0, 25.0]];
+        let segs = read_loop(&l, 0.025).segs;
+        assert_eq!(segs.len(), 6, "{segs:?}");
+        assert!(segs.iter().all(|s| matches!(s, Seg::Line { .. })));
+        assert!(segs.iter().any(|s| matches!(s, Seg::Line { a, .. } if *a == [8.0, 25.0])), "{segs:?}");
+    }
+
+    #[test]
+    fn a_square_with_equal_chamfers_is_not_a_circle() {
+        // Golden chamfered-cube: its eight corners lie on one circle.
+        let c = 5.0;
+        let oct = [[c, 0.0], [30.0 - c, 0.0], [30.0, c], [30.0, 30.0 - c], [30.0 - c, 30.0], [c, 30.0], [0.0, 30.0 - c], [0.0, c]];
+        let segs = read_loop(&oct, 0.025).segs;
+        assert_eq!(segs.len(), 8, "{segs:?}");
+        assert!(segs.iter().all(|s| matches!(s, Seg::Line { .. })), "{segs:?}");
+    }
+
+    #[test]
+    fn every_arc_end_lies_on_its_circle() {
+        // The round of a rounded rectangle cut where its points stagger off the circle, as an
+        // exporter's do: the arc's ends must be on its circle, or SolidCraft opens the loop.
+        let mut pts = rounded_rect();
+        for (i, p) in pts.iter_mut().enumerate() {
+            let wobble = if i % 2 == 0 { 0.004 } else { -0.004 };
+            p[0] += wobble;
+        }
+        let segs = read_loop(&pts, 0.025).segs;
+        for (k, s) in segs.iter().enumerate() {
+            if let Seg::Arc { c, r, a, b, .. } = s {
+                assert!((dist(*a, *c) - r).abs() < 1e-9 && (dist(*b, *c) - r).abs() < 1e-9, "{k}: {s:?}");
+            }
+            let end = match s { Seg::Line { b, .. } | Seg::Arc { b, .. } => *b, Seg::Circle { .. } => continue };
+            let next = match &segs[(k + 1) % segs.len()] { Seg::Line { a, .. } | Seg::Arc { a, .. } => *a, Seg::Circle { .. } => continue };
+            assert!(dist(end, next) < 1e-12, "gap after {k}");
         }
     }
 }

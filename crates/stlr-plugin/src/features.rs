@@ -135,16 +135,10 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         };
         for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
             let h = slab.from + f * (slab.to - slab.from);
-            let loops = match native_section(ctx, body, h, band) {
-                Some(loops) => loops,
-                None => {
-                    let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
-                    let Some(loops) = profile::chain(segments(&inspected), 1e-4) else {
-                        bridge_from(&inspected, *f);
-                        continue;
-                    };
-                    loops
-                }
+            let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
+            let Some(loops) = profile::chain(segments(&inspected), 1e-4) else {
+                bridge_from(&inspected, *f);
+                continue;
             };
             let area = profile::material_area(&loops);
             if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
@@ -170,7 +164,16 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
                 }
             }
         }
-        // None of the heights asked for closed: try a few more before giving up.
+        // None of the heights asked for closed in SolidCraft's fit: cut the STL here at them
+        // (decision 162), then try a few more heights before giving up.
+        if best.is_none() {
+            for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
+                if let Some(loops) = native_section(ctx, body, slab.from + f * (slab.to - slab.from), band) {
+                    best = Some((profile::material_area(&loops), loops, *f));
+                    break;
+                }
+            }
+        }
         if best.is_none() {
             for f in [0.35, 0.65, 0.1, 0.9] {
                 let h = slab.from + f * (slab.to - slab.from);
@@ -223,7 +226,10 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
     Ok(out)
 }
 
-/// Sections of the STL are cut here, not by SolidCraft (WP2.1, decision 162).
+/// Sections of the STL cut here (WP2.1, decision 162), for a slab none of whose SolidCraft
+/// sections closes; SolidCraft's fit stays first, since the steps after it were made for it.
+/// Off: the only part it changed (the user's 20mm) then read its Z side whole and built a body
+/// SolidCraft would not mesh for the check, which ended the run.
 pub const NATIVE_SECTIONS: bool = false;
 
 /// The STL's section at height `h` of the context's direction, cut and read here

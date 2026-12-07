@@ -1743,3 +1743,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - The plugin asks for 3e11 fuel (was 1e11); SolidCraft's "Max plugin fuel" must be raised to install it. A work budget (2.25e11, estimated from the plugin's own work) stops optional trials before the cap. arch-rack is back to 0.53% of its surface off, Dyson to 0.89 mm.
 - Goldens 75 of 80; surface beyond tolerance mean 0.037%, worst 1.42% (drafted-boss, now built by sections).
 - Groundwork for item 3: `stlr_core::slice` cuts the mesh natively into closed polygons and reads them as lines, arcs and circles (switched off in the plugin until it is evaluated, decision 162).
+
+### 2026-12-07 (night): native sections measured, kept off (decision 162)
+
+- `stlr_core::slice` cuts the STL into closed polygons and reads them as lines, arcs and circles; six reading bugs fixed with tests (zero-area facets, coarse rounds, a repeated first point, chamfered squares as circles, arc ends off their circle, slivers).
+- As the first choice it made 4 of 5 side-built STLs worse and two goldens fail (73 of 80): the steps after reading were made for SolidCraft's fit. As a fallback for slabs SolidCraft can't close, only 20mm changed, and its Z build was too big for SolidCraft to mesh for the check, which ended the run. Off for now; a 3,500-face guard on the check stays.
+- D0 item 3 continues with outlines from the face model (WP2.2), using the cut as the topology. SolidCraft: a mesh's size can't be known before asking (comment on #22706); six feature requests and five updates posted (#27920–#27925).

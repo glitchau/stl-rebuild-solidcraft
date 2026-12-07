@@ -16,7 +16,7 @@ On the [golden set](golden/README.md), 60 parts designed in SolidCraft, 52 rebui
 
 ## Using it
 
-Install `dist/stl-rebuild-<version>.zip` in SolidCraft 0.57.0. The plugin asks for 3 × 10^11 fuel, so first raise SolidCraft's "Max plugin fuel" setting to 300000000000 (the default, 10^11, refuses the install). It adds:
+Install `dist/stl-rebuild-<version>.zip` in SolidCraft 0.57.0. The plugin asks for 3 × 10^11 fuel, over SolidCraft's default "Max plugin fuel" (10^11): the install asks you to allow it. It adds:
 
 | Entry | Where | What it does |
 |---|---|---|

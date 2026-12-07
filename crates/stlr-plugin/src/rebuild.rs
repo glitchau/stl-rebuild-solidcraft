@@ -428,6 +428,17 @@ pub fn over_budget() -> bool {
 /// plugin at most 16,384 triangles (a refusal ends the run), about 3.5 a face at the coarsest.
 const MAX_SECTION_FACES: u64 = 3_500;
 
+/// How a check of a body with more than [`MAX_SECTION_FACES`] faces is refused: it is not
+/// meshed, since even SolidCraft's coarsest mesh of it may pass the plugin's 16,384 triangles
+/// (#22706), and that refusal would end the run. The rebuilds kept today have at most 2,600
+/// faces (the user's Nut).
+pub const TOO_MANY_FACES: &str = "too many faces to check";
+
+/// Whether a check was refused for [`TOO_MANY_FACES`]: the caller drops that build and goes on.
+pub fn too_many_faces(e: &PluginError) -> bool {
+    matches!(e, PluginError::Unsupported(why) if why.starts_with(TOO_MANY_FACES))
+}
+
 /// `p` with each pair of neighbouring slabs merged (the last stays alone when the count is odd).
 fn merged_halves(p: &Prism) -> Prism {
     let mut q = p.clone();
@@ -769,7 +780,17 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 }
             };
             host::progress(0.8, "Checking the rebuild against the STL");
-            let checked = check(&mesh, &built.body, settings.tolerance)?;
+            let checked = match check(&mesh, &built.body, settings.tolerance) {
+                Ok(c) => c,
+                Err(e) if too_many_faces(&e) => {
+                    if let (Some(d), PluginError::Unsupported(why)) = (order.get(k), &e) {
+                        failed.push(format!("built from the {} side first, the part could not be checked: {why}", multi::axis_name(d.d)));
+                    }
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": before}))?;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             let (dev, m) = (deviation(&checked), mean(&checked));
             let tie = settings.tolerance;
             let improved = best.is_none_or(|(b, bm, _)| dev < b - tie || ((dev - b).abs() <= tie && m < bm));
@@ -1309,6 +1330,11 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
     // `model.faces` lists about 300 bytes a face and a reply over 1 MiB ends the run (#25866): a
     // body of more faces (a partial build of a threaded nut) is measured on its mesh alone.
     let face_count = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    if face_count > MAX_SECTION_FACES {
+        return Err(PluginError::Unsupported(format!(
+            "{TOO_MANY_FACES}: the rebuilt body has {face_count} faces, and SolidCraft meshes at most 16,384 triangles for a plugin"
+        )));
+    }
     let surfaces = if face_count > MAX_FACES_LISTED {
         Vec::new()
     } else {

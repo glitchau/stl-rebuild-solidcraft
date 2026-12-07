@@ -764,7 +764,16 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
                 continue;
             }
             let what = if add { "side extrusion(s)" } else { "outline trim(s)" };
-            let after = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let after = match rebuild::check_quick(ctx.mesh, &body, tol) {
+                Ok(a) => a,
+                Err(e) if rebuild::too_many_faces(&e) => {
+                    step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                    features_out.truncate(kept_features);
+                    notes.push(format!("{what} from the {name} side were taken out again: with them the body has {}", rebuild::TOO_MANY_FACES));
+                    continue;
+                }
+                Err(e) => return Err(format!("check failed: {e:?}")),
+            };
             if better(&after, &current) {
                 notes.push(format!("{made} {what} from the {name} side"));
                 current = after;
@@ -792,7 +801,18 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
             features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;
             features::build_holes(&side_ctx, &found.holes, &mut params, &body, &mut features_out)?;
-            let after = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
+            let after = match rebuild::check_quick(ctx.mesh, &body, tol) {
+                Ok(a) => Some(a),
+                Err(e) if rebuild::too_many_faces(&e) => None,
+                Err(e) => return Err(format!("check failed: {e:?}")),
+            };
+            let Some(after) = after else {
+                step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                features_out.truncate(kept_features);
+                params.0.truncate(kept_params);
+                notes.push(format!("openings from the {name} side were taken out again: with them the body has {}", rebuild::TOO_MANY_FACES));
+                continue;
+            };
             if better(&after, &current) {
                 notes.push(format!("{} feature(s) from the {name} side", features_out.len() - kept_features));
                 current = after;
