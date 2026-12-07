@@ -1749,3 +1749,9 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - `stlr_core::slice` cuts the STL into closed polygons and reads them as lines, arcs and circles; six reading bugs fixed with tests (zero-area facets, coarse rounds, a repeated first point, chamfered squares as circles, arc ends off their circle, slivers).
 - As the first choice it made 4 of 5 side-built STLs worse and two goldens fail (73 of 80): the steps after reading were made for SolidCraft's fit. As a fallback for slabs SolidCraft can't close, only 20mm changed, and its Z build was too big for SolidCraft to mesh for the check, which ended the run. Off for now; a 3,500-face guard on the check stays.
 - D0 item 3 continues with outlines from the face model (WP2.2), using the cut as the topology. SolidCraft: a mesh's size can't be known before asking (comment on #22706); six feature requests and five updates posted (#27920–#27925).
+
+### 2026-12-08: outlines on the STL's walls measured, kept off (decision 163)
+
+- `stlr_core::walls` puts each line and arc of a section read onto the plane or cylinder wall it lies along, and moves the corners to where the walls meet (tangent junctions at the touching point). Circles go to their exact radius; a few corners move up to 0.8 mm, and the ones looked at were corrections.
+- Goldens unchanged at 75 of 80 (rounded-slot's max deviation 0.033 to 0.009 mm). The side-built user STLs got no closer with any reach tried (Dyson 1.0% to between 1.2% and 2.1%; second_box failed on a zero-length line, now guarded): the side route's trials, judged against the rebuild's own sections, flip on small changes of outline. Off (`WALLS = false`).
+- Next for item 3: WP2.4, levels from caps and blend supports (enclosure-lid's top slab is its R3 round's band).

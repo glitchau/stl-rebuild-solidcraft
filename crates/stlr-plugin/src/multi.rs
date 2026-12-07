@@ -713,7 +713,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
         // The STL's fullest section in each slab (a hole from another side can cut a section
         // in two), and the rebuild cut at the same height.
         let all = vec![SIDE_SAMPLES.to_vec(); side.slabs.len()];
-        let read = match features::read_sections_both(&side_ctx, ctx.reference, &all, true, false) {
+        let read = match features::read_sections_both(&side_ctx, ctx.reference, &all, true, false, false) {
             Ok(r) => r,
             Err(why) => {
                 notes.push(format!("the {name} side was not read: {why}"));

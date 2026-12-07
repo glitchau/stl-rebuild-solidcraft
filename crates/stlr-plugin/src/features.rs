@@ -108,17 +108,21 @@ pub fn read_sections_open(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
 /// heights where another adds more than the tolerance all round to the fullest one (decision
 /// 154): a slab's stock, before other sides' features and blends take material away.
 pub fn read_sections_with(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool, union: bool) -> Result<Vec<(SlabSection, f64)>, String> {
-    Ok(read_sections_both(ctx, body, samples, refit, skip_open)?.into_iter().map(|(fullest, united, used)| (if union { united } else { fullest }, used)).collect())
+    Ok(read_sections_both(ctx, body, samples, refit, skip_open, true)?.into_iter().map(|(fullest, united, used)| (if union { united } else { fullest }, used)).collect())
 }
 
 /// Each slab's fullest section and the union of its sections (as [`read_sections_with`] gives
-/// them), from one reading, and the height the fullest was read at.
-pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool) -> Result<Vec<(SlabSection, SlabSection, f64)>, String> {
+/// them), from one reading, and the height the fullest was read at. `on_walls`: each outline is put
+/// on the STL's walls (decision 163); not for sections compared with the rebuild's, which are not.
+pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit: bool, skip_open: bool, on_walls: bool) -> Result<Vec<(SlabSection, SlabSection, f64)>, String> {
     let pr = ctx.prism;
     let mut out = Vec::with_capacity(pr.slabs.len());
     let projected = fit::Projected::new(ctx.mesh, pr.direction.d, pr.x_dir, pr.y_dir);
     let band = (0.5 * ctx.settings.tolerance).max(0.01);
     let wide = (8.0 * band).max(0.2);
+    // The STL's walls along the direction, for putting each outline on them (decision 163).
+    let walls = if WALLS && on_walls && body == ctx.reference { stl_walls(ctx) } else { Vec::new() };
+    let within = (2.0 * ctx.settings.tolerance).max(0.05);
     for (i, slab) in pr.slabs.iter().enumerate() {
         host::progress(0.1 + 0.3 * i as f32 / pr.slabs.len().max(1) as f32, &format!("Reading section {} of {}", i + 1, pr.slabs.len()));
         let mut best: Option<(f64, Vec<Loop>, f64)> = None;
@@ -216,6 +220,13 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
                 loops.into_iter().map(|lp| profile::as_circle(profile::merge_split_arcs(&lp, band), band)).collect()
             }
         };
+        let tidy = |loops: Vec<Loop>| -> Vec<Loop> {
+            let loops = tidy(loops);
+            if walls.is_empty() {
+                return loops;
+            }
+            loops.iter().map(|lp| stlr_core::walls::onto_walls(lp, &walls, slab.from, slab.to, within)).collect()
+        };
         let fullest = tidy(loops);
         let united = match united {
             Some((_, u)) => tidy(u),
@@ -224,6 +235,17 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         out.push((SlabSection { from: slab.from, to: slab.to, loops: fullest }, SlabSection { from: slab.from, to: slab.to, loops: united }, used));
     }
     Ok(out)
+}
+
+/// Outlines put on the STL's walls (WP2.1, decision 163): each line or arc of a section read
+/// goes onto the plane or cylinder wall it lies along, where one spans the slab.
+pub const WALLS: bool = false;
+
+/// The STL's walls along the context's direction, from its face model.
+fn stl_walls(ctx: &Context) -> Vec<stlr_core::walls::Wall> {
+    let pr = ctx.prism;
+    let model = crate::rebuild::stl_faces(ctx.mesh, crate::blend_build::FACE_WORK);
+    stlr_core::walls::walls(ctx.mesh, &model, pr.direction.d, pr.x_dir, pr.y_dir)
 }
 
 /// Sections of the STL cut here (WP2.1, decision 162), for a slab none of whose SolidCraft

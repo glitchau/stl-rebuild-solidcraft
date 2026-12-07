@@ -1246,6 +1246,28 @@ pub fn stl_blends(mesh: &Mesh, triangles: Vec<usize>, budget: u64) -> StlBlends 
 }
 
 thread_local! {
+    /// The whole STL's face model for its walls (decision 163), kept for the run.
+    static STL_FACES: std::cell::RefCell<Option<(MeshKey, std::rc::Rc<stlr_core::faces::FaceModel>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The whole STL's face model, fitted once per run within `budget` of its own: [`stl_blends`]'
+/// budget is the blends', and a whole coarse STL can spend all of it (the user's 20mm).
+pub fn stl_faces(mesh: &Mesh, budget: u64) -> std::rc::Rc<stlr_core::faces::FaceModel> {
+    let key = mesh_key(mesh);
+    STL_FACES.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some((k, model)) = cell.as_ref()
+            && *k == key
+        {
+            return model.clone();
+        }
+        let model = std::rc::Rc::new(stlr_core::faces::faces_within(mesh, budget));
+        *cell = Some((key, model.clone()));
+        model
+    })
+}
+
+thread_local! {
     /// The face-model work [`stl_blends`] has spent in this run.
     static BLEND_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
