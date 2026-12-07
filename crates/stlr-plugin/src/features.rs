@@ -317,10 +317,6 @@ impl Sketch {
         [round9(geom::dot(v, self.x)), round9(geom::dot(v, self.y))]
     }
 
-    pub fn draw(&self, ctx: &Context, lp: &Loop, h: f64) -> Result<(), String> {
-        self.draw_mapped(lp, &|p| world(ctx, p, h))
-    }
-
     /// Draw a loop whose points `to_world` places in the world.
     pub fn draw_mapped(&self, lp: &Loop, to_world: &dyn Fn(P2) -> V3) -> Result<(), String> {
         let at = |p: P2| self.at(to_world(p));
@@ -440,7 +436,7 @@ fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::
     // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
     // and their arcs turn the other way.
     let swap = |p: P2| if up { p } else { [p[1], p[0]] };
-    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
 }
 
 /// The plane at `level` along the prism's direction, facing along it (`up`) or against it.
@@ -471,7 +467,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
             };
             let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
             let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
-            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
+            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
         }
         None => plan_sketch_on(ctx, loops, level),
     }
@@ -479,7 +475,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
 
 /// [`plan_sketch`] facing along the direction, without looking for a face.
 pub fn plan_sketch_on(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketch {
-    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
 }
 
 /// A loop's curves in a plane's coordinates: `to` maps the prism frame's points; `mirror` when
@@ -515,6 +511,7 @@ pub fn refusal(outcome: Outcome) -> String {
     match outcome {
         Outcome::Refused(why) => why,
         Outcome::NoProfile => "its sketch has no closed profile".to_string(),
+        Outcome::Empty => "its section is empty".to_string(),
         Outcome::NoFace(at) => format!("there is no face to start on at {:?}", round3(at)),
         Outcome::Drilled => "the body has it already".to_string(),
         Outcome::Made(_) => "it was made".to_string(),
@@ -816,7 +813,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
             Outcome::NoProfile if base => return Err(format!("{name}'s sketch has no closed profile")),
             Outcome::NoProfile => notes.push(format!("{name} was left out: its sketch has no closed profile")),
             Outcome::Refused(why) => notes.push(format!("{name} could not be joined: {why}")),
-            Outcome::NoFace(_) | Outcome::Drilled => {}
+            Outcome::NoFace(_) | Outcome::Drilled | Outcome::Empty => {}
         }
     }
 
@@ -861,7 +858,7 @@ pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, par
             Outcome::Made(_) => features.push(json!({"feature": name, "kind": "pocket", "depth_mm": pocket.depth.map(round_len)})),
             Outcome::NoProfile => features.push(json!({"feature": null, "kind": "pocket (not made)", "why": "its sketch has no closed profile"})),
             Outcome::Refused(why) => features.push(json!({"feature": null, "kind": "pocket (not made)", "why": why})),
-            Outcome::NoFace(_) | Outcome::Drilled => {}
+            Outcome::NoFace(_) | Outcome::Drilled | Outcome::Empty => {}
         }
     }
     Ok(())
@@ -997,7 +994,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
                 }
             }
             Outcome::NoFace(at) => features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": format!("the face it starts on is not in the rebuild there, at {:?}", round3(at))})),
-            Outcome::Drilled | Outcome::NoProfile | Outcome::Refused(_) => {}
+            Outcome::Drilled | Outcome::NoProfile | Outcome::Refused(_) | Outcome::Empty => {}
         }
     }
 

@@ -10,9 +10,11 @@ use stlr_core::index::Grid;
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
 use stlr_core::residual;
+use stlr_core::program;
 use stlr_core::revolve;
 
 use crate::craft::plugin::types::PluginError;
+use crate::builder::Outcome;
 use crate::entries;
 use crate::features;
 use crate::multi;
@@ -681,7 +683,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let mut b = loop {
             let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
             let c = Context { prism: &p, rounds: false, fillets: false, keep_arcs: NO_ARCS, ..ctx };
-            let b = build_slabs_with(&c, true)?;
+            let b = build_slabs_with(&c)?;
             let faces = host::run("inspect.measure", &json!({"bodies": [b.body]}))?["bodies"][0]["faces"].as_u64().unwrap_or(0);
             let fewer = merged_halves(&p);
             if faces <= MAX_SECTION_FACES || fewer.slabs.len() == p.slabs.len() {
@@ -1056,142 +1058,63 @@ fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
     // Safe: a join SolidCraft refuses outside a trial ends the run (#25682), and the slabs are
     // the fallback when the feature tree misses (golden flange-oring-groove: a groove's slab's
     // join refused; threaded-rod-m10: a section that never closed; decision 165).
-    build_slabs_with(ctx, true)
+    build_slabs_with(ctx)
 }
 
-/// The material regions of a finished section sketch, as `{"type": "curves", "loops": ...}`
-/// picks: each region's outer curves, for the regions at an even depth (a hole's hole is
-/// material again). A region is a hole of another when that one lists its outer curves among its
-/// holes. Regions whose curves bound more than one region are left out (SolidCraft refuses the
-/// pick). `None`: no material region.
-fn material_loops(inspected: &Value) -> Option<Value> {
-    let key = |v: &Value| -> Vec<String> {
-        let mut k: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        k.sort();
-        k
-    };
-    let profiles = inspected["profiles"].as_array()?;
-    let outer: Vec<Vec<String>> = profiles.iter().map(|p| key(&p["curves"])).collect();
-    let parent = |i: usize| -> Option<usize> {
-        profiles.iter().position(|q| q["holes"].as_array().is_some_and(|hs| hs.iter().any(|h| key(h) == outer[i])))
-    };
-    let loops: Vec<Value> = (0..profiles.len())
-        .filter(|&i| {
-            let (mut depth, mut at) = (0usize, i);
-            while let Some(up) = parent(at) {
-                depth += 1;
-                at = up;
-                if depth > profiles.len() {
-                    break;
-                }
-            }
-            depth % 2 == 0
-        })
-        .map(|i| profiles[i]["curves"].clone())
-        .filter(|c| features::unique_curves(inspected, c))
-        .collect();
-    (!loops.is_empty()).then(|| json!({"type": "curves", "loops": loops}))
-}
-
-/// [`build_slabs`]; with `safe`, each slab after the first is joined through `timeline.add` as a
-/// trial, so a join SolidCraft refuses (two nearly equal outlines meeting: golden drafted-boss)
-/// leaves that slab out with a note instead of ending the run (decision 161).
-fn build_slabs_with(ctx: &Context, safe: bool) -> Result<Built, PluginError> {
+/// [`build_slabs`]: each slab extruded symmetrically from SolidCraft's fit of the STL's section
+/// at its middle. A section with no closed region is left out, the first too (its extrude would
+/// be refused, which ends the run); after the first, each join is a trial, so a join SolidCraft
+/// refuses (two nearly equal outlines meeting: golden drafted-boss) leaves that slab out with a
+/// note instead of ending the run (decision 161).
+fn build_slabs_with(ctx: &Context) -> Result<Built, PluginError> {
     let prism = ctx.prism;
     let d = prism.direction.d;
     let mut features = Vec::new();
     let mut notes = Vec::new();
     let mut body = ctx.settings.body_name.clone();
+    let mut params = crate::builder::Params::new(&ctx.settings.body_name, ctx.settings.tolerance);
+    params.1.reference = ctx.reference.to_string();
     let count = prism.slabs.len();
     for (i, slab) in prism.slabs.iter().enumerate() {
         if host::cancelled() {
             return Err(PluginError::Cancelled);
         }
         host::progress(0.5 + 0.3 * i as f32 / count as f32, &format!("Slab {} of {count}", i + 1));
-        let origin = round3(geom::scale(d, slab.mid()));
-        if features::plane_misses(ctx.mesh, origin, prism.x_dir, prism.y_dir, 0.5 * ctx.settings.tolerance) {
+        let origin = geom::scale(d, slab.mid());
+        if features::plane_misses(ctx.mesh, round3(origin), prism.x_dir, prism.y_dir, 0.5 * ctx.settings.tolerance) {
             notes.push(format!("slab {} has an empty section", i + 1));
             continue;
         }
-        let sketch_name = format!("Section {}", i + 1);
-        let sketch = host::run(
-            "sketch.create",
-            &json!({"plane": {"origin": origin, "x_dir": prism.x_dir, "y_dir": prism.y_dir}, "name": sketch_name}),
-        )?;
-        let fitted = host::run("sketch.fit_curves_to_section", &json!({"body": ctx.reference}))?;
-        let curves = fitted["curves"].as_array().map_or(0, Vec::len);
-        if curves == 0 {
-            host::run("sketch.cancel", &json!({}))?;
-            notes.push(format!("slab {} has an empty section", i + 1));
-            continue;
-        }
-        host::run("sketch.finish", &json!({}))?;
         let first = features.is_empty();
-        // Safe: a section with no closed region is left out, the first too (its extrude would be
-        // refused, which ends the run); after the first, each join is a trial.
-        let profiles = if safe {
-            let inspected = host::run("sketch.inspect", &json!({"sketch": sketch["sketch"]}))?;
-            let Some(profiles) = material_loops(&inspected) else {
-                host::run("timeline.delete", &json!({"feature": sketch["sketch"]}))?;
-                notes.push(format!("slab {} was left out: its section has no region to extrude", i + 1));
-                continue;
-            };
-            Some(profiles)
-        } else {
-            None
-        };
-        if let Some(profiles) = profiles.filter(|_| !first) {
-            let def = json!({
-                "type": "extrude", "name": format!("Extrude {}", i + 1), "sketch": sketch["sketch"], "operation": "join", "targets": [body],
-                "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", round_len(slab.thickness()))},
-                "profiles": profiles,
-            });
-            match features::add_feature_checked(def).map_err(PluginError::Unsupported)? {
-                Ok(added) => features.push(json!({
-                    "sketch": sketch_name,
-                    "extrude": added["name"],
-                    "curves": curves,
+        let sketch = program::Sketch { name: Some(format!("Section {}", i + 1)), section: true, ..program::Sketch::new(program::Plane::Frame { origin, x_dir: prism.x_dir, y_dir: prism.y_dir }, Vec::new()) };
+        let extent = program::Extent { distance: Some(round_len(slab.thickness()).into()), direction: program::ExtentDirection::Symmetric };
+        let operation = if first { program::Operation::New } else { program::Operation::Join };
+        let op = program::Op::Extrude { sketch, extent, operation };
+        match crate::builder::run(&mut params, &body, features::feature(&format!("Extrude {}", i + 1), op), Vec::new()).map_err(PluginError::Unsupported)? {
+            Outcome::Made(done) => {
+                if first {
+                    // The name asked for may have been taken; keep the one the body got.
+                    if let Some(name) = done.bodies.first() {
+                        body = name.clone();
+                    }
+                }
+                features.push(json!({
+                    "sketch": format!("Section {}", i + 1),
+                    "extrude": done.features[0],
+                    "curves": done.curves,
                     "from_mm": round_len(slab.from),
                     "to_mm": round_len(slab.to),
-                })),
-                Err(why) => {
-                    host::run("timeline.delete", &json!({"feature": sketch["sketch"]}))?;
-                    notes.push(format!("slab {} ({:.3} to {:.3} mm) was left out: SolidCraft refused to join it ({})", i + 1, slab.from, slab.to, why.chars().take(200).collect::<String>()));
-                }
+                }));
             }
-            continue;
+            Outcome::Empty => notes.push(format!("slab {} has an empty section", i + 1)),
+            Outcome::Refused(why) => notes.push(format!("slab {} ({:.3} to {:.3} mm) was left out: SolidCraft refused to join it ({})", i + 1, slab.from, slab.to, why.chars().take(200).collect::<String>())),
+            _ => notes.push(format!("slab {} was left out: its section has no region to extrude", i + 1)),
         }
-        let mut args = json!({
-            "sketch": sketch["sketch"],
-            "distance": round_len(slab.thickness()),
-            "direction": "symmetric",
-            "operation": if first { "new" } else { "join" },
-            "name": format!("Extrude {}", i + 1),
-        });
-        if first {
-            args["body_name"] = json!(ctx.settings.body_name);
-        } else {
-            args["targets"] = json!([body]);
-        }
-        let extruded = host::run("solid.extrude", &args)?;
-        if first {
-            // The name asked for may have been taken; keep the one the body got.
-            if let Some(name) = extruded["created_bodies"][0].as_str() {
-                body = name.to_string();
-            }
-        }
-        features.push(json!({
-            "sketch": sketch_name,
-            "extrude": extruded["name"],
-            "curves": curves,
-            "from_mm": round_len(slab.from),
-            "to_mm": round_len(slab.to),
-        }));
     }
     if features.is_empty() {
         return Err(PluginError::Unsupported("no section of the STL had any material".into()));
     }
-    Ok(Built { body, features, parameters: Vec::new(), notes, log: crate::builder::Log::new(&ctx.settings.body_name, ctx.settings.tolerance) })
+    Ok(Built { body, features, parameters: params.0, notes, log: params.1 })
 }
 
 /// Lengths in replies and feature fields: to 1e-6 mm, the STL's own float precision.

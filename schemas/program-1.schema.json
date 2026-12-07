@@ -92,15 +92,18 @@
     },
     "sketch": {
       "type": "object",
-      "required": ["plane", "loops"],
+      "required": ["plane"],
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "description": "Its name in the design (else the feature's name and \" sketch\")."},
         "plane": {"$ref": "#/$defs/plane"},
         "face": {"$ref": "#/$defs/p3", "description": "A point on a face of the body so far, in the plane: the sketch goes on that face when the body has it there, else on the plane."},
-        "loops": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/curve"}}},
+        "loops": {"type": "array", "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/curve"}}},
         "dimensions": {"type": "array", "items": {"$ref": "#/$defs/dimension"}},
-        "constraints": {"type": "array", "items": {"$ref": "#/$defs/constraint"}}
+        "constraints": {"type": "array", "items": {"$ref": "#/$defs/constraint"}},
+        "curves": {"type": "array", "items": {"$ref": "#/$defs/curve"}, "description": "Loose curves, each drawn as it is: with the loops, they bound the sketch's regions (a side's two outlines, each edge once)."},
+        "section": {"type": "boolean", "default": false, "description": "Its curves are SolidCraft's fit of the STL's section on the plane (no loops or curves given)."},
+        "regions": {"type": "array", "items": {"$ref": "#/$defs/p2"}, "description": "The regions the feature uses, by a point inside each; none: every region of material."}
       }
     },
     "operation": {"enum": ["new", "join", "cut", "trim"], "description": "trim: cut away what lies outside the sketch's regions, over the extent."},

@@ -247,11 +247,30 @@ pub struct Sketch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<P3>,
     /// Closed loops of curves, each ending where the next starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loops: Vec<Vec<Curve>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dimensions: Vec<Dimension>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<Constraint>,
+    /// Loose curves, each drawn as it is: with the loops, they bound the sketch's regions (a
+    /// side's two outlines, each edge once).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<Curve>,
+    /// Its curves are SolidCraft's fit of the STL's section on the plane, not given here (a
+    /// partial build's slab).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub section: bool,
+    /// The regions the feature uses, by a point inside each (in the plane's coordinates); none:
+    /// every region of material.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<P2>,
+}
+
+impl Sketch {
+    pub fn new(plane: Plane, loops: Vec<Vec<Curve>>) -> Sketch {
+        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -767,8 +786,11 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
             bad.push(format!("{at}: the sketch plane's x_dir and y_dir are not unit and square"));
         }
     }
-    if s.loops.is_empty() {
-        bad.push(format!("{at}: the sketch has no loops"));
+    if s.section && !(s.loops.is_empty() && s.curves.is_empty()) {
+        bad.push(format!("{at}: a section's curves come from the STL: it has no loops or curves of its own"));
+    }
+    if !s.section && s.loops.is_empty() && s.curves.is_empty() {
+        bad.push(format!("{at}: the sketch has no loops or curves"));
     }
     for (j, lp) in s.loops.iter().enumerate() {
         if lp.is_empty() {
@@ -865,22 +887,32 @@ mod tests {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
                 symmetric: false,
                 operation: Operation::New,
             }),
             feat("lug", Op::Revolve {
-                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new() },
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("lug_angle".into()),
                 symmetric: true,
                 operation: Operation::Join,
             }),
+            feat("slab", Op::Extrude {
+                sketch: Sketch { name: Some("Section 2".into()), section: true, ..Sketch::new(frame.clone(), Vec::new()) },
+                extent: Extent { distance: Some(2.5.into()), direction: ExtentDirection::Symmetric },
+                operation: Operation::Join,
+            }),
+            feat("side trim", Op::Extrude {
+                sketch: Sketch { curves: sq(3.0).into_iter().chain([Curve::Line([[1.0, 0.0], [1.0, 3.0]])]).collect(), regions: vec![[0.5, 1.5]], ..Sketch::new(frame.clone(), Vec::new()) },
+                extent: Extent { distance: Some(4.0.into()), direction: ExtentDirection::Symmetric },
+                operation: Operation::Cut,
+            }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric },
                 operation: Operation::Join,
             }),
@@ -897,6 +929,9 @@ mod tests {
                     ]],
                     dimensions: Vec::new(),
                     constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
+                    curves: Vec::new(),
+                    section: false,
+                    regions: Vec::new(),
                 },
                 extent: Extent { distance: None, direction: ExtentDirection::Negative },
                 operation: Operation::Trim,

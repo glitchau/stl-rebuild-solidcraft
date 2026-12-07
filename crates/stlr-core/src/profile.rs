@@ -228,6 +228,40 @@ impl Loop {
         centroid
     }
 
+    /// A point inside the region this loop bounds less `holes`, as far from its edges as a scan
+    /// of its box finds: the point names the region (a sketch's region by a point, in a Program).
+    /// A region's centroid can lie outside it (a bent wall), and an interior point can fall in a
+    /// hole. `None`: no point found inside.
+    pub fn region_point(&self, holes: &[Loop]) -> Option<P2> {
+        let inside = |p: P2| self.contains(p) && !holes.iter().any(|h| h.contains(p));
+        let poly = self.polygon();
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in &poly {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        const N: usize = 32;
+        let mut best: Option<(f64, P2)> = None;
+        if lo[0].is_finite() && hi[0].is_finite() {
+            for i in 0..N {
+                for j in 0..N {
+                    let p = [lo[0] + (i as f64 + 0.5) / N as f64 * (hi[0] - lo[0]), lo[1] + (j as f64 + 0.5) / N as f64 * (hi[1] - lo[1])];
+                    if !inside(p) {
+                        continue;
+                    }
+                    let d = holes.iter().map(|h| h.boundary_distance(p)).fold(self.boundary_distance(p), f64::min);
+                    if best.is_none_or(|(b, _)| d > b) {
+                        best = Some((d, p));
+                    }
+                }
+            }
+        }
+        let fallback = self.interior_point();
+        best.map(|(_, p)| p).or_else(|| inside(fallback).then_some(fallback))
+    }
+
     /// Distance from `p` to the loop's boundary (on a fine polygon of it: arcs within a few
     /// microns per millimetre of radius).
     pub fn boundary_distance(&self, p: P2) -> f64 {
@@ -985,6 +1019,20 @@ mod tests {
 
     fn polyline(pts: &[P2]) -> Loop {
         Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() }
+    }
+
+    #[test]
+    fn a_region_point_is_inside_the_region() {
+        // An L whose centroid lies in its missing corner.
+        let l = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 1.0], [1.0, 1.0], [1.0, 10.0], [0.0, 10.0]]);
+        let p = l.region_point(&[]).expect("a point");
+        assert!(l.contains(p));
+        // A ring: not in the hole, and clear of both edges.
+        let ring = Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 10.0 }] };
+        let hole = Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 6.0 }] };
+        let q = ring.region_point(std::slice::from_ref(&hole)).expect("a point");
+        let r = len(q);
+        assert!(r > 6.5 && r < 9.5, "{q:?}");
     }
 
     #[test]

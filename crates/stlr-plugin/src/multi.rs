@@ -10,6 +10,9 @@ use stlr_core::geom;
 use stlr_core::profile::{Loop, P2, Seg};
 use stlr_core::recipe::{self, Options, SlabSection};
 
+use stlr_core::program::{self, Op};
+
+use crate::builder::{self, Outcome};
 use crate::features::{self, Params, step};
 use crate::host;
 use crate::rebuild::NO_ARCS;
@@ -285,7 +288,8 @@ impl Poly {
 /// between its levels, is missed by the main side's readings (golden arch-rack's rails, the
 /// user's second_box): only a region solid all through the slab is added (no STL corner inside
 /// it), and only within the slab.
-fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same: f64, body: &str, add: bool, out: (&mut Vec<Value>, &mut Vec<String>)) -> Result<usize, String> {
+#[allow(clippy::too_many_arguments)]
+fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same: f64, body: &str, add: bool, params: &mut Params, out: (&mut Vec<Value>, &mut Vec<String>)) -> Result<usize, String> {
     let (features_out, notes) = out;
     let stats = ctx.mesh.stats();
     let far = 10.0 * geom::norm(geom::sub(stats.bbox_max, stats.bbox_min)) + 1000.0;
@@ -414,9 +418,7 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
         // feature in place would end the whole run (perno stond, 18 DP, second_box).
         let offset = format!("side_{}_{}_{}_offset", side_tag(pr.direction.d), if add { "addition" } else { "trim" }, k + 1);
         step("parameters.add", json!({"name": offset, "expression": format!("{}", far.round()), "comment": format!("{name}: kept at 0; it moves the sketch along the side")}))?;
-        let o = crate::rebuild::round3(geom::scale(pr.direction.d, mid));
-        let origin: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], pr.direction.d[i])).collect();
-        let plane = json!({"origin": origin, "x_dir": pr.x_dir, "y_dir": pr.y_dir});
+        let plane = program::Plane::Frame { origin: geom::scale(pr.direction.d, mid), x_dir: pr.x_dir, y_dir: pr.y_dir };
         let (keep, have) = (outline(s), outline(r));
         // Each edge once: where the two outlines share one, drawing it twice makes the tool's
         // faces have coincident edges, which the kernel refuses even with the tool parked
@@ -439,14 +441,12 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
                 drawings.insert(0, moved);
             }
         }
-        let mut chosen: Option<(Value, Vec<Value>)> = None;
+        let mut chosen: Option<(Value, program::Sketch, Value, Vec<Value>)> = None;
         let mut why = String::new();
         for segs in drawings {
-            let sketch = features::Sketch::open(plane.clone(), &format!("{name} sketch"))?;
-            for seg in segs {
-                sketch.draw(ctx, &Loop { segs: vec![seg] }, mid)?;
-            }
-            let (sketch_id, _, profiles) = sketch.finish_counted()?;
+            let curves: Vec<program::Curve> = segs.into_iter().flat_map(|seg| features::curves(&Loop { segs: vec![seg] }, &|p| p, false)).collect();
+            let sk = program::Sketch { curves, ..program::Sketch::new(plane.clone(), Vec::new()) };
+            let (sketch_id, _, profiles) = builder::sketch_parked(params, &sk, &name, &offset, pr.direction.d)?;
             if profiles == 0 {
                 why = format!("{name} was left out: its sketch has no closed region");
                 step("timeline.delete", json!({"feature": sketch_id}))?;
@@ -496,65 +496,29 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
                 step("timeline.delete", json!({"feature": sketch_id}))?;
                 continue;
             }
-            chosen = Some((sketch_id, cut));
+            chosen = Some((sketch_id, sk, inspected, cut));
             break;
         }
-        let Some((sketch_id, cut)) = chosen else {
+        let Some((sketch_id, sk, inspected, cut)) = chosen else {
             notes.push(why);
             step("parameters.delete", json!({"name": offset}))?;
             continue;
         };
-        let give_up = |feature: Option<&Value>| -> Result<(), String> {
-            if let Some(f) = feature {
-                step("timeline.delete", json!({"feature": f}))?;
-            }
-            step("timeline.delete", json!({"feature": sketch_id}))?;
-            step("parameters.delete", json!({"name": offset}))?;
-            Ok(())
+        // The Program names the regions by a point inside each.
+        let regions = builder::region_points(&inspected, &cut).unwrap_or_default();
+        let op = Op::Extrude {
+            sketch: program::Sketch { regions, ..sk },
+            extent: program::Extent { distance: Some(crate::rebuild::round_len(to - from).into()), direction: program::ExtentDirection::Symmetric },
+            operation: if add { program::Operation::Join } else { program::Operation::Cut },
         };
-        let def = json!({
-            "type": "extrude", "name": name, "sketch": sketch_id, "operation": if add { "join" } else { "cut" }, "targets": [body],
-            "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", crate::rebuild::round_len(to - from))},
-            "profiles": {"type": "curves", "loops": cut},
-        });
-        // The part before, to judge the change by: parked, a join is a piece of its own far
-        // away, which the copy's baseline already counts.
-        let pre = step("inspect.measure", json!({}))?;
-        // Parked, it meets nothing: no boolean with the part, so nothing for the kernel to refuse.
-        let added = step("timeline.add", json!({"feature": def}))?;
-        if !added["error"].is_null() {
-            give_up(Some(&added["feature"]))?;
-            continue;
+        match builder::extrude_parked(params, body, features::feature(&name, op), &sketch_id, cut, &offset)? {
+            Outcome::Made(_) => {
+                features_out.push(json!({"feature": name, "kind": if add { "side extrude" } else { "outline trim" }, "length_mm": crate::rebuild::round_len(to - from)}));
+                made += 1;
+            }
+            Outcome::Refused(note) if !note.is_empty() => notes.push(note),
+            _ => {}
         }
-        let probe = step("inspect.parameter_variants", json!({"variants": [{"name": "in place", "set": {offset.clone(): 0}}]}))?;
-        let result = &probe["results"][0];
-        let clean = result["ok"].as_bool() == Some(true)
-            && result["diagnostics"]["failed"].as_array().is_some_and(Vec::is_empty)
-            && result["metrics"]["bodies"] == pre["body_count"];
-        // And it changes the part (a cut that removes nothing, a join that adds nothing, is no use).
-        let before = pre["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
-        let after = result["metrics"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
-        let changes = (after - before).abs() > 1e-6 * before.abs().max(1.0);
-        if !(clean && changes) {
-            notes.push(format!(
-                "{name} was tried in a copy and left out: {}",
-                if result["ok"].as_bool() != Some(true) {
-                    format!("it would not rebuild cleanly ({})", result["error"].as_str().map(str::to_string).unwrap_or_else(|| result["diagnostics"]["failed"].to_string()))
-                } else if result["metrics"]["bodies"] != pre["body_count"] {
-                    // A cut that leaves a piece of its own (decision 152).
-                    format!("it would leave {} bodies where there are {}", result["metrics"]["bodies"], pre["body_count"])
-                } else if !clean {
-                    format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"])
-                } else {
-                    "it changes nothing".to_string()
-                }
-            ));
-            give_up(Some(&added["feature"]))?;
-            continue;
-        }
-        step("parameters.change", json!({"name": offset, "expression": "0"}))?;
-        features_out.push(json!({"feature": name, "kind": if add { "side extrude" } else { "outline trim" }, "length_mm": crate::rebuild::round_len(to - from)}));
-        made += 1;
     }
     Ok(made)
 }
@@ -756,7 +720,8 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             }
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let kept_features = features_out.len();
-            let made = build_trims(&side_ctx, if add { &stl } else { &stl_united }, &rebuilt, same, &body, add, (&mut features_out, &mut notes))?;
+            let kept_params = params.mark();
+            let made = build_trims(&side_ctx, if add { &stl } else { &stl_united }, &rebuilt, same, &body, add, &mut params, (&mut features_out, &mut notes))?;
             if made == 0 {
                 // Checkpoints not used are forgotten: SolidCraft keeps only the last 16, and the
                 // callers' own would be dropped (decision 123).
@@ -769,6 +734,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
                 Err(e) if rebuild::too_many_faces(&e) => {
                     step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                     features_out.truncate(kept_features);
+                    params.restore(kept_params);
                     notes.push(format!("{what} from the {name} side were taken out again: with them the body has {}", rebuild::TOO_MANY_FACES));
                     continue;
                 }
@@ -781,6 +747,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             } else {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 features_out.truncate(kept_features);
+                params.restore(kept_params);
                 notes.push(format!(
                     "{what} from the {name} side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways {:.3} mm before, {:.3} mm after; volume {:+.2}% before, {:+.2}% after)",
                     score(&current),

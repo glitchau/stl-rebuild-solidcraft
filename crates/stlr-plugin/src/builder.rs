@@ -18,10 +18,10 @@
 
 use serde_json::{Value, json};
 use stlr_core::geom::{self, V3};
-use stlr_core::profile::{Loop, Seg};
+use stlr_core::profile::{self, Loop, Seg};
 use stlr_core::program::{self, Axis, Curve, EdgeRef, ExtentDirection, Feature, Hole, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit};
 
-use crate::features::{Sketch, add_feature_checked, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step};
+use crate::features::{Sketch, add_feature_checked, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
 use crate::rebuild::{round_len, round3};
 
 /// What one Program feature made in SolidCraft. Kept for the reply and the design (WP4.3), which
@@ -44,11 +44,13 @@ pub struct Log {
     pub made: Vec<Made>,
     /// The STL's tolerance: how far a hole's start may be moved onto its face.
     pub tolerance: f64,
+    /// The STL's body in the design, whose sections a section sketch fits.
+    pub reference: String,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new() }
     }
 }
 
@@ -118,6 +120,8 @@ pub enum Outcome {
     NoProfile,
     /// SolidCraft refused it, and why.
     Refused(String),
+    /// A section sketch of nothing: SolidCraft fitted no curves.
+    Empty,
     /// A hole whose start is on no face of the body (the first such start).
     NoFace(V3),
     /// Holes the body has already: no material at their centres, material all round them (a
@@ -137,6 +141,8 @@ pub struct Done {
     pub bodies: Vec<String>,
     /// The bodies a join of several merged into another.
     pub removed: Vec<String>,
+    /// The curves its sketch has (0 without one).
+    pub curves: usize,
 }
 
 /// Make `feature` on `body`, with the parameters it brings (`declared`: added as it uses them,
@@ -147,7 +153,7 @@ pub fn run(params: &mut Params, body: &str, feature: Feature, declared: Vec<Para
 
 /// [`run`] on the bodies so far, when there are several: a join is made on them all, and merges
 /// them (the separate rings a turned profile's revolve makes, joined by a bridge).
-pub fn run_on(params: &mut Params, targets: &[String], mut feature: Feature, declared: Vec<Parameter>) -> Result<Outcome, String> {
+pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declared: Vec<Parameter>) -> Result<Outcome, String> {
     let body = targets.first().map(String::as_str).ok_or_else(|| format!("{}: no body to make it on", feature.id))?;
     let mut sizes = Sizes { declared, added: Vec::new() };
     let name = feature.name.clone().unwrap_or_else(|| feature.id.clone());
@@ -210,7 +216,7 @@ pub fn run_on(params: &mut Params, targets: &[String], mut feature: Feature, dec
             });
             // Made outright, as the turned route always has (a revolve it can't make ends it).
             let made = step("solid.revolve", args)?;
-            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new() })
+            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
         }
         Op::Pattern(c) => {
             let mut copied = Vec::new();
@@ -227,7 +233,7 @@ pub fn run_on(params: &mut Params, targets: &[String], mut feature: Feature, dec
                         args["angle"] = sizes.get(params, a)?;
                     }
                     let made = step("solid.pattern.circular", args)?;
-                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new() })
+                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
                 }
                 Pattern::Grid { .. } => return Err(format!("{}: the builder patterns features round an axis only, so far", feature.id)),
             }
@@ -239,7 +245,14 @@ pub fn run_on(params: &mut Params, targets: &[String], mut feature: Feature, dec
         }
         return Ok(outcome);
     };
-    // The Program as made: its parameters as SolidCraft names them.
+    record(params, feature, &sizes, done.features.clone(), Vec::new());
+    Ok(outcome)
+}
+
+/// Log `feature` as made: in the Program with its parameters as SolidCraft named them (and an
+/// id of its own), and which SolidCraft features (`made`) and parameters (its own, and `extra`
+/// the builder added for it) came from it.
+fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Value>, extra: Vec<String>) {
     for size in feature.sizes_mut() {
         if let Size::Expr(e) = size {
             for (from, to) in sizes.added.iter().filter(|(f, t)| f != t) {
@@ -261,8 +274,99 @@ pub fn run_on(params: &mut Params, targets: &[String], mut feature: Feature, dec
     }
     feature.id = id.clone();
     log.program.features.push(feature);
-    log.made.push(Made { id, features: done.features.clone(), parameters: sizes.added.iter().map(|(_, t)| t.clone()).collect() });
-    Ok(outcome)
+    log.made.push(Made { id, features: made, parameters: sizes.added.iter().map(|(_, t)| t.clone()).chain(extra).collect() });
+}
+
+/// Draws `sk` for a feature tried parked (decision 89): on its plane moved along `along` by the
+/// parameter `offset` (far along the side, where the feature meets nothing). Its loose curves
+/// are drawn one by one. The sketch, its degrees of freedom and its closed profiles.
+pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offset: &str, along: V3) -> Result<(Value, i64, u64), String> {
+    let sizes = Sizes { declared: Vec::new(), added: Vec::new() };
+    let (origin, x, y) = frame(params, &sizes, &sk.plane)?;
+    let o = round3(origin);
+    let moved: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], along[i])).collect();
+    let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+    let name = sk.name.clone().unwrap_or_else(|| format!("{feature} sketch"));
+    let sketch = Sketch::open(json!({"origin": moved, "x_dir": x, "y_dir": y}), &name)?;
+    for c in &sk.loops {
+        sketch.draw_mapped(&to_loop(c), &place)?;
+    }
+    for c in &sk.curves {
+        sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
+    }
+    sketch.finish_counted()
+}
+
+/// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
+/// with the regions `picked` (each by its outer curves; the feature's sketch names them by
+/// point). Added parked, it meets nothing, so the kernel has nothing to refuse; then a copy is
+/// rebuilt with `offset` at 0, and the feature is kept there only if the copy rebuilds cleanly,
+/// with as many bodies as before (a cut leaving a piece of its own, decision 152) and a changed
+/// volume. Otherwise the feature, its sketch and `offset` are taken out again: refused with the
+/// reason for a note, or with none when SolidCraft wouldn't add it at all.
+pub fn extrude_parked(params: &mut Params, body: &str, feature: Feature, sketch: &Value, picked: Vec<Value>, offset: &str) -> Result<Outcome, String> {
+    let name = feature.name.clone().unwrap_or_else(|| feature.id.clone());
+    let Op::Extrude { extent, operation, .. } = &feature.op else { return Err(format!("{}: only an extrude is tried parked", feature.id)) };
+    let mut sizes = Sizes { declared: Vec::new(), added: Vec::new() };
+    let distance = extent.distance.as_ref().map(|d| sizes.get(params, d)).transpose()?.unwrap_or(json!(0));
+    let op = match operation {
+        Operation::Join => "join",
+        Operation::Cut => "cut",
+        _ => return Err(format!("{}: only a join or a cut is tried parked", feature.id)),
+    };
+    let def = json!({
+        "type": "extrude", "name": name, "sketch": sketch, "operation": op, "targets": [body],
+        "extent": {"convention": "total_distance", "direction": "symmetric", "distance": extent_text(distance)},
+        "profiles": {"type": "curves", "loops": picked},
+    });
+    let give_up = |feature: Option<&Value>| -> Result<(), String> {
+        if let Some(f) = feature {
+            step("timeline.delete", json!({"feature": f}))?;
+        }
+        step("timeline.delete", json!({"feature": sketch}))?;
+        step("parameters.delete", json!({"name": offset}))?;
+        Ok(())
+    };
+    // The part before, to judge the change by: parked, a join is a piece of its own far away,
+    // which the copy's baseline already counts.
+    let pre = step("inspect.measure", json!({}))?;
+    let added = step("timeline.add", json!({"feature": def}))?;
+    if !added["error"].is_null() {
+        give_up(Some(&added["feature"]))?;
+        return Ok(Outcome::Refused(String::new()));
+    }
+    let probe = step("inspect.parameter_variants", json!({"variants": [{"name": "in place", "set": {offset: 0}}]}))?;
+    let result = &probe["results"][0];
+    let clean = result["ok"].as_bool() == Some(true) && result["diagnostics"]["failed"].as_array().is_some_and(Vec::is_empty) && result["metrics"]["bodies"] == pre["body_count"];
+    // And it changes the part (a cut that removes nothing, a join that adds nothing, is no use).
+    let before = pre["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    let after = result["metrics"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    let changes = (after - before).abs() > 1e-6 * before.abs().max(1.0);
+    if !(clean && changes) {
+        let why = if result["ok"].as_bool() != Some(true) {
+            format!("it would not rebuild cleanly ({})", result["error"].as_str().map(str::to_string).unwrap_or_else(|| result["diagnostics"]["failed"].to_string()))
+        } else if result["metrics"]["bodies"] != pre["body_count"] {
+            format!("it would leave {} bodies where there are {}", result["metrics"]["bodies"], pre["body_count"])
+        } else if !clean {
+            format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"])
+        } else {
+            "it changes nothing".to_string()
+        };
+        give_up(Some(&added["feature"]))?;
+        return Ok(Outcome::Refused(format!("{name} was tried in a copy and left out: {why}")));
+    }
+    step("parameters.change", json!({"name": offset, "expression": "0"}))?;
+    record(params, feature, &sizes, vec![json!(name)], vec![offset.to_string()]);
+    Ok(Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+}
+
+/// An extent's distance as `timeline.add` takes it: an expression, so a plain number is sent
+/// as its text (as the routes always sent it; a number is refused).
+fn extent_text(v: Value) -> Value {
+    match v.as_f64() {
+        Some(f) => json!(format!("{f}")),
+        None => v,
+    }
 }
 
 /// A feature's sizes as SolidCraft takes them, adding its parameters as they are first used.
@@ -337,13 +441,122 @@ fn draw(params: &Params, sizes: &Sizes, sk: &program::Sketch, feature: &str, on:
     for c in &sk.loops {
         sketch.draw_mapped(&to_loop(c), &place)?;
     }
+    // Loose curves one by one, as they are.
+    for c in &sk.curves {
+        sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
+    }
     sketch.finish_counted()
+}
+
+/// A section sketch: SolidCraft fits the STL's section on the plane into it, unconstrained. The
+/// sketch and its curves; `None` (the sketch cancelled) when it fitted nothing.
+fn draw_section(params: &Params, sizes: &Sizes, sk: &program::Sketch, feature: &str) -> Result<Option<(Value, usize)>, String> {
+    let (origin, x, y) = frame(params, sizes, &sk.plane)?;
+    let name = sk.name.clone().unwrap_or_else(|| format!("{feature} sketch"));
+    let created = step("sketch.create", json!({"plane": plane_value(&sk.plane, origin, x, y), "name": name}))?;
+    let fitted = step("sketch.fit_curves_to_section", json!({"body": params.1.reference}))?;
+    let curves = fitted["curves"].as_array().map_or(0, Vec::len);
+    if curves == 0 {
+        step("sketch.cancel", json!({}))?;
+        return Ok(None);
+    }
+    step("sketch.finish", json!({}))?;
+    Ok(Some((created["sketch"].clone(), curves)))
+}
+
+/// The material regions of a finished section sketch, as `{"type": "curves", "loops": ...}`
+/// picks: each region's outer curves, for the regions at an even depth (a hole's hole is
+/// material again). A region is a hole of another when that one lists its outer curves among its
+/// holes. Regions whose curves bound more than one region are left out (SolidCraft refuses the
+/// pick). `None`: no material region.
+fn material_loops(inspected: &Value) -> Option<Value> {
+    let key = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        k.sort();
+        k
+    };
+    let profiles = inspected["profiles"].as_array()?;
+    let outer: Vec<Vec<String>> = profiles.iter().map(|p| key(&p["curves"])).collect();
+    let parent = |i: usize| -> Option<usize> {
+        profiles.iter().position(|q| q["holes"].as_array().is_some_and(|hs| hs.iter().any(|h| key(h) == outer[i])))
+    };
+    let loops: Vec<Value> = (0..profiles.len())
+        .filter(|&i| {
+            let (mut depth, mut at) = (0usize, i);
+            while let Some(up) = parent(at) {
+                depth += 1;
+                at = up;
+                if depth > profiles.len() {
+                    break;
+                }
+            }
+            depth % 2 == 0
+        })
+        .map(|i| profiles[i]["curves"].clone())
+        .filter(|c| unique_curves(inspected, c))
+        .collect();
+    (!loops.is_empty()).then(|| json!({"type": "curves", "loops": loops}))
+}
+
+/// A sketch curve as a segment (SolidCraft's arcs run counter-clockwise from start to end).
+fn seg_of(c: &Value) -> Option<Seg> {
+    let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    match c["type"].as_str()? {
+        "line" => Some(Seg::Line { a: p2(&c["start_at"])?, b: p2(&c["end_at"])? }),
+        "arc" => Some(Seg::Arc { c: p2(&c["center_at"])?, r: c["radius"].as_f64()?, a: p2(&c["start_at"])?, b: p2(&c["end_at"])?, ccw: true }),
+        "circle" => Some(Seg::Circle { c: p2(&c["center_at"])?, r: c["radius"].as_f64()? }),
+        _ => None,
+    }
+}
+
+/// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
+/// outer loop and its holes. A profile whose curves don't chain into loops is left out.
+fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
+    let by_id: Vec<(&str, Seg)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, seg_of(c)?))).collect();
+    let chained = |ids: &Value| -> Option<Loop> {
+        let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).collect();
+        profile::chain(segs, 1e-6)?.into_iter().next()
+    };
+    inspected["profiles"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|p| {
+            let outer = chained(&p["curves"])?;
+            let holes = p["holes"].as_array().map(|hs| hs.iter().filter_map(chained).collect()).unwrap_or_default();
+            Some((p["curves"].clone(), outer, holes))
+        })
+        .collect()
+}
+
+/// A point naming each of `picked` (profiles' outer curves) among the inspected sketch's
+/// regions, for the Program; `None` when one can't be named.
+pub fn region_points(inspected: &Value, picked: &[Value]) -> Option<Vec<[f64; 2]>> {
+    let all = regions(inspected);
+    picked.iter().map(|c| all.iter().find(|r| r.0 == *c).and_then(|(_, outer, holes)| outer.region_point(holes))).collect()
+}
+
+/// The sketch's regions holding `points`, as `{"type": "curves", "loops": ...}` picks; `None`
+/// when a point is in none.
+fn regions_at(sketch: &Value, points: &[[f64; 2]]) -> Result<Option<Value>, String> {
+    let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
+    let all = regions(&inspected);
+    let mut loops = Vec::new();
+    for p in points {
+        let holding = all.iter().filter(|(_, outer, holes)| outer.contains(*p) && !holes.iter().any(|h| h.contains(*p))).min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
+        match holding {
+            Some((curves, _, _)) => loops.push(curves.clone()),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(json!({"type": "curves", "loops": loops})))
 }
 
 /// A feature definition added as a trial: made, or refused with SolidCraft's reason.
 fn tried(def: Value, name: &str) -> Result<Outcome, String> {
     Ok(match add_feature_checked(def)? {
-        Ok(_) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new() }),
+        Ok(_) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }),
         Err(why) => Outcome::Refused(why),
     })
 }
@@ -406,9 +619,24 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let (_, x, y) = frame(params, sizes, &sk.plane)?;
     let face = sk.face.filter(|p| face_there(body, *p, x, y));
     let mut on_face = face.is_some();
-    let (mut id, mut dof, mut profiles) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
-    let mut chosen = json!({"type": "all"});
-    if operation == Operation::Join && !merge && profiles > 0 {
+    // The regions to use, when the sketch says (a section's material, or regions by point).
+    let mut picked: Option<Value> = None;
+    let (mut id, mut dof, mut profiles, curves);
+    if sk.section {
+        let Some((sketch, n)) = draw_section(params, sizes, sk, &name)? else { return Ok(Outcome::Empty) };
+        let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
+        picked = material_loops(&inspected);
+        (id, dof, profiles, curves) = (sketch, 0, u64::from(picked.is_some()), n);
+    } else {
+        (id, dof, profiles) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
+        curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
+        if profiles > 0 && !sk.regions.is_empty() {
+            picked = regions_at(&id, &sk.regions)?;
+            profiles = u64::from(picked.is_some());
+        }
+    }
+    let mut chosen = picked.clone().unwrap_or_else(|| json!({"type": "all"}));
+    if operation == Operation::Join && !merge && profiles > 0 && picked.is_none() {
         let (sel, complete) = material_profiles_checked(&id)?;
         chosen = sel;
         // The face's outline splits what was drawn (it is not quite the section here: a round
@@ -443,7 +671,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
             args["through_all"] = json!(true);
         }
         let made = step("solid.extrude", args)?;
-        return Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face, dof, bodies: created(&made), removed: Vec::new() }));
+        return Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face, dof, bodies: created(&made), removed: Vec::new(), curves }));
     }
     if merge {
         // As the turned route's bridges always were: a refusal here ends the run.
@@ -453,11 +681,11 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         }
         let made = step("solid.extrude", args)?;
         let removed = made["removed_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        return Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face, dof, bodies: created(&made), removed }));
+        return Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face, dof, bodies: created(&made), removed, curves }));
     }
     let mut ext = json!({"convention": "total_distance", "direction": direction});
     match distance {
-        Some(d) => ext["distance"] = d,
+        Some(d) => ext["distance"] = extent_text(d),
         None => {
             ext["distance"] = json!("0");
             ext["through_all"] = json!(true);
@@ -465,12 +693,12 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     }
     let (op, profiles) = match operation {
         Operation::Join => ("join", chosen),
-        Operation::Cut => ("cut", json!({"type": "all"})),
+        Operation::Cut => ("cut", picked.unwrap_or_else(|| json!({"type": "all"}))),
         Operation::Trim | Operation::New => return Err(format!("{}: the builder makes no trims yet", f.id)),
     };
     let def = json!({"type": "extrude", "name": name, "sketch": id, "operation": op, "targets": [body], "extent": ext, "profiles": profiles});
     match add_feature_checked(def)? {
-        Ok(_) => Ok(Outcome::Made(Done { features: vec![json!(name)], on_face, dof, bodies: Vec::new(), removed: Vec::new() })),
+        Ok(_) => Ok(Outcome::Made(Done { features: vec![json!(name)], on_face, dof, bodies: Vec::new(), removed: Vec::new(), curves })),
         Err(why) => {
             step("timeline.delete", json!({"feature": id}))?;
             Ok(Outcome::Refused(why))
@@ -609,7 +837,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         }
         None => {}
     }
-    Ok(Outcome::Made(Done { features, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new() }))
+    Ok(Outcome::Made(Done { features, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
 
 #[cfg(test)]
@@ -619,6 +847,15 @@ mod tests {
 
     fn holes(at: V3, pattern: Pattern) -> Hole {
         Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, pattern: Some(pattern), plane: None, face: None }
+    }
+
+    #[test]
+    fn an_extent_goes_to_timeline_add_as_text() {
+        // `timeline.add` refuses a number for an extent's distance, which ends the run (a
+        // single-body bridge on the user's HYDRO_4; every slab join).
+        assert_eq!(extent_text(json!(2.0)), json!("2"));
+        assert_eq!(extent_text(json!(29.970387)), json!("29.970387"));
+        assert_eq!(extent_text(json!("t / 2")), json!("t / 2"));
     }
 
     #[test]

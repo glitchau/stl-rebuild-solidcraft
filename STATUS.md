@@ -3,11 +3,12 @@
 As of 2026-12-08. A copy of the shared status doc, kept in step with it.
 
 ## Summary
-Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **82 of 96** golden test parts within tolerance (75 of the first 80, 7 of the 16 new tier C parts), and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance; none is refused any more.
+Phases 0, 1 and 3 are essentially done; Phase 4 (the Program and one builder) is under way, and Phase 2 resumes after it. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **82 of 96** golden test parts within tolerance (75 of the first 80, 7 of the 16 new tier C parts), and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance; none is refused any more.
 
 - **No refusals: done (decision 161).** A part no route reads is now built from stacked sections, with notes on what is still off: HYDRO_1 (47.8% of its surface off), Nut (33.0%) and Nut3 (24.8%) return bodies, as does the golden drafted-boss. Every golden and user STL now returns a body.
 - **Fuel raised to 3 × 10^11 (decision 161, at your request).** Installing asks you to allow the extra fuel (SolidCraft can approve up to 10^13); no setting needs changing. A work budget stops optional trials at 2.25e11, so a run always ends with a body. arch-rack is back to 0.53% of its surface off and Dyson to 0.89 mm; nothing uses more than 1.07e11.
-- **Program schema (decision 166):** the feature tree as data, `stl-rebuild.program/1`: extrudes (including pockets, side extrudes and trims), revolves, holes with counterbores, countersinks, drill points and patterns, fillets and chamfers, with parameters and expressions. Checked, with a JSON schema and round-trip tests. Nothing uses it yet; next the routes produce Programs and one builder runs them (Phase 4).
+- **One builder for every route (decisions 167, 168):** every feature the plugin makes (extrudes, slabs, side additions and trims, holes, fillets, chamfers, revolves, patterns) is now planned as a Program feature and made by one builder, which also logs the Program of what it made. A pure refactor: all 96 goldens and all 12 of your STLs give exactly the same results as before. Next: one shared set of snapped coordinates across features (measured, as it changes numbers), then `build` taking a Program (WP4.3).
+- **Program schema (decision 166):** the feature tree as data, `stl-rebuild.program/1`: extrudes (including pockets, side extrudes and trims), revolves, holes with counterbores, countersinks, drill points and patterns, fillets and chamfers, with parameters and expressions. Checked, with a JSON schema and round-trip tests. The builder now runs it (decisions 167, 168).
 - **Golden tier C frozen (decision 165):** 16 new test parts for the features the plugin can't rebuild yet (draft, shell, hole stacks, threads, patterns, mirror, grooves, keyway, side step, boss on a slope). 7 match (as plain extrudes and holes); drafts, shells with bosses, hole stacks and threads are off, as expected. Two of them ended without a body; the slab fallback now builds safely, so every golden returns one.
 - **Outlines on the STL's walls (decision 163):** each line and arc of an outline can now be put on the exact plane or cylinder wall it lies along, with corners where the walls meet. It's geometrically right (circles at their exact radius; one Dyson arc end corrected by 0.8 mm), and the goldens are unchanged. But the side-built STLs got no closer (Dyson 1.0% → 1.2–2.1%): the side route's add-and-trim trials flip on small outline changes. Off for now. WP2.4 turned out to have almost no cases (decision 164), so item 3 is paused until Phase 4 and golden tier C is next.
 - **Outlines from faces, first step (decision 162):** the plugin can now cut the STL itself into exact closed outlines (no gaps, no host calls). Used in place of SolidCraft's fitted sections it made four of the side-built STLs worse, so it stays off until the face-model outlines (WP2.2) build on it. Results are unchanged.
@@ -17,7 +18,7 @@ Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now
 - **SolidCraft 0.57.0 (6 Dec, decision 158):** switched; plugin tests pass, goldens and all 12 real-world STLs give exactly the 0.56.0 results. Its coplanar-join fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail.
 - **SolidCraft requests posted on GitHub (7 Dec):** six feature requests (#27920–#27925: in-run fuel usage, checkpoints kept after a restore, sections as curves, point-to-surface distances, trimmed profile boundaries, feature suppression in variants) and updates on #22139, #25682, #25866, #26185 and #22706. From now on every SolidCraft issue found is posted. Bug candidates wait for a reproduction built from scratch; the shared doc lists them.
 - **Scope (decision 157):** any single part, never assemblies; the goldens and the real-world STLs are examples only. A part the plugin can't fully convert is to be built as far as it goes, with notes on what is still wrong.
-- **Pushed:** up to 3321a8f; decisions 157–166 are local (and tier C's commit in the goldens submodule).
+- **Pushed:** up to 3321a8f; decisions 157–168 are local (and tier C's commit in the goldens submodule).
 
 ## Priorities
 The plugin's next work, in order. P1 items are each one to three sessions.
@@ -28,7 +29,7 @@ The plugin's next work, in order. P1 items are each one to three sessions.
 | 2 | Done | **No refusals** (decision 161): best partial build plus notes for every refusal; a work budget that keeps the best build before the fuel cap; risky commands only as trials | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each return a body and notes; no run ends without a body |
 | 3 | Paused | **Outlines from faces** (WP2.1, WP2.2, WP2.4). Native cut (162) and wall snapping (163) built and measured, both off; WP2.4 has almost no cases (164). Resumes after Phase 4 | M + M + S | enclosure-lid's base 80 × 50, keyed-pulley matches, curved walls no longer stair steps, less fuel per part, side-built STLs' area share down |
 | 4 | Done | **Golden tier C** (decision 165): 16 feature-type parts frozen; 7 match | S–M | 16 parts frozen, results reported |
-| 5 | P2 (started) | **Program and one builder** (Phase 4): schema done (decision 166), the builder next | L | Goldens unchanged; `build` takes a program |
+| 5 | P2 (started) | **Program and one builder** (Phase 4): schema (decision 166) and builder (decisions 167, 168) done, goldens and your STLs unchanged; next the shared coordinates, then `build` takes a Program | L | Goldens unchanged; `build` takes a program |
 | 6 | P2 | **New feature types:** draft, shell, hole stacks, side features, tilted axes | L | drafted-boss and enclosure-lid match; tier C ≥ 75%; HYDRO_1's branches built |
 | 7 | P2 | **Residual loop** (Phase 7) | L | Real-world STLs' area beyond tolerance halved |
 | 8 | P2 | **Blend order** (WP3.2) and the turned route's leftovers (HYDRO_6_1) | M | As in the plan |
@@ -36,7 +37,7 @@ The plugin's next work, in order. P1 items are each one to three sessions.
 
 After each P1 or P2 item, all 12 real-world STLs are rerun and compared by area; there are no more fixes aimed at one STL. Targets: under 2% of the surface beyond tolerance and worst deviation under 1 mm for parts built from several sides, under 0.5% for turned parts.
 
-Upstream SolidCraft work (six feature requests, five updates to open issues, two unconfirmed bugs, each checked on 0.57.0 and written to paste into GitHub) is kept in a separate shared doc, "SolidCraft: bugs and improvements to file on GitHub". Nothing in it is posted yet.
+Upstream SolidCraft work (six feature requests, five updates to open issues, two unconfirmed bugs, each checked on 0.57.0 and written to paste into GitHub) is kept in a separate shared doc, "SolidCraft: bugs and improvements to file on GitHub". The six requests and five updates were posted on 7 Dec; the two bug candidates wait for a reproduction built from scratch.
 
 ## Priority key
 
@@ -49,7 +50,7 @@ Upstream SolidCraft work (six feature requests, five updates to open issues, two
 
 ## Work packages: done vs to do
 
-Every work package in PLAN.md with its status and priority; 12 are done, 6 partly done and 16 not started. Sorted by phase.
+Every work package in PLAN.md with its status and priority; 14 are done, 8 partly done and 12 not started. Sorted by phase.
 
 | Phase | WP | What | Status | Priority |
 | --- | --- | --- | --- | --- |
@@ -64,18 +65,18 @@ Every work package in PLAN.md with its status and priority; 12 are done, 6 partl
 | 1 | WP1.1 | Face model: faces, surfaces, edges, corners | Done |  |
 | 1 | WP1.2 | Face model in `analyse` | Done |  |
 | 1 | WP1.3 | Speed and memory | Partly done | P4 |
-| 2 | WP2.1 | 2.5D sections from wall faces (exact outlines) | Not started | P1 |
-| 2 | WP2.2 | Other sides from faces (keyed-pulley's keyway, curved side walls) | Not started | P1 |
+| 2 | WP2.1 | 2.5D sections from wall faces (exact outlines): native cut and wall snapping built, both off (decisions 162, 163); paused until Phase 4 | Partly done | P2 |
+| 2 | WP2.2 | Other sides from faces (keyed-pulley's keyway, curved side walls); paused until Phase 4 | Not started | P2 |
 | 2 | WP2.3 | Turned profile from faces: done for one ring and for rings joined by spokes; left: HYDRO_6_1's lugs and windows | Partly done | P2 |
-| 2 | WP2.4 | Sharp levels (rounds no longer split slabs; fewer tiny levels) | Not started | P1 |
+| 2 | WP2.4 | Sharp levels (rounds no longer split slabs; fewer tiny levels): measured, almost no cases (decision 164); paused until Phase 4 | Not started | P2 |
 | 3 | WP3.1 | Blend recognition (fillets, chamfers, variable, setbacks) | Done |  |
 | 3 | WP3.2 | Blend order: rules R2–R7 and trials where ambiguous | Partly done | P2 |
 | 3 | WP3.3 | Blend builder: `fit: reduce` in the fallback ladder | Partly done | P3 |
 | 3 | WP3.4 | Blend builder on the turned route | Done |  |
 | 3 | WP3.5 | Golden tier B: 20 blend parts | Done |  |
-| 4 | WP4.1–4.3 | Program (feature IR) and one builder | Not started | P2 |
+| 4 | WP4.1–4.3 | Program (feature IR) and one builder: schema (166) and builder (167, 168) done; left: the coordinate lattice and WP4.3 (build takes a Program) | Partly done | P2 |
 | 5 | WP5.1–5.3 | Design intent: named dimensions, patterns, snapping | Not started | P3 |
-| 6 | new | Golden tier C: 16 feature-type parts (draft, shell, holes, threads, patterns, side features) | Not started | P2 |
+| 6 | new | Golden tier C: 16 feature-type parts (draft, shell, holes, threads, patterns, side features) | Done |  |
 | 6 | WP6.1 | Draft and taper (drafted-boss) | Not started | P2 |
 | 6 | WP6.2 | Shell (enclosure-lid) | Not started | P2 |
 | 6 | WP6.3 | Hole stacks and drill points (threads stay P4: Nut) | Not started | P2 |
@@ -84,7 +85,7 @@ Every work package in PLAN.md with its status and priority; 12 are done, 6 partl
 | 6 | new | Turned features about tilted axes (HYDRO_1's branches) | Not started | P2 |
 | 7 | WP7.1–7.3 | Residual loop: candidates, pruning, budget | Not started | P2 |
 | 8 | WP8.1 | Your STLs: re-measured by area after each item (no per-STL fixes) | Partly done | P2 |
-| 8 | new | No refusals: build what it can, note what is still wrong (decision 157) | Not started | P1 |
+| 8 | new | No refusals: build what it can, note what is still wrong (decisions 157, 161) | Done |  |
 | 8 | WP8.2 | Report panel in SolidCraft | Not started | P4 |
 | 8 | WP8.3 | Leftover regions listed, optional verdict | Not started | P4 |
 
