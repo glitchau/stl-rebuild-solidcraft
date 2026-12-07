@@ -46,6 +46,32 @@ pub struct Parameter {
     pub role: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// Lengths are in mm, angles (named `…angle`) in degrees.
+    #[serde(default, skip_serializing_if = "Unit::is_mm")]
+    pub unit: Unit,
+}
+
+/// A parameter's unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    #[default]
+    Mm,
+    Deg,
+}
+
+impl Unit {
+    pub fn is_mm(&self) -> bool {
+        *self == Unit::Mm
+    }
+
+    /// As SolidCraft writes it after a value.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Unit::Mm => "mm",
+            Unit::Deg => "deg",
+        }
+    }
 }
 
 /// A size: a number, or an expression over the parameters (`"plate_length / 2 - 10"`).
@@ -92,6 +118,18 @@ fn is_one(v: &f64) -> bool {
     *v == 1.0
 }
 
+fn yes() -> bool {
+    true
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Op {
@@ -102,26 +140,81 @@ pub enum Op {
         /// `None`: a full turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         angle: Option<Size>,
+        /// The angle split evenly either side of the sketch's plane.
+        #[serde(default, skip_serializing_if = "is_false")]
+        symmetric: bool,
         operation: Operation,
     },
     Hole(Hole),
-    Fillet {
-        edges: Vec<EdgeRef>,
-        radius: Size,
-        #[serde(default)]
-        tangent_chain: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        corner: Option<Corner>,
-    },
-    Chamfer {
-        edges: Vec<EdgeRef>,
-        distance: Size,
-        /// With a distance: the angle from the first face (else equal distances).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        angle: Option<Size>,
-        #[serde(default)]
-        tangent_chain: bool,
-    },
+    Fillet(Fillet),
+    Chamfer(Chamfer),
+    /// Copies of earlier features (by id) as one feature: lugs round a bore.
+    Pattern(Copies),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Copies {
+    pub features: Vec<String>,
+    pub pattern: Pattern,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fillet {
+    pub edges: Vec<EdgeRef>,
+    pub radius: Size,
+    /// A variable round: `radius` at the end nearest `start`, `radius2` at the other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<P3>,
+    /// Each picked edge's tangent chain with it (SolidCraft's default); false: the edges alone.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub tangent_chain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<Corner>,
+    /// Corners set back: each corner's vertex, and how far along its edges its patch starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setbacks: Vec<Setback>,
+}
+
+impl Fillet {
+    /// A round of one radius on `edges`, with SolidCraft's defaults.
+    pub fn new(edges: Vec<EdgeRef>, radius: Size) -> Fillet {
+        Fillet { edges, radius, radius2: None, start: None, tangent_chain: true, corner: None, setbacks: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Setback {
+    pub vertex: P3,
+    pub distance: Size,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chamfer {
+    pub edges: Vec<EdgeRef>,
+    /// Along the first face: the one facing up most.
+    pub distance: Size,
+    /// Along the second face (else the same as `distance`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance2: Option<Size>,
+    /// Instead of `distance2`: the angle from the first face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Size>,
+    /// Each picked edge's tangent chain with it (SolidCraft's default); false: the edges alone.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub tangent_chain: bool,
+}
+
+impl Chamfer {
+    /// An equal-distance chamfer on `edges`, with SolidCraft's defaults.
+    pub fn new(edges: Vec<EdgeRef>, distance: Size) -> Chamfer {
+        Chamfer { edges, distance, distance2: None, angle: None, tangent_chain: true }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +237,15 @@ pub enum Corner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sketch {
+    /// Its name in the design (else the feature's name and " sketch").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub plane: Plane,
+    /// A point on a face of the body built so far, in `plane`: the sketch goes on that face when
+    /// the body has it there (for a join, also when the face's outline leaves the loops whole),
+    /// else on `plane` itself. Either way the loops are in `plane`'s coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<P3>,
     /// Closed loops of curves, each ending where the next starts.
     pub loops: Vec<Vec<Curve>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,7 +257,7 @@ pub struct Sketch {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Plane {
-    /// A world plane, moved along its normal.
+    /// A world plane, moved along its normal, with SolidCraft's frame for it ([`WorldPlane::axes`]).
     World { world: WorldPlane, offset: Size },
     Frame { origin: P3, x_dir: P3, y_dir: P3 },
 }
@@ -166,6 +267,18 @@ pub enum WorldPlane {
     XY,
     XZ,
     YZ,
+}
+
+impl WorldPlane {
+    /// SolidCraft's frame for the plane: its normal, x and y (x × y is the normal). XZ's y runs
+    /// down −Z, so its normal is +Y.
+    pub fn axes(self) -> (P3, P3, P3) {
+        match self {
+            WorldPlane::XY => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            WorldPlane::XZ => ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            WorldPlane::YZ => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        }
+    }
 }
 
 /// A curve in the sketch's coordinates.
@@ -282,6 +395,14 @@ pub struct Hole {
     pub tip_angle: Option<Size>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<Pattern>,
+    /// The plane the holes start on, facing against `direction`: holes in no pattern are drilled
+    /// from points sketched on it, and its x and y are the sideways directions looked along round
+    /// each hole. Left out: a plane through the first point, square to the direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<Plane>,
+    /// A point on the face the holes start on, to sketch their points on it when the body has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<P3>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -346,6 +467,103 @@ pub struct Leftover {
     pub region: u32,
     pub kind: String,
     pub area_mm2: f64,
+}
+
+impl Pattern {
+    fn sizes_mut(&mut self) -> Vec<&mut Size> {
+        match self {
+            Pattern::Grid { spacing1, spacing2, .. } => std::iter::once(spacing1).chain(spacing2.as_mut()).collect(),
+            Pattern::Circular { angle, .. } => angle.as_mut().into_iter().collect(),
+        }
+    }
+
+    /// Its sizes, and what is wrong with its counts and directions.
+    fn check<'a>(&'a self, at: &str, bad: &mut Vec<String>, sizes: &mut Vec<&'a Size>) {
+        match self {
+            Pattern::Grid { count1, spacing1, dir2, count2, spacing2, .. } => {
+                sizes.push(spacing1);
+                sizes.extend(spacing2.as_ref());
+                if *count1 < 1 || count2.is_some_and(|c| c < 1) {
+                    bad.push(format!("{at}: a pattern's counts are at least 1"));
+                }
+                if dir2.is_some() != count2.is_some() || dir2.is_some() != spacing2.is_some() {
+                    bad.push(format!("{at}: a grid's second direction needs dir2, count2 and spacing2 together"));
+                }
+            }
+            Pattern::Circular { count, angle, axis } => {
+                sizes.extend(angle.as_ref());
+                if *count < 2 {
+                    bad.push(format!("{at}: a circular pattern has at least 2 copies"));
+                }
+                if norm(axis.dir) < 1e-9 {
+                    bad.push(format!("{at}: the pattern's axis has no direction"));
+                }
+            }
+        }
+    }
+}
+
+impl Feature {
+    /// Every size the feature has, to rename a parameter in them.
+    pub fn sizes_mut(&mut self) -> Vec<&mut Size> {
+        let mut out: Vec<&mut Size> = Vec::new();
+        fn plane(p: &mut Plane) -> Option<&mut Size> {
+            match p {
+                Plane::World { offset, .. } => Some(offset),
+                Plane::Frame { .. } => None,
+            }
+        }
+        match &mut self.op {
+            Op::Extrude { sketch, extent, .. } => {
+                out.extend(plane(&mut sketch.plane));
+                out.extend(extent.distance.as_mut());
+            }
+            Op::Revolve { sketch, angle, .. } => {
+                out.extend(plane(&mut sketch.plane));
+                out.extend(angle.as_mut());
+            }
+            Op::Pattern(c) => out.extend(c.pattern.sizes_mut()),
+            Op::Hole(h) => {
+                out.push(&mut h.diameter);
+                out.extend(h.depth.as_mut());
+                if let Some(c) = &mut h.countersink {
+                    out.extend([&mut c.diameter, &mut c.angle]);
+                }
+                if let Some(c) = &mut h.counterbore {
+                    out.extend([&mut c.diameter, &mut c.depth]);
+                }
+                out.extend(h.tip_angle.as_mut());
+                out.extend(h.pattern.as_mut().map(Pattern::sizes_mut).unwrap_or_default());
+                out.extend(h.plane.as_mut().and_then(plane));
+            }
+            Op::Fillet(f) => {
+                out.push(&mut f.radius);
+                out.extend(f.radius2.as_mut());
+                out.extend(f.setbacks.iter_mut().map(|s| &mut s.distance));
+            }
+            Op::Chamfer(c) => {
+                out.push(&mut c.distance);
+                out.extend(c.distance2.as_mut());
+                out.extend(c.angle.as_mut());
+            }
+        }
+        out
+    }
+}
+
+/// `expr` with the parameter `from` called `to` (whole names only).
+pub fn rename(expr: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut rest = expr;
+    for w in words(expr) {
+        // `words` gives slices of `expr`, in order: copy up to each, and the name or its new one.
+        let start = w.as_ptr() as usize - rest.as_ptr() as usize;
+        out.push_str(&rest[..start]);
+        out.push_str(if w == from { to } else { w });
+        rest = &rest[start + w.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// How far a loop's curve may end from where the next starts.
@@ -413,7 +631,7 @@ impl Program {
                         bad.push(format!("{at}: only the first feature makes a new body"));
                     }
                 }
-                Op::Revolve { sketch, axis, angle, operation } => {
+                Op::Revolve { sketch, axis, angle, operation, .. } => {
                     check_sketch(sketch, &names, &at, &mut bad, &mut sizes);
                     if norm(axis.dir) < 1e-9 {
                         bad.push(format!("{at}: the axis has no direction"));
@@ -439,45 +657,43 @@ impl Program {
                     if h.counterbore.is_some() && h.countersink.is_some() {
                         bad.push(format!("{at}: a hole has a counterbore or a countersink, not both"));
                     }
-                    match &h.pattern {
-                        Some(Pattern::Grid { count1, spacing1, dir2, count2, spacing2, .. }) => {
-                            sizes.push(spacing1);
-                            sizes.extend(spacing2.as_ref());
-                            if *count1 < 1 || count2.is_some_and(|c| c < 1) {
-                                bad.push(format!("{at}: a pattern's counts are at least 1"));
-                            }
-                            if dir2.is_some() != count2.is_some() || dir2.is_some() != spacing2.is_some() {
-                                bad.push(format!("{at}: a grid's second direction needs dir2, count2 and spacing2 together"));
-                            }
-                        }
-                        Some(Pattern::Circular { count, angle, axis }) => {
-                            sizes.extend(angle.as_ref());
-                            if *count < 2 {
-                                bad.push(format!("{at}: a circular pattern has at least 2 copies"));
-                            }
-                            if norm(axis.dir) < 1e-9 {
-                                bad.push(format!("{at}: the pattern's axis has no direction"));
-                            }
-                        }
-                        None => {}
+                    if let Some(pattern) = &h.pattern {
+                        pattern.check(&at, &mut bad, &mut sizes);
                     }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }
                 }
-                Op::Fillet { edges, radius, .. } => {
-                    sizes.push(radius);
-                    if edges.is_empty() {
+                Op::Fillet(fl) => {
+                    sizes.push(&fl.radius);
+                    sizes.extend(fl.radius2.as_ref());
+                    sizes.extend(fl.setbacks.iter().map(|s| &s.distance));
+                    if fl.edges.is_empty() {
                         bad.push(format!("{at}: no edges"));
                     }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }
                 }
-                Op::Chamfer { edges, distance, angle, .. } => {
-                    sizes.push(distance);
-                    sizes.extend(angle.as_ref());
-                    if edges.is_empty() {
+                Op::Pattern(c) => {
+                    c.pattern.check(&at, &mut bad, &mut sizes);
+                    if c.features.is_empty() {
+                        bad.push(format!("{at}: a pattern copies at least one feature"));
+                    }
+                    for of in &c.features {
+                        if !ids[..ids.len() - 1].contains(&of.as_str()) {
+                            bad.push(format!("{at}: it copies {of:?}, which is not an earlier feature"));
+                        }
+                    }
+                }
+                Op::Chamfer(c) => {
+                    sizes.push(&c.distance);
+                    sizes.extend(c.distance2.as_ref());
+                    sizes.extend(c.angle.as_ref());
+                    if c.distance2.is_some() && c.angle.is_some() {
+                        bad.push(format!("{at}: a chamfer has a second distance or an angle, not both"));
+                    }
+                    if c.edges.is_empty() {
                         bad.push(format!("{at}: no edges"));
                     }
                     if k == 0 {
@@ -513,7 +729,7 @@ fn is_name(s: &str) -> bool {
 }
 
 /// The names in an expression (not numbers such as `2e3`).
-fn words(e: &str) -> Vec<&str> {
+pub fn words(e: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let b = e.as_bytes();
     let mut i = 0;
@@ -644,22 +860,34 @@ mod tests {
         let sq = |s: f64| vec![Curve::Line([[0.0, 0.0], [s, 0.0]]), Curve::Line([[s, 0.0], [s, s]]), Curve::Line([[s, s], [0.0, s]]), Curve::Line([[0.0, s], [0.0, 0.0]])];
         let frame = Plane::Frame { origin: [0.0, 5.0, 0.0], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.0, 1.0] };
         let mut p = Program::new("Everything");
-        p.parameters.push(Parameter { name: "w".into(), value: 20.0, role: String::new(), comment: "width".into() });
+        p.parameters.push(Parameter { name: "w".into(), value: 20.0, role: String::new(), comment: "width".into(), unit: Unit::Mm });
+        p.parameters.push(Parameter { name: "lug_angle".into(), value: 30.0, role: "revolve.angle".into(), comment: String::new(), unit: Unit::Deg });
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
+                symmetric: false,
                 operation: Operation::New,
             }),
+            feat("lug", Op::Revolve {
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new() },
+                axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
+                angle: Some("lug_angle".into()),
+                symmetric: true,
+                operation: Operation::Join,
+            }),
+            feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric },
                 operation: Operation::Join,
             }),
             feat("trim", Op::Extrude {
                 sketch: Sketch {
+                    name: None,
+                    face: None,
                     plane: frame,
                     loops: vec![vec![
                         Curve::Line([[0.0, 0.0], [4.0, 0.0]]),
@@ -681,23 +909,30 @@ mod tests {
                 counterbore: Some(Counterbore { diameter: 6.0.into(), depth: 1.0.into() }),
                 countersink: None,
                 tip_angle: Some("118 deg".into()),
+                plane: None,
+                face: Some([1.0, 1.0, 10.0]),
                 pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()) }),
             })),
-            feat("round", Op::Fillet { edges: vec![EdgeRef::Point([0.0, 0.0, 1.0])], radius: "w / 10".into(), tangent_chain: true, corner: Some(Corner::G2) }),
-            feat("bevel", Op::Chamfer { edges: vec![EdgeRef::SharpEdge([[0.0; 3], [1.0, 0.0, 0.0]])], distance: 1.0.into(), angle: Some("30 deg".into()), tangent_chain: false }),
+            feat("round", Op::Fillet(Fillet { corner: Some(Corner::G2), setbacks: vec![Setback { vertex: [0.0; 3], distance: "w / 5".into() }], ..Fillet::new(vec![EdgeRef::Point([0.0, 0.0, 1.0])], "w / 10".into()) })),
+            feat("taper", Op::Fillet(Fillet { radius2: Some(1.0.into()), start: Some([0.0; 3]), tangent_chain: false, ..Fillet::new(vec![EdgeRef::Point([1.0, 0.0, 1.0])], 2.0.into()) })),
+            feat("bevel", Op::Chamfer(Chamfer { angle: Some("30 deg".into()), tangent_chain: false, ..Chamfer::new(vec![EdgeRef::SharpEdge([[0.0; 3], [1.0, 0.0, 0.0]])], 1.0.into()) })),
+            feat("bevel2", Op::Chamfer(Chamfer { distance2: Some(2.0.into()), ..Chamfer::new(vec![EdgeRef::Point([0.0, 1.0, 1.0])], 1.0.into()) })),
         ];
         assert_eq!(p.check(), Ok(()));
         let text = p.to_json();
         assert_eq!(Program::from_json(&text), Ok(p));
         // Defaults are left out of the JSON.
         assert!(!text.contains("confidence") && !text.contains("\"after\""));
+        // Only the angle says its unit (mm is the default).
+        assert_eq!(text.matches("\"unit\"").count(), 1);
+        assert!(text.contains("\"unit\": \"deg\""));
     }
 
     #[test]
     fn problems_are_all_reported() {
         let mut p = Program::from_json(E14).expect("parses");
         p.schema = "stl-rebuild.recipe/1".into();
-        p.parameters.push(Parameter { name: "plate_length".into(), value: 1.0, role: String::new(), comment: String::new() });
+        p.parameters.push(Parameter { name: "plate_length".into(), value: 1.0, role: String::new(), comment: String::new(), unit: Unit::Mm });
         p.features[1].after = vec!["f9".into()];
         if let Op::Extrude { sketch, .. } = &mut p.features[0].op {
             sketch.loops[0][1] = Curve::Line([[80.0, 0.5], [80.0, 50.0]]);
@@ -724,7 +959,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");
@@ -743,5 +978,37 @@ mod tests {
     #[test]
     fn expression_names_skip_numbers_units_and_functions() {
         assert_eq!(words("2e-3 * plate_length + sin(a1) - 4 mm"), vec!["plate_length", "sin", "a1", "mm"]);
+    }
+
+    #[test]
+    fn parameters_are_renamed_in_whole_names_only() {
+        assert_eq!(rename("w / 2 + w_2 - 3e2 * w", "w", "width"), "width / 2 + w_2 - 3e2 * width");
+        assert_eq!(rename("hole_1_diameter", "hole_1_diameter", "hole_1_diameter_2"), "hole_1_diameter_2");
+        let mut f = Feature {
+            id: "h".into(),
+            name: None,
+            after: Vec::new(),
+            op: Op::Hole(Hole {
+                at: vec![[0.0; 3]],
+                direction: None,
+                diameter: "d".into(),
+                depth: Some(4.0.into()),
+                counterbore: None,
+                countersink: Some(Countersink { diameter: "2 * d".into(), angle: 90.0.into() }),
+                tip_angle: None,
+                pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: None, count2: None, spacing2: None }),
+                plane: None,
+                face: None,
+            }),
+            explains: None,
+            confidence: 1.0,
+        };
+        for size in f.sizes_mut() {
+            if let Size::Expr(e) = size {
+                *e = rename(e, "d", "dia");
+            }
+        }
+        let Op::Hole(h) = &f.op else { unreachable!() };
+        assert_eq!((&h.diameter, &h.countersink.as_ref().map(|c| c.diameter.clone())), (&Size::from("dia"), &Some(Size::from("2 * dia"))));
     }
 }

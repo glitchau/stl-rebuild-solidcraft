@@ -27,7 +27,8 @@
         "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
         "value": {"type": "number"},
         "role": {"type": "string", "description": "What it measures, such as outline.length or fillet.radius."},
-        "comment": {"type": "string"}
+        "comment": {"type": "string"},
+        "unit": {"enum": ["mm", "deg"], "default": "mm", "description": "Lengths in mm, angles (named ...angle) in degrees."}
       }
     },
     "axis": {
@@ -42,6 +43,7 @@
           "type": "object",
           "required": ["world", "offset"],
           "additionalProperties": false,
+          "description": "SolidCraft's frame for the plane: XY x = X, y = Y; XZ x = X, y = -Z (normal +Y); YZ x = Y, y = Z.",
           "properties": {"world": {"enum": ["XY", "XZ", "YZ"]}, "offset": {"$ref": "#/$defs/size"}}
         },
         {
@@ -93,7 +95,9 @@
       "required": ["plane", "loops"],
       "additionalProperties": false,
       "properties": {
+        "name": {"type": "string", "description": "Its name in the design (else the feature's name and \" sketch\")."},
         "plane": {"$ref": "#/$defs/plane"},
+        "face": {"$ref": "#/$defs/p3", "description": "A point on a face of the body so far, in the plane: the sketch goes on that face when the body has it there, else on the plane."},
         "loops": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/curve"}}},
         "dimensions": {"type": "array", "items": {"$ref": "#/$defs/dimension"}},
         "constraints": {"type": "array", "items": {"$ref": "#/$defs/constraint"}}
@@ -123,7 +127,7 @@
         "id": {"type": "string", "minLength": 1},
         "name": {"type": "string"},
         "after": {"type": "array", "items": {"type": "string"}},
-        "kind": {"enum": ["extrude", "revolve", "hole", "fillet", "chamfer"]},
+        "kind": {"enum": ["extrude", "revolve", "hole", "fillet", "chamfer", "pattern"]},
         "explains": {"type": "object", "required": ["faces", "area_mm2"], "additionalProperties": false,
                      "properties": {"faces": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "area_mm2": {"type": "number"}}},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1, "default": 1}
@@ -138,7 +142,8 @@
         {"if": {"properties": {"kind": {"const": "revolve"}}},
          "then": {"required": ["sketch", "axis", "operation"],
                   "properties": {"sketch": {"$ref": "#/$defs/sketch"}, "axis": {"$ref": "#/$defs/axis"}, "operation": {"$ref": "#/$defs/operation"},
-                                 "angle": {"$ref": "#/$defs/size", "description": "Left out: a full turn."}}}},
+                                 "angle": {"$ref": "#/$defs/size", "description": "Left out: a full turn."},
+                                 "symmetric": {"type": "boolean", "default": false, "description": "The angle split evenly either side of the sketch's plane."}}}},
         {"if": {"properties": {"kind": {"const": "hole"}}},
          "then": {"required": ["at", "diameter"],
                   "properties": {"at": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/p3"}}, "direction": {"$ref": "#/$defs/p3"},
@@ -147,15 +152,25 @@
                                                  "properties": {"diameter": {"$ref": "#/$defs/size"}, "depth": {"$ref": "#/$defs/size"}}},
                                  "countersink": {"type": "object", "required": ["diameter", "angle"], "additionalProperties": false,
                                                  "properties": {"diameter": {"$ref": "#/$defs/size"}, "angle": {"$ref": "#/$defs/size"}}},
-                                 "tip_angle": {"$ref": "#/$defs/size"}, "pattern": {"$ref": "#/$defs/pattern"}}}},
+                                 "tip_angle": {"$ref": "#/$defs/size"}, "pattern": {"$ref": "#/$defs/pattern"},
+                                 "plane": {"$ref": "#/$defs/plane", "description": "The plane the holes start on, facing against the direction; holes in no pattern are drilled from points sketched on it."},
+                                 "face": {"$ref": "#/$defs/p3", "description": "A point on the face the holes start on, to sketch their points on it."}}}},
         {"if": {"properties": {"kind": {"const": "fillet"}}},
          "then": {"required": ["edges", "radius"],
                   "properties": {"edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}}, "radius": {"$ref": "#/$defs/size"},
-                                 "tangent_chain": {"type": "boolean", "default": false}, "corner": {"enum": ["rolling", "g2"]}}}},
+                                 "radius2": {"$ref": "#/$defs/size", "description": "A variable round: radius at the end nearest start, radius2 at the other."},
+                                 "start": {"$ref": "#/$defs/p3"},
+                                 "tangent_chain": {"type": "boolean", "default": true}, "corner": {"enum": ["rolling", "g2"]},
+                                 "setbacks": {"type": "array", "items": {"type": "object", "required": ["vertex", "distance"], "additionalProperties": false,
+                                                                          "properties": {"vertex": {"$ref": "#/$defs/p3"}, "distance": {"$ref": "#/$defs/size"}}}}}}},
         {"if": {"properties": {"kind": {"const": "chamfer"}}},
          "then": {"required": ["edges", "distance"],
-                  "properties": {"edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}}, "distance": {"$ref": "#/$defs/size"},
-                                 "angle": {"$ref": "#/$defs/size"}, "tangent_chain": {"type": "boolean", "default": false}}}}
+                  "properties": {"edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}}, "distance": {"$ref": "#/$defs/size", "description": "Along the first face: the one facing up most."},
+                                 "distance2": {"$ref": "#/$defs/size", "description": "Along the second face."}, "angle": {"$ref": "#/$defs/size", "description": "Instead of distance2: from the first face."}, "tangent_chain": {"type": "boolean", "default": true}}}},
+        {"if": {"properties": {"kind": {"const": "pattern"}}},
+         "then": {"required": ["features", "pattern"],
+                  "properties": {"features": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Ids of earlier features, copied together."},
+                                 "pattern": {"$ref": "#/$defs/pattern"}}}}
       ]
     },
     "leftover": {

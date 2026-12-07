@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use stlr_core::geom::{self, V3};
 use stlr_core::index::Grid;
 use stlr_core::profile;
+use stlr_core::program::{Chamfer, Fillet, Op};
 
-use crate::features::{Params, add_sized_checked};
+use crate::builder::{self, Outcome};
+use crate::features::{self, Params, feature, length, named, refusal};
 use crate::rebuild::{Context, round3, round_len};
 
 /// What the STL has at a 90° edge, measured from the sharp corner, with `u` the distance from
@@ -281,15 +283,15 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
         }
     }
     for (k, (r, mids)) in groups.iter().enumerate() {
-        let radius = params.add(format!("round_{}_radius", k + 1), *r)?;
         let picks: Vec<V3> = mids.iter().map(|m| round3(*m)).collect();
         let name = format!("Round {}", k + 1);
+        let radius = format!("round_{}_radius", k + 1);
         // Only the picked edges: every rounded edge is picked, and tangent propagation could carry
         // the round onto an edge the STL keeps sharp, or past a face too narrow for it.
-        let def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "tangent_chain": false});
-        match add_sized_checked(def, &[(radius, *r)], params)? {
-            Ok(()) => features.push(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(*r), "edges": picks.len()})),
-            Err(why) => notes.push(format!("the R{} round on {} edge(s) could not be made: {why}", round_len(*r), picks.len())),
+        let round = Fillet { tangent_chain: false, ..Fillet::new(features::edges(&picks), named(&radius)) };
+        match builder::run(params, body, feature(&name, Op::Fillet(round)), vec![length(&radius, *r, "round.radius")])? {
+            Outcome::Made(_) => features.push(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(*r), "edges": picks.len()})),
+            other => notes.push(format!("the R{} round on {} edge(s) could not be made: {}", round_len(*r), picks.len(), refusal(other))),
         }
     }
     // Chamfers: one feature per size; equal sides as one distance.
@@ -304,19 +306,18 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
     }
     for (k, ((cu, cv), mids)) in sizes.iter().enumerate() {
         let picks: Vec<V3> = mids.iter().map(|m| round3(*m)).collect();
-        let distance = params.add(format!("chamfer_{}_distance", k + 1), *cu)?;
         let name = format!("Chamfer {}", k + 1);
-        let mut def = json!({"type": "chamfer", "name": name, "body": body, "edges": picks, "distance": distance});
-        let mut sizes = vec![(distance, *cu)];
+        let (distance, distance2) = (format!("chamfer_{}_distance", k + 1), format!("chamfer_{}_distance_2", k + 1));
+        let mut declared = vec![length(&distance, *cu, "chamfer.distance")];
+        let mut chamfer = Chamfer::new(features::edges(&picks), named(&distance));
         if (cu - cv).abs() > 1e-9 {
             // The first face is the one facing up most: the cap.
-            let second = params.add(format!("chamfer_{}_distance_2", k + 1), *cv)?;
-            def["distance2"] = json!(second);
-            sizes.push((second, *cv));
+            declared.push(length(&distance2, *cv, "chamfer.distance"));
+            chamfer.distance2 = Some(named(&distance2));
         }
-        match add_sized_checked(def, &sizes, params)? {
-            Ok(()) => features.push(json!({"feature": name, "kind": "edge chamfer", "distance_mm": round_len(*cu), "distance_2_mm": round_len(*cv), "edges": picks.len()})),
-            Err(why) => notes.push(format!("the {} mm chamfer on {} edge(s) could not be made: {why}", round_len(*cu), picks.len())),
+        match builder::run(params, body, feature(&name, Op::Chamfer(chamfer)), declared)? {
+            Outcome::Made(_) => features.push(json!({"feature": name, "kind": "edge chamfer", "distance_mm": round_len(*cu), "distance_2_mm": round_len(*cv), "edges": picks.len()})),
+            other => notes.push(format!("the {} mm chamfer on {} edge(s) could not be made: {}", round_len(*cu), picks.len(), refusal(other))),
         }
     }
     Ok(())

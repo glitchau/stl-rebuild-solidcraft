@@ -9,8 +9,10 @@ use stlr_core::geom::{self, V3};
 use stlr_core::fit;
 use stlr_core::prism;
 use stlr_core::profile::{self, Loop, P2, Seg};
+use stlr_core::program::{self, Axis, Curve, EdgeRef, Extent, ExtentDirection, Feature, Op, Operation, Parameter, Plane, Size, Unit, WorldPlane};
 use stlr_core::recipe::{self, Options, Pattern, SlabSection, Side};
 
+use crate::builder::{self, Outcome};
 use crate::host;
 use crate::rebuild::{Built, Context, round_len, round3};
 
@@ -310,7 +312,7 @@ impl Sketch {
         Ok(Sketch { id: created["sketch"].clone(), origin, x, y })
     }
 
-    fn at(&self, w: V3) -> P2 {
+    pub fn at(&self, w: V3) -> P2 {
         let v = geom::sub(w, self.origin);
         [round9(geom::dot(v, self.x)), round9(geom::dot(v, self.y))]
     }
@@ -429,54 +431,104 @@ pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub fn face_or_plane(ctx: &Context, body: Option<&str>, level: f64, up: bool) -> (Value, bool) {
+/// The Program sketch of `loops` (in the prism's frame) at `level`, facing along the direction
+/// (`up`) or against it, with the STL's face there (if it has one) to sketch on.
+fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::Sketch {
     let pr = ctx.prism;
     let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
-    // The STL's face there, if the rebuild has it too (the STL can have one the rebuild lacks).
-    // On the face and well inside it: points a little to each side must be on it too (a point
-    // on an edge is on two faces, and SolidCraft refuses it as ambiguous).
-    let face = prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol).filter(|p| {
-        body.is_none_or(|b| {
-            let e = 0.05;
-            let around = [
-                *p,
-                geom::add(*p, geom::scale(pr.x_dir, e)),
-                geom::add(*p, geom::scale(pr.x_dir, -e)),
-                geom::add(*p, geom::scale(pr.y_dir, e)),
-                geom::add(*p, geom::scale(pr.y_dir, -e)),
-            ];
-            on_body(b, &around).is_ok_and(|on| on.iter().all(|x| *x))
-        })
-    });
-    match face {
-        Some(p) => (json!({"face": round3(p)}), true),
-        None => (level_plane(ctx, level, up), false),
-    }
+    let face = prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol);
+    // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
+    // and their arcs turn the other way.
+    let swap = |p: P2| if up { p } else { [p[1], p[0]] };
+    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
 }
 
-/// A plane at `level` along the prism's direction, its normal along it (`up`) or against it.
-fn level_plane(ctx: &Context, level: f64, up: bool) -> Value {
+/// The plane at `level` along the prism's direction, facing along it (`up`) or against it.
+fn level_frame(ctx: &Context, level: f64, up: bool) -> Plane {
     let pr = ctx.prism;
     let (x, y) = if up { (pr.x_dir, pr.y_dir) } else { (pr.y_dir, pr.x_dir) };
-    json!({"origin": round3(geom::scale(pr.direction.d, level)), "x_dir": x, "y_dir": y})
+    Plane::Frame { origin: geom::scale(pr.direction.d, level), x_dir: x, y_dir: y }
 }
 
-/// The base sketch's plane: the world plane through the origin when the part sits on it.
-fn base_plane(ctx: &Context, level: f64) -> Value {
-    let pr = ctx.prism;
-    let d = pr.direction.d;
-    if level.abs() < 1e-9 {
-        if d == [0.0, 0.0, 1.0] {
-            return json!("XY");
+/// The base sketch: on the world plane through the origin when the part sits on it, else on a
+/// plane at `level`.
+fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketch {
+    let d = ctx.prism.direction.d;
+    let plane = match d {
+        [0.0, 0.0, 1.0] => Some(WorldPlane::XY),
+        [0.0, 1.0, 0.0] => Some(WorldPlane::XZ),
+        [1.0, 0.0, 0.0] => Some(WorldPlane::YZ),
+        _ => None,
+    };
+    match plane.filter(|_| level.abs() < 1e-9) {
+        Some(w) => {
+            // The world plane's frame shares the prism frame's axes (XZ's y is the prism's x
+            // turned over): the points' coordinates swap or change sign, exactly.
+            let (_, x, y) = w.axes();
+            let to = |p: P2| {
+                let v = world(ctx, p, level);
+                [geom::dot(v, x), geom::dot(v, y)]
+            };
+            let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
+            let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
+            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
         }
-        if d == [0.0, 1.0, 0.0] {
-            return json!("XZ");
-        }
-        if d == [1.0, 0.0, 0.0] {
-            return json!("YZ");
-        }
+        None => plan_sketch_on(ctx, loops, level),
     }
-    json!({"origin": round3(geom::scale(d, level)), "x_dir": pr.x_dir, "y_dir": pr.y_dir})
+}
+
+/// [`plan_sketch`] facing along the direction, without looking for a face.
+pub fn plan_sketch_on(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketch {
+    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
+}
+
+/// A loop's curves in a plane's coordinates: `to` maps the prism frame's points; `mirror` when
+/// it turns the plane over.
+pub fn curves(lp: &Loop, to: &dyn Fn(P2) -> P2, mirror: bool) -> Vec<Curve> {
+    lp.segs
+        .iter()
+        .map(|s| match s {
+            Seg::Line { a, b } => Curve::Line([to(*a), to(*b)]),
+            Seg::Arc { c, r, a, b, ccw } => Curve::Arc { center: to(*c), radius: *r, start: to(*a), end: to(*b), ccw: *ccw != mirror },
+            Seg::Circle { c, r } => Curve::Circle { center: to(*c), radius: *r },
+        })
+        .collect()
+}
+
+/// A Program feature with its own name as its id.
+pub fn feature(name: &str, op: Op) -> Feature {
+    Feature { id: name.to_string(), name: Some(name.to_string()), after: Vec::new(), op, explains: None, confidence: 1.0 }
+}
+
+/// A size given by the parameter `name` (as SolidCraft will name it).
+pub fn named(name: &str) -> Size {
+    Size::Expr(param_name(name))
+}
+
+/// Edges picked at these points.
+pub fn edges(points: &[V3]) -> Vec<EdgeRef> {
+    points.iter().map(|p| EdgeRef::Point(*p)).collect()
+}
+
+/// Why a feature wasn't made, for a note.
+pub fn refusal(outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Refused(why) => why,
+        Outcome::NoProfile => "its sketch has no closed profile".to_string(),
+        Outcome::NoFace(at) => format!("there is no face to start on at {:?}", round3(at)),
+        Outcome::Drilled => "the body has it already".to_string(),
+        Outcome::Made(_) => "it was made".to_string(),
+    }
+}
+
+/// A length parameter a feature brings, named as SolidCraft will take it.
+pub fn length(name: &str, value: f64, role: &str) -> Parameter {
+    Parameter { name: param_name(name), value: round_len(value), role: role.to_string(), comment: String::new(), unit: Unit::Mm }
+}
+
+/// An angle parameter (in degrees) a feature brings.
+pub fn angle(name: &str, degrees: f64, role: &str) -> Parameter {
+    Parameter { unit: Unit::Deg, ..length(name, degrees, role) }
 }
 
 /// Add a feature without risking the run: a feature that fails to compute through its own
@@ -703,22 +755,7 @@ pub fn add_feature_checked(definition: Value) -> Result<Result<Value, String>, S
     }
 }
 
-/// [`add_feature_checked`] for a feature whose size parameters (named in `sizes`, already added)
-/// are its real sizes; when it reports an error, the feature and those parameters are taken out
-/// again. Safe from SolidCraft 0.54.0 on, as [`add_feature_checked`] is.
-pub fn add_sized_checked(definition: Value, sizes: &[(String, f64)], params: &mut Params) -> Result<Result<(), String>, String> {
-    match add_feature_checked(definition)? {
-        Ok(_) => Ok(Ok(())),
-        Err(why) => {
-            for _ in sizes {
-                params.drop_last()?;
-            }
-            Ok(Err(why))
-        }
-    }
-}
-
-pub struct Params(pub Vec<(String, f64)>);
+pub use crate::builder::Params;
 
 /// `name` as a parameter name: each run of other characters one `_`, no `_` at either end, and
 /// `p_` in front unless it starts with a letter.
@@ -733,35 +770,6 @@ pub fn param_name(name: &str) -> String {
     }
     let out = out.trim_matches('_').to_string();
     if out.starts_with(|c: char| c.is_ascii_alphabetic()) { out } else { format!("p_{out}") }
-}
-
-impl Params {
-    /// Add a length parameter; a name already used gets `_2`, `_3`… (adding one SolidCraft has
-    /// already would end the run).
-    pub fn add(&mut self, name: String, value: f64) -> Result<String, String> {
-        let value = round_len(value);
-        // A name SolidCraft takes (letters, digits and _, starting with a letter): a refused one
-        // ends the run (a pocket label made from a tilted side, `(0.98, 0.00, 0.17) Pocket`, on
-        // the user's HYDRO_6_1).
-        let name = param_name(&name);
-        let mut unique = name.clone();
-        let mut k = 2;
-        while self.0.iter().any(|(n, _)| *n == unique) {
-            unique = format!("{name}_{k}");
-            k += 1;
-        }
-        step("parameters.add", json!({"name": unique, "expression": format!("{value} mm")}))?;
-        self.0.push((unique.clone(), value));
-        Ok(unique)
-    }
-
-    /// Take back the parameter just added (its feature could not be made).
-    pub fn drop_last(&mut self) -> Result<(), String> {
-        if let Some((name, _)) = self.0.pop() {
-            step("parameters.change", json!({"delete": name}))?;
-        }
-        Ok(())
-    }
 }
 
 pub fn build(ctx: &Context) -> Result<Built, String> {
@@ -783,76 +791,33 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
     if !recipe.extrudes.iter().any(|e| e.side == Side::Base) {
         return Err("the sections read give no base extrude".to_string());
     }
-    let mut params = Params(Vec::new());
+    let mut params = Params::new(&ctx.settings.body_name, ctx.settings.tolerance);
     let mut features = Vec::new();
     let mut notes = Vec::new();
     let mut body = ctx.settings.body_name.clone();
 
     host::progress(0.45, "Building the feature tree");
     for (k, ex) in recipe.extrudes.iter().enumerate() {
-        let (plane, mut on_face, name, param) = match ex.side {
-            Side::Base => (base_plane(ctx, ex.from), false, "Base".to_string(), "base_height".to_string()),
-            side => {
-                let (plane, on_face) = face_or_plane(ctx, Some(&body), ex.sketch_level(), side == Side::Up);
-                (plane, on_face, format!("Extrude {}", k + 1), format!("extrude_{}_height", k + 1))
-            }
-        };
-        let sketch = Sketch::open(plane, &format!("{name} sketch"))?;
-        for lp in &ex.loops {
-            sketch.draw(ctx, lp, ex.sketch_level())?;
-        }
-        let (mut sketch_id, mut dof, mut profiles) = sketch.finish_counted()?;
-        let mut chosen = Value::Null;
-        if ex.side != Side::Base && profiles > 0 {
-            let (sel, complete) = material_profiles_checked(&sketch_id)?;
-            chosen = sel;
-            // The face's outline splits what was drawn (it is not quite the section here: a
-            // round runs through the slab, golden enclosure-lid): sketch on a plane instead.
-            if !complete && on_face {
-                step("timeline.delete", json!({"feature": sketch_id}))?;
-                on_face = false;
-                let sketch = Sketch::open(level_plane(ctx, ex.sketch_level(), ex.side == Side::Up), &format!("{name} sketch"))?;
-                for lp in &ex.loops {
-                    sketch.draw(ctx, lp, ex.sketch_level())?;
+        let base = ex.side == Side::Base;
+        let (name, param) = if base { ("Base".to_string(), "base_height".to_string()) } else { (format!("Extrude {}", k + 1), format!("extrude_{}_height", k + 1)) };
+        let sketch = if base { plan_base_sketch(ctx, &ex.loops, ex.from) } else { plan_sketch(ctx, &ex.loops, ex.sketch_level(), ex.side == Side::Up) };
+        let extent = Extent { distance: Some(param.as_str().into()), direction: ExtentDirection::Positive };
+        let op = Op::Extrude { sketch, extent, operation: if base { Operation::New } else { Operation::Join } };
+        match builder::run(&mut params, &body, feature(&name, op), vec![length(&param, ex.height(), "extrude.height")])? {
+            Outcome::Made(done) => {
+                if let Some(b) = done.bodies.first() {
+                    body = b.clone();
                 }
-                (sketch_id, dof, profiles) = sketch.finish_counted()?;
-                chosen = if profiles > 0 { material_profiles(&sketch_id)? } else { Value::Null };
-            }
-        }
-        if profiles == 0 {
-            if ex.side == Side::Base {
-                return Err(format!("{name}'s sketch has no closed profile"));
-            }
-            notes.push(format!("{name} was left out: its sketch has no closed profile"));
-            continue;
-        }
-        let height = params.add(param, ex.height())?;
-        let made = if ex.side == Side::Base {
-            let made = step("solid.extrude", json!({"sketch": sketch_id, "distance": height, "name": name, "operation": "new", "body_name": ctx.settings.body_name}))?;
-            if let Some(n) = made["created_bodies"][0].as_str() {
-                body = n.to_string();
-            }
-            made
-        } else {
-            // Joined safely: a join the kernel can't make would end the run.
-            let def = json!({
-                "type": "extrude", "name": name, "sketch": sketch_id, "operation": "join", "targets": [body],
-                "extent": {"convention": "total_distance", "direction": "positive", "distance": height},
-                "profiles": chosen,
-            });
-            match add_feature_checked(def)? {
-                Ok(_) => json!({"name": name}),
-                Err(why) => {
-                    params.drop_last()?;
-                    notes.push(format!("{name} could not be joined: {why}"));
-                    continue;
+                if done.dof != 0 && !loose() {
+                    notes.push(format!("{name}'s sketch has {} degrees of freedom left", done.dof));
                 }
+                features.push(json!({"feature": done.features[0], "kind": "extrude", "sketch_on": if done.on_face || base { "face or base plane" } else { "plane" }, "height_mm": round_len(ex.height()), "sketch_dof": done.dof}));
             }
-        };
-        if dof != 0 && !loose() {
-            notes.push(format!("{name}'s sketch has {dof} degrees of freedom left"));
+            Outcome::NoProfile if base => return Err(format!("{name}'s sketch has no closed profile")),
+            Outcome::NoProfile => notes.push(format!("{name} was left out: its sketch has no closed profile")),
+            Outcome::Refused(why) => notes.push(format!("{name} could not be joined: {why}")),
+            Outcome::NoFace(_) | Outcome::Drilled => {}
         }
-        features.push(json!({"feature": made["name"], "kind": "extrude", "sketch_on": if on_face || ex.side == Side::Base { "face or base plane" } else { "plane" }, "height_mm": round_len(ex.height()), "sketch_dof": dof}));
     }
 
     // A designer's order: the outline's rounded corners before the pockets and holes that
@@ -877,47 +842,28 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
         crate::blend_build::build(ctx, &mut params, &body, &mut features, &mut notes)?;
         crate::rounds::build(ctx, &mut params, &body, &mut features, &mut notes)?;
     }
-    Ok(Built { body, features, parameters: params.0, notes })
+    Ok(Built { body, features, parameters: params.0, notes, log: params.1 })
 }
 
 /// Pocket cuts, each sketched on the face it opens from; `label` names them ("Pocket 1").
 pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
     for (k, pocket) in pockets.iter().enumerate() {
         let name = format!("{label} {}", k + 1);
-        let (plane, _) = face_or_plane(ctx, Some(body), pocket.level, pocket.down);
-        let sketch = Sketch::open(plane, &format!("{name} sketch"))?;
-        sketch.draw(ctx, &pocket.lp, pocket.level)?;
-        let (sketch_id, _, profiles) = sketch.finish_counted()?;
-        if profiles == 0 {
-            features.push(json!({"feature": null, "kind": "pocket (not made)", "why": "its sketch has no closed profile"}));
-            continue;
-        }
-        // Through `timeline.add`, so a cut SolidCraft refuses (on second_box, into a rounded
-        // body) is reported instead of ending the run (SolidCraft 0.54; decision 125). The
-        // definition is the one `solid.extrude` stores.
-        let mut extent = json!({"convention": "total_distance", "direction": "negative", "distance": "0"});
-        let depth_param = match pocket.depth {
-            Some(depth) => {
-                let p = params.add(format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1), depth)?;
-                extent["distance"] = json!(p.clone());
-                Some((p, depth))
-            }
-            None => {
-                extent["through_all"] = json!(true);
-                None
-            }
-        };
-        let def = json!({"type": "extrude", "name": name, "sketch": sketch_id, "operation": "cut", "targets": [body], "extent": extent, "profiles": {"type": "all"}});
-        let sizes: Vec<(String, f64)> = depth_param.into_iter().collect();
-        match add_sized_checked(def, &sizes, params)? {
-            Ok(()) => features.push(json!({"feature": name, "kind": "pocket", "depth_mm": pocket.depth.map(round_len)})),
-            Err(why) => {
-                step("timeline.delete", json!({"feature": sketch_id}))?;
-                features.push(json!({"feature": null, "kind": "pocket (not made)", "why": why}));
-            }
+        let sketch = plan_sketch(ctx, std::slice::from_ref(&pocket.lp), pocket.level, pocket.down);
+        // Cut from the face it opens from (`timeline.add`: a cut SolidCraft refuses, on
+        // second_box into a rounded body, is reported instead of ending the run; SolidCraft 0.54,
+        // decision 125).
+        let param = format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1);
+        let declared: Vec<Parameter> = pocket.depth.map(|d| length(&param, d, "pocket.depth")).into_iter().collect();
+        let extent = Extent { distance: declared.first().map(|p| Size::from(p.name.as_str())), direction: ExtentDirection::Negative };
+        let op = Op::Extrude { sketch, extent, operation: Operation::Cut };
+        match builder::run(params, body, feature(&name, op), declared)? {
+            Outcome::Made(_) => features.push(json!({"feature": name, "kind": "pocket", "depth_mm": pocket.depth.map(round_len)})),
+            Outcome::NoProfile => features.push(json!({"feature": null, "kind": "pocket (not made)", "why": "its sketch has no closed profile"})),
+            Outcome::Refused(why) => features.push(json!({"feature": null, "kind": "pocket (not made)", "why": why})),
+            Outcome::NoFace(_) | Outcome::Drilled => {}
         }
     }
-
     Ok(())
 }
 
@@ -981,33 +927,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         if g.r < 1e-3 {
             continue;
         }
-        let into = if g.down { -1.0 } else { 1.0 };
-        let starts: Vec<V3> = g.centers.iter().map(|c| world(ctx, *c, g.level)).collect();
-        let starts = onto_surface(body, &starts, geom::scale(ctx.prism.direction.d, into), (0.5 * ctx.settings.tolerance).max(1e-3))?;
-        // On a face of the rebuild, and with material just behind it (a point on an edge is
-        // "on" too, and SolidCraft drills only from inside a face).
-        let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(ctx.prism.direction.d, into * 0.01))).collect();
-        let inside = classify(body, &behind)?;
-        // Already drilled: no material at the centre, material all round it. A hole read on both
-        // sides of a slot it crosses is one hole, and the first piece drills through (golden
-        // clamp-block); the second is not a hole that failed.
-        if inside.iter().all(|c| c == "outside") {
-            let ring: Vec<V3> = behind
-                .iter()
-                .flat_map(|p| {
-                    let (x, y) = (ctx.prism.x_dir, ctx.prism.y_dir);
-                    let r = 1.3 * g.r;
-                    [geom::scale(x, r), geom::scale(x, -r), geom::scale(y, r), geom::scale(y, -r)].map(|v| geom::add(*p, v))
-                })
-                .collect();
-            if classify(body, &ring)?.iter().all(|c| c == "inside") {
-                continue;
-            }
-        }
-        if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
-            features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": format!("the face it starts on is not in the rebuild there, at {:?}", round3(starts[0]))}));
-            continue;
-        }
+        let d = ctx.prism.direction.d;
         // A countersink the sections can't see (its cone is neither wall nor cap): read from the
         // STL round each hole's mouth, the same at every hole of the group (golden
         // countersunk-strip).
@@ -1020,75 +940,64 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         } else {
             None
         };
-        let diameter = params.add(format!("hole_{n}_diameter"), 2.0 * g.r)?;
-        let depth = match g.depth {
-            Some(d) => Some(params.add(format!("hole_{n}_depth"), d)?),
-            None => None,
-        };
-        let mut hole = json!({"diameter": diameter, "targets": [body]});
-        if let Some(cs_d) = cs {
-            hole["type"] = json!("countersink");
-            hole["cs_diameter"] = json!(params.add(format!("hole_{n}_cs_diameter"), cs_d)?);
-        }
+        let p = |what: &str, value: f64, role: &str| length(&format!("hole_{n}_{what}"), value, role);
+        let mut declared = vec![p("diameter", 2.0 * g.r, "hole.diameter")];
+        declared.extend(g.depth.map(|v| p("depth", v, "hole.depth")));
+        declared.extend(cs.map(|v| p("cs_diameter", v, "hole.countersink_diameter")));
         if let Some((cb_r, cb_depth)) = g.cb {
-            hole["type"] = json!("counterbore");
-            hole["cb_diameter"] = json!(params.add(format!("hole_{n}_cb_diameter"), 2.0 * cb_r)?);
-            hole["cb_depth"] = json!(params.add(format!("hole_{n}_cb_depth"), cb_depth)?);
+            declared.extend([p("cb_diameter", 2.0 * cb_r, "hole.counterbore_diameter"), p("cb_depth", cb_depth, "hole.counterbore_depth")]);
         }
-        if let Some(depth) = &depth {
-            hole["depth"] = json!(depth);
-        }
-        let seed = match &g.pattern {
-            Pattern::Grid { seed, .. } | Pattern::Circular { seed, .. } => Some(*seed),
-            Pattern::Points if g.centers.len() == 1 => g.centers.first().copied(),
-            Pattern::Points => None,
-        };
-        let made = match seed {
-            Some(seed) => {
-                // On the rebuild's face, as the starts above are: SolidCraft 0.56 refuses a
-                // position on no face (the level can sit a hair off the face that was built:
-                // the user's perno stond and Dyson mount).
-                let at = world(ctx, seed, g.level);
-                let at = onto_surface(body, &[at], geom::scale(ctx.prism.direction.d, into), (0.5 * ctx.settings.tolerance).max(1e-3))?[0];
-                hole["position"] = json!(round3(at));
-                step("solid.hole", hole)?
+        let named = |what: &str| Size::Expr(param_name(&format!("hole_{n}_{what}")));
+        // Where the holes start: the pattern's seed, or each hole; the face they start on faces
+        // against the drill, and holes in no pattern are sketched on it.
+        let (at, pattern, face) = match &g.pattern {
+            Pattern::Grid { seed, dir1, count1, spacing1, dir2 } => {
+                declared.push(p("spacing_1", *spacing1, "pattern.spacing"));
+                declared.extend(dir2.map(|(_, _, sp2)| p("spacing_2", sp2, "pattern.spacing")));
+                let grid = program::Pattern::Grid {
+                    dir1: vector(ctx, *dir1),
+                    count1: *count1 as u32,
+                    spacing1: named("spacing_1"),
+                    dir2: dir2.map(|(d2, _, _)| vector(ctx, d2)),
+                    count2: dir2.map(|(_, c2, _)| c2 as u32),
+                    spacing2: dir2.map(|_| named("spacing_2")),
+                };
+                (vec![world(ctx, *seed, g.level)], Some(grid), None)
             }
-            None => {
-                // Holes in no pattern: one sketch of points on the face, one Hole feature.
-                let (plane, _) = face_or_plane(ctx, Some(body), g.level, g.down);
-                let sketch = Sketch::open(plane, &format!("Hole {n} points"))?;
-                let mut ids = Vec::new();
-                for c in &g.centers {
-                    let p = step("sketch.point", json!({"point": sketch.at(world(ctx, *c, g.level))}))?;
-                    ids.extend(p["created"]["points"].as_array().cloned().unwrap_or_default());
-                }
-                let (sketch_id, _) = sketch.finish()?;
-                hole["sketch"] = sketch_id;
-                hole["points"] = json!(ids);
-                step("solid.hole", hole)?
+            Pattern::Circular { seed, center, count } => {
+                let axis = Axis { origin: world(ctx, *center, g.level), dir: d };
+                (vec![world(ctx, *seed, g.level)], Some(program::Pattern::Circular { axis, count: *count as u32, angle: None }), None)
+            }
+            Pattern::Points if g.centers.len() == 1 => (vec![world(ctx, g.centers[0], g.level)], None, None),
+            Pattern::Points => {
+                let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
+                (g.centers.iter().map(|c| world(ctx, *c, g.level)).collect(), None, prism::cap_point(ctx.mesh, d, g.level, g.down, tol))
             }
         };
-        let hole_name = made["name"].clone();
-        features.push(json!({"feature": hole_name, "kind": if g.cb.is_some() { "counterbored hole" } else if cs.is_some() { "countersunk hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
-        match &g.pattern {
-            Pattern::Grid { dir1, count1, spacing1, dir2, .. } => {
-                let s1 = params.add(format!("hole_{n}_spacing_1"), *spacing1)?;
-                let mut args = json!({"features": [hole_name], "dir1": round3(vector(ctx, *dir1)), "count1": count1, "spacing1": s1});
-                if let Some((d2, c2, sp2)) = dir2 {
-                    let s2 = params.add(format!("hole_{n}_spacing_2"), *sp2)?;
-                    args["dir2"] = json!(round3(vector(ctx, *d2)));
-                    args["count2"] = json!(c2);
-                    args["spacing2"] = json!(s2);
+        let hole = program::Hole {
+            at,
+            direction: Some(geom::scale(d, if g.down { -1.0 } else { 1.0 })),
+            diameter: named("diameter"),
+            depth: g.depth.map(|_| named("depth")),
+            counterbore: g.cb.map(|_| program::Counterbore { diameter: named("cb_diameter"), depth: named("cb_depth") }),
+            countersink: cs.map(|_| program::Countersink { diameter: named("cs_diameter"), angle: 90.0.into() }),
+            tip_angle: None,
+            pattern,
+            plane: Some(level_frame(ctx, g.level, g.down)),
+            face,
+        };
+        let id = format!("Hole {n}");
+        let made = builder::run(params, body, Feature { name: None, ..feature(&id, Op::Hole(hole)) }, declared)?;
+        match made {
+            Outcome::Made(done) => {
+                features.push(json!({"feature": done.features[0], "kind": if g.cb.is_some() { "counterbored hole" } else if cs.is_some() { "countersunk hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
+                if let Some(copies) = done.features.get(1) {
+                    let kind = if matches!(g.pattern, Pattern::Circular { .. }) { "circular pattern" } else { "rectangular pattern" };
+                    features.push(json!({"feature": copies, "kind": kind}));
                 }
-                let made = step("solid.pattern.rectangular", args)?;
-                features.push(json!({"feature": made["name"], "kind": "rectangular pattern"}));
             }
-            Pattern::Circular { center, count, .. } => {
-                let axis = json!({"origin": round3(world(ctx, *center, g.level)), "dir": ctx.prism.direction.d});
-                let made = step("solid.pattern.circular", json!({"features": [hole_name], "axis": axis, "count": count}))?;
-                features.push(json!({"feature": made["name"], "kind": "circular pattern"}));
-            }
-            Pattern::Points => {}
+            Outcome::NoFace(at) => features.push(json!({"feature": null, "kind": "hole (not made)", "diameter_mm": round_len(2.0 * g.r), "count": g.centers.len(), "why": format!("the face it starts on is not in the rebuild there, at {:?}", round3(at))})),
+            Outcome::Drilled | Outcome::NoProfile | Outcome::Refused(_) => {}
         }
     }
 
@@ -1110,10 +1019,12 @@ pub fn build_fillets(
     features: &mut Vec<Value>,
 ) -> Result<(), String> {
     let try_one = |name: String, param: String, r: f64, edges: &[(P2, f64)], params: &mut Params| -> Result<Result<usize, String>, String> {
-        let radius = params.add(param, r)?;
-        let world: Vec<V3> = edges.iter().map(|(c, h)| round3(place(*c, *h))).collect();
-        let def = json!({"type": "fillet", "name": name, "body": body, "edges": world, "radius": radius});
-        Ok(add_sized_checked(def, &[(radius, r)], params)?.map(|()| world.len()))
+        let picks: Vec<EdgeRef> = edges.iter().map(|(c, h)| EdgeRef::Point(round3(place(*c, *h)))).collect();
+        let op = Op::Fillet(program::Fillet::new(picks, Size::Expr(param_name(&param))));
+        Ok(match builder::run(params, body, feature(&name, op), vec![length(&param, r, "fillet.radius")])? {
+            Outcome::Made(_) => Ok(edges.len()),
+            other => Err(refusal(other)),
+        })
     };
     for (k, g) in groups.iter().enumerate() {
         let name = format!("Fillet {}", k + 1);

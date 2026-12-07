@@ -1047,6 +1047,8 @@ pub struct Built {
     pub features: Vec<Value>,
     pub parameters: Vec<(String, f64)>,
     pub notes: Vec<String>,
+    /// The Program of the features the builder made, and what each made.
+    pub log: crate::builder::Log,
 }
 
 /// M1's exact rebuild: one fitted sketch and one symmetric extrude per slab.
@@ -1189,7 +1191,7 @@ fn build_slabs_with(ctx: &Context, safe: bool) -> Result<Built, PluginError> {
     if features.is_empty() {
         return Err(PluginError::Unsupported("no section of the STL had any material".into()));
     }
-    Ok(Built { body, features, parameters: Vec::new(), notes })
+    Ok(Built { body, features, parameters: Vec::new(), notes, log: crate::builder::Log::new(&ctx.settings.body_name, ctx.settings.tolerance) })
 }
 
 /// Lengths in replies and feature fields: to 1e-6 mm, the STL's own float precision.

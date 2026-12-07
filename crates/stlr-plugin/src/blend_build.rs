@@ -23,10 +23,12 @@ use stlr_core::faces::FaceModel;
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::profile::{self, P2};
+use stlr_core::program::{Chamfer, Corner, Fillet, Op, Setback};
 use stlr_core::recipe;
 use stlr_core::surface::Surface;
 
-use crate::features::{Params, add_sized_checked, step};
+use crate::builder::{self, Outcome};
+use crate::features::{Params, edges, feature, length, named, step};
 use crate::rebuild::{Context, StlBlends, round_len, round3};
 
 /// The face-model work all of a run's blend building may spend (shared by its calls), well
@@ -414,10 +416,10 @@ fn add(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, picks: &[V
         BlendKind::Fillet { r } => {
             count.0 += 1;
             let k = count.0;
-            let radius = params.add(format!("blend_round_{k}_radius"), r)?;
             let name = format!("Blend round {k}");
-            let mut def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "tangent_chain": false});
-            let mut sizes = vec![(radius.clone(), r)];
+            let radius = format!("blend_round_{k}_radius");
+            let mut declared = vec![length(&radius, r, "round.radius")];
+            let mut round = Fillet { tangent_chain: false, ..Fillet::new(edges(picks), named(&radius)) };
             // Setback corners among this group's fillets: G2 patches, set back as far as the
             // furthest the STL shows (near the seam a G2 patch is all but the fillet's cylinder,
             // which can grow into it, never short of it).
@@ -425,15 +427,15 @@ fn add(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, picks: &[V
             let mut setback = None;
             if let Some(far) = corners.iter().map(|s| s.distance).reduce(f64::max) {
                 let far = profile::snap(far, (0.05 * far).max(0.005));
-                let distance = params.add(format!("blend_round_{k}_setback"), far)?;
-                def["corner"] = json!("g2");
-                def["setbacks"] = json!(corners.iter().map(|s| json!({"vertex": round3(s.vertex), "distance": distance})).collect::<Vec<_>>());
-                sizes.push((distance, far));
+                let distance = format!("blend_round_{k}_setback");
+                declared.push(length(&distance, far, "round.setback"));
+                round.corner = Some(Corner::G2);
+                round.setbacks = corners.iter().map(|s| Setback { vertex: s.vertex, distance: named(&distance) }).collect();
                 setback = Some(far);
             }
-            Ok(match add_sized_checked(def, &sizes, params)? {
-                Ok(()) => Some(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(r), "edges": picks.len(), "setback_mm": setback.map(round_len)})),
-                Err(_) => {
+            Ok(match builder::run(params, body, feature(&name, Op::Fillet(round)), declared)? {
+                Outcome::Made(_) => Some(json!({"feature": name, "kind": "edge round", "radius_mm": round_len(r), "edges": picks.len(), "setback_mm": setback.map(round_len)})),
+                _ => {
                     count.0 -= 1;
                     None
                 }
@@ -442,15 +444,13 @@ fn add(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, picks: &[V
         BlendKind::VariableFillet { r1, r2 } => {
             count.0 += 1;
             let k = count.0;
-            let radius = params.add(format!("blend_round_{k}_radius"), r1)?;
-            let radius2 = params.add(format!("blend_round_{k}_radius_2"), r2)?;
             let name = format!("Blend round {k}");
-            let start = group.start.map(round3);
-            // As the timeline holds a variable fillet: its kind, second radius and start in `style`.
-            let def = json!({"type": "fillet", "name": name, "body": body, "edges": picks, "radius": radius, "style": {"type": "variable", "radius2": radius2, "start": start}, "tangent_chain": false});
-            Ok(match add_sized_checked(def, &[(radius, r1), (radius2, r2)], params)? {
-                Ok(()) => Some(json!({"feature": name, "kind": "variable edge round", "radius_mm": round_len(r1), "radius_2_mm": round_len(r2), "edges": picks.len()})),
-                Err(_) => {
+            let (radius, radius2) = (format!("blend_round_{k}_radius"), format!("blend_round_{k}_radius_2"));
+            let declared = vec![length(&radius, r1, "round.radius"), length(&radius2, r2, "round.radius")];
+            let round = Fillet { radius2: Some(named(&radius2)), start: group.start, tangent_chain: false, ..Fillet::new(edges(picks), named(&radius)) };
+            Ok(match builder::run(params, body, feature(&name, Op::Fillet(round)), declared)? {
+                Outcome::Made(_) => Some(json!({"feature": name, "kind": "variable edge round", "radius_mm": round_len(r1), "radius_2_mm": round_len(r2), "edges": picks.len()})),
+                _ => {
                     count.0 -= 1;
                     None
                 }
@@ -461,18 +461,17 @@ fn add(mesh: &Mesh, model: &FaceModel, found: &Blends, group: &Group, picks: &[V
             let k = count.1;
             // SolidCraft's first face is the one facing up most; `distance` is measured along it.
             let (first, second) = if (d1 - d2).abs() < 1e-9 { (d1, d2) } else { up_first(mesh, model, found, group, d1, d2) };
-            let distance = params.add(format!("blend_chamfer_{k}_distance"), first)?;
             let name = format!("Blend chamfer {k}");
-            let mut def = json!({"type": "chamfer", "name": name, "body": body, "edges": picks, "distance": distance, "tangent_chain": false});
-            let mut sizes = vec![(distance, first)];
+            let (distance, distance2) = (format!("blend_chamfer_{k}_distance"), format!("blend_chamfer_{k}_distance_2"));
+            let mut declared = vec![length(&distance, first, "chamfer.distance")];
+            let mut chamfer = Chamfer { tangent_chain: false, ..Chamfer::new(edges(picks), named(&distance)) };
             if (first - second).abs() > 1e-9 {
-                let d = params.add(format!("blend_chamfer_{k}_distance_2"), second)?;
-                def["distance2"] = json!(d);
-                sizes.push((d, second));
+                declared.push(length(&distance2, second, "chamfer.distance"));
+                chamfer.distance2 = Some(named(&distance2));
             }
-            Ok(match add_sized_checked(def, &sizes, params)? {
-                Ok(()) => Some(json!({"feature": name, "kind": "edge chamfer", "distance_mm": round_len(first), "distance_2_mm": round_len(second), "edges": picks.len()})),
-                Err(_) => {
+            Ok(match builder::run(params, body, feature(&name, Op::Chamfer(chamfer)), declared)? {
+                Outcome::Made(_) => Some(json!({"feature": name, "kind": "edge chamfer", "distance_mm": round_len(first), "distance_2_mm": round_len(second), "edges": picks.len()})),
+                _ => {
                     count.1 -= 1;
                     None
                 }

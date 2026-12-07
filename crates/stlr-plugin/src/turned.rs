@@ -6,10 +6,12 @@ use serde_json::json;
 use stlr_core::fit;
 use stlr_core::geom::{self, V3};
 use stlr_core::profile::{self, Loop, P2, Seg};
+use stlr_core::program::{self, Plane, WorldPlane};
 use stlr_core::recipe::{self, FilletGroup, Options};
 use stlr_core::revolve::{self, Axis};
 
-use crate::features::{self, Params, Sketch, step};
+use crate::builder::{self, Outcome};
+use crate::features::{self, Params, step};
 use crate::host;
 use crate::rebuild::{Built, Context, round3};
 
@@ -115,6 +117,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     // The profile from the faces that turn about the axis (WP2.3): exact, and blind to holes,
     // lugs and flats. The sections' vote is the fallback.
     let mut notes = Vec::new();
+    let mut params = Params::new(&ctx.settings.body_name, ctx.settings.tolerance);
     let same = |a: &[Loop], b: &[Loop]| a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same(y, options.same)));
     let voted = revolve::majority(&halves, options.same).and_then(|(b, v)| halves.get(b).cloned().map(|h| (h, v)));
     // The sections across the axis: for joining rings the faces give apart, and for the holes.
@@ -128,7 +131,8 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             let agree = halves.iter().filter(|x| same(x, &h)).count();
             let agreed = format!("faces ({agree} of {} sections agree)", halves.len());
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-            let r = revolve_profile(ctx, &frame, &h)?;
+            let mark = params.mark();
+            let r = revolve_profile(ctx, &frame, &h, &mut params)?;
             if r.bodies.len() == 1 {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true}))?;
                 from_faces = Some((h, r, agreed));
@@ -136,7 +140,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                 // Rings joined by material that doesn't turn (spokes, webs): joined by the STL's
                 // own sections across the axis where they cross the gap between the rings.
                 let joined = match &sections {
-                    Ok(secs) => bridge(ctx, secs, &h, &frame, &r.bodies, false)?,
+                    Ok(secs) => bridge(ctx, secs, &h, &frame, &r.bodies, false, &mut params)?,
                     Err(_) => None,
                 };
                 match joined {
@@ -148,6 +152,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                     }
                     None => {
                         step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+                        params.restore(mark);
                         notes.push(format!("the faces give {} separate rings, and no section across the axis joins them: the profile was voted from sections", r.bodies.len()));
                     }
                 }
@@ -158,7 +163,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     let (half, revolved, agreed_by) = match (from_faces, voted) {
         (Some(x), _) => x,
         (None, Some((h, v))) => {
-            let r = revolve_profile(ctx, &frame, &h)?;
+            let r = revolve_profile(ctx, &frame, &h, &mut params)?;
             (h, r, format!("{v} of {}", halves.len()))
         }
         (None, None) => return Err("no profile: none from the faces, and no section through the axis could be read".into()),
@@ -180,7 +185,6 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     if dof != 0 && !crate::features::loose() {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
-    let mut params = Params(Vec::new());
     features::build_fillets(ctx, &fillets, &|c, _| place(c), &mut params, &body, &mut features_out)?;
     build_chamfers(&chamfers, &|c| place(c), &mut params, &body, &mut features_out)?;
 
@@ -190,7 +194,8 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     if let (Ok(secs), true, true) = (&sections, faces_used, bridges_none) {
         let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
         let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-        let made = bridge(ctx, secs, &half, &frame, std::slice::from_ref(&body), true)?.unwrap_or_default();
+        let mark = params.mark();
+        let made = bridge(ctx, secs, &half, &frame, std::slice::from_ref(&body), true, &mut params)?.unwrap_or_default();
         let better = !made.is_empty() && {
             let after = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             score(&after) < score(&before)
@@ -200,6 +205,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             features_out.extend(made);
         } else {
             step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
+            params.restore(mark);
             if !made.is_empty() {
                 notes.push(format!("{} section(s) across the axis with material between the profile's walls were tried and taken out again: no closer to the STL", made.len()));
             }
@@ -222,7 +228,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
             // ramp or a twist are not prisms, and a prism for them can add more than it fixes.
             let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-            let (kept_features, kept_params) = (features_out.len(), params.0.len());
+            let (kept_features, kept_params) = (features_out.len(), params.mark());
             let lug_heights = bump_heights(&halves, &half, band.max(options.same));
             build_lugs(ctx, &sections, &lug_heights, axis_uv, origin, &half, options, band, &projected, &mut params, &body, &mut features_out, &mut notes)?;
             if features_out.len() > kept_features {
@@ -230,7 +236,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
                 if score(&after) >= score(&before) {
                     step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                     features_out.truncate(kept_features);
-                    params.0.truncate(kept_params);
+                    params.restore(kept_params);
                     notes.push(format!(
                         "material inside the bore (lugs) was tried as straight extrudes and taken out again: it made the rebuild further from the STL on average ({:.4} mm against {:.4} mm), so it is not a straight prism",
                         score(&after),
@@ -251,7 +257,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         host::progress(0.8, "Rounding and chamfering edges");
         let before = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
         let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-        let (kept_features, kept_params, kept_notes) = (features_out.len(), params.0.len(), notes.len());
+        let (kept_features, kept_params, kept_notes) = (features_out.len(), params.mark(), notes.len());
         let made = crate::blend_build::build(ctx, &mut params, &body, &mut features_out, &mut notes)?;
         let keep = features_out.len() > kept_features && {
             let after = crate::rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
@@ -271,10 +277,10 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
         } else {
             step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
             features_out.truncate(kept_features);
-            params.0.truncate(kept_params);
+            params.restore(kept_params);
         }
     }
-    Ok(Built { body, features: features_out, parameters: params.0, notes })
+    Ok(Built { body, features: features_out, parameters: params.0, notes, log: params.1 })
 }
 
 /// The half profile from the faces turning about the axis: loops that are apart revolve into
@@ -311,7 +317,7 @@ struct Revolved {
 
 /// Revolves `half` about the axis: its rounded corners taken out for Fillet features, its values
 /// snapped to round numbers.
-fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, String> {
+fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params) -> Result<Revolved, String> {
     let (origin, d, ex, options, band, positions) = (f.origin, f.d, f.ex, f.options, f.band, f.positions);
     let mut loops = Vec::new();
     let mut fillets = Vec::new();
@@ -354,26 +360,40 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, 
     // The profile sketch, on the world plane through the axis when there is one.
     host::progress(0.45, "Revolving the profile");
     let at_origin = origin.iter().all(|v| *v == 0.0);
-    let plane = match (at_origin, world_axis(d), world_axis(ex)) {
-        (true, Some(a), Some(b)) => {
-            let mut names = [a, b];
-            names.sort_unstable();
-            json!(format!("{}{}", names[0], names[1]))
-        }
-        _ => json!({"origin": round3(origin), "x_dir": ex, "y_dir": d}),
+    let world = match (at_origin, world_axis(d), world_axis(ex)) {
+        (true, Some(a), Some(b)) => match if a < b { (a, b) } else { (b, a) } {
+            ("X", "Y") => Some(WorldPlane::XY),
+            ("X", "Z") => Some(WorldPlane::XZ),
+            _ => Some(WorldPlane::YZ),
+        },
+        _ => None,
     };
-    let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
-    let sketch = Sketch::open(plane, "Profile")?;
-    for lp in &loops {
-        sketch.draw_mapped(lp, &place)?;
-    }
-    let (sketch_id, sketch_dof) = sketch.finish()?;
-    let made = step(
-        "solid.revolve",
-        json!({"sketch": sketch_id, "axis": axis_arg(origin, d), "operation": "new", "body_name": ctx.settings.body_name, "name": "Revolve"}),
-    )?;
-    let bodies: Vec<String> = made["created_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    Ok(Revolved { loops, fillets, chamfers, sketch_dof, feature: made["name"].clone(), bodies })
+    let sketch = match world {
+        Some(w) => {
+            // The world plane's frame shares the profile frame's axes: the points' coordinates
+            // swap or change sign, exactly.
+            let (_, x, y) = w.axes();
+            let place = |p: P2| geom::add(origin, geom::add(geom::scale(ex, p[0]), geom::scale(d, p[1])));
+            let to = |p: P2| [geom::dot(place(p), x), geom::dot(place(p), y)];
+            let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
+            let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
+            program::Sketch { name: Some("Profile".into()), plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| features::curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new() }
+        }
+        None => program::Sketch {
+            name: Some("Profile".into()),
+            plane: Plane::Frame { origin, x_dir: ex, y_dir: d },
+            face: None,
+            loops: loops.iter().map(|lp| features::curves(lp, &|p| p, false)).collect(),
+            dimensions: Vec::new(),
+            constraints: Vec::new(),
+        },
+    };
+    let op = program::Op::Revolve { sketch, axis: program::Axis { origin, dir: d }, angle: None, symmetric: false, operation: program::Operation::New };
+    let Outcome::Made(done) = builder::run(params, &ctx.settings.body_name, features::feature("Revolve", op), Vec::new())? else {
+        return Err("the profile could not be revolved".to_string());
+    };
+    let feature = done.features.first().cloned().unwrap_or_default();
+    Ok(Revolved { loops, fillets, chamfers, sketch_dof: done.dof, feature, bodies: done.bodies })
 }
 
 /// The profile's chamfers as Chamfer features, one per size, each through a safe trial. One
@@ -382,22 +402,15 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop]) -> Result<Revolved, 
 fn build_chamfers(groups: &[FilletGroup], place: &dyn Fn(P2) -> V3, params: &mut Params, body: &str, features: &mut Vec<serde_json::Value>) -> Result<(), String> {
     for (k, g) in groups.iter().enumerate() {
         let name = format!("Chamfer {}", k + 1);
-        let distance = params.add(format!("chamfer_{}_distance", k + 1), g.r)?;
+        let distance = format!("chamfer_{}_distance", k + 1);
         let world: Vec<V3> = g.edges.iter().map(|(c, _)| round3(place(*c))).collect();
-        let def = json!({"type": "chamfer", "name": name, "body": body, "edges": world, "distance": distance});
-        match features::add_sized_checked(def, &[(distance, g.r)], params)? {
-            Ok(()) => features.push(json!({"feature": name, "kind": "chamfer", "distance_mm": crate::rebuild::round_len(g.r), "edges": world.len()})),
-            Err(why) => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": crate::rebuild::round_len(g.r), "why": format!("chamfer: {why}"), "corners": g.edges.iter().map(|(c, _)| [crate::rebuild::round_len(c[0]), crate::rebuild::round_len(c[1])]).collect::<Vec<_>>()})),
+        let chamfer = program::Chamfer::new(features::edges(&world), features::named(&distance));
+        match builder::run(params, body, features::feature(&name, program::Op::Chamfer(chamfer)), vec![features::length(&distance, g.r, "chamfer.distance")])? {
+            Outcome::Made(_) => features.push(json!({"feature": name, "kind": "chamfer", "distance_mm": crate::rebuild::round_len(g.r), "edges": world.len()})),
+            other => features.push(json!({"feature": null, "kind": "fillet (not made)", "radius_mm": crate::rebuild::round_len(g.r), "why": format!("chamfer: {}", features::refusal(other)), "corners": g.edges.iter().map(|(c, _)| [crate::rebuild::round_len(c[0]), crate::rebuild::round_len(c[1])]).collect::<Vec<_>>()})),
         }
     }
     Ok(())
-}
-
-fn axis_arg(origin: V3, d: V3) -> serde_json::Value {
-    match (origin.iter().all(|v| *v == 0.0), world_axis(d)) {
-        (true, Some(name)) => json!(name),
-        _ => json!({"origin": round3(origin), "dir": d}),
-    }
 }
 
 /// Joins the separate bodies a revolve of rings made (`bodies`) with the STL's own sections
@@ -405,7 +418,7 @@ fn axis_arg(origin: V3, d: V3) -> serde_json::Value {
 /// web) is extruded through its height and joined to them all. The features made, when the
 /// bodies end as one; `None` (with nothing undone: the caller restores) when they don't, or the
 /// sections aren't along the axis.
-fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Frame, bodies: &[String], all: bool) -> Result<Option<Vec<serde_json::Value>>, String> {
+fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Frame, bodies: &[String], all: bool, params: &mut Params) -> Result<Option<Vec<serde_json::Value>>, String> {
     let prism = ctx.prism;
     if geom::dot(prism.direction.d, f.d) < 1.0 - 1e-9 {
         return Ok(None);
@@ -434,20 +447,16 @@ fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Fr
         if !in_gap {
             continue;
         }
-        let origin = round3(geom::scale(prism.direction.d, 0.5 * (sec.from + sec.to)));
         let name = format!("Bridge {}", made.len() + 1);
-        let sketch = Sketch::open(json!({"origin": origin, "x_dir": prism.x_dir, "y_dir": prism.y_dir}), &format!("{name} sketch"))?;
-        for lp in &sec.loops {
-            sketch.draw(ctx, lp, 0.5 * (sec.from + sec.to))?;
-        }
-        let (sketch_id, _) = sketch.finish()?;
-        let joined = step(
-            "solid.extrude",
-            json!({"sketch": sketch_id, "distance": crate::rebuild::round_len(sec.to - sec.from), "direction": "symmetric", "operation": "join", "targets": left, "name": name}),
-        )?;
-        let removed: Vec<&str> = joined["removed_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str()).collect()).unwrap_or_default();
-        left.retain(|b| !removed.contains(&b.as_str()));
-        made.push(json!({"feature": joined["name"], "kind": "bridge (section across the axis)", "slab": i + 1, "from_mm": crate::rebuild::round_len(sec.from), "to_mm": crate::rebuild::round_len(sec.to)}));
+        let op = program::Op::Extrude {
+            sketch: features::plan_sketch_on(ctx, &sec.loops, 0.5 * (sec.from + sec.to)),
+            extent: program::Extent { distance: Some(crate::rebuild::round_len(sec.to - sec.from).into()), direction: program::ExtentDirection::Symmetric },
+            operation: program::Operation::Join,
+        };
+        // On several bodies, made outright and merging them; on one, a trial.
+        let Outcome::Made(joined) = builder::run_on(params, &left, features::feature(&name, op), Vec::new())? else { continue };
+        left.retain(|b| !joined.removed.contains(b));
+        made.push(json!({"feature": joined.features[0], "kind": "bridge (section across the axis)", "slab": i + 1, "from_mm": crate::rebuild::round_len(sec.from), "to_mm": crate::rebuild::round_len(sec.to)}));
     }
     Ok((all || left.len() == 1).then_some(made))
 }
@@ -610,15 +619,12 @@ fn build_lug_set(
         && angles.windows(2).all(|w| ((w[1] - w[0]) - pitch).abs() < 0.01)
         && angles.first().zip(angles.last()).is_some_and(|(a, b)| ((a + std::f64::consts::TAU - b) - pitch).abs() < 0.01);
     let e = geom::add(geom::scale(ctx.prism.x_dir, mid.cos()), geom::scale(ctx.prism.y_dir, mid.sin()));
-    let place = |p: P2| geom::add(origin, geom::add(geom::scale(e, p[0]), geom::scale(d, p[1])));
     let (name, param) = if k == 0 { ("Lug".to_string(), "lug_angle".to_string()) } else { (format!("Lug {}", k + 1), format!("lug_{}_angle", k + 1)) };
     let deg = profile::snap_steps(width.to_degrees(), 0.05, &[5.0, 1.0, 0.5, 0.1, 0.01]);
-    step("parameters.add", json!({"name": param, "expression": format!("{deg} deg")}))?;
-    params.0.push((param.clone(), deg));
-    let axis_arg = match world_axis(d) {
-        Some(name) if origin.iter().all(|v| *v == 0.0) => json!(name),
-        _ => json!({"origin": round3(origin), "dir": d}),
-    };
+    // The angle parameter: brought by the first revolve made, used by the second as named then.
+    let mut declared = vec![features::angle(&param, deg, "revolve.angle")];
+    let mut angle = features::named(&param);
+    let axis = program::Axis { origin, dir: d };
     // A bump inside the profile's material is where the section has less (a slot through a
     // ring, the user's HYDRO_4): cut, not joined.
     let (cuts, joins): (Vec<&Loop>, Vec<&Loop>) = bumps.iter().partition(|b| profile_loops.iter().any(|r| r.contains(b.interior_point())));
@@ -632,21 +638,29 @@ fn build_lug_set(
             continue;
         }
         let name = if cut { format!("{name} slot") } else { name.clone() };
-        let sketch = Sketch::open(json!({"origin": round3(origin), "x_dir": e, "y_dir": d}), &format!("{name} sketch"))?;
-        for b in &group {
-            sketch.draw_mapped(b, &place)?;
+        let sketch = program::Sketch {
+            name: None,
+            plane: Plane::Frame { origin, x_dir: e, y_dir: d },
+            face: None,
+            loops: group.iter().map(|b| features::curves(b, &|p| p, false)).collect(),
+            dimensions: Vec::new(),
+            constraints: Vec::new(),
+        };
+        let operation = if cut { program::Operation::Cut } else { program::Operation::Join };
+        let op = program::Op::Revolve { sketch, axis: axis.clone(), angle: Some(angle.clone()), symmetric: true, operation };
+        // Made outright, as a revolve always is: one SolidCraft refuses ends the run.
+        let Outcome::Made(made) = builder::run(params, body, features::feature(&name, op), std::mem::take(&mut declared))? else { continue };
+        if let Some(used) = params.1.made.last().and_then(|m| m.parameters.first()) {
+            angle = features::named(used);
         }
-        let (sketch_id, _) = sketch.finish()?;
-        let op = if cut { "cut" } else { "join" };
-        let made = step(
-            "solid.revolve",
-            json!({"sketch": sketch_id, "axis": axis_arg, "angle": param, "direction": "symmetric", "operation": op, "targets": [body], "name": name}),
-        )?;
         let kind = if cut { "slot (partial revolve cut)" } else { "lug (partial revolve)" };
-        features_out.push(json!({"feature": made["name"], "kind": kind, "angle_deg": deg, "count": if even { equal.len() } else { 1 }, "at_deg": crate::rebuild::round_len(mid.to_degrees()), "profile": group.iter().map(describe_loop).collect::<Vec<_>>()}));
+        features_out.push(json!({"feature": made.features[0], "kind": kind, "angle_deg": deg, "count": if even { equal.len() } else { 1 }, "at_deg": crate::rebuild::round_len(mid.to_degrees()), "profile": group.iter().map(describe_loop).collect::<Vec<_>>()}));
         if even {
-            let pattern = step("solid.pattern.circular", json!({"features": [made["name"]], "axis": axis_arg, "count": equal.len()}))?;
-            features_out.push(json!({"feature": pattern["name"], "kind": "circular pattern"}));
+            let copies = program::Pattern::Circular { axis: axis.clone(), count: equal.len() as u32, angle: None };
+            let op = program::Op::Pattern(program::Copies { features: vec![params.1.made.last().map(|m| m.id.clone()).unwrap_or_default()], pattern: copies });
+            if let Outcome::Made(pattern) = builder::run(params, body, program::Feature { name: None, ..features::feature(&format!("{name} pattern"), op) }, Vec::new())? {
+                features_out.push(json!({"feature": pattern.features[0], "kind": "circular pattern"}));
+            }
         } else if sectors.len() > 1 {
             notes.push(format!("{} lugs were found but are not equal and evenly spaced; only one was built", sectors.len()));
         }

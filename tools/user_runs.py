@@ -38,8 +38,9 @@ def main():
     ap.add_argument("--csv", default=os.path.join(OUT, "runs.csv"))
     ap.add_argument("--label", default="")
     ap.add_argument("--tolerance", default=None)
+    ap.add_argument("--runs", default=os.path.join(OUT, "runs"), help="the folder for each run's reply, script and design (another one lets two sets run at once)")
     a = ap.parse_args()
-    runs = os.path.join(OUT, "runs")
+    runs = a.runs
     os.makedirs(runs, exist_ok=True)
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     cli_path = os.environ.get("SOLIDCRAFT_CLI") or "default (see tools/rebuild.py)"

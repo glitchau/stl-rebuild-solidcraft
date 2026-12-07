@@ -654,19 +654,19 @@ pub fn build(ctx: &Context, others: &[Direction], allow_open: bool) -> Result<Bu
     let body = main.body.clone();
     let features_out = main.features;
     let mut notes = main.notes;
-    let params = Params(main.parameters);
+    let params = Params(main.parameters, main.log);
     notes.push(format!("built from the {} side first", axis_name(ctx.prism.direction.d)));
     if open > 0 {
         notes.push(format!("{open} slab(s) of the main side had sections that would not close and were left out"));
     }
 
-    let mut built = Built { body, features: features_out, parameters: params.0, notes };
+    let mut built = Built { body, features: features_out, parameters: params.0, notes, log: params.1 };
     add_sides(ctx, &mut built, others)?;
     if ctx.rounds && ctx.settings.round_edges {
-        let mut params = Params(std::mem::take(&mut built.parameters));
+        let mut params = Params(std::mem::take(&mut built.parameters), built.log.clone());
         crate::blend_build::build(ctx, &mut params, &built.body, &mut built.features, &mut built.notes)?;
         crate::rounds::build(ctx, &mut params, &built.body, &mut built.features, &mut built.notes)?;
-        built.parameters = params.0;
+        (built.parameters, built.log) = (params.0, params.1);
     }
     Ok(built)
 }
@@ -679,7 +679,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
     let body = built.body.clone();
     let mut features_out = std::mem::take(&mut built.features);
     let mut notes = std::mem::take(&mut built.notes);
-    let mut params = Params(std::mem::take(&mut built.parameters));
+    let mut params = Params(std::mem::take(&mut built.parameters), built.log.clone());
     let mut current = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
     for dir in others {
         let name = axis_name(dir.d);
@@ -798,7 +798,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             notes.push(format!("the {name} side's openings were not tried: the run was near its fuel limit"));
         } else if !(found.holes.is_empty() && found.pockets.is_empty()) {
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
-            let (kept_features, kept_params) = (features_out.len(), params.0.len());
+            let (kept_features, kept_params) = (features_out.len(), params.mark());
             features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;
             features::build_holes(&side_ctx, &found.holes, &mut params, &body, &mut features_out)?;
             let after = match rebuild::check_quick(ctx.mesh, &body, tol) {
@@ -809,7 +809,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             let Some(after) = after else {
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 features_out.truncate(kept_features);
-                params.0.truncate(kept_params);
+                params.restore(kept_params);
                 notes.push(format!("openings from the {name} side were taken out again: with them the body has {}", rebuild::TOO_MANY_FACES));
                 continue;
             };
@@ -821,7 +821,7 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
                 step("edit.restore_checkpoint", json!({"checkpoint": checkpoint}))?;
                 let tried: Vec<String> = features_out[kept_features..].iter().map(|f| f["kind"].as_str().unwrap_or("feature").to_string() + f["why"].as_str().map(|w| format!(" ({w})")).unwrap_or_default().as_str()).collect();
                 features_out.truncate(kept_features);
-                params.0.truncate(kept_params);
+                params.restore(kept_params);
                 notes.push(format!(
                     "openings from the {name} side ({}) were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways {:.3} mm before, {:.3} mm after)",
                     if tried.is_empty() { "none made".to_string() } else { tried.join(", ") },
@@ -831,6 +831,6 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             }
         }
     }
-    *built = Built { body, features: features_out, parameters: params.0, notes };
+    *built = Built { body, features: features_out, parameters: params.0, notes, log: params.1 };
     Ok(())
 }
