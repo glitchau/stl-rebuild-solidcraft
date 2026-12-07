@@ -465,7 +465,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 | 2 | P1 | **Done (decision 161).** **No refusals** (decision 157). Every refusal becomes the best partial build, with notes on what is still wrong (where, what kind, how far off). A work budget stops trying improvements with headroom left under the fuel cap and keeps the best build so far. Commands SolidCraft may refuse run only as trials. | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each come back with a body and notes; no golden or user-STL run ends without a body; no golden gets worse. |
 | 3 | P1 | **Paused (decision 164) until Phase 4:** native cut (162) and wall snapping (163) built and measured, both off; WP2.4 has almost no cases. **Outlines from faces** (WP2.1, WP2.2, WP2.4). Each slab's outline and each side's outline are traced from the wall faces; levels come from caps and blend supports; sampled sections stay as the fallback. | M + M + S | enclosure-lid's base is 80 × 50; keyed-pulley matches; the Dyson mount's "Z side not read" note is gone; 20mm's and 18 DP's curved walls are no longer stair steps; host calls and fuel per part are down (arch-rack under 0.8e11); the side-built STLs' area share drops; no golden regresses. |
 | 4 | P2 | **Done (decision 165): 7 of 16 match.** **Golden tier C** (parts 81–96, G1) defined and frozen, before the feature work it measures. Can run alongside 1–3. | S–M | 16 parts frozen in `golden/originals`; their results in REPORT.md. |
-| 5 | P2 | **Program and one builder** (WP4.1–4.3). | L | As D1's Phase 4 gate. |
+| 5 | P2 | **Program and one builder** (WP4.1–4.3). WP4.1 done (decision 166); WP4.2 next. | L | As D1's Phase 4 gate. |
 | 6 | P2 | **New feature types, built through the Program:** draft (WP6.1), shell (WP6.2), hole stacks (counterbore, countersink, drill point: WP6.3 without threads), side features (WP6.4), turned features about tilted axes (HYDRO_1's branches). | L | drafted-boss and enclosure-lid match; tier C ≥ 75%; HYDRO_1 builds its branches. |
 | 7 | P2 | **Residual loop** (WP7.1–7.3). | L | As D1's Phase 7 gate, measured by area. |
 | 8 | P2 | **Blend order** R2–R7 (WP3.2); the turned route's leftovers (WP2.3: HYDRO_6_1's lugs and windows). | M | As in D5 and D4. |
@@ -1766,3 +1766,8 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - Parts 81–96 (draft, shell, ribs, bosses, hole stacks, tapped and external threads, partial bolt circle, slot row, mirror, O-ring groove, circlip groove, keyway, side step, boss on a slope) frozen; 7 of 16 match, 82 of 96 overall.
 - Two ended runs without a body; the slab fallback now checks every section for a closed region and joins as trials, so every golden returns a body.
 - Next: item 5, the Program and one builder.
+
+### 2026-12-08: the Program schema (WP4.1 done, decision 166)
+
+- `stlr_core::program`: `stl-rebuild.program/1` as serde types (extrude with new/join/cut/trim, revolve, hole with stacks and patterns, fillet, chamfer), `Program::check`, and `schemas/program-1.schema.json`; six round-trip and check tests. Nothing uses it yet.
+- Next: WP4.2, the routes produce Programs and one builder runs them, with golden results unchanged.

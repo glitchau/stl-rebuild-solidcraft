@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stl-rebuild.program/1",
+  "title": "STL Rebuild Program",
+  "description": "The feature tree a rebuild makes, as data (PLAN.md E14, WP4.1). Edges and faces are named by geometry and resolved when built. A size is a number (mm, or degrees for angles) or an expression over the parameters. stlr_core::program::Program::check holds what this schema can't say: unique ids, `after` naming earlier features, names in expressions being parameters, closed loops, dimensions on curves that exist, only the first feature making the body.",
+  "type": "object",
+  "required": ["schema", "body_name"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "stl-rebuild.program/1"},
+    "units": {"const": "mm", "default": "mm"},
+    "body_name": {"type": "string"},
+    "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
+    "features": {"type": "array", "items": {"$ref": "#/$defs/feature"}},
+    "leftovers": {"type": "array", "items": {"$ref": "#/$defs/leftover"}}
+  },
+  "$defs": {
+    "p2": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+    "p3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "size": {"oneOf": [{"type": "number"}, {"type": "string", "minLength": 1}]},
+    "count": {"type": "integer", "minimum": 1},
+    "parameter": {
+      "type": "object",
+      "required": ["name", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "value": {"type": "number"},
+        "role": {"type": "string", "description": "What it measures, such as outline.length or fillet.radius."},
+        "comment": {"type": "string"}
+      }
+    },
+    "axis": {
+      "type": "object",
+      "required": ["origin", "dir"],
+      "additionalProperties": false,
+      "properties": {"origin": {"$ref": "#/$defs/p3"}, "dir": {"$ref": "#/$defs/p3"}}
+    },
+    "plane": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["world", "offset"],
+          "additionalProperties": false,
+          "properties": {"world": {"enum": ["XY", "XZ", "YZ"]}, "offset": {"$ref": "#/$defs/size"}}
+        },
+        {
+          "type": "object",
+          "required": ["origin", "x_dir", "y_dir"],
+          "additionalProperties": false,
+          "properties": {"origin": {"$ref": "#/$defs/p3"}, "x_dir": {"$ref": "#/$defs/p3"}, "y_dir": {"$ref": "#/$defs/p3"}}
+        }
+      ]
+    },
+    "curve": {
+      "oneOf": [
+        {"type": "object", "required": ["line"], "additionalProperties": false,
+         "properties": {"line": {"type": "array", "items": {"$ref": "#/$defs/p2"}, "minItems": 2, "maxItems": 2}}},
+        {"type": "object", "required": ["arc"], "additionalProperties": false,
+         "properties": {"arc": {"type": "object", "required": ["center", "radius", "start", "end", "ccw"], "additionalProperties": false,
+                                "properties": {"center": {"$ref": "#/$defs/p2"}, "radius": {"type": "number", "exclusiveMinimum": 0},
+                                               "start": {"$ref": "#/$defs/p2"}, "end": {"$ref": "#/$defs/p2"}, "ccw": {"type": "boolean"}}}}},
+        {"type": "object", "required": ["circle"], "additionalProperties": false,
+         "properties": {"circle": {"type": "object", "required": ["center", "radius"], "additionalProperties": false,
+                                   "properties": {"center": {"$ref": "#/$defs/p2"}, "radius": {"type": "number", "exclusiveMinimum": 0}}}}}
+      ]
+    },
+    "dimension": {
+      "type": "object",
+      "required": ["name", "type", "curve"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "The parameter that drives it."},
+        "type": {"enum": ["length", "radius", "diameter", "distance", "angle"]},
+        "curve": {"type": "integer", "minimum": 0, "description": "Counted over the sketch's loops in order."},
+        "to": {"type": "integer", "minimum": 0}
+      }
+    },
+    "constraint": {
+      "oneOf": [
+        {"type": "object", "required": ["symmetric"], "additionalProperties": false,
+         "properties": {"symmetric": {"type": "object", "required": ["curves", "about"], "additionalProperties": false,
+                                      "properties": {"curves": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+                                                     "about": {"enum": ["x_axis", "y_axis"]}}}}},
+        {"type": "object", "required": ["horizontal"], "additionalProperties": false, "properties": {"horizontal": {"type": "integer", "minimum": 0}}},
+        {"type": "object", "required": ["vertical"], "additionalProperties": false, "properties": {"vertical": {"type": "integer", "minimum": 0}}},
+        {"type": "object", "required": ["equal"], "additionalProperties": false,
+         "properties": {"equal": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}}}
+      ]
+    },
+    "sketch": {
+      "type": "object",
+      "required": ["plane", "loops"],
+      "additionalProperties": false,
+      "properties": {
+        "plane": {"$ref": "#/$defs/plane"},
+        "loops": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/curve"}}},
+        "dimensions": {"type": "array", "items": {"$ref": "#/$defs/dimension"}},
+        "constraints": {"type": "array", "items": {"$ref": "#/$defs/constraint"}}
+      }
+    },
+    "operation": {"enum": ["new", "join", "cut", "trim"], "description": "trim: cut away what lies outside the sketch's regions, over the extent."},
+    "edge": {
+      "oneOf": [
+        {"type": "object", "required": ["sharp_edge"], "additionalProperties": false,
+         "properties": {"sharp_edge": {"type": "array", "items": {"$ref": "#/$defs/p3"}, "minItems": 2, "maxItems": 2}}},
+        {"type": "object", "required": ["point"], "additionalProperties": false, "properties": {"point": {"$ref": "#/$defs/p3"}}}
+      ]
+    },
+    "pattern": {
+      "oneOf": [
+        {"type": "object", "required": ["type", "dir1", "count1", "spacing1"], "additionalProperties": false,
+         "properties": {"type": {"const": "grid"}, "dir1": {"$ref": "#/$defs/p3"}, "count1": {"$ref": "#/$defs/count"}, "spacing1": {"$ref": "#/$defs/size"},
+                        "dir2": {"$ref": "#/$defs/p3"}, "count2": {"$ref": "#/$defs/count"}, "spacing2": {"$ref": "#/$defs/size"}}},
+        {"type": "object", "required": ["type", "axis", "count"], "additionalProperties": false,
+         "properties": {"type": {"const": "circular"}, "axis": {"$ref": "#/$defs/axis"}, "count": {"type": "integer", "minimum": 2}, "angle": {"$ref": "#/$defs/size"}}}
+      ]
+    },
+    "feature": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "after": {"type": "array", "items": {"type": "string"}},
+        "kind": {"enum": ["extrude", "revolve", "hole", "fillet", "chamfer"]},
+        "explains": {"type": "object", "required": ["faces", "area_mm2"], "additionalProperties": false,
+                     "properties": {"faces": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "area_mm2": {"type": "number"}}},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1, "default": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "extrude"}}},
+         "then": {"required": ["sketch", "extent", "operation"],
+                  "properties": {"sketch": {"$ref": "#/$defs/sketch"}, "operation": {"$ref": "#/$defs/operation"},
+                                 "extent": {"type": "object", "required": ["direction"], "additionalProperties": false,
+                                            "properties": {"distance": {"$ref": "#/$defs/size", "description": "Left out: through all."},
+                                                           "direction": {"enum": ["positive", "negative", "symmetric"]}}}}}},
+        {"if": {"properties": {"kind": {"const": "revolve"}}},
+         "then": {"required": ["sketch", "axis", "operation"],
+                  "properties": {"sketch": {"$ref": "#/$defs/sketch"}, "axis": {"$ref": "#/$defs/axis"}, "operation": {"$ref": "#/$defs/operation"},
+                                 "angle": {"$ref": "#/$defs/size", "description": "Left out: a full turn."}}}},
+        {"if": {"properties": {"kind": {"const": "hole"}}},
+         "then": {"required": ["at", "diameter"],
+                  "properties": {"at": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/p3"}}, "direction": {"$ref": "#/$defs/p3"},
+                                 "diameter": {"$ref": "#/$defs/size"}, "depth": {"$ref": "#/$defs/size", "description": "Left out: through all."},
+                                 "counterbore": {"type": "object", "required": ["diameter", "depth"], "additionalProperties": false,
+                                                 "properties": {"diameter": {"$ref": "#/$defs/size"}, "depth": {"$ref": "#/$defs/size"}}},
+                                 "countersink": {"type": "object", "required": ["diameter", "angle"], "additionalProperties": false,
+                                                 "properties": {"diameter": {"$ref": "#/$defs/size"}, "angle": {"$ref": "#/$defs/size"}}},
+                                 "tip_angle": {"$ref": "#/$defs/size"}, "pattern": {"$ref": "#/$defs/pattern"}}}},
+        {"if": {"properties": {"kind": {"const": "fillet"}}},
+         "then": {"required": ["edges", "radius"],
+                  "properties": {"edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}}, "radius": {"$ref": "#/$defs/size"},
+                                 "tangent_chain": {"type": "boolean", "default": false}, "corner": {"enum": ["rolling", "g2"]}}}},
+        {"if": {"properties": {"kind": {"const": "chamfer"}}},
+         "then": {"required": ["edges", "distance"],
+                  "properties": {"edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}}, "distance": {"$ref": "#/$defs/size"},
+                                 "angle": {"$ref": "#/$defs/size"}, "tangent_chain": {"type": "boolean", "default": false}}}}
+      ]
+    },
+    "leftover": {
+      "type": "object",
+      "required": ["region", "kind", "area_mm2"],
+      "additionalProperties": false,
+      "properties": {"region": {"type": "integer", "minimum": 0}, "kind": {"type": "string"}, "area_mm2": {"type": "number"}}
+    }
+  }
+}

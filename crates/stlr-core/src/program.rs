@@ -1,0 +1,747 @@
+//! The Program (`stl-rebuild.program/1`, PLAN.md E14, WP4.1): the feature tree a rebuild makes,
+//! as data. Every feature the plugin builds has a form here: extrudes (new, join, cut, or trim to
+//! an outline: pockets, side extrudes and outline trims are extrudes on their own planes), holes
+//! with their patterns and stacks, fillets, chamfers and revolves, full or partial. Edges and
+//! faces are named by geometry (a sharp edge's ends, a point on a face), resolved when built,
+//! never by SolidCraft's indexes or names. A size is a number or an expression over the
+//! Program's parameters.
+//!
+//! The JSON schema is `schemas/program-1.schema.json`; [`Program::check`] holds what a schema
+//! can't say (ids, references, closed loops, names in expressions).
+
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA: &str = "stl-rebuild.program/1";
+
+pub type P2 = [f64; 2];
+pub type P3 = [f64; 3];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Program {
+    pub schema: String,
+    #[serde(default = "mm")]
+    pub units: String,
+    pub body_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<Parameter>,
+    #[serde(default)]
+    pub features: Vec<Feature>,
+    /// Parts of the STL no feature explains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leftovers: Vec<Leftover>,
+}
+
+fn mm() -> String {
+    "mm".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    pub value: f64,
+    /// What it measures, such as `outline.length` or `fillet.radius`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
+}
+
+/// A size: a number, or an expression over the parameters (`"plate_length / 2 - 10"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Size {
+    Number(f64),
+    Expr(String),
+}
+
+impl From<f64> for Size {
+    fn from(v: f64) -> Size {
+        Size::Number(v)
+    }
+}
+
+impl From<&str> for Size {
+    fn from(v: &str) -> Size {
+        Size::Expr(v.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Feature {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Features this one must come after, besides those before it in the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
+    #[serde(flatten)]
+    pub op: Op,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explains: Option<Explains>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub confidence: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Op {
+    Extrude { sketch: Sketch, extent: Extent, operation: Operation },
+    Revolve {
+        sketch: Sketch,
+        axis: Axis,
+        /// `None`: a full turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angle: Option<Size>,
+        operation: Operation,
+    },
+    Hole(Hole),
+    Fillet {
+        edges: Vec<EdgeRef>,
+        radius: Size,
+        #[serde(default)]
+        tangent_chain: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner: Option<Corner>,
+    },
+    Chamfer {
+        edges: Vec<EdgeRef>,
+        distance: Size,
+        /// With a distance: the angle from the first face (else equal distances).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angle: Option<Size>,
+        #[serde(default)]
+        tangent_chain: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    New,
+    Join,
+    Cut,
+    /// Cut away what lies outside the sketch's regions, over the extent (an outline trim).
+    Trim,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    Rolling,
+    G2,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sketch {
+    pub plane: Plane,
+    /// Closed loops of curves, each ending where the next starts.
+    pub loops: Vec<Vec<Curve>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dimensions: Vec<Dimension>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<Constraint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Plane {
+    /// A world plane, moved along its normal.
+    World { world: WorldPlane, offset: Size },
+    Frame { origin: P3, x_dir: P3, y_dir: P3 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorldPlane {
+    XY,
+    XZ,
+    YZ,
+}
+
+/// A curve in the sketch's coordinates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    Line([P2; 2]),
+    Arc { center: P2, radius: f64, start: P2, end: P2, ccw: bool },
+    Circle { center: P2, radius: f64 },
+}
+
+impl Curve {
+    pub fn start(&self) -> P2 {
+        match self {
+            Curve::Line([a, _]) => *a,
+            Curve::Arc { start, .. } => *start,
+            Curve::Circle { center, radius } => [center[0] + radius, center[1]],
+        }
+    }
+    pub fn end(&self) -> P2 {
+        match self {
+            Curve::Line([_, b]) => *b,
+            Curve::Arc { end, .. } => *end,
+            Curve::Circle { center, radius } => [center[0] + radius, center[1]],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dimension {
+    /// The parameter that drives it.
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: DimensionKind,
+    /// The curve, counted over the sketch's loops in order.
+    pub curve: usize,
+    /// For a distance: the other curve (or none: from the sketch's origin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DimensionKind {
+    Length,
+    Radius,
+    Diameter,
+    Distance,
+    Angle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Constraint {
+    /// Two curves symmetric about one of the sketch's axes.
+    Symmetric { curves: [usize; 2], about: SketchAxis },
+    Horizontal(usize),
+    Vertical(usize),
+    Equal([usize; 2]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SketchAxis {
+    XAxis,
+    YAxis,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Extent {
+    /// `None`: through all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<Size>,
+    pub direction: ExtentDirection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtentDirection {
+    /// Along the sketch's normal.
+    Positive,
+    Negative,
+    Symmetric,
+}
+
+/// An axis in the world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Axis {
+    pub origin: P3,
+    pub dir: P3,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hole {
+    /// Points on the face each hole starts at.
+    pub at: Vec<P3>,
+    /// Into the material (default: against the face's outward normal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<P3>,
+    pub diameter: Size,
+    /// `None`: through all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterbore: Option<Counterbore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countersink: Option<Countersink>,
+    /// A drill point's angle (blind holes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_angle: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<Pattern>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Counterbore {
+    pub diameter: Size,
+    pub depth: Size,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Countersink {
+    pub diameter: Size,
+    pub angle: Size,
+}
+
+/// Copies of the holes at `at` (which are the pattern's seeds).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Pattern {
+    Grid {
+        dir1: P3,
+        count1: u32,
+        spacing1: Size,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir2: Option<P3>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count2: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spacing2: Option<Size>,
+    },
+    Circular {
+        axis: Axis,
+        count: u32,
+        /// `None`: evenly over a full turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angle: Option<Size>,
+    },
+}
+
+/// An edge, by geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeRef {
+    /// A straight edge's two ends.
+    SharpEdge([P3; 2]),
+    /// A point on the edge.
+    Point(P3),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Explains {
+    /// The face model's faces it makes.
+    pub faces: Vec<u32>,
+    pub area_mm2: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Leftover {
+    pub region: u32,
+    pub kind: String,
+    pub area_mm2: f64,
+}
+
+/// How far a loop's curve may end from where the next starts.
+const JOIN: f64 = 1e-6;
+
+impl Program {
+    pub fn new(body_name: &str) -> Program {
+        Program { schema: SCHEMA.to_string(), units: mm(), body_name: body_name.to_string(), parameters: Vec::new(), features: Vec::new(), leftovers: Vec::new() }
+    }
+
+    pub fn from_json(text: &str) -> Result<Program, String> {
+        serde_json::from_str(text).map_err(|e| e.to_string())
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    /// What the schema can't say: the schema name and units, unique parameter names and feature
+    /// ids, `after` naming earlier features, names in expressions being parameters, closed loops,
+    /// dimensions on curves that exist, and the first solid feature making the body. Every
+    /// problem found, or none.
+    pub fn check(&self) -> Result<(), Vec<String>> {
+        let mut bad = Vec::new();
+        if self.schema != SCHEMA {
+            bad.push(format!("schema is {:?}, not {SCHEMA:?}", self.schema));
+        }
+        if self.units != "mm" {
+            bad.push(format!("units are {:?}; only mm", self.units));
+        }
+        let mut names: Vec<&str> = Vec::new();
+        for p in &self.parameters {
+            if !is_name(&p.name) {
+                bad.push(format!("parameter {:?} is not a name (a letter or _, then letters, digits or _)", p.name));
+            }
+            if names.contains(&p.name.as_str()) {
+                bad.push(format!("parameter {:?} is given twice", p.name));
+            }
+            if !p.value.is_finite() {
+                bad.push(format!("parameter {:?} has no finite value", p.name));
+            }
+            names.push(&p.name);
+        }
+        let mut ids: Vec<&str> = Vec::new();
+        for (k, f) in self.features.iter().enumerate() {
+            let at = format!("feature {:?}", f.id);
+            if f.id.is_empty() || ids.contains(&f.id.as_str()) {
+                bad.push(format!("{at}: its id is empty or given twice"));
+            }
+            for a in &f.after {
+                if !ids.contains(&a.as_str()) {
+                    bad.push(format!("{at}: `after` names {a:?}, which is not an earlier feature"));
+                }
+            }
+            ids.push(&f.id);
+            let mut sizes: Vec<&Size> = Vec::new();
+            match &f.op {
+                Op::Extrude { sketch, extent, operation } => {
+                    check_sketch(sketch, &names, &at, &mut bad, &mut sizes);
+                    sizes.extend(extent.distance.as_ref());
+                    if k == 0 && *operation != Operation::New {
+                        bad.push(format!("{at}: the first feature must make the body (operation new)"));
+                    }
+                    if *operation == Operation::New && k > 0 {
+                        bad.push(format!("{at}: only the first feature makes a new body"));
+                    }
+                }
+                Op::Revolve { sketch, axis, angle, operation } => {
+                    check_sketch(sketch, &names, &at, &mut bad, &mut sizes);
+                    if norm(axis.dir) < 1e-9 {
+                        bad.push(format!("{at}: the axis has no direction"));
+                    }
+                    sizes.extend(angle.as_ref());
+                    if (k == 0) != (*operation == Operation::New) {
+                        bad.push(format!("{at}: only the first feature makes the body (operation new)"));
+                    }
+                }
+                Op::Hole(h) => {
+                    if h.at.is_empty() {
+                        bad.push(format!("{at}: a hole needs at least one point"));
+                    }
+                    sizes.push(&h.diameter);
+                    sizes.extend(h.depth.as_ref());
+                    sizes.extend(h.tip_angle.as_ref());
+                    if let Some(c) = &h.counterbore {
+                        sizes.extend([&c.diameter, &c.depth]);
+                    }
+                    if let Some(c) = &h.countersink {
+                        sizes.extend([&c.diameter, &c.angle]);
+                    }
+                    if h.counterbore.is_some() && h.countersink.is_some() {
+                        bad.push(format!("{at}: a hole has a counterbore or a countersink, not both"));
+                    }
+                    match &h.pattern {
+                        Some(Pattern::Grid { count1, spacing1, dir2, count2, spacing2, .. }) => {
+                            sizes.push(spacing1);
+                            sizes.extend(spacing2.as_ref());
+                            if *count1 < 1 || count2.is_some_and(|c| c < 1) {
+                                bad.push(format!("{at}: a pattern's counts are at least 1"));
+                            }
+                            if dir2.is_some() != count2.is_some() || dir2.is_some() != spacing2.is_some() {
+                                bad.push(format!("{at}: a grid's second direction needs dir2, count2 and spacing2 together"));
+                            }
+                        }
+                        Some(Pattern::Circular { count, angle, axis }) => {
+                            sizes.extend(angle.as_ref());
+                            if *count < 2 {
+                                bad.push(format!("{at}: a circular pattern has at least 2 copies"));
+                            }
+                            if norm(axis.dir) < 1e-9 {
+                                bad.push(format!("{at}: the pattern's axis has no direction"));
+                            }
+                        }
+                        None => {}
+                    }
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Fillet { edges, radius, .. } => {
+                    sizes.push(radius);
+                    if edges.is_empty() {
+                        bad.push(format!("{at}: no edges"));
+                    }
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Chamfer { edges, distance, angle, .. } => {
+                    sizes.push(distance);
+                    sizes.extend(angle.as_ref());
+                    if edges.is_empty() {
+                        bad.push(format!("{at}: no edges"));
+                    }
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+            }
+            for s in sizes {
+                match s {
+                    Size::Number(v) if !v.is_finite() => bad.push(format!("{at}: a size is not finite")),
+                    Size::Expr(e) => {
+                        for n in words(e) {
+                            if !names.contains(&n) && !UNITS.contains(&n) && !FUNCTIONS.contains(&n) {
+                                bad.push(format!("{at}: {e:?} names {n:?}, which is no parameter"));
+                            }
+                        }
+                    }
+                    Size::Number(_) => {}
+                }
+            }
+        }
+        if bad.is_empty() { Ok(()) } else { Err(bad) }
+    }
+}
+
+/// Words an expression may hold that are not parameters.
+const UNITS: &[&str] = &["mm", "cm", "m", "in", "ft", "deg", "rad"];
+const FUNCTIONS: &[&str] = &["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "min", "max", "round", "floor", "ceil", "pi", "PI"];
+
+fn is_name(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
+}
+
+/// The names in an expression (not numbers such as `2e3`).
+fn words(e: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let b = e.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_digit() || c == b'.' {
+            // A number, with any exponent: skip it whole.
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || ((b[i] == b'+' || b[i] == b'-') && matches!(b[i - 1], b'e' | b'E'))) {
+                i += 1;
+            }
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let s = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.extend(e.get(s..i));
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn norm(v: P3) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<String>, sizes: &mut Vec<&'a Size>) {
+    if let Plane::World { offset, .. } = &s.plane {
+        sizes.push(offset);
+    }
+    if let Plane::Frame { x_dir, y_dir, .. } = &s.plane {
+        let dot = x_dir[0] * y_dir[0] + x_dir[1] * y_dir[1] + x_dir[2] * y_dir[2];
+        if (norm(*x_dir) - 1.0).abs() > 1e-6 || (norm(*y_dir) - 1.0).abs() > 1e-6 || dot.abs() > 1e-6 {
+            bad.push(format!("{at}: the sketch plane's x_dir and y_dir are not unit and square"));
+        }
+    }
+    if s.loops.is_empty() {
+        bad.push(format!("{at}: the sketch has no loops"));
+    }
+    for (j, lp) in s.loops.iter().enumerate() {
+        if lp.is_empty() {
+            bad.push(format!("{at}: loop {j} is empty"));
+            continue;
+        }
+        if lp.len() == 1 && !matches!(lp[0], Curve::Circle { .. }) {
+            bad.push(format!("{at}: loop {j} is one curve but not a circle"));
+        }
+        if lp.len() > 1 && lp.iter().any(|c| matches!(c, Curve::Circle { .. })) {
+            bad.push(format!("{at}: loop {j} has a circle among other curves"));
+        }
+        for (k, c) in lp.iter().enumerate() {
+            let next = &lp[(k + 1) % lp.len()];
+            let (e, s) = (c.end(), next.start());
+            if lp.len() > 1 && ((e[0] - s[0]).powi(2) + (e[1] - s[1]).powi(2)).sqrt() > JOIN {
+                bad.push(format!("{at}: loop {j} is open after curve {k}"));
+            }
+        }
+    }
+    let count: usize = s.loops.iter().map(Vec::len).sum();
+    for d in &s.dimensions {
+        if !names.contains(&d.name.as_str()) {
+            bad.push(format!("{at}: a dimension names {:?}, which is no parameter", d.name));
+        }
+        if d.curve >= count || d.to.is_some_and(|t| t >= count) {
+            bad.push(format!("{at}: a dimension's curve is past the sketch's {count}"));
+        }
+    }
+    for c in &s.constraints {
+        let used: Vec<usize> = match c {
+            Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) => curves.to_vec(),
+            Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
+        };
+        if used.iter().any(|&u| u >= count) {
+            bad.push(format!("{at}: a constraint's curve is past the sketch's {count}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E14's example, filled in: an 80 x 50 x 20 cover with R6 corners and a hole pattern.
+    const E14: &str = r#"{
+      "schema": "stl-rebuild.program/1",
+      "units": "mm",
+      "body_name": "Cover",
+      "parameters": [
+        {"name": "plate_length", "value": 80, "role": "outline.length"},
+        {"name": "plate_width", "value": 50, "role": "outline.width"},
+        {"name": "plate_height", "value": 20, "role": "extrude.height"},
+        {"name": "corner_radius", "value": 6, "role": "fillet.radius"},
+        {"name": "hole_diameter", "value": 6.6, "role": "hole.diameter"}
+      ],
+      "features": [
+        {"id": "f1", "kind": "extrude", "name": "Base",
+         "sketch": {"plane": {"world": "XY", "offset": 0},
+                    "loops": [[{"line": [[0, 0], [80, 0]]}, {"line": [[80, 0], [80, 50]]}, {"line": [[80, 50], [0, 50]]}, {"line": [[0, 50], [0, 0]]}]],
+                    "dimensions": [{"name": "plate_length", "type": "length", "curve": 0}, {"name": "plate_width", "type": "length", "curve": 1}],
+                    "constraints": [{"symmetric": {"curves": [1, 3], "about": "y_axis"}}, {"horizontal": 0}]},
+         "extent": {"distance": "plate_height", "direction": "positive"}, "operation": "new",
+         "explains": {"faces": [1, 2, 3, 4, 5, 6], "area_mm2": 9400.0}},
+        {"id": "f2", "kind": "fillet", "after": ["f1"],
+         "edges": [{"sharp_edge": [[0, 0, 0], [0, 0, 20]]}, {"point": [80, 0, 10]}],
+         "radius": "corner_radius", "tangent_chain": false, "corner": "rolling"},
+        {"id": "f3", "kind": "hole", "at": [[10, 10, 20]], "diameter": "hole_diameter",
+         "pattern": {"type": "grid", "dir1": [1, 0, 0], "count1": 2, "spacing1": "plate_length - 20", "dir2": [0, 1, 0], "count2": 2, "spacing2": 30},
+         "confidence": 0.9},
+        {"id": "f4", "kind": "chamfer", "edges": [{"point": [40, 0, 20]}], "distance": 1.5, "tangent_chain": true}
+      ],
+      "leftovers": [{"region": 3, "kind": "text", "area_mm2": 42.0}]
+    }"#;
+
+    #[test]
+    fn e14s_example_reads_checks_and_round_trips() {
+        let p = Program::from_json(E14).expect("parses");
+        assert_eq!(p.check(), Ok(()));
+        assert_eq!(p.features.len(), 4);
+        assert!(matches!(p.features[2].op, Op::Hole(Hole { pattern: Some(Pattern::Grid { count1: 2, .. }), .. })));
+        assert_eq!(p.features[2].confidence, 0.9);
+        let again = Program::from_json(&p.to_json()).expect("its own JSON parses");
+        assert_eq!(again, p);
+    }
+
+    #[test]
+    fn every_kind_round_trips() {
+        let sq = |s: f64| vec![Curve::Line([[0.0, 0.0], [s, 0.0]]), Curve::Line([[s, 0.0], [s, s]]), Curve::Line([[s, s], [0.0, s]]), Curve::Line([[0.0, s], [0.0, 0.0]])];
+        let frame = Plane::Frame { origin: [0.0, 5.0, 0.0], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.0, 1.0] };
+        let mut p = Program::new("Everything");
+        p.parameters.push(Parameter { name: "w".into(), value: 20.0, role: String::new(), comment: "width".into() });
+        let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        p.features = vec![
+            feat("base", Op::Revolve {
+                sketch: Sketch { plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new() },
+                axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
+                angle: Some("90 deg".into()),
+                operation: Operation::New,
+            }),
+            feat("boss", Op::Extrude {
+                sketch: Sketch { plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new() },
+                extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric },
+                operation: Operation::Join,
+            }),
+            feat("trim", Op::Extrude {
+                sketch: Sketch {
+                    plane: frame,
+                    loops: vec![vec![
+                        Curve::Line([[0.0, 0.0], [4.0, 0.0]]),
+                        Curve::Arc { center: [4.0, 2.0], radius: 2.0, start: [4.0, 0.0], end: [4.0, 4.0], ccw: true },
+                        Curve::Line([[4.0, 4.0], [0.0, 4.0]]),
+                        Curve::Line([[0.0, 4.0], [0.0, 0.0]]),
+                    ]],
+                    dimensions: Vec::new(),
+                    constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
+                },
+                extent: Extent { distance: None, direction: ExtentDirection::Negative },
+                operation: Operation::Trim,
+            }),
+            feat("holes", Op::Hole(Hole {
+                at: vec![[1.0, 1.0, 10.0]],
+                direction: Some([0.0, 0.0, -1.0]),
+                diameter: 3.0.into(),
+                depth: Some(5.0.into()),
+                counterbore: Some(Counterbore { diameter: 6.0.into(), depth: 1.0.into() }),
+                countersink: None,
+                tip_angle: Some("118 deg".into()),
+                pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()) }),
+            })),
+            feat("round", Op::Fillet { edges: vec![EdgeRef::Point([0.0, 0.0, 1.0])], radius: "w / 10".into(), tangent_chain: true, corner: Some(Corner::G2) }),
+            feat("bevel", Op::Chamfer { edges: vec![EdgeRef::SharpEdge([[0.0; 3], [1.0, 0.0, 0.0]])], distance: 1.0.into(), angle: Some("30 deg".into()), tangent_chain: false }),
+        ];
+        assert_eq!(p.check(), Ok(()));
+        let text = p.to_json();
+        assert_eq!(Program::from_json(&text), Ok(p));
+        // Defaults are left out of the JSON.
+        assert!(!text.contains("confidence") && !text.contains("\"after\""));
+    }
+
+    #[test]
+    fn problems_are_all_reported() {
+        let mut p = Program::from_json(E14).expect("parses");
+        p.schema = "stl-rebuild.recipe/1".into();
+        p.parameters.push(Parameter { name: "plate_length".into(), value: 1.0, role: String::new(), comment: String::new() });
+        p.features[1].after = vec!["f9".into()];
+        if let Op::Extrude { sketch, .. } = &mut p.features[0].op {
+            sketch.loops[0][1] = Curve::Line([[80.0, 0.5], [80.0, 50.0]]);
+            sketch.dimensions[0].curve = 9;
+        }
+        if let Op::Hole(h) = &mut p.features[2].op {
+            h.diameter = "hole_dia * 2".into();
+        }
+        p.features[3].id = "f1".into();
+        let bad = p.check().expect_err("bad");
+        for want in ["schema is", "given twice", "not an earlier feature", "open after curve 0", "past the sketch's", "names \"hole_dia\"", "id is empty or given twice"] {
+            assert!(bad.iter().any(|b| b.contains(want)), "{want:?} not in {bad:#?}");
+        }
+    }
+
+    #[test]
+    fn unknown_fields_and_kinds_are_refused() {
+        assert!(Program::from_json(&E14.replace("\"units\": \"mm\",", "\"units\": \"mm\", \"colour\": 1,")).is_err());
+        assert!(Program::from_json(&E14.replace("\"kind\": \"chamfer\"", "\"kind\": \"knurl\"")).is_err());
+    }
+
+    #[test]
+    fn the_json_schema_names_the_same_kinds_and_operations() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
+        assert_eq!(schema["$id"], SCHEMA);
+        let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer"]));
+        assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "trim"]));
+        // Each kind's JSON, made by the types, uses only the properties the schema gives it.
+        let p = Program::from_json(E14).expect("parses");
+        let v = serde_json::to_value(&p).expect("to JSON");
+        let mut allowed: Vec<String> = schema["$defs"]["feature"]["properties"].as_object().expect("properties").keys().cloned().collect();
+        for branch in schema["$defs"]["feature"]["allOf"].as_array().expect("allOf") {
+            allowed.extend(branch["then"]["properties"].as_object().expect("then").keys().cloned());
+        }
+        for f in v["features"].as_array().expect("features") {
+            for k in f.as_object().expect("object").keys() {
+                assert!(allowed.contains(k), "{k} is not in the schema");
+            }
+        }
+    }
+
+    #[test]
+    fn expression_names_skip_numbers_units_and_functions() {
+        assert_eq!(words("2e-3 * plate_length + sin(a1) - 4 mm"), vec!["plate_length", "sin", "a1", "mm"]);
+    }
+}
