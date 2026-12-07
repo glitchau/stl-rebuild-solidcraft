@@ -163,7 +163,7 @@ fn body_edges(body: &str) -> Result<Vec<BodyEdge>, String> {
 /// (a round's by 0.41 r at a square edge), and its ends too (the corner is cut away with it); an
 /// arc's middle a chord's sagitta off the facets is not a blend (golden arch-rack: 144 of 376
 /// edges had their middles off). Faces are fitted only there: the face model costs 2–4e10 fuel on
-/// all of arch-rack, which needs most of the 1e11 already and has no blends.
+/// all of arch-rack, which needs about 1.07e11 already and has no blends.
 fn near_off_edges(ctx: &Context, body: &str) -> Result<Option<(StlBlends, Vec<BodyEdge>)>, String> {
     let tol = ctx.settings.tolerance;
     let edges = body_edges(body)?;

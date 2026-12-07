@@ -16,6 +16,7 @@ pub mod recipe;
 pub mod residual;
 pub mod revolve;
 pub mod segment;
+pub mod slice;
 pub mod stl;
 pub mod surface;
 pub mod turn_faces;

@@ -3,15 +3,17 @@
 As of 2026-12-07. A copy of the shared status doc, kept in step with it.
 
 ## Summary
-Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance and 3 are refused.
+Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance; none is refused any more.
 
+- **No refusals: done (decision 161).** A part no route reads is now built from stacked sections, with notes on what is still off: HYDRO_1 (47.8% of its surface off), Nut (33.0%) and Nut3 (24.8%) return bodies, as does the golden drafted-boss. Every golden and user STL now returns a body.
+- **Fuel raised to 3 × 10^11 (decision 161, at your request).** Install needs SolidCraft's "Max plugin fuel" set to 300000000000 first. A work budget stops optional trials at 2.25e11, so a run always ends with a body. arch-rack is back to 0.53% of its surface off and Dyson to 0.89 mm; nothing uses more than 1.07e11.
 - **Measure by area: done (decision 160).** Every check now reports the share of the STL's surface beyond tolerance, over every region: 20mm 8.5%, second_box 7.4%, 18 DP 6.1%, perno stond 3.8%, Dyson 1.0%, HYDRO_6_1 0.7%. Goldens: mean 0.013%, worst 0.70%.
-- **Where to go next (7 Dec, decision 159):** end refusals (now in progress), then read every outline from the face model (WP2.1, WP2.2, WP2.4). The per-STL fixes of 6 Dec have stopped paying: the last round changed no result. The full order is under "Priorities" below and in PLAN.md D0.
+- **Where to go next (7 Dec, decision 159):** read every outline from the face model (WP2.1, WP2.2, WP2.4). The per-STL fixes of 6 Dec have stopped paying: the last round changed no result. The full order is under "Priorities" below and in PLAN.md D0.
 - **Measured by area, the side-built STLs are closer than they looked:** perno stond has 37.9% of its vertices beyond tolerance but only 3.8% of its surface. Vertices overweight finely tessellated blends, and a reply lists only the 10 largest regions. The targets are now by area (< 2% of the surface, worst < 1 mm, for parts built from several sides).
 - **SolidCraft 0.57.0 (6 Dec, decision 158):** switched; plugin tests pass, goldens and all 12 real-world STLs give exactly the 0.56.0 results. Its coplanar-join fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail.
 - **SolidCraft requests** are now in their own shared doc, "SolidCraft: bugs and improvements to file on GitHub", written to paste into GitHub. Nothing in it is posted yet.
 - **Scope (decision 157):** any single part, never assemblies; the goldens and the real-world STLs are examples only. A part the plugin can't fully convert is to be built as far as it goes, with notes on what is still wrong.
-- **Pushed:** up to 3321a8f; decisions 157–160 are local.
+- **Pushed:** up to 3321a8f; decisions 157–161 are local.
 
 ## Priorities
 The plugin's next work, in order. P1 items are each one to three sessions.
@@ -19,7 +21,7 @@ The plugin's next work, in order. P1 items are each one to three sessions.
 | # | Priority | Work | Size | Done when |
 | --- | --- | --- | --- | --- |
 | 1 | Done | **Measure by area** (decision 160): total area beyond tolerance and its share of the STL's surface, over every region | S | CSV and golden report carry it; targets restated by area |
-| 2 | P1 | **No refusals:** best partial build plus notes for every refusal; a work budget that keeps the best build before the fuel cap; risky commands only as trials | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each return a body and notes; no run ends without a body |
+| 2 | Done | **No refusals** (decision 161): best partial build plus notes for every refusal; a work budget that keeps the best build before the fuel cap; risky commands only as trials | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each return a body and notes; no run ends without a body |
 | 3 | P1 | **Outlines from faces** (WP2.1, WP2.2, WP2.4): slab and side outlines traced from wall faces, levels from caps and blend supports | M + M + S | enclosure-lid's base 80 × 50, keyed-pulley matches, curved walls no longer stair steps, less fuel per part, side-built STLs' area share down |
 | 4 | P2 | **Golden tier C** (16 feature-type parts) frozen, alongside 1–3 | S–M | 16 parts frozen, results reported |
 | 5 | P2 | **Program and one builder** (Phase 4) | L | Goldens unchanged; `build` takes a program |
@@ -83,13 +85,13 @@ Every work package in PLAN.md with its status and priority; 12 are done, 6 partl
 | 8 | WP8.3 | Leftover regions listed, optional verdict | Not started | P4 |
 
 ## Your real-world STLs
-2 of 12 are rebuilt within tolerance (0.05 mm); 3 are refused. Latest runs on SolidCraft 0.57.0 (7 Dec), the same as on 0.56.0. Sorted worst first by the area of the STL's surface beyond tolerance; "≥" where a reply lists only the 10 largest regions, so the true area is larger.
+2 of 12 are rebuilt within tolerance (0.05 mm); none is refused. Latest runs on SolidCraft 0.57.0 (7 Dec), with fuel 3e11. Sorted worst first by the area of the STL's surface beyond tolerance; "≥" where a reply lists only the 10 largest regions, so the true area is larger.
 
 | STL | Route | Result | Area beyond tolerance | Vertices beyond tolerance | Worst deviation (mm) | What it needs | Priority |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| HYDRO_1 | none | refused | – | – | – | A partial build with notes; then revolves about tilted axes (three 45° branches) | P1 |
-| Nut | none | refused | – | – | – | A partial build with notes; threads stay out of v1's scope | P1 |
-| Nut3 | none | refused | – | – | – | A partial build with notes (476 faces) | P1 |
+| HYDRO_1 | sections | partial | 47.8% | – | 5.60 | Revolves about tilted axes (three 45° branches) | P2 |
+| Nut | sections | partial | 33.0% | – | 2.44 | Threads stay out of v1's scope | P4 |
+| Nut3 | sections | partial | 24.8% | – | 0.56 | Outlines from faces (476 faces) | P1 |
 | second_box | sides | outside | 7.4% | 46.3% | 3.00 | Long wall bands beside its pockets: outlines from faces | P1 |
 | 20mm | sides | outside | 8.5% | 35.1% | 4.48 | Curved walls as stair steps; its Z side doesn't fully read and runs out of fuel: outlines from faces, sharp levels | P1 |
 | 18 DP | sides | outside | 6.1% | 34.3% | 4.00 | Its R20 arc wall as stair steps: outlines from faces; then side features | P1 |

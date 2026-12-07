@@ -135,10 +135,16 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         };
         for f in samples.get(i).map(Vec::as_slice).unwrap_or(&[0.5]) {
             let h = slab.from + f * (slab.to - slab.from);
-            let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
-            let Some(loops) = profile::chain(segments(&inspected), 1e-4) else {
-                bridge_from(&inspected, *f);
-                continue;
+            let loops = match native_section(ctx, body, h, band) {
+                Some(loops) => loops,
+                None => {
+                    let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
+                    let Some(loops) = profile::chain(segments(&inspected), 1e-4) else {
+                        bridge_from(&inspected, *f);
+                        continue;
+                    };
+                    loops
+                }
             };
             let area = profile::material_area(&loops);
             if best.as_ref().is_none_or(|b| area > b.0 + 1e-6 * area.abs().max(1.0)) {
@@ -168,6 +174,10 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         if best.is_none() {
             for f in [0.35, 0.65, 0.1, 0.9] {
                 let h = slab.from + f * (slab.to - slab.from);
+                if let Some(loops) = native_section(ctx, body, h, band) {
+                    best = Some((profile::material_area(&loops), loops, f));
+                    break;
+                }
                 let Some(inspected) = section(ctx, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, "Section", body)? else { continue };
                 if let Some(loops) = profile::chain(segments(&inspected), 1e-4) {
                     best = Some((profile::material_area(&loops), loops, f));
@@ -211,6 +221,23 @@ pub fn read_sections_both(ctx: &Context, body: &str, samples: &[Vec<f64>], refit
         out.push((SlabSection { from: slab.from, to: slab.to, loops: fullest }, SlabSection { from: slab.from, to: slab.to, loops: united }, used));
     }
     Ok(out)
+}
+
+/// Sections of the STL are cut here, not by SolidCraft (WP2.1, decision 162).
+pub const NATIVE_SECTIONS: bool = false;
+
+/// The STL's section at height `h` of the context's direction, cut and read here
+/// (`stlr_core::slice`): `None` for another body (the rebuild has no mesh here), a plane that
+/// misses the STL, or a cut that does not close (then SolidCraft reads it).
+fn native_section(ctx: &Context, body: &str, h: f64, band: f64) -> Option<Vec<Loop>> {
+    if !NATIVE_SECTIONS || body != ctx.reference {
+        return None;
+    }
+    let pr = ctx.prism;
+    if plane_misses(ctx.mesh, geom::scale(pr.direction.d, h), pr.x_dir, pr.y_dir, 0.5 * ctx.settings.tolerance) {
+        return None;
+    }
+    stlr_core::slice::section(ctx.mesh, pr.direction.d, pr.x_dir, pr.y_dir, h, band).filter(|l| !l.is_empty())
 }
 
 /// The drawn curves of a `sketch.inspect` reply, in its sketch's 2D coordinates.

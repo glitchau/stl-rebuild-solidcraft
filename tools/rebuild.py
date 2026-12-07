@@ -34,9 +34,10 @@ DEFAULT_CLI = os.path.join(
 def cli(args, plugins):
     exe = os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI)
     cmd = [exe, "--plugins-dir", plugins, "--keep-plugin-approvals", *args]
-    # STLR_PLUGIN_LIMITS: a --plugin-limits file, to try a debug build with more fuel than users allow.
-    if os.environ.get("STLR_PLUGIN_LIMITS"):
-        cmd[1:1] = ["--plugin-limits", os.environ["STLR_PLUGIN_LIMITS"]]
+    # The plugin asks for 3e11 fuel, over SolidCraft's default "Max plugin fuel" (1e11), so the CLI
+    # gets tools/plugin-limits.json; STLR_PLUGIN_LIMITS names another file (a fuel survey).
+    limits = os.environ.get("STLR_PLUGIN_LIMITS") or os.path.join(ROOT, "tools", "plugin-limits.json")
+    cmd[1:1] = ["--plugin-limits", limits]
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:
         raise RuntimeError(f"{' '.join(args[:2])} failed:\n{done.stderr.strip() or done.stdout.strip()}")
@@ -138,6 +139,8 @@ def main():
             result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
             # SolidCraft 0.55+ reports what a finished run used beside its limits (#26189).
             usage = reply[0].get("usage") if isinstance(reply, list) else None
+            if usage:
+                result["usage"] = usage  # kept with the reply, to calibrate the plugin's work budget
             with open(reply_path, "w", encoding="utf-8") as r:
                 json.dump(result, r, indent=1)
             check = result.get("check", {})

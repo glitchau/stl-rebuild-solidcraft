@@ -462,7 +462,7 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 | # | Priority | Work | Size | Done when |
 |---|---|---|---|---|
 | 1 | P1 | **Done (decision 160).** **Measure by area.** Check v2 reports the total area beyond tolerance and its share of the STL's surface, over every region, not only the 10 listed; `tools/user_runs.py` and `golden/run.py` record it; the WP8.1 targets in D10 are restated by area. | S | The CSV and REPORT.md carry the area share; D10's targets are by area. |
-| 2 | P1 | **No refusals** (decision 157). Every refusal becomes the best partial build, with notes on what is still wrong (where, what kind, how far off). A work budget stops trying improvements with headroom left under the fuel cap and keeps the best build so far. Commands SolidCraft may refuse run only as trials. | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each come back with a body and notes; no golden or user-STL run ends without a body; no golden gets worse. |
+| 2 | P1 | **Done (decision 161).** **No refusals** (decision 157). Every refusal becomes the best partial build, with notes on what is still wrong (where, what kind, how far off). A work budget stops trying improvements with headroom left under the fuel cap and keeps the best build so far. Commands SolidCraft may refuse run only as trials. | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each come back with a body and notes; no golden or user-STL run ends without a body; no golden gets worse. |
 | 3 | P1 | **Outlines from faces** (WP2.1, WP2.2, WP2.4). Each slab's outline and each side's outline are traced from the wall faces; levels come from caps and blend supports; sampled sections stay as the fallback. | M + M + S | enclosure-lid's base is 80 × 50; keyed-pulley matches; the Dyson mount's "Z side not read" note is gone; 20mm's and 18 DP's curved walls are no longer stair steps; host calls and fuel per part are down (arch-rack under 0.8e11); the side-built STLs' area share drops; no golden regresses. |
 | 4 | P2 | **Golden tier C** (parts 81–96, G1) defined and frozen, before the feature work it measures. Can run alongside 1–3. | S–M | 16 parts frozen in `golden/originals`; their results in REPORT.md. |
 | 5 | P2 | **Program and one builder** (WP4.1–4.3). | L | As D1's Phase 4 gate. |
@@ -1736,3 +1736,10 @@ the SolidCraft issues to watch (I). No code changed in this step.
 
 - Check v2's reply carries `beyond_area`: the STL's surface beyond tolerance over every residual region, split into missing, extra and mixed, and its share of the STL's surface. `tools/rebuild.py` prints it, `tools/user_runs.py` records it in the CSV, `golden/run.py` adds an Area column and the set's mean and worst (decision 160).
 - Over every region the side-built STLs are a little further off than the top-10 bound said: 20mm 8.5% (≥ 6.6%), second_box 7.4% (≥ 7.2%), 18 DP 6.1% (≥ 5.6%), Dyson 1.0%. Goldens 75 of 80; mean area share 0.013%, worst 0.70% (hex-cone-chamfer).
+
+### 2026-12-07: no refusals; fuel request 3e11 (D0 item 2 done)
+
+- A part no route reads is built from stacked section extrudes (`sections` route) with notes on what is still off; failed side and turned builds fall back to it; section joins and a turned part's side features are trials (decision 161). HYDRO_1, Nut, Nut3 and drafted-boss now return bodies; every golden and user STL does.
+- The plugin asks for 3e11 fuel (was 1e11); SolidCraft's "Max plugin fuel" must be raised to install it. A work budget (2.25e11, estimated from the plugin's own work) stops optional trials before the cap. arch-rack is back to 0.53% of its surface off, Dyson to 0.89 mm.
+- Goldens 75 of 80; surface beyond tolerance mean 0.037%, worst 1.42% (drafted-boss, now built by sections).
+- Groundwork for item 3: `stlr_core::slice` cuts the mesh natively into closed polygons and reads them as lines, arcs and circles (switched off in the plugin until it is evaluated, decision 162).

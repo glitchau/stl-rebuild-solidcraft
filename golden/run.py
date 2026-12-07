@@ -63,7 +63,9 @@ FINE = 0.01
 
 def cli(*args, timeout=None):
     try:
-        done = subprocess.run([CLI, *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+        # The plugin asks for more fuel than SolidCraft allows by default (see tools/rebuild.py).
+        limits = ["--plugin-limits", os.path.join(ROOT, "tools", "plugin-limits.json")]
+        done = subprocess.run([CLI, *limits, *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"solidcraft-cli {' '.join(args[:2])}: no answer in {timeout} s")
     if done.returncode != 0:

@@ -683,6 +683,10 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
     let mut current = rebuild::check_quick(ctx.mesh, &body, tol).map_err(|e| format!("check failed: {e:?}"))?;
     for dir in others {
         let name = axis_name(dir.d);
+        if rebuild::over_budget() {
+            notes.push(format!("the {name} side was not read: the run was near its fuel limit"));
+            continue;
+        }
         host::progress(0.6, &format!("Features from the {name} side"));
         let merge = (0.1 * tol).max(1e-5);
         let mut side = prism::slabs(ctx.mesh, dir.clone(), merge);
@@ -746,6 +750,10 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
             if features_out.len() > MAX_FEATURES_TO_TRIM {
                 break;
             }
+            if rebuild::over_budget() {
+                notes.push(format!("the {name} side's {} were not tried: the run was near its fuel limit", if add { "extrusions" } else { "trims" }));
+                continue;
+            }
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let kept_features = features_out.len();
             let made = build_trims(&side_ctx, if add { &stl } else { &stl_united }, &rebuilt, same, &body, add, (&mut features_out, &mut notes))?;
@@ -777,7 +785,9 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
         // Then openings (holes and pockets). The outline goes first: on 18 DP, side extrusions
         // made after the holes no longer brought it closer, and the result was worse.
         let found = recipe::build(&new_openings(&stl, &rebuilt, same), options);
-        if !(found.holes.is_empty() && found.pockets.is_empty()) {
+        if !(found.holes.is_empty() && found.pockets.is_empty()) && rebuild::over_budget() {
+            notes.push(format!("the {name} side's openings were not tried: the run was near its fuel limit"));
+        } else if !(found.holes.is_empty() && found.pockets.is_empty()) {
             let checkpoint = step("edit.checkpoint", json!({}))?["checkpoint"].clone();
             let (kept_features, kept_params) = (features_out.len(), params.0.len());
             features::build_pockets(&side_ctx, &found.pockets, &format!("{name} pocket"), &mut params, &body, &mut features_out)?;

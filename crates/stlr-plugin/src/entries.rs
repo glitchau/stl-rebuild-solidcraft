@@ -22,10 +22,12 @@ Give its path inside that folder, for example `bracket.stl` or `parts/bracket.st
 For a file over 1 MB, also pick that folder in the STL folder field, so the plugin can read it in parts. \
 STL files have no unit: say which one the file is in (default mm).\n\
 \n\
-A recipe (schema stl-rebuild.recipe/1) holds only choices: `route` (auto, extrusions, turned, sides), `direction` \
-(one a candidate offers), `round_edges`, `loose_sketches`, `body_name`, `features` ({plugin name: new name}) and \
+A recipe (schema stl-rebuild.recipe/1) holds only choices: `route` (auto, extrusions, turned, sides, sections), `direction` \
+(one a candidate offers; any direction for sections), `round_edges`, `loose_sketches`, `body_name`, `features` ({plugin name: new name}) and \
 `parameters` ({plugin name: {name, comment}}). The geometry always comes from the STL and the check always runs \
-at the tolerance given, so a recipe can't make a rebuild pass that doesn't.\n\
+at the tolerance given, so a recipe can't make a rebuild pass that doesn't. \
+A part no other route reads is not refused: rebuild builds it from stacked sections (mode `sections`), a partial build \
+whose notes say why and where it is still off the STL.\n\
 \n\
 For agents:\n\
 1. Ask the user for the file, its units and the tolerance; don't choose the tolerance yourself.\n\
@@ -257,7 +259,7 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
 
 /// The face model's work budget in `analyse` (fit residuals, `stlr_core::fit3d::work`): a unit
 /// costs 500 to 1,600 fuel in the plugin (measured on the user's STLs), so 55 million keeps the
-/// face model under about 9 × 10^10 of the 10^11 a run may use; HYDRO_5 needs 53 million, 20mm
+/// face model under about 9 × 10^10 (it was set when a run had 10^11; now 3 × 10^11); HYDRO_5 needs 53 million, 20mm
 /// 124 million (decision 133).
 const FACE_WORK: u64 = 55_000_000;
 

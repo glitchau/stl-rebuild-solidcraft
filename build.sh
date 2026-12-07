@@ -7,6 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.57.0/cli/solidcraft-cli-0.57.0-windows-x64/solidcraft-cli.exe}"
+# The plugin asks for more fuel than SolidCraft allows by default (tools/plugin-limits.json).
+CLI_LIMITS=(--plugin-limits tools/plugin-limits.json)
 
 cargo test -p stlr-core --quiet
 cargo test -p stlr-plugin --quiet
@@ -14,10 +16,10 @@ cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
 cargo clippy -p stlr-plugin --target wasm32-unknown-unknown --quiet -- -D warnings
 cargo build -p stlr-plugin --release --target wasm32-unknown-unknown --quiet
 wasm-tools component new target/wasm32-unknown-unknown/release/stlr_plugin.wasm -o stl-rebuild/stl-rebuild.wasm
-"$CLI" plugin check stl-rebuild
+"$CLI" "${CLI_LIMITS[@]}" plugin check stl-rebuild
 
 if [[ " $* " != *" --no-test "* ]]; then
-  "$CLI" plugin test stl-rebuild --require-cases --out out/plugin-test
+  "$CLI" "${CLI_LIMITS[@]}" plugin test stl-rebuild --require-cases --out out/plugin-test
 fi
 if [[ " $* " == *" --zip "* ]]; then
   version=$(python -I -c "import json; print(json.load(open('stl-rebuild/plugin.json'))['version'])")
@@ -28,5 +30,5 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
     for f in ('plugin.json', 'stl-rebuild.wasm'):
         z.write(f)
 " "../dist/stl-rebuild-$version.zip")
-  "$CLI" plugin check "dist/stl-rebuild-$version.zip"
+  "$CLI" "${CLI_LIMITS[@]}" plugin check "dist/stl-rebuild-$version.zip"
 fi

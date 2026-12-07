@@ -80,6 +80,17 @@ fn box_dist2(p: V3, lo: V3, hi: V3) -> f64 {
         .sum()
 }
 
+thread_local! {
+    /// Triangles tested by nearest-point searches, for a caller's work budget (the plugin runs
+    /// on a fixed fuel budget it can't read; decision 161).
+    static TESTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many triangles the nearest-point searches have tested so far on this thread.
+pub fn tests() -> u64 {
+    TESTS.with(std::cell::Cell::get)
+}
+
 impl Tree {
     pub fn new(tris: Vec<[V3; 3]>) -> Tree {
         let mut order: Vec<u32> = (0..tris.len()).filter_map(|i| u32::try_from(i).ok()).collect();
@@ -148,6 +159,7 @@ impl Tree {
                 continue;
             }
             if n.count > 0 {
+                TESTS.with(|w| w.set(w.get() + u64::from(n.count)));
                 let range = n.start as usize..(n.start + n.count) as usize;
                 for &t in self.order.get(range).unwrap_or(&[]) {
                     if let Some([a, b, c]) = self.tris.get(t as usize) {

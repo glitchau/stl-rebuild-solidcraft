@@ -36,6 +36,9 @@ pub enum Route {
     Extrusions,
     Turned,
     Sides,
+    /// Stacked section extrudes along a direction: the partial build any closed part gets when
+    /// no other route reads it (decision 161).
+    Sections,
 }
 
 impl Route {
@@ -45,6 +48,7 @@ impl Route {
             Route::Extrusions => "extrusions",
             Route::Turned => "turned",
             Route::Sides => "sides",
+            Route::Sections => "sections",
         }
     }
 
@@ -54,6 +58,7 @@ impl Route {
             "extrusions" => Route::Extrusions,
             "turned" => Route::Turned,
             "sides" => Route::Sides,
+            "sections" => Route::Sections,
             _ => return None,
         })
     }
@@ -123,7 +128,7 @@ impl Intent {
         }
         let mut it = Intent::default();
         if let Some(r) = o.get("route") {
-            it.route = r.as_str().and_then(Route::parse).ok_or_else(|| bad("`route` is auto, extrusions, turned or sides"))?;
+            it.route = r.as_str().and_then(Route::parse).ok_or_else(|| bad("`route` is auto, extrusions, turned, sides or sections"))?;
         }
         if let Some(d) = o.get("direction").filter(|d| !d.is_null()) {
             let a = d.as_array().filter(|a| a.len() == 3).ok_or_else(|| bad("`direction` is [x, y, z]"))?;

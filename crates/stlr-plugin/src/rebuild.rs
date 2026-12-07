@@ -180,11 +180,15 @@ pub struct Choice {
     pub sides: Option<Vec<prism::Direction>>,
     /// The main side was chosen by the recipe: don't try the others as the main one.
     pub fixed_main: bool,
+    /// Stacked section extrudes along `prism`: the partial build (decision 161).
+    pub sections: bool,
 }
 
 impl Choice {
     pub fn route(&self) -> Route {
-        if self.sides.is_some() {
+        if self.sections {
+            Route::Sections
+        } else if self.sides.is_some() {
             Route::Sides
         } else if self.axis.is_some() {
             Route::Turned
@@ -204,14 +208,14 @@ pub fn choose_auto(mesh: &Mesh, tolerance: f64) -> Result<Choice, PluginError> {
     let merge = (tolerance * 0.1).max(1e-5);
     let exact = plan(mesh, tolerance).ok().filter(|(_, rounds)| !rounds);
     if let Some((prism, _)) = exact {
-        return Ok(Choice { prism, axis: None, rounds: false, sides: None, fixed_main: false });
+        return Ok(Choice { prism, axis: None, rounds: false, sides: None, fixed_main: false, sections: false });
     }
     if let Some(axis) = turned_axis(mesh) {
         let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
-        return Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: false });
+        return Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: false, sections: false });
     }
     let why = match plan(mesh, tolerance) {
-        Ok((prism, rounds)) => return Ok(Choice { prism, axis: None, rounds, sides: None, fixed_main: false }),
+        Ok((prism, rounds)) => return Ok(Choice { prism, axis: None, rounds, sides: None, fixed_main: false, sections: false }),
         Err(why) => why,
     };
     // Made from several sides: the directions that between them explain most of the surface,
@@ -224,6 +228,7 @@ pub fn choose_auto(mesh: &Mesh, tolerance: f64) -> Result<Choice, PluginError> {
             rounds: false,
             sides: Some(others.to_vec()),
             fixed_main: false,
+            sections: false,
         }),
         _ => Err(PluginError::Unsupported(format!(
             "{why}; nor is it turned about one axis, nor made from a few sides (they explain {:.1}% of the surface; this version needs {:.0}%)",
@@ -247,7 +252,7 @@ pub fn choose(mesh: &Mesh, tolerance: f64, intent: &Intent) -> Result<Choice, Pl
         Route::Extrusions => {
             let Some(want) = intent.direction else {
                 return plan(mesh, tolerance)
-                    .map(|(prism, rounds)| Choice { prism, axis: None, rounds, sides: None, fixed_main: false })
+                    .map(|(prism, rounds)| Choice { prism, axis: None, rounds, sides: None, fixed_main: false, sections: false })
                     .map_err(PluginError::Unsupported);
             };
             let dirs: Vec<prism::Direction> = prism::directions(mesh).into_iter().take(CANDIDATES).collect();
@@ -269,7 +274,7 @@ pub fn choose(mesh: &Mesh, tolerance: f64, intent: &Intent) -> Result<Choice, Pl
                     100.0 * MIN_FIT
                 )));
             }
-            Ok(Choice { prism, axis: None, rounds: rounded, sides: None, fixed_main: true })
+            Ok(Choice { prism, axis: None, rounds: rounded, sides: None, fixed_main: true, sections: false })
         }
         Route::Turned => {
             let axes = turned_axes(mesh);
@@ -286,8 +291,9 @@ pub fn choose(mesh: &Mesh, tolerance: f64, intent: &Intent) -> Result<Choice, Pl
                 PluginError::Unsupported(format!("the part doesn't turn about one axis: at least {:.0}% of the surface must", 100.0 * MIN_TURNED))
             })?;
             let dir = prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 };
-            Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: true })
+            Ok(Choice { prism: prism::slabs(mesh, dir, merge), axis: Some(axis), rounds: false, sides: None, fixed_main: true, sections: false })
         }
+        Route::Sections => Ok(sections_choice(mesh, intent.direction, merge)),
         Route::Sides => {
             let (dirs, share) = prism::cover(mesh, 3);
             if dirs.len() < 2 || share < MIN_SIDES {
@@ -316,9 +322,165 @@ pub fn choose(mesh: &Mesh, tolerance: f64, intent: &Intent) -> Result<Choice, Pl
                 )));
             }
             let others = dirs.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, d)| d.clone()).collect();
-            Ok(Choice { prism: prism::slabs(mesh, main, merge), axis: None, rounds: false, sides: Some(others), fixed_main: intent.direction.is_some() })
+            Ok(Choice { prism: prism::slabs(mesh, main, merge), axis: None, rounds: false, sides: Some(others), fixed_main: intent.direction.is_some(), sections: false })
         }
     }
+}
+
+/// A section every this share of the part's height at least, in a partial build.
+const SECTION_STEPS: f64 = 16.0;
+
+/// The partial build's choice: stacked sections along `d`, or along the best direction.
+pub fn sections_choice(mesh: &Mesh, d: Option<V3>, merge: f64) -> Choice {
+    let d = d.or_else(|| prism::directions(mesh).first().map(|x| x.d)).unwrap_or([0.0, 0.0, 1.0]);
+    Choice { prism: sections_prism(mesh, d, merge), axis: None, rounds: false, sides: None, fixed_main: true, sections: true }
+}
+
+/// The slabs of a partial build along `d` (decision 161): between the part's cap levels and its
+/// two ends, each with sloped or curved facets split so that none is thicker than a sixteenth of
+/// the part's height (a slab is extruded from its middle section, so those become steps), at most
+/// `MAX_SLABS` (the thinnest neighbours merged).
+pub fn sections_prism(mesh: &Mesh, d: V3, merge: f64) -> Prism {
+    let mut p = prism::slabs(mesh, prism::Direction { d, fit: 0.0, cap_area: 0.0 }, merge);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for t in &mesh.triangles {
+        for &v in t {
+            if let Some(q) = mesh.vertices.get(v as usize) {
+                let h = geom::dot(*q, d);
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+    }
+    if lo.partial_cmp(&hi) != Some(std::cmp::Ordering::Less) {
+        p.slabs.clear();
+        return p;
+    }
+    let mut cuts: Vec<f64> = p.levels.iter().copied().filter(|h| *h > lo + merge && *h < hi - merge).collect();
+    cuts.push(lo);
+    cuts.push(hi);
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= merge);
+    let step = (hi - lo) / SECTION_STEPS;
+    // Whether the facets inside the heights `a`..`b` slope: one steeper than about 11°, or on
+    // the whole leaning one way (a draft). The facets of a curved wall lean a few degrees either
+    // way and cancel out. Only a sloped slab is split: two stacked extrudes of the same outline,
+    // touching, are a join SolidCraft refuses ("not a closed solid"), which ends the run.
+    let sloped = |a: f64, b: f64| -> bool {
+        let (mut lean, mut area) = (0.0, 0.0);
+        for t in 0..mesh.triangles.len() {
+            let (Some((n, ar)), Some(c)) = (mesh.normal_area(t), mesh.corners(t)) else { continue };
+            let hs = c.map(|q| geom::dot(q, d));
+            let (tlo, thi) = (hs[0].min(hs[1]).min(hs[2]), hs[0].max(hs[1]).max(hs[2]));
+            let up = geom::dot(n, d);
+            if thi <= a + merge || tlo >= b - merge || up.abs() > 0.999 {
+                continue;
+            }
+            if up.abs() > 0.2 {
+                return true;
+            }
+            lean += ar * up;
+            area += ar;
+        }
+        area > 0.0 && lean.abs() > 0.01 * area
+    };
+    let mut slabs: Vec<prism::Slab> = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let n = if sloped(a, b) { ((b - a) / step - 1e-9).ceil().max(1.0) as usize } else { 1 };
+        for i in 0..n {
+            slabs.push(prism::Slab { from: a + (b - a) * i as f64 / n as f64, to: a + (b - a) * (i + 1) as f64 / n as f64 });
+        }
+    }
+    while slabs.len() > MAX_SLABS {
+        let Some(i) = (0..slabs.len() - 1).min_by(|&i, &j| {
+            (slabs[i].thickness() + slabs[i + 1].thickness()).total_cmp(&(slabs[j].thickness() + slabs[j + 1].thickness()))
+        }) else {
+            break;
+        };
+        let to = slabs[i + 1].to;
+        slabs[i].to = to;
+        slabs.remove(i + 1);
+    }
+    p.levels = cuts;
+    p.slabs = slabs;
+    p
+}
+
+/// The run's fuel so far, estimated from its work (decision 161): SolidCraft reports fuel only
+/// when a run ends, so the plugin counts its two big costs, the triangles its nearest-point
+/// searches test and the fits' residuals, weighted as a least-squares fit over the golden set
+/// says (1,900 and 1,350 fuel each, plus 1.5e9 for the rest; within 30% for most parts).
+pub fn fuel_estimate() -> f64 {
+    1_900.0 * deviation::tests() as f64 + 1_350.0 * stlr_core::fit3d::work() as f64 + 1.5e9
+}
+
+/// Optional trials (other sides as the main one, other sides' features) stop past this much
+/// estimated fuel, so the run ends with its best build so far inside the 3e11 the plugin asks for.
+pub const TRIAL_FUEL: f64 = 2.25e11;
+
+/// Whether optional trials should stop (see [`TRIAL_FUEL`]).
+pub fn over_budget() -> bool {
+    fuel_estimate() > TRIAL_FUEL
+}
+
+/// The most faces a partial build may have: the check meshes the body, and SolidCraft gives a
+/// plugin at most 16,384 triangles (a refusal ends the run), about 3.5 a face at the coarsest.
+const MAX_SECTION_FACES: u64 = 3_500;
+
+/// `p` with each pair of neighbouring slabs merged (the last stays alone when the count is odd).
+fn merged_halves(p: &Prism) -> Prism {
+    let mut q = p.clone();
+    q.slabs = p.slabs.chunks(2).map(|c| prism::Slab { from: c[0].from, to: c[c.len() - 1].to }).collect();
+    q
+}
+
+/// What is still off after a build that misses the tolerance, in words: the share of the
+/// surface, and the largest regions (decision 161).
+fn still_off(check: &Value) -> Option<String> {
+    if check["verdict"] == "within tolerance" {
+        return None;
+    }
+    let area = &check["beyond_area"];
+    let regions = check["regions"].as_array().cloned().unwrap_or_default();
+    let count = check["region_count"].as_u64().unwrap_or(regions.len() as u64);
+    let mut out = match area["share"].as_f64() {
+        Some(share) => format!(
+            "still off the STL: {:.2}% of its surface ({:.0} mm²) is beyond the tolerance, in {count} region(s)",
+            100.0 * share,
+            area["mm2"].as_f64().unwrap_or(0.0)
+        ),
+        None => format!("still off the STL in {count} region(s)"),
+    };
+    let what = |k: &str| match k {
+        "missing" => "material the rebuild lacks",
+        "extra" => "material the STL doesn't have",
+        _ => "a surface out of place",
+    };
+    let largest: Vec<String> = regions
+        .iter()
+        .take(3)
+        .map(|r| {
+            let c = |i: usize| r["centroid"][i].as_f64().unwrap_or(f64::NAN);
+            format!(
+                "{} over {:.1} mm², up to {:.3} mm off, around ({:.1}, {:.1}, {:.1})",
+                what(r["kind"].as_str().unwrap_or("")),
+                r["area_mm2"].as_f64().unwrap_or(0.0),
+                r["max_mm"].as_f64().unwrap_or(0.0),
+                c(0),
+                c(1),
+                c(2)
+            )
+        })
+        .collect();
+    if !largest.is_empty() {
+        out.push_str(&format!("; the largest: {}", largest.join("; ")));
+    }
+    if regions.is_empty() {
+        let worst = check["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0).max(check["deviation"]["rebuilt_to_stl"]["max_mm"].as_f64().unwrap_or(0.0));
+        out.push_str(&format!("; the worst point is {worst:.3} mm off"));
+    }
+    Some(out)
 }
 
 /// How many of the best directions are offered as extrusion candidates.
@@ -411,8 +573,23 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     if let Some(why) = entries::size_problem(&stats) {
         return Err(PluginError::Unsupported(why));
     }
-    let Choice { prism, axis, rounds, sides, fixed_main } = choose(&mesh, settings.tolerance, intent)?;
     let merge = (settings.tolerance * 0.1).max(1e-5);
+    // No refusals (decision 161): a part no route reads is built from stacked sections, a
+    // partial build with notes on what is still off. A recipe's route is still refused.
+    let mut partial_why: Option<String> = None;
+    let chosen = match choose(&mesh, settings.tolerance, intent) {
+        Ok(c) if c.prism.slabs.len() > MAX_SLABS && intent.route == Route::Auto => {
+            partial_why = Some(format!("the part has {} levels along {}; the other routes build at most {MAX_SLABS}", c.prism.levels.len(), fmt_dir(c.prism.direction.d)));
+            None
+        }
+        Ok(c) => Some(c),
+        Err(PluginError::Unsupported(why)) if intent.route == Route::Auto => {
+            partial_why = Some(why);
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let Choice { prism, axis, rounds, sides, fixed_main, sections } = chosen.unwrap_or_else(|| sections_choice(&mesh, None, merge));
     if prism.slabs.len() > MAX_SLABS {
         return Err(PluginError::Unsupported(format!(
             "the part has {} levels; this version rebuilds at most {MAX_SLABS}",
@@ -455,6 +632,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 check(&mesh, &built.body, settings.tolerance)?
             }
         };
+        built.notes.extend(still_off(&check));
         let flex = if flex { features::flex(&built.parameters)? } else { Value::Null };
         if settings.keep_reference {
             host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
@@ -471,6 +649,8 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             "verdict": check["verdict"].clone(),
             "check": check,
             "recipe": used.to_json(),
+            // The run's compute so far, to compare with the fuel SolidCraft reports (decision 161).
+            "work": {"triangle_tests": deviation::tests(), "fit_residuals": stlr_core::fit3d::work()},
         });
         if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) {
             for (k, v) in e {
@@ -479,6 +659,45 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         }
         Ok(out)
     };
+
+    // A partial build: one section extrude per slab along `p`, whatever the sections read
+    // (decision 161). `notes` say why no other route was used.
+    let used_before = used.clone();
+    let by_sections = |p: &Prism, mut notes: Vec<String>| -> Result<Value, PluginError> {
+        // A body of more faces than SolidCraft can mesh for the check (model.mesh's 16,384
+        // triangles, #22706; a threaded nut's 16 sections) is built again with fewer sections.
+        let mut p = p.clone();
+        let mut b = loop {
+            let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+            let c = Context { prism: &p, rounds: false, fillets: false, keep_arcs: NO_ARCS, ..ctx };
+            let b = build_slabs_with(&c, true)?;
+            let faces = host::run("inspect.measure", &json!({"bodies": [b.body]}))?["bodies"][0]["faces"].as_u64().unwrap_or(0);
+            let fewer = merged_halves(&p);
+            if faces <= MAX_SECTION_FACES || fewer.slabs.len() == p.slabs.len() {
+                host::run("edit.restore_checkpoint", &json!({"checkpoint": before, "forget": true}))?;
+                break b;
+            }
+            host::run("edit.restore_checkpoint", &json!({"checkpoint": before}))?;
+            notes.push(format!("{} sections made {faces} faces, more than the check can mesh: built again with {}", p.slabs.len(), fewer.slabs.len()));
+            p = fewer;
+        };
+        notes.push(format!(
+            "a partial build: {} section extrude(s) along {}, each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps",
+            b.features.len(),
+            fmt_dir(p.direction.d)
+        ));
+        let p = &p;
+        b.notes.splice(0..0, notes);
+        let mut u = used_before.clone();
+        u.route = Route::Sections;
+        u.direction = Some(p.direction.d);
+        let levels: Vec<f64> = p.levels.iter().map(|h| round_len(*h)).collect();
+        finish(b, "sections", json!({"direction": round3(p.direction.d), "levels_mm": levels}), false, &u, None)
+    };
+    if sections {
+        let why = partial_why.map(|w| format!("no other route reads this part: {w}"));
+        return by_sections(&prism, why.into_iter().collect());
+    }
 
     // First the feature tree a designer would draw; if it can't be read or misses the tolerance,
     // go back and build one exact extrude per slab instead.
@@ -527,6 +746,12 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         // 157); a recipe's fixed side is built whatever it reads.
         let mut deferred: Vec<usize> = Vec::new();
         for k in 0..tries {
+            // Past the work budget, no more sides are tried as the main one: the best so far is
+            // built again below (decision 161).
+            if k > 0 && best.is_some() && over_budget() {
+                failed.push(format!("the other sides were not tried as the main one: the run had used about {:.1e} of its 3e11 fuel", fuel_estimate()));
+                break;
+            }
             let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
             let built = match attempt(k, fixed_main)? {
                 Ok(b) => b,
@@ -586,7 +811,11 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         let (k, built, checked) = match kept {
             Some(x) => x,
             None => {
-                let Some((_, _, k)) = best else { return Err(PluginError::Unsupported(last_err)) };
+                let Some((_, _, k)) = best else {
+                    // No side builds as the main one: stacked sections along the first.
+                    failed.push(format!("no side could be built as the main one: {}", last_err.chars().take(300).collect::<String>()));
+                    return by_sections(&sections_prism(&mesh, prism.direction.d, merge), failed);
+                };
                 let built = attempt(k, fixed_main)?.map_err(PluginError::Unsupported)?;
                 let checked = check(&mesh, &built.body, settings.tolerance)?;
                 (k, built, checked)
@@ -603,7 +832,10 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     }
 
     if let Some(axis) = &axis {
-        let mut built = keeping_refused_arcs(|keep, fillets| turned::build(&Context { fillets, keep_arcs: keep, ..ctx }, axis))?.map_err(PluginError::Unsupported)?;
+        let mut built = match keeping_refused_arcs(|keep, fillets| turned::build(&Context { fillets, keep_arcs: keep, ..ctx }, axis))? {
+            Ok(b) => b,
+            Err(why) => return by_sections(&sections_prism(&mesh, axis.d, merge), vec![format!("the turned build failed: {}", why.chars().take(300).collect::<String>())]),
+        };
         // What isn't turned (a keyway, a flat, a cross hole) from the other sides, as on a part
         // made from sides: golden keyed-shaft and keyed-pulley. Kept only if closer to the STL.
         // The best directions square to the axis (the side picker can take the axis alone: a
@@ -612,7 +844,19 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         if !others.is_empty() {
             let main_prism = prism::slabs(&mesh, prism::Direction { d: axis.d, fit: 0.0, cap_area: 0.0 }, merge);
             let side_ctx = Context { rounds: false, fillets: false, keep_arcs: NO_ARCS, mesh: &mesh, prism: &main_prism, reference: &reference, settings: &settings };
-            multi::add_sides(&side_ctx, &mut built, &others).map_err(PluginError::Unsupported)?;
+            // Kept only if they build: else the turned part alone, with a note (decision 161).
+            let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();
+            let saved = built.clone();
+            match multi::add_sides(&side_ctx, &mut built, &others) {
+                Ok(()) => {
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": before, "forget": true}))?;
+                }
+                Err(why) => {
+                    host::run("edit.restore_checkpoint", &json!({"checkpoint": before}))?;
+                    built = saved;
+                    built.notes.push(format!("what isn't turned could not be added from the other sides: {}", why.chars().take(300).collect::<String>()));
+                }
+            }
         }
         used.route = Route::Turned;
         used.direction = Some(axis.d);
@@ -776,6 +1020,7 @@ pub struct Context<'a> {
 }
 
 /// What a build made.
+#[derive(Clone)]
 pub struct Built {
     pub body: String,
     pub features: Vec<Value>,
@@ -785,6 +1030,47 @@ pub struct Built {
 
 /// M1's exact rebuild: one fitted sketch and one symmetric extrude per slab.
 fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
+    build_slabs_with(ctx, false)
+}
+
+/// The material regions of a finished section sketch, as `{"type": "curves", "loops": ...}`
+/// picks: each region's outer curves, for the regions at an even depth (a hole's hole is
+/// material again). A region is a hole of another when that one lists its outer curves among its
+/// holes. Regions whose curves bound more than one region are left out (SolidCraft refuses the
+/// pick). `None`: no material region.
+fn material_loops(inspected: &Value) -> Option<Value> {
+    let key = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        k.sort();
+        k
+    };
+    let profiles = inspected["profiles"].as_array()?;
+    let outer: Vec<Vec<String>> = profiles.iter().map(|p| key(&p["curves"])).collect();
+    let parent = |i: usize| -> Option<usize> {
+        profiles.iter().position(|q| q["holes"].as_array().is_some_and(|hs| hs.iter().any(|h| key(h) == outer[i])))
+    };
+    let loops: Vec<Value> = (0..profiles.len())
+        .filter(|&i| {
+            let (mut depth, mut at) = (0usize, i);
+            while let Some(up) = parent(at) {
+                depth += 1;
+                at = up;
+                if depth > profiles.len() {
+                    break;
+                }
+            }
+            depth % 2 == 0
+        })
+        .map(|i| profiles[i]["curves"].clone())
+        .filter(|c| features::unique_curves(inspected, c))
+        .collect();
+    (!loops.is_empty()).then(|| json!({"type": "curves", "loops": loops}))
+}
+
+/// [`build_slabs`]; with `safe`, each slab after the first is joined through `timeline.add` as a
+/// trial, so a join SolidCraft refuses (two nearly equal outlines meeting: golden drafted-boss)
+/// leaves that slab out with a note instead of ending the run (decision 161).
+fn build_slabs_with(ctx: &Context, safe: bool) -> Result<Built, PluginError> {
     let prism = ctx.prism;
     let d = prism.direction.d;
     let mut features = Vec::new();
@@ -815,6 +1101,33 @@ fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
         }
         host::run("sketch.finish", &json!({}))?;
         let first = features.is_empty();
+        if safe && !first {
+            let inspected = host::run("sketch.inspect", &json!({"sketch": sketch["sketch"]}))?;
+            let Some(profiles) = material_loops(&inspected) else {
+                host::run("timeline.delete", &json!({"feature": sketch["sketch"]}))?;
+                notes.push(format!("slab {} was left out: its section has no region to extrude", i + 1));
+                continue;
+            };
+            let def = json!({
+                "type": "extrude", "name": format!("Extrude {}", i + 1), "sketch": sketch["sketch"], "operation": "join", "targets": [body],
+                "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", round_len(slab.thickness()))},
+                "profiles": profiles,
+            });
+            match features::add_feature_checked(def).map_err(PluginError::Unsupported)? {
+                Ok(added) => features.push(json!({
+                    "sketch": sketch_name,
+                    "extrude": added["name"],
+                    "curves": curves,
+                    "from_mm": round_len(slab.from),
+                    "to_mm": round_len(slab.to),
+                })),
+                Err(why) => {
+                    host::run("timeline.delete", &json!({"feature": sketch["sketch"]}))?;
+                    notes.push(format!("slab {} ({:.3} to {:.3} mm) was left out: SolidCraft refused to join it ({})", i + 1, slab.from, slab.to, why.chars().take(200).collect::<String>()));
+                }
+            }
+            continue;
+        }
         let mut args = json!({
             "sketch": sketch["sketch"],
             "distance": round_len(slab.thickness()),
@@ -985,13 +1298,23 @@ pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, Plu
 /// an edge of the part, which says nothing about how much a facet sags.
 const SMOOTH_DEG: f64 = 30.0;
 
+/// The most faces whose surfaces the check lists (see [`check_with`]).
+const MAX_FACES_LISTED: u64 = 1500;
+
 fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     let stl_volume = mesh.stats().volume.abs();
 
-    let faces = host::run("model.faces", &json!({"body": body}))?;
-    let surfaces = surface::distinct(&surfaces(&faces));
+    // `model.faces` lists about 300 bytes a face and a reply over 1 MiB ends the run (#25866): a
+    // body of more faces (a partial build of a threaded nut) is measured on its mesh alone.
+    let face_count = measured["bodies"][0]["faces"].as_u64().unwrap_or(0);
+    let surfaces = if face_count > MAX_FACES_LISTED {
+        Vec::new()
+    } else {
+        let faces = host::run("model.faces", &json!({"body": body}))?;
+        surface::distinct(&surfaces(&faces))
+    };
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
@@ -1208,3 +1531,4 @@ fn mesh_reply(body: &str, chord: f64) -> Result<Vec<[V3; 3]>, PluginError> {
         })
         .unwrap_or_default())
 }
+
