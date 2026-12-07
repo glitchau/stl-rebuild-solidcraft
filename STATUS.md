@@ -3,10 +3,11 @@
 As of 2026-12-08. A copy of the shared status doc, kept in step with it.
 
 ## Summary
-Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance; none is refused any more.
+Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **82 of 96** golden test parts within tolerance (75 of the first 80, 7 of the 16 new tier C parts), and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance; none is refused any more.
 
 - **No refusals: done (decision 161).** A part no route reads is now built from stacked sections, with notes on what is still off: HYDRO_1 (47.8% of its surface off), Nut (33.0%) and Nut3 (24.8%) return bodies, as does the golden drafted-boss. Every golden and user STL now returns a body.
 - **Fuel raised to 3 × 10^11 (decision 161, at your request).** Installing asks you to allow the extra fuel (SolidCraft can approve up to 10^13); no setting needs changing. A work budget stops optional trials at 2.25e11, so a run always ends with a body. arch-rack is back to 0.53% of its surface off and Dyson to 0.89 mm; nothing uses more than 1.07e11.
+- **Golden tier C frozen (decision 165):** 16 new test parts for the features the plugin can't rebuild yet (draft, shell, hole stacks, threads, patterns, mirror, grooves, keyway, side step, boss on a slope). 7 match (as plain extrudes and holes); drafts, shells with bosses, hole stacks and threads are off, as expected. Two of them ended without a body; the slab fallback now builds safely, so every golden returns one.
 - **Outlines on the STL's walls (decision 163):** each line and arc of an outline can now be put on the exact plane or cylinder wall it lies along, with corners where the walls meet. It's geometrically right (circles at their exact radius; one Dyson arc end corrected by 0.8 mm), and the goldens are unchanged. But the side-built STLs got no closer (Dyson 1.0% → 1.2–2.1%): the side route's add-and-trim trials flip on small outline changes. Off for now. WP2.4 turned out to have almost no cases (decision 164), so item 3 is paused until Phase 4 and golden tier C is next.
 - **Outlines from faces, first step (decision 162):** the plugin can now cut the STL itself into exact closed outlines (no gaps, no host calls). Used in place of SolidCraft's fitted sections it made four of the side-built STLs worse, so it stays off until the face-model outlines (WP2.2) build on it. Results are unchanged.
 - **Measure by area: done (decision 160).** Every check now reports the share of the STL's surface beyond tolerance, over every region: 20mm 8.5%, second_box 7.4%, 18 DP 6.1%, perno stond 3.8%, Dyson 1.0%, HYDRO_6_1 0.7%. Goldens: mean 0.013%, worst 0.70%.
@@ -15,7 +16,7 @@ Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now
 - **SolidCraft 0.57.0 (6 Dec, decision 158):** switched; plugin tests pass, goldens and all 12 real-world STLs give exactly the 0.56.0 results. Its coplanar-join fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail.
 - **SolidCraft requests posted on GitHub (7 Dec):** six feature requests (#27920–#27925: in-run fuel usage, checkpoints kept after a restore, sections as curves, point-to-surface distances, trimmed profile boundaries, feature suppression in variants) and updates on #22139, #25682, #25866, #26185 and #22706. From now on every SolidCraft issue found is posted. Bug candidates wait for a reproduction built from scratch; the shared doc lists them.
 - **Scope (decision 157):** any single part, never assemblies; the goldens and the real-world STLs are examples only. A part the plugin can't fully convert is to be built as far as it goes, with notes on what is still wrong.
-- **Pushed:** up to 3321a8f; decisions 157–164 are local.
+- **Pushed:** up to 3321a8f; decisions 157–165 are local (and tier C's commit in the goldens submodule).
 
 ## Priorities
 The plugin's next work, in order. P1 items are each one to three sessions.
@@ -25,7 +26,7 @@ The plugin's next work, in order. P1 items are each one to three sessions.
 | 1 | Done | **Measure by area** (decision 160): total area beyond tolerance and its share of the STL's surface, over every region | S | CSV and golden report carry it; targets restated by area |
 | 2 | Done | **No refusals** (decision 161): best partial build plus notes for every refusal; a work budget that keeps the best build before the fuel cap; risky commands only as trials | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each return a body and notes; no run ends without a body |
 | 3 | Paused | **Outlines from faces** (WP2.1, WP2.2, WP2.4). Native cut (162) and wall snapping (163) built and measured, both off; WP2.4 has almost no cases (164). Resumes after Phase 4 | M + M + S | enclosure-lid's base 80 × 50, keyed-pulley matches, curved walls no longer stair steps, less fuel per part, side-built STLs' area share down |
-| 4 | P2 | **Golden tier C** (16 feature-type parts) frozen, alongside 1–3 | S–M | 16 parts frozen, results reported |
+| 4 | Done | **Golden tier C** (decision 165): 16 feature-type parts frozen; 7 match | S–M | 16 parts frozen, results reported |
 | 5 | P2 | **Program and one builder** (Phase 4) | L | Goldens unchanged; `build` takes a program |
 | 6 | P2 | **New feature types:** draft, shell, hole stacks, side features, tilted axes | L | drafted-boss and enclosure-lid match; tier C ≥ 75%; HYDRO_1's branches built |
 | 7 | P2 | **Residual loop** (Phase 7) | L | Real-world STLs' area beyond tolerance halved |

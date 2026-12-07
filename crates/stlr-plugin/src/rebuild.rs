@@ -1051,7 +1051,10 @@ pub struct Built {
 
 /// M1's exact rebuild: one fitted sketch and one symmetric extrude per slab.
 fn build_slabs(ctx: &Context) -> Result<Built, PluginError> {
-    build_slabs_with(ctx, false)
+    // Safe: a join SolidCraft refuses outside a trial ends the run (#25682), and the slabs are
+    // the fallback when the feature tree misses (golden flange-oring-groove: a groove's slab's
+    // join refused; threaded-rod-m10: a section that never closed; decision 165).
+    build_slabs_with(ctx, true)
 }
 
 /// The material regions of a finished section sketch, as `{"type": "curves", "loops": ...}`
@@ -1122,13 +1125,20 @@ fn build_slabs_with(ctx: &Context, safe: bool) -> Result<Built, PluginError> {
         }
         host::run("sketch.finish", &json!({}))?;
         let first = features.is_empty();
-        if safe && !first {
+        // Safe: a section with no closed region is left out, the first too (its extrude would be
+        // refused, which ends the run); after the first, each join is a trial.
+        let profiles = if safe {
             let inspected = host::run("sketch.inspect", &json!({"sketch": sketch["sketch"]}))?;
             let Some(profiles) = material_loops(&inspected) else {
                 host::run("timeline.delete", &json!({"feature": sketch["sketch"]}))?;
                 notes.push(format!("slab {} was left out: its section has no region to extrude", i + 1));
                 continue;
             };
+            Some(profiles)
+        } else {
+            None
+        };
+        if let Some(profiles) = profiles.filter(|_| !first) {
             let def = json!({
                 "type": "extrude", "name": format!("Extrude {}", i + 1), "sketch": sketch["sketch"], "operation": "join", "targets": [body],
                 "extent": {"convention": "total_distance", "direction": "symmetric", "distance": format!("{}", round_len(slab.thickness()))},
