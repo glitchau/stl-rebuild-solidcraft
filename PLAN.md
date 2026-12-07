@@ -445,23 +445,23 @@ The Program's types (E14) live in `stlr-core` too, with `serde`, so the analysis
 6. **The phase order had a knot.** Phase 7 (residual loop, P2) needs Phase 4 (Program, P3). And each route has its own builder (`rebuild.rs`, `features.rs`, `multi.rs`, `turned.rs`), so a new feature type such as draft or shell would be built into each. Phase 4 moves to P2, before Phase 6.
 7. **SolidCraft 0.57.0** (6 Dec) includes PR #26521, the fix for #22139 (coplanar joins failing `certified_vertex_gaps`). It changes nothing measurable here: goldens and user STLs give the same results as on 0.56.0, and no user STL needed the loose-sketch retry on either version. Its fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail (decision 158).
 
-**User STLs by area** (SolidCraft 0.57.0; "≥" where only the 10 largest regions are listed, so the true area is larger):
+**User STLs by area** (SolidCraft 0.57.0; measured over every region since decision 160):
 
 | STL | Route | Area beyond tolerance | Vertices beyond tolerance | Worst deviation (mm) |
 |---|---|---|---|---|
-| second_box | sides | ≥ 7.2% (≥ 6,056 of 84,190 mm²) | 46.3% | 3.00 |
-| 20mm | sides | ≥ 6.6% (≥ 2,204 of 33,599 mm²) | 35.1% | 4.48 |
-| 18 DP | sides | ≥ 5.6% (≥ 1,062 of 18,936 mm²) | 34.3% | 4.00 |
+| 20mm | sides | 8.5% (2,843 of 33,599 mm²) | 35.1% | 4.48 |
+| second_box | sides | 7.4% (6,199 of 84,190 mm²) | 46.3% | 3.00 |
+| 18 DP | sides | 6.1% (1,153 of 18,936 mm²) | 34.3% | 4.00 |
 | perno stond | sides | 3.8% (57 of 1,487 mm²) | 37.9% | 0.86 |
-| Dyson V7 wall mount | sides | ≥ 1.0% (≥ 420 of 41,846 mm²) | 7.2% | 0.89 |
+| Dyson V7 wall mount | sides | 1.0% (421 of 41,846 mm²) | 7.2% | 0.89 |
 | HYDRO_6_1 | turned | 0.7% (218 of 32,085 mm²) | 1.0% | 2.60 |
-| HYDRO_4 | turned | < 0.01% (single vertices) | 0.2% | 0.50 |
+| HYDRO_4 | turned | 0% (single vertices only) | 0.2% | 0.50 |
 
 **Priorities**
 
 | # | Priority | Work | Size | Done when |
 |---|---|---|---|---|
-| 1 | P1 | **Measure by area.** Check v2 reports the total area beyond tolerance and its share of the STL's surface, over every region, not only the 10 listed; `tools/user_runs.py` and `golden/run.py` record it; the WP8.1 targets in D10 are restated by area. | S | The CSV and REPORT.md carry the area share; D10's targets are by area. |
+| 1 | P1 | **Done (decision 160).** **Measure by area.** Check v2 reports the total area beyond tolerance and its share of the STL's surface, over every region, not only the 10 listed; `tools/user_runs.py` and `golden/run.py` record it; the WP8.1 targets in D10 are restated by area. | S | The CSV and REPORT.md carry the area share; D10's targets are by area. |
 | 2 | P1 | **No refusals** (decision 157). Every refusal becomes the best partial build, with notes on what is still wrong (where, what kind, how far off). A work budget stops trying improvements with headroom left under the fuel cap and keeps the best build so far. Commands SolidCraft may refuse run only as trials. | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each come back with a body and notes; no golden or user-STL run ends without a body; no golden gets worse. |
 | 3 | P1 | **Outlines from faces** (WP2.1, WP2.2, WP2.4). Each slab's outline and each side's outline are traced from the wall faces; levels come from caps and blend supports; sampled sections stay as the fallback. | M + M + S | enclosure-lid's base is 80 × 50; keyed-pulley matches; the Dyson mount's "Z side not read" note is gone; 20mm's and 18 DP's curved walls are no longer stair steps; host calls and fuel per part are down (arch-rack under 0.8e11); the side-built STLs' area share drops; no golden regresses. |
 | 4 | P2 | **Golden tier C** (parts 81–96, G1) defined and frozen, before the feature work it measures. Can run alongside 1–3. | S–M | 16 parts frozen in `golden/originals`; their results in REPORT.md. |
@@ -1731,3 +1731,8 @@ the SolidCraft issues to watch (I). No code changed in this step.
 - **SolidCraft 0.57.0** (decision 158): goldens 75 of 80 and all 12 user STLs exactly as on 0.56.0. Its coplanar-join fix covers a single displaced corner; 3 of 30 four-corner cases still fail.
 - **Assessment and priorities** (decision 159, D0): measured by area, the side-built user STLs leave 1% to 7% of their surface beyond tolerance (7% to 46% of their vertices). WP8.1's per-STL fixes have stopped paying. Next: measure by area, no refusals, outlines from faces (WP2.1, WP2.2, WP2.4); then golden tier C, Phase 4, the new feature types, the residual loop. D10's targets are now by area.
 - **SolidCraft requests** are collected in a separate shared doc, written to paste into GitHub: six feature requests and five updates to open issues, each checked on 0.57.0.
+
+### 2026-12-07: measured by area (D0 item 1 done)
+
+- Check v2's reply carries `beyond_area`: the STL's surface beyond tolerance over every residual region, split into missing, extra and mixed, and its share of the STL's surface. `tools/rebuild.py` prints it, `tools/user_runs.py` records it in the CSV, `golden/run.py` adds an Area column and the set's mean and worst (decision 160).
+- Over every region the side-built STLs are a little further off than the top-10 bound said: 20mm 8.5% (≥ 6.6%), second_box 7.4% (≥ 7.2%), 18 DP 6.1% (≥ 5.6%), Dyson 1.0%. Goldens 75 of 80; mean area share 0.013%, worst 0.70% (hex-cone-chamfer).

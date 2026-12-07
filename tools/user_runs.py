@@ -27,6 +27,8 @@ FIELDS = [
     "rebuilt_to_stl_max_mm", "rebuilt_to_stl_p95_mm", "rebuilt_beyond_share",
     "regions", "largest_region_mm2", "largest_region_kind", "features", "fillets", "fillets_refused",
     "parameters", "flex_ok", "fallback", "error",
+    # Measured by area (decision 159): the STL's surface beyond tolerance, over every region.
+    "beyond_area_mm2", "beyond_area_share", "missing_mm2", "extra_mm2",
 ]
 
 
@@ -42,6 +44,16 @@ def main():
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     cli_path = os.environ.get("SOLIDCRAFT_CLI") or "default (see tools/rebuild.py)"
     new = not os.path.exists(a.csv)
+    if not new:
+        # An older file lacks the newer columns: rewrite it with them (left empty) so rows append.
+        with open(a.csv, newline="", encoding="utf-8") as f:
+            old = list(csv.DictReader(f))
+            header = list(old[0].keys()) if old else []
+        if header and header != FIELDS:
+            with open(a.csv, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(old)
     with open(a.csv, "a", newline="", encoding="utf-8") as out:
         w = csv.DictWriter(out, fieldnames=FIELDS)
         if new:
@@ -83,11 +95,16 @@ def main():
                     flex_ok=f"{sum(1 for x in flex if x.get('ok'))}/{len(flex)}" if flex else "",
                     fallback=r.get("fallback_reason") or "",
                 )
+                area = check.get("beyond_area") or {}
+                row.update(beyond_area_mm2=area.get("mm2", ""), beyond_area_share=area.get("share", ""),
+                           missing_mm2=area.get("missing_mm2", ""), extra_mm2=area.get("extra_mm2", ""))
             w.writerow(row)
             out.flush()
             print(f"{row['file']}: {row['status']} {row['mode']} {row['verdict']} "
                   f"max {row['stl_to_rebuilt_max_mm']}/{row['rebuilt_to_stl_max_mm']} mm, "
-                  f"{row['regions']} regions, {row['seconds']} s {row['error']}")
+                  f"{row['regions']} regions"
+                  + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
+                  + f", {row['seconds']} s {row['error']}")
 
 
 if __name__ == "__main__":

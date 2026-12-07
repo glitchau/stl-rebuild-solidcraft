@@ -5,19 +5,20 @@ As of 2026-12-07. A copy of the shared status doc, kept in step with it.
 ## Summary
 Phases 0, 1 and 3 are essentially done; Phase 2 is next. The plugin (v0.8.0, now on SolidCraft **0.57.0**) rebuilds **75 of 80** golden test parts within tolerance, and **19 of the 20** blend-heavy parts. Of the 12 real-world STLs, 2 are within tolerance and 3 are refused.
 
-- **Where to go next (7 Dec, decision 159):** measure the real-world STLs by area, end refusals, then read every outline from the face model (WP2.1, WP2.2, WP2.4). The per-STL fixes of 6 Dec have stopped paying: the last round changed no result. The full order is under "Priorities" below and in PLAN.md D0.
+- **Measure by area: done (decision 160).** Every check now reports the share of the STL's surface beyond tolerance, over every region: 20mm 8.5%, second_box 7.4%, 18 DP 6.1%, perno stond 3.8%, Dyson 1.0%, HYDRO_6_1 0.7%. Goldens: mean 0.013%, worst 0.70%.
+- **Where to go next (7 Dec, decision 159):** end refusals (now in progress), then read every outline from the face model (WP2.1, WP2.2, WP2.4). The per-STL fixes of 6 Dec have stopped paying: the last round changed no result. The full order is under "Priorities" below and in PLAN.md D0.
 - **Measured by area, the side-built STLs are closer than they looked:** perno stond has 37.9% of its vertices beyond tolerance but only 3.8% of its surface. Vertices overweight finely tessellated blends, and a reply lists only the 10 largest regions. The targets are now by area (< 2% of the surface, worst < 1 mm, for parts built from several sides).
 - **SolidCraft 0.57.0 (6 Dec, decision 158):** switched; plugin tests pass, goldens and all 12 real-world STLs give exactly the 0.56.0 results. Its coplanar-join fix covers a single displaced corner; 3 of 30 cases with every corner slightly off still fail.
 - **SolidCraft requests** are now in their own shared doc, "SolidCraft: bugs and improvements to file on GitHub", written to paste into GitHub. Nothing in it is posted yet.
 - **Scope (decision 157):** any single part, never assemblies; the goldens and the real-world STLs are examples only. A part the plugin can't fully convert is to be built as far as it goes, with notes on what is still wrong.
-- **Pushed:** up to 3321a8f; decisions 157–159 are local.
+- **Pushed:** up to 3321a8f; decisions 157–160 are local.
 
 ## Priorities
 The plugin's next work, in order. P1 items are each one to three sessions.
 
 | # | Priority | Work | Size | Done when |
 | --- | --- | --- | --- | --- |
-| 1 | P1 | **Measure by area:** total area beyond tolerance and its share of the STL's surface, over every region | S | CSV and golden report carry it; targets restated by area |
+| 1 | Done | **Measure by area** (decision 160): total area beyond tolerance and its share of the STL's surface, over every region | S | CSV and golden report carry it; targets restated by area |
 | 2 | P1 | **No refusals:** best partial build plus notes for every refusal; a work budget that keeps the best build before the fuel cap; risky commands only as trials | M | HYDRO_1, Nut, Nut3, drafted-boss and arch-rack each return a body and notes; no run ends without a body |
 | 3 | P1 | **Outlines from faces** (WP2.1, WP2.2, WP2.4): slab and side outlines traced from wall faces, levels from caps and blend supports | M + M + S | enclosure-lid's base 80 × 50, keyed-pulley matches, curved walls no longer stair steps, less fuel per part, side-built STLs' area share down |
 | 4 | P2 | **Golden tier C** (16 feature-type parts) frozen, alongside 1–3 | S–M | 16 parts frozen, results reported |
@@ -42,7 +43,7 @@ Upstream SolidCraft work (six feature requests, five updates to open issues, two
 
 ## Work packages: done vs to do
 
-Every work package in PLAN.md with its status and priority; 11 are done, 6 partly done and 17 not started. Sorted by phase.
+Every work package in PLAN.md with its status and priority; 12 are done, 6 partly done and 16 not started. Sorted by phase.
 
 | Phase | WP | What | Status | Priority |
 | --- | --- | --- | --- | --- |
@@ -50,7 +51,7 @@ Every work package in PLAN.md with its status and priority; 11 are done, 6 partl
 | 0 | WP0.2 | Safe trial for any feature | Done |  |
 | 0 | WP0.3 | Check v2 (exact distances, percentiles, regions) | Done |  |
 | 0 | WP0.4 | Metrics v2 and the user-STL harness | Done |  |
-| 0 | new | Measure by area: total area beyond tolerance and its share of the surface | Not started | P1 |
+| 0 | new | Measure by area: total area beyond tolerance and its share of the surface | Done |  |
 | 0 | WP0.5 | Code health (thresholds module, typed refusals) | Partly done | P4 |
 | 0 | WP0.6 | rail-frame as a feature tree | Done |  |
 | 0 | WP0.7 | Fillets on every route | Done |  |
@@ -89,13 +90,13 @@ Every work package in PLAN.md with its status and priority; 11 are done, 6 partl
 | HYDRO_1 | none | refused | – | – | – | A partial build with notes; then revolves about tilted axes (three 45° branches) | P1 |
 | Nut | none | refused | – | – | – | A partial build with notes; threads stay out of v1's scope | P1 |
 | Nut3 | none | refused | – | – | – | A partial build with notes (476 faces) | P1 |
-| second_box | sides | outside | ≥ 7.2% | 46.3% | 3.00 | Long wall bands beside its pockets: outlines from faces | P1 |
-| 20mm | sides | outside | ≥ 6.6% | 35.1% | 4.48 | Curved walls as stair steps; its Z side doesn't fully read and runs out of fuel: outlines from faces, sharp levels | P1 |
-| 18 DP | sides | outside | ≥ 5.6% | 34.3% | 4.00 | Its R20 arc wall as stair steps: outlines from faces; then side features | P1 |
+| second_box | sides | outside | 7.4% | 46.3% | 3.00 | Long wall bands beside its pockets: outlines from faces | P1 |
+| 20mm | sides | outside | 8.5% | 35.1% | 4.48 | Curved walls as stair steps; its Z side doesn't fully read and runs out of fuel: outlines from faces, sharp levels | P1 |
+| 18 DP | sides | outside | 6.1% | 34.3% | 4.00 | Its R20 arc wall as stair steps: outlines from faces; then side features | P1 |
 | perno stond | sides | outside | 3.8% | 37.9% | 0.86 | Its two corner rounds at the full round's ends | P2 |
-| Dyson V7 wall mount | sides | outside | ≥ 1.0% | 7.2% | 0.89 | Blends SolidCraft refuses (R3 on a thin lip, R1.5, a chamfer) | P3 |
+| Dyson V7 wall mount | sides | outside | 1.0% | 7.2% | 0.89 | Blends SolidCraft refuses (R3 on a thin lip, R1.5, a chamfer) | P3 |
 | HYDRO_6_1 | turned | outside | 0.7% | 1.0% | 2.60 | Three lugs and small windows near the top | P2 |
-| HYDRO_4 | turned | outside | < 0.01% | 0.2% | 0.50 | Small rounds at the slot ends and spoke edges (single vertices) | P3 |
+| HYDRO_4 | turned | outside | 0% | 0.2% | 0.50 | Small rounds at the slot ends and spoke edges (single vertices) | P3 |
 | HYDRO_5 | turned | within | 0% | 0% | 0.005 | – |  |
 | Extruder Cable Holder MK3 | features | within | 0% | 0% | 0.004 | – |  |
 

@@ -1091,8 +1091,23 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
             })
         })
         .collect();
+    // The whole area beyond tolerance, over every region (the reply lists only the largest ten):
+    // how much of the part is still off, which a count of vertices overstates where a curved
+    // face is finely meshed (perno stond: 38% of its vertices, 3.8% of its surface; decision 159).
+    let area_of = |kind: Option<&str>| found.iter().filter(|r| kind.is_none_or(|k| r.kind() == k)).map(|r| r.area).sum::<f64>();
+    let beyond_area = area_of(None) + 0.0; // an empty sum is -0.0
+    let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
     Ok(json!({
         "tolerance_mm": tolerance,
+        "beyond_area": if full {
+            json!({
+                "mm2": round_len(beyond_area), "share": beyond_area_share, "stl_area_mm2": round_len(stats.area),
+                "missing_mm2": round_len(area_of(Some("missing"))), "extra_mm2": round_len(area_of(Some("extra"))),
+                "mixed_mm2": round_len(area_of(Some("mixed"))),
+            })
+        } else {
+            Value::Null
+        },
         "volume_mm3": {"stl": stl_volume, "rebuilt": volume, "difference_percent": 100.0 * (volume - stl_volume) / stl_volume},
         "deviation": {
             "stl_to_rebuilt": one(&stl_to_rebuilt),

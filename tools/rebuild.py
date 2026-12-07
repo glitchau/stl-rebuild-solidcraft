@@ -167,6 +167,11 @@ def main():
                 print(f"    beyond tolerance {100 * s2r.get('beyond_share', 0):.2f}% of STL vertices; "
                       f"p50/p95/p99 {s2r['p50_mm']:.4f}/{s2r['p95_mm']:.4f}/{s2r['p99_mm']:.4f} mm; "
                       f"{check.get('region_count', 0)} residual regions")
+            area = check.get("beyond_area") or {}
+            if area:
+                print(f"    beyond tolerance {100 * area['share']:.2f}% of the STL's surface ({area['mm2']:.1f} of "
+                      f"{area['stl_area_mm2']:.0f} mm2: {area['missing_mm2']:.1f} missing, {area['extra_mm2']:.1f} extra, "
+                      f"{area['mixed_mm2']:.1f} mixed)")
             for r in check.get("regions", [])[:5]:
                 print(f"    {r['kind']:<7} {r['area_mm2']:>9.2f} mm2, max {r['max_mm']:.3f} mm at {r['at']}, "
                       f"box {r['box']['min']}..{r['box']['max']}")

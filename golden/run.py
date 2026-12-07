@@ -182,7 +182,7 @@ def run_part(name, spec):
         "flex_test": reply.get("flex_test"),
         "notes": reply.get("notes", []),
         # Check v2 (WP0.3): the plugin's own view of where the rebuild is still off.
-        "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count")},
+        "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count", "beyond_area")},
     })
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
     result["metrics"] = metrics(result)
@@ -246,6 +246,8 @@ def metrics(r):
         "slab_fallback": r.get("mode") == "slabs",
         "p95_mm": max((w.get("p95_mm") or 0.0) for w in ways),
         "beyond_share": max((w.get("beyond_share") or 0.0) for w in ways),
+        # By area, over every region (decision 159); None in a result saved before it.
+        "beyond_area_share": ((r.get("plugin_check") or {}).get("beyond_area") or {}).get("share"),
     }
 
 
@@ -258,6 +260,7 @@ def summary(results):
     rec = [m["dimension_recall"] for m in ms if m["dimension_recall"] is not None]
     sk, sk0 = sum(m["sketches"] for m in ms), sum(m["sketches_dof0"] for m in ms)
     fx, fx0 = sum(m["flex"] for m in ms), sum(m["flex_ok"] for m in ms)
+    areas = [m["beyond_area_share"] for m in ms if m.get("beyond_area_share") is not None]
     return [
         "## The set in numbers", "",
         "| Measure | Value |", "|---|---|",
@@ -268,7 +271,8 @@ def summary(results):
         f"| Sketches at 0 degrees of freedom | {sk0} of {sk} ({100 * sk0 / sk if sk else 0:.1f}%) |",
         f"| Flex test (+10% per parameter) passing | {fx0} of {fx} ({100 * fx0 / fx if fx else 0:.1f}%) |",
         f"| Slab fallback used | {sum(1 for m in ms if m['slab_fallback'])} |",
-        f"| Share of STL beyond tolerance (mean, plugin's check) | {100 * mean([m['beyond_share'] for m in ms]):.3f}% |",
+        f"| Share of STL vertices beyond tolerance (mean, plugin's check) | {100 * mean([m['beyond_share'] for m in ms]):.3f}% |",
+        f"| Share of STL surface beyond tolerance (mean; worst) | {100 * mean(areas):.3f}%; {100 * max(areas, default=0):.3f}% |",
         f"| p95 deviation (mean, plugin's check) | {mean([m['p95_mm'] for m in ms]):.4f} mm |",
         "",
     ]
@@ -287,12 +291,13 @@ def report(results):
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
              *summary(results),
              "Tree: the Jaccard index of feature kinds, original against rebuilt. Dof 0: sketches fully",
-             "constrained. Beyond: the share of the STL beyond tolerance in the plugin's check.", "",
-             "| Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Tree | Dof 0 | Flex | Beyond | Time |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;",
+             "Area: the share of its surface beyond tolerance, over every residual region.", "",
+             "| Part | Golden | Plugin's verdict | Max deviation | Volume | Faces same | Features (original → rebuilt) | Dimensions recovered | Tree | Dof 0 | Flex | Beyond | Area | Time |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         if r["status"] != "ok":
-            lines.append(f"| {r['part']} | **failed** | {r['error'][:120]} | | | | | | | | | | {r['seconds']} s |")
+            lines.append(f"| {r['part']} | **failed** | {r['error'][:120]} | | | | | | | | | | | {r['seconds']} s |")
             continue
         g = r["geometry"]
         m = metrics(r)
@@ -302,7 +307,8 @@ def report(results):
             f"{g['max_deviation_mm']:.4f} mm | {g['volume_difference_percent']:+.4f}% | {'yes' if r['faces_match'] else 'no'} | "
             f"{fmt_faces(o)} → {fmt_faces(b)} | {r['dimensions_found']}/{len(r['dimensions'])} | "
             f"{m['tree_similarity']:.2f}{' (slabs)' if m['slab_fallback'] else ''} | {m['sketches_dof0']}/{m['sketches']} | "
-            f"{m['flex_ok']}/{m['flex']} | {100 * m['beyond_share']:.2f}% | {r['seconds']} s |")
+            f"{m['flex_ok']}/{m['flex']} | {100 * m['beyond_share']:.2f}% | "
+            f"{'-' if m.get('beyond_area_share') is None else f'{100 * m['beyond_area_share']:.2f}%'} | {r['seconds']} s |")
     lines += ["", "## Each part", ""]
     for r in results:
         lines += [f"### {r['part']}", "", r["what"] + ".", "", f"- STL: {r['stl_triangles']} triangles", f"- Plugin: {r['plugin_summary']}"]
