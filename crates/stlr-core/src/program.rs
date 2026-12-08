@@ -1,4 +1,4 @@
-//! The Program (`stl-rebuild.program/1`, PLAN.md E14, WP4.1): the feature tree a rebuild makes,
+//! The Program (`stl-rebuild.program/1`, DESIGN.md §4.5 and §6): the feature tree a rebuild makes,
 //! as data. Every feature the plugin builds has a form here: extrudes (new, join, cut, or trim to
 //! an outline: pockets, side extrudes and outline trims are extrudes on their own planes), holes
 //! with their patterns and stacks, fillets, chamfers and revolves, full or partial. Edges and

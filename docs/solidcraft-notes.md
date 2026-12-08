@@ -1,0 +1,138 @@
+# SolidCraft: what a command plugin can and can't do
+
+Facts about SolidCraft that shape how STL Rebuild builds features, checked up to **SolidCraft 0.57.0**. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
+
+## The plugin runtime
+
+- **Commands.** A command plugin may call only the commands its manifest lists (`stl-rebuild/plugin.json`, `commands`).
+  - One run is one undo step.
+  - Entry names can't contain underscores (`rebuild-mesh`, not `rebuild_mesh`).
+  - A running app reloads plugin menus only on restart.
+- **Fuel.** The plugin asks for 3e11.
+  - SolidCraft's default "Max plugin fuel" is 1e11. Installing in the app asks the user to approve the higher figure, which can go up to 1e13 (#20034).
+  - The CLI has no install review, so the tools pass `--plugin-limits tools/plugin-limits.json`.
+  - `plugin.run` reports the fuel a run used, but only when it ends (#26189).
+  - The plugin estimates its own fuel as it goes: about 1,900 per nearest-triangle test plus 1,350 per surface-fit residual, plus 1.5e9.
+  - A face-model fit costs about 2e9 fuel per million residuals.
+- **Other limits:**
+  - memory: 128 MiB;
+  - compute: up to 10 minutes of the plugin's own time per job (host calls don't count);
+  - no network.
+- **Files.**
+  - Files are read only through grants.
+  - `files.read-file` returns at most 1 MiB with no offset (#26187), so STLs over 1 MiB need the folder field.
+  - Command entries have no file picker (#24816; PR #25116 adds a `file` control).
+- **Replies over 1 MiB end the run** (#25866). Guards in use:
+  - `model.edges`: about 300 bytes an edge, so no more than 2,800 edges;
+  - `model.faces`: about 300 bytes a face, so no more than 1,500 faces;
+  - `sketch.inspect` once returned 1.58 MB.
+- **A panic's message is lost** (#26185), and `eprintln!` output is invisible. To get debug details out, put them in the `Err` message.
+
+## Commands that fail end the run
+
+- **Any command SolidCraft refuses ends the whole plugin run** (#25682), even when the plugin would handle the error. This happens with `model.faces`, `solid.shell` and invalid parameters too.
+  - So everything that can fail goes through a trial, and placements are checked before they are sent.
+- **`timeline.add` is a safe trial** (since 0.54.0, #24815 fixed by #24906).
+  - A feature added suppressed, then switched on, comes back with its `error`, and the run carries on.
+  - The failing feature must then be deleted, or the run is refused when it commits.
+  - Direct feature commands (`solid.fillet` and the like) are not safe this way.
+- **`timeline.add` refuses a number for an extrude's `extent.distance`.** Send it as text (`builder::extent_text`).
+- **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing up to 16 parameters.
+  - The parked trial for joins and cuts uses it: the sketch is placed by an offset parameter that parks it far away, and a copy is rebuilt with the offset at 0.
+  - It is also the flex test.
+- **`config.preview` of a failing configuration row ends the run.** It is not a safe trial.
+- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. Without it, a 0.01 mm fillet beside a 5 µm face is refused and the run ends. The spikes are in `tools/probe/spikes/`; rerun them on each release.
+
+## Checkpoints
+
+- `edit.checkpoint` and `edit.restore_checkpoint` go back exactly.
+- Restoring one uses it up, and every checkpoint made after it too.
+- SolidCraft keeps only the last 16, so forget unused ones (`"forget": true`), or a caller's own may be dropped.
+
+## Meshes
+
+- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and that ends the run (#22706).
+  - The count jumps by about 3 times between nearby chords (#25864).
+  - The check therefore refines its mesh in steps of at most 15% while the last reply is under 2/7 of the cap.
+  - "Rebuild open STL" can read a mesh body of at most 16,384 triangles.
+- **A body of more than about 3,500 faces can't be meshed for the check** within that cap, and the check refuses it.
+
+## Geometry and the kernel
+
+- **Near-coincident geometry is refused.** Faces whose corners nearly match but don't (microns or less apart) make booleans fail with `certified_vertex_gaps`.
+  - #22139 was partly fixed in 0.57.0 (PR #26521): a single displaced corner builds, but 3 of 30 cases with every corner slightly off still fail.
+  - Features that meet must share exact numbers.
+- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Push such a side 0.05 mm past the face.
+- **A section plane that grazes a surface is refused.** Skip planes within half the tolerance of the part's extent.
+- **`solid.hole` refuses a start point that isn't on a face** (since 0.56.0). Move the point onto the face with a `view.pick` ray along the drill direction.
+- **`inspect.classify_points`** says inside, outside or on for each point against a body's exact faces.
+
+## Model data
+
+- **`model.faces`** gives each face's `surface_type` (plane, cylinder, cone, sphere, torus, spline, other) with its parameters:
+  - plane: normal and point;
+  - cylinder: origin, axis, radius;
+  - cone: apex, axis, half angle;
+  - sphere: centre, radius;
+  - torus: centre, axis, major and minor radius.
+- **`model.edges`** gives each edge's start, middle and end. Fillets and chamfers pick edges by their middles.
+
+## Sketches
+
+- **`sketch.auto_constrain_from_datum`** leaves a sketch fully defined (dof 0). It used to round dimensions to 6 decimals; that was fixed by PR #26191 (#26188).
+- **`sketch.dimension`** takes `value: "name = expression"`, which creates a named parameter as it dimensions.
+- **The XZ world plane's frame:** x along +X, y down −Z, normal +Y.
+- **A feature on a sketch with no closed profile is refused**, which ends the run. Count a sketch's profiles before using it.
+- **Two loops that both fit a `{"type": "curves"}` pick are refused as ambiguous.**
+
+## Building and testing
+
+- **Building:**
+  - `./build.sh` runs the core tests, clippy, the WASM build, `plugin check` and the plugin tests.
+  - `./build.sh --zip` also writes `dist/stl-rebuild-<version>.zip`, which the golden runner and `tools/user_runs.py` install. Build it before their runs.
+  - Run one cargo build or test at a time.
+  - Never run `cargo fmt`: the repository is hand formatted.
+- **Python on Windows:**
+  - run it with `-I`;
+  - open files with `encoding="utf-8"` (the default is cp1252);
+  - write bytes, or pass `newline=""`, where line endings matter;
+  - `-I` ignores `PYTHONIOENCODING`, so call `sys.stdout.reconfigure(encoding="utf-8")` instead.
+- **Scripts and plugins differ.** `solidcraft-cli run` returns a failing command's error, whereas in a plugin it ends the run. So try a new command from a script, or with the probe plugin (`crates/probe-plugin`, `tools/probe`), before using it in the plugin.
+- **Golden part definitions:**
+  - parameters are lengths, so write counts as `x / 1 mm` and angles as `x / 1 mm * 1 deg`;
+  - a sketch plane needs both `x_dir` and `y_dir`;
+  - the circle command is `sketch.circle.center`.
+
+## Releases
+
+- **Always use the newest SolidCraft release**, pre-releases included. Downloading its CLI is pre-approved.
+  1. Fetch `solidcraft-cli-<v>-windows-x64.zip` and `SHA256SUMS.txt` from `tangency-labs/solidcraft`'s releases, and check the checksum.
+  2. Unpack to `C:\dev-ai\solidcraft-<v>\cli`.
+  3. Rerun `./build.sh`, the goldens and the user's STLs.
+  4. Switch the defaults in `build.sh`, `golden/run.py`, `tools/rebuild.py` and `tools/probe/run_probe.py`.
+  5. Log a decision.
+
+## Posting SolidCraft issues
+
+- Every SolidCraft bug or limit found goes on GitHub (`tangency-labs/solidcraft`):
+  1. Search the open and closed issues first.
+  2. Comment on an existing issue rather than opening a duplicate.
+  3. Post a bug only with a reproduction built from scratch.
+- **Describe the need generically.** Never name this plugin or what it does: write "a command plugin that builds features from geometry it has measured".
+- Sign posts "Written with help from Claude Code."
+
+**Open issues that matter here** (state on 0.57.0):
+
+| Issue | What | Effect |
+|---|---|---|
+| #25682 | Any refused command ends the run | Everything risky goes through trials; blocks safe shell and `model.mesh` trials |
+| #22706 | `model.mesh` cap of 16,384 triangles | Limits "Rebuild open STL" and the check |
+| #25866 | A reply over 1 MiB ends the run | Guards on `model.edges` and `model.faces` |
+| #25864 | `model.mesh` counts jump about 3 times | Cautious refine steps |
+| #22139 | Near-coincident joins fail | Exact shared numbers between features |
+| #2963 | A cut on a face leaves a zero-thickness sheet | 0.05 mm clearance |
+| #26185 | A panic's message is lost | Debug through `Err` messages |
+| #26187 | `files.read-file` has no range | The folder field for big STLs |
+| #24816, PR #25116 | A file field for command plugins | A Browse button for `rebuild` |
+
+Feature requests posted on 7 Dec: #27920 to #27925. They cover in-run fuel, checkpoints kept after a restore, sections as curves, point-to-surface distances, trimmed profile boundaries, and suppression in parameter variants.

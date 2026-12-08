@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "stl-rebuild.program/1",
   "title": "STL Rebuild Program",
-  "description": "The feature tree a rebuild makes, as data (PLAN.md E14, WP4.1). Edges and faces are named by geometry and resolved when built. A size is a number (mm, or degrees for angles) or an expression over the parameters. stlr_core::program::Program::check holds what this schema can't say: unique ids, `after` naming earlier features, names in expressions being parameters, closed loops, dimensions on curves that exist, only the first feature making the body.",
+  "description": "The feature tree a rebuild makes, as data (DESIGN.md §4.5 and §6). Edges and faces are named by geometry and resolved when built. A size is a number (mm, or degrees for angles) or an expression over the parameters. stlr_core::program::Program::check holds what this schema can't say: unique ids, `after` naming earlier features, names in expressions being parameters, closed loops, dimensions on curves that exist, only the first feature making the body.",
   "type": "object",
   "required": ["schema", "body_name"],
   "additionalProperties": false,

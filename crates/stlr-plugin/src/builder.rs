@@ -1,4 +1,4 @@
-//! The one builder (PLAN.md WP4.2): makes the features of a Program (`stlr_core::program`) in
+//! The one builder (DESIGN.md §4.6): makes the features of a Program (`stlr_core::program`) in
 //! SolidCraft. The routes plan each feature as Program data and hand it here, one at a time;
 //! the builder makes it with the commands, safety trials and parameter names the routes used to
 //! send themselves, and keeps the Program of what it made, with which SolidCraft features and

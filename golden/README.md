@@ -1,6 +1,11 @@
 # The golden set
 
-Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. The results are in [reports/](reports/): [FINDINGS.md](reports/FINDINGS.md) is the write-up and [REPORT.md](reports/REPORT.md) has every part's numbers.
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G7 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
+
+[reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the latest run's numbers. Until milestone M1a, they are the retired slice-based design's numbers, kept as the baseline to beat (decision 182):
+- 82 of 96 match the original's shape;
+- only 36 of 96 trees have the original's mix of feature kinds;
+- the mean tree similarity is 0.675.
 
 ## Layout
 
@@ -8,7 +13,7 @@ Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compar
 |---|---|
 | `originals/` | The frozen parts: a submodule of [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens). Each part's `original.sc`, the script it was built from, its design dimensions and its measurement, listed with a SHA-256 in `manifest.json`. These never change. |
 | `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch5.py`. Only used to add new parts. |
-| `reports/` | `FINDINGS.md`, `REPORT.md` and `results.json`. The runner rewrites the last two. |
+| `reports/` | `REPORT.md` and `results.json`, which the runner rewrites. |
 | `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
 | `freeze.py` | Adds newly defined parts to the frozen set. |
 | `check_parts.py` | Builds definitions and checks that each makes one closed body, before freezing. |
@@ -35,7 +40,9 @@ For each part, the runner:
 3. rebuilds that STL with the plugin's file route at a 0.05 mm tolerance.
 4. compares the rebuild with the original on fine exports (0.01 mm chord), using `crates/stlr-core/examples/compare.rs`, separately from the plugin's own check.
 
-A part **matches** when it is within 0.05 mm everywhere and its volume is within 0.1%.
+A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A shape match alone is not success: a stack of slab extrudes can pass it.
+
+The runner already reports how close the tree is to the original's (`tree_similarity`, the Jaccard index of feature-kind counts) and whether the slab fallback was used. M1a adds the rest of the gates and makes them the report's headline.
 
 ## Adding parts
 

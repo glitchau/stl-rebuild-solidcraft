@@ -1,6 +1,6 @@
-"""Golden parts 61-80, tier B (PLAN.md G1, WP3.5): blends. Fillets and chamfers in both orders,
+"""Golden parts 61-80, tier B: blends. Fillets and chamfers in both orders,
 every edge rounded or chamfered, set-back and variable rounds, blends along arcs, concave and
-convex on one chain, blends from other features (a cone cut, a pattern), and Part F1's cover."""
+convex on one chain, blends from other features (a cone cut, a pattern), and a cover block (a worked example of the retired plan)."""
 import math
 
 
@@ -255,7 +255,7 @@ def add(part):
              {"command": "solid.chamfer", "params": {"edges": [[0, 20, 20], [60, 20, 20]], "distance": "edge_chamfer", "tangent_chain": False}},
          ])
 
-    # B20 (80). Part F1's cover block, as PLAN.md gives it.
+    # B20 (80). The cover block from the retired plan's worked example F1 (tag legacy-slice-design).
     part("cover-block", "Part F1's cover: block with vertical edges R6, top outline chamfered 1.5, bottom outline R1, four M6 clearance holes chamfered 0.5",
          {"plate_length": 80, "plate_width": 50, "plate_height": 20, "corner_radius": 6, "hole_pitch_x": 60, "hole_pitch_y": 30,
           "top_chamfer": 1.5, "bottom_round": 1, "hole_chamfer": 0.5},

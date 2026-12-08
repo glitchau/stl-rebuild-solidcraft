@@ -1,4 +1,4 @@
-"""Golden parts 81-96, tier C (PLAN.md G1, decision 164): feature types the plugin doesn't
+"""Golden parts 81-96, tier C: feature types the plugin doesn't
 rebuild yet, so the feature work (draft, shell, hole stacks, threads, patterns, mirror, grooves,
 keyways, side features) has known originals to measure against."""
 import math
