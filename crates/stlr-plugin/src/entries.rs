@@ -7,35 +7,36 @@ use stlr_core::stl;
 use crate::craft::plugin::types::PluginError;
 use crate::host;
 
-const HELP: &str = "STL Rebuild turns an STL exported from CAD into an editable feature tree: \
-sketches, extrudes, revolves, holes, fillets and chamfers, with named parameters.\n\
+const HELP: &str = "STL Rebuild turns an STL of one part, exported from CAD, into the feature tree a person would have drawn: \
+a base extrude, bosses, pockets, steps, slots, through cuts, holes (counterbored, countersunk, drilled), patterns, fillets and chamfers, \
+with the key sizes as named parameters and every sketch fully defined. It recognises features from the STL's faces; it never slices \
+the part into stacked extrudes. What it can't recognise is left out of the solid and listed as a gap (where, how big, which faces), \
+for a person or an agent to finish. When nothing is recognised there is no body, only the gaps.\n\
 \n\
 Entries:\n\
-- rebuild: inserts the STL as a hidden reference mesh, builds the feature tree the plugin chooses and checks it against the STL (volume, and how far each surface is from the other). The reply has the `recipe` that repeats it.\n\
-- rebuild-mesh: the same, for an STL already open in SolidCraft (File > Open, or File > Insert > Mesh): it rebuilds the mesh body picked in `mesh` (a list with one `{\"type\": \"body\", \"name\": ...}`), or the design's only mesh body, and hides that mesh. No file or folder is needed. SolidCraft hands a plugin at most 16,384 triangles of a mesh in the design; for a finer mesh use rebuild.
-- analyse: reads the STL and lists the ways it can be built (`candidates`, the plugin's own choice first), each with its `recipe`. Changes nothing.\n\
-- build: builds exactly the `recipe` given and checks it as rebuild does.\n\
+- rebuild: inserts the STL as a hidden reference mesh, builds the plugin's tree and checks it against the STL (volume, and how far each surface is from the other). The reply has `features`, `parameters`, `gaps`, the `check`, a `flex_test` and the `program`: the tree as data.\n\
+- rebuild-mesh: the same for an STL already open in SolidCraft (File > Open, or File > Insert > Mesh): the mesh body picked in `mesh` (a list with one `{\"type\": \"body\", \"name\": ...}`), or the design's only mesh body. SolidCraft hands a plugin at most 16,384 triangles of a mesh in the design; for a finer mesh use rebuild.\n\
+- analyse: reads the STL and returns the face model, the recognised `candidates` (kind, faces explained, sizes, confidence), the proposed `program` and the `gaps`. Changes nothing.\n\
+- build: builds the `program` given (JSON text, schema stl-rebuild.program/1: from analyse or a rebuild reply, perhaps edited) and checks it as rebuild does. Give `file` (or `mesh`) and `tolerance` as for rebuild.\n\
 - help: this text.\n\
 \n\
-The STL is read from the folder approved for the plugin at install (Preferences > Plugins). \
-Give its path inside that folder, for example `bracket.stl` or `parts/bracket.stl`. \
-For a file over 1 MB, also pick that folder in the STL folder field, so the plugin can read it in parts. \
-STL files have no unit: say which one the file is in (default mm).\n\
+The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
+For a file over 1 MB, also pick that folder in the STL folder field. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
-A recipe (schema stl-rebuild.recipe/1) holds only choices: `route` (auto, extrusions, turned, sides, sections), `direction` \
-(one a candidate offers; any direction for sections), `round_edges`, `loose_sketches`, `body_name`, `features` ({plugin name: new name}) and \
-`parameters` ({plugin name: {name, comment}}). The geometry always comes from the STL and the check always runs \
-at the tolerance given, so a recipe can't make a rebuild pass that doesn't. \
-A part no other route reads is not refused: rebuild builds it from stacked sections (mode `sections`), a partial build \
-whose notes say why and where it is still off the STL.\n\
+The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude, hole, fillet, chamfer, pattern or mirror, \
+its sketch, extent and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
+Sizes are numbers or expressions over the parameters. Edges and faces are named by points on them, never by SolidCraft's ids.\n\
 \n\
-For agents:\n\
+For agents (the plugin proposes, you refine):\n\
 1. Ask the user for the file, its units and the tolerance; don't choose the tolerance yourself.\n\
-2. analyse. If there is more than one candidate, prefer the plugin's choice unless another one reads more like the way the part was designed (a plate extruded through its thickness; a turned part revolved).\n\
-3. rebuild (or build with the chosen candidate's recipe). Each run is one undo step: undo it before building again, or the design gets a second body.\n\
-4. If it fails with SolidCraft's kernel refusal (\"imprinting on a face failed\" or \"certified_vertex_gaps\"), run the same recipe once more with `loose_sketches: true`, and tell the user the sketches are unconstrained. Never use it otherwise.\n\
-5. Name things: from the reply's features and parameters, write a recipe whose `features` and `parameters` give design names (base_thickness, mount_hole_diameter), undo, and build it. Names never change the check.\n\
-6. Report the verdict, the volume difference, the largest deviation, the flex test and the notes as they are. A part outside tolerance is reported as outside tolerance; don't raise the tolerance to make it pass.\n\
+2. analyse, or rebuild straight away. Read the tree and the gaps.\n\
+3. Improve the tree at the feature level by editing the Program, then build it: rename features and parameters to what the part is (plate_thickness, mount_hole_diameter); \
+merge or split features; reorder them; change a feature's kind where its faces allow (a pocket into a through cut); move a sketch to another plane or face; \
+turn equal features into a pattern; drop a low-confidence feature (its faces become a gap); add a feature for a gap only when you can say which faces it explains. \
+Never add geometry just to close a gap, and never raise the tolerance.\n\
+4. Each run is one undo step: undo the last one before building again, or the design gets a second body.\n\
+5. Report the verdict, the gaps, the volume difference, the largest deviation, the flex test and the notes as they are.\n\
+legacy_routes: true runs the retired slice-based routes (stacked extrudes, recipes); they are kept only for comparison and are never used otherwise.\n\
 In the SolidCraft Assistant, each plugin run asks the user first.";
 
 pub fn help() -> Value {

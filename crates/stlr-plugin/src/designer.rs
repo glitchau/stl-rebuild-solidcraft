@@ -213,12 +213,21 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
                     body = done.bodies.first().cloned();
                 }
                 for f in &done.features {
-                    made.push(json!({"feature": f, "id": feature.id, "kind": kind_of(feature, f, &done.features), "sketch_dof": if done.curves > 0 { json!(done.dof) } else { Value::Null }, "explains_faces": feature.explains.as_ref().map_or(0, |e| e.faces.len()), "confidence": feature.confidence}));
+                    let mut entry = json!({"feature": f, "id": feature.id, "kind": kind_of(feature, f, &done.features), "explains_faces": feature.explains.as_ref().map_or(0, |e| e.faces.len()), "confidence": feature.confidence});
+                    // Only a feature with a sketch of its own has its degrees of freedom.
+                    if done.curves > 0 && done.features.first() == Some(f) {
+                        entry["sketch_dof"] = json!(done.dof);
+                    }
+                    made.push(entry);
                 }
             }
             other => {
                 let why = features::refusal(other);
-                notes.push(format!("{} was left out: {why}", feature.id));
+                if matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. }) {
+                    notes.push(format!("{} was left out: {why}. The material it would have removed is still in the solid, and the check counts it as extra", feature.id));
+                } else {
+                    notes.push(format!("{} was left out: {why}", feature.id));
+                }
                 let faces = feature.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default();
                 not_made.push((feature.id.clone(), faces, why));
             }

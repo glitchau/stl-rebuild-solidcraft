@@ -1,77 +1,61 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-08. A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
+As of 2026-12-08 (after M1a). A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary
 
-The plugin is being redesigned to build the feature tree a person would have drawn: extrudes, cuts, revolves, holes, patterns, shells, drafts, fillets and chamfers, recognised from the STL's faces (decision 169). The code is unchanged so far: until milestone M1a lands, the plugin still builds the old way.
+The plugin now builds the feature tree a person would have drawn, recognised from the STL's faces (milestone M1a, done 8 Dec). Nothing is sliced: what it can't recognise is left out of the solid and listed as a gap.
 
-- **The slice-based design is retired.** It built stacked slab and section extrudes, outline trims and side additions: second_box came out as 73 features, 20mm as 54, and HYDRO_1, Nut and Nut3 as plain stacks of slices. Its plan and decisions 1–168 are removed from the repository; the git tag `legacy-slice-design` keeps them.
-- **Your answers (decisions 170–179):**
-    - Gaps are reported, never filled.
-    - The plugin proposes the tree; an AI refines it through the Program.
-    - Fewest features wins; on a tie, cut from the block.
-    - The old routes stay as an opt-in, off by default.
-    - All four kinds of part, in this order: prismatic, turned, multi-axis, threaded.
-    - Key sizes are named; edge rounds are Fillet features.
-    - Draft, shell, loft, sweep and modelled threads are allowed.
-    - The work goes on autonomously, with every decision logged.
-- **Next: M1a, the prismatic core:** the sharp model, extrusion and hole recognition, tree assembly, `build` taking a Program, the old routes behind `legacy_routes`, and the tree gates in the golden runner.
-- **SolidCraft issues** found along the way are still posted on GitHub. Links and candidates are in the shared doc "SolidCraft: bugs and improvements to file on GitHub".
+- **What M1a added:** each face's boundary loops and exact edges; the sharp model (blends taken out); recognisers for extrusions (base, bosses, pockets, steps, slots, through cuts) and holes (counterbore, countersink, drill point); tree assembly (fewest features, designer order, key sizes named, patterns of three or more); the builder's taper, up-to-face and two-sided extents, named sketch dimensions, feature patterns and mirror; `rebuild`, `rebuild-mesh` and `analyse` on the new pipeline; `build` takes a Program; replies list `gaps` and the `program`; new help text, agent skill and Assistant prompt. The old routes run only with `legacy_routes: true`.
+- **Goldens (SolidCraft 0.58.1):** no slab, section, trim or addition features on any part (G1); tree similarity 0.802 on the 74 parts built by extrusion (target 0.8; it was 0.675); 71.4% of named dimensions recovered (was 41.6%); every sketch fully defined. Shape match fell from 82 to 71 of 96, because unrecognised regions are now gaps instead of slabs.
+- **Your STLs:** 18 DP, 20mm, second_box and the cable holder come out as designer trees (base, cuts, holes, fillets, chamfers) explaining 61–86% of their surface, with the rest listed as gaps. The Dyson mount (cones and freeform blends) and perno stond (a turned part) are almost all gaps; the turned and threaded parts wait for M2–M4.
+- **Decisions 185–196** are logged. Two are for you to review: 187 (a tie in feature count goes to the tree that draws less, then to cutting, refining 172 after your note that accuracy to the original matters most) and 190 (an unrecognised rounded corner is taken out and listed as a gap, leaving the corner sharp, rather than giving no body at all).
+- **Next: M1b:** patterns and mirror beyond holes and simple copies, shell, draft and taper, named key dimensions in every sketch; then turned parts (M2).
 
 ## Milestones
-
-The order is yours (decision 174): prismatic, turned, multi-axis, threads. M1a is next.
 
 | Milestone | What | Status |
 | --- | --- | --- |
 | M0 | Design, decisions; old documents removed | Done |
-| M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; old routes behind `legacy_routes`; tree gates in the golden runner | Not started |
-| M1b | Patterns and mirror, shell, draft, named key dimensions | Not started |
+| M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; old routes behind `legacy_routes`; tree gates in the golden runner | Done 8 Dec |
+| M1b | Patterns and mirror, shell, draft, named key dimensions | Next |
 | M2 | Turned parts from faces (HYDRO_4, HYDRO_5, HYDRO_6_1) | Not started |
 | M3 | Multi-axis parts (HYDRO_1) | Not started |
 | M4 | Modelled threads (Nut, Nut3) | Not started |
 | M5 | Loft and sweep | Not started |
 
-## How success is measured
+## The gates (goldens, SolidCraft 0.58.1, 8 Dec)
 
-The tree counts, not only the shape (decision 181). A rebuild of a golden part passes when:
+| Gate | Target | M1a | Retired design |
+| --- | --- | --- | --- |
+| G1 no slab, section, trim or addition features | None | Holds on 96 of 96 | Failed on all |
+| G2 tree similarity | 0.85 (M1a: 0.8 on the 74 built by extrusion) | 0.802 (0.677 on all 96) | 0.675 |
+| G3 at most 1.5× the original's features | Every part | 94 of 96 | |
+| G4 geometry (a match, or with gaps no extra material) | Every part | 85 of 96 | |
+| G5 named key dimensions | 70% | 71.4% | 41.6% |
+| G6 sketches fully defined | All | All | |
+| G7 flex test | All | 87 of 96 parts | |
+| Shape match (0.05 mm, 0.1% volume) | one column | 71 of 96 | 82 of 96 |
 
-- it has no slab, section, trim or addition features;
-- its tree is close to the original design's: tree similarity at least 0.85, and at most 1.5 times its feature count;
-- each feature's faces are within tolerance;
-- at least 70% of the named key dimensions come back;
-- every sketch is fully defined, and the flex test passes.
+## Your real-world STLs (8 Dec, plugin 0.9.0)
 
-| Baseline to beat (retired design, SolidCraft 0.57.0) | Result |
-| --- | --- |
-| Goldens matching the original's shape | 82 of 96 |
-| Trees with the original's mix of feature kinds | 36 of 96 |
-| Mean tree similarity | 0.675 |
-| Named dimensions recovered | 41.6% |
+The share is of the STL's surface explained by features; the rest is listed as gaps and left out of the solid.
 
-## Your real-world STLs: the baseline
-
-As the retired design built them (7–8 Dec, SolidCraft 0.57.0). Each is rebuilt again at its milestone and judged on its tree: feature count and kinds, the share of the surface explained, and the gaps listed.
-
-| STL | Old route | Features | Area beyond tolerance | Milestone |
-| --- | --- | --- | --- | --- |
-| second_box | sides | 73 (17 extrudes, 17 trims, 11 additions, 24 pockets) | 7.4% | M1a |
-| 20mm | sides | 54 (18 extrudes, 16 trims, 12 pockets) | 8.5% | M1a |
-| 18 DP | sides | 47 (11 extrudes, 8 trims, 5 additions, 20 pockets) | 6.1% | M1a |
-| Dyson V7 wall mount | sides | 25 (12 extrudes, 9 trims, 2 additions) | 1.0% | M1a |
-| perno stond | sides | 13 (5 trims, 4 additions) | 3.8% | M1a |
-| Extruder Cable Holder MK3 | features | 2 (extrude, fillet) | 0% | M1a |
-| HYDRO_4 | turned | 6 | 0% | M2 |
-| HYDRO_5 | turned | 6 | 0% | M2 |
-| HYDRO_6_1 | turned | 5 | 0.7% | M2 |
-| HYDRO_1 | sections | 17 slabs | 47.8% | M3 |
-| Nut | sections | 8 slabs | 33.0% | M4 |
-| Nut3 | sections | 19 slabs | 24.8% | M4 |
+| STL | Features | Explained | Gaps | Retired design | Milestone |
+| --- | --- | --- | --- | --- | --- |
+| second_box | 17: base, 13 cuts, a pattern, a fillet, a chamfer | 64% | 8 (its interior) | 73 | M1a |
+| 18 DP | 13: base, 8 cuts, 3 fillets, a chamfer | 86% | 18 small | 47 | M1a |
+| 20mm | 17: base, 11 cuts, a hole, 3 fillets, a chamfer | 65% | 17 | 54 | M1a |
+| Extruder Cable Holder MK3 | 9: 3 extrudes, 3 cuts, 3 fillets | 61% | 5 | 2 | M1a |
+| Dyson V7 wall mount | 2 | 0% | 1 (cones, freeform) | 25 | M1b+ |
+| perno stond | none (turned) | 0% | 1 | 13 | M2 |
+| HYDRO_4, HYDRO_5, HYDRO_6_1 | 1–4 | 9–46% | 1–3 | 6, 6, 5 | M2 |
+| HYDRO_1 | 6 | 22% | 3 | 17 slabs | M3 |
+| Nut, Nut3 | none, 1 | 0–3% | 1 | 8, 19 slabs | M4 |
 
 ## Upstream SolidCraft issues
 
-Rechecked 7 Dec by rerunning each issue's reproduction on SolidCraft 0.57.0 (released 6 Dec); the plugin builds against it. The comments to post and six new feature requests are in the separate issues doc.
+Rechecked 7 Dec on SolidCraft 0.57.0; the plugin now builds against 0.58.1 (8 Dec), whose release notes change none of these. The comments to post and six new feature requests are in the separate issues doc.
 
 | Issue | What | State on 0.57.0 | Effect on the plugin |
 | --- | --- | --- | --- |

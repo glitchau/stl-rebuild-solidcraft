@@ -1,6 +1,6 @@
 # SolidCraft: what a command plugin can and can't do
 
-Facts about SolidCraft that shape how STL Rebuild builds features, checked up to **SolidCraft 0.57.0**. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
+Facts about SolidCraft that shape how STL Rebuild builds features, checked up to **SolidCraft 0.58.1**. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
 
 ## The plugin runtime
 
@@ -66,6 +66,13 @@ Facts about SolidCraft that shape how STL Rebuild builds features, checked up to
 - **A section plane that grazes a surface is refused.** Skip planes within half the tolerance of the part's extent.
 - **`solid.hole` refuses a start point that isn't on a face** (since 0.56.0). Move the point onto the face with a `view.pick` ray along the drill direction.
 - **`inspect.classify_points`** says inside, outside or on for each point against a body's exact faces.
+
+## Used from M1a (checked on 0.58.1)
+
+- **`solid.extrude`** takes `taper` (degrees; positive widens the far end), `to` (a point on a face parallel to the sketch: up to it), `distance2` or `through_all2` (two sides) and `operation: intersect`. Through `timeline.add` these sizes go as text, as a distance does.
+- **`sketch.dimension`** takes `value: "<expression>"` (a parameter's name), `type` (length, diameter...), `if_redundant: "driven"` (a dimension the sketch already fixes is placed as driven instead of refused) and `scale_sketch: false`.
+- **`solid.hole` takes no `name`:** rename the feature with `timeline.rename` afterwards. The patterns and `solid.mirror` take `name`.
+- **`solid.pattern.rectangular`** and **`solid.pattern.circular`** pattern any features by name.
 
 ## Model data
 

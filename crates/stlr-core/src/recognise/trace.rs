@@ -180,11 +180,24 @@ pub fn trace_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
         }
     }
     let lp = corners_loop(&merged, tol, reach)?;
+    if !valid(&lp, tol) {
+        return None;
+    }
     if merged.iter().all(|r| r.push == 0.0) {
         return Some(lp);
     }
-    // Pushed out: each run's trace moved away from the region, the corners met again.
+    // Pushed out: each run's trace moved away from the region, the corners met again. A pushed
+    // arc that turns into the region (a concave corner round) would shrink: it lies past the
+    // part's edge, so it goes, and its neighbours meet at a sharp corner out there.
     let ccw = lp.signed_area() > 0.0;
+    if lp.segs.len() != merged.len() {
+        return Some(lp);
+    }
+    let keep: Vec<bool> = merged.iter().zip(&lp.segs).map(|(r, seg)| !(r.push > 0.0 && matches!(seg, Seg::Arc { ccw: c, .. } if *c != ccw))).collect();
+    let merged: Vec<Run> = merged.iter().zip(&keep).filter(|(_, k)| **k).map(|(r, _)| r.clone()).collect();
+    let segs_kept: Vec<Seg> = lp.segs.iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s.clone()).collect();
+    let exact = lp.clone();
+    let lp = Loop { segs: segs_kept };
     let moved: Vec<Run> = merged
         .iter()
         .zip(&lp.segs)
@@ -215,9 +228,14 @@ pub fn trace_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
             Trace::Line { .. } => None,
         };
     }
+    // Where a push can't be made, the exact outline (decision 196).
     let mut cs = Vec::with_capacity(n);
     for i in 0..n {
-        cs.push(meet(&moved[i].trace, &moved[(i + 1) % n].trace, near[i], tol + reach)?);
+        let Some(c) = meet(&moved[i].trace, &moved[(i + 1) % n].trace, near[i], tol) else { return Some(exact) };
+        if dist(c, near[i]) > reach {
+            return Some(exact);
+        }
+        cs.push(c);
     }
     let mut segs = Vec::new();
     for i in 0..n {
@@ -229,10 +247,71 @@ pub fn trace_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
                 }
             }
             (Trace::Circle { c, r }, Seg::Arc { ccw, .. }) => segs.push(Seg::Arc { c, r, a, b, ccw: *ccw }),
-            _ => return None,
+            _ => return Some(exact),
         }
     }
-    Some(Loop { segs })
+    let lp = Loop { segs };
+    Some(if valid(&lp, tol) { lp } else { exact })
+}
+
+/// Whether a traced loop is one a sketch can take: every arc's ends on its circle, each segment
+/// ending where the next starts, and no two segments crossing (a corner round pushed out of
+/// existence, or traces that meet on the wrong side, make neither).
+pub fn valid(lp: &Loop, tol: f64) -> bool {
+    let eps = tol.max(1e-6);
+    let n = lp.segs.len();
+    for (i, s) in lp.segs.iter().enumerate() {
+        if let Seg::Arc { c, r, a, b, .. } = s
+            && ((dist(*a, *c) - r).abs() > eps || (dist(*b, *c) - r).abs() > eps || *r <= eps)
+        {
+            return false;
+        }
+        if n > 1 && dist(s.end(), lp.segs[(i + 1) % n].start()) > eps {
+            return false;
+        }
+    }
+    // No crossings between segments that don't meet end to end, sampled as short chords.
+    let pts = |s: &Seg| -> Vec<P2> {
+        match s {
+            Seg::Line { a, b } => vec![*a, *b],
+            Seg::Arc { c, r, a, b, ccw } => {
+                let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+                let mut sweep = (b[1] - c[1]).atan2(b[0] - c[0]) - a0;
+                let tau = std::f64::consts::TAU;
+                if *ccw {
+                    sweep = sweep.rem_euclid(tau);
+                } else {
+                    sweep = -(-sweep).rem_euclid(tau);
+                }
+                (0..=8).map(|k| {
+                    let t = a0 + sweep * k as f64 / 8.0;
+                    [c[0] + r * t.cos(), c[1] + r * t.sin()]
+                }).collect()
+            }
+            Seg::Circle { .. } => Vec::new(),
+        }
+    };
+    let chords: Vec<Vec<P2>> = lp.segs.iter().map(pts).collect();
+    let cross = |p: P2, q: P2, u: P2, v: P2| {
+        let d = |a: P2, b: P2, c: P2| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let (d1, d2, d3, d4) = (d(u, v, p), d(u, v, q), d(p, q, u), d(p, q, v));
+        d1 * d2 < -1e-12 && d3 * d4 < -1e-12
+    };
+    for i in 0..n {
+        for j in i + 1..n {
+            if j == i + 1 || (i == 0 && j == n - 1) {
+                continue;
+            }
+            for w in chords[i].windows(2) {
+                for x in chords[j].windows(2) {
+                    if cross(w[0], w[1], x[0], x[1]) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The loop of `runs`' traces, corners where neighbours meet.
@@ -266,17 +345,18 @@ fn corners_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
                 }
             }
             Trace::Circle { c, r } => {
-                // The way round that passes the run's middle.
+                // The way round that passes most of the run's points (one middle point can sit
+                // past a corner the traces moved).
                 let pts = &runs[i].points;
-                let mid = pts.get(pts.len() / 2).copied().unwrap_or(a);
                 let ang = |q: P2| (q[1] - c[1]).atan2(q[0] - c[0]);
                 let tau = std::f64::consts::TAU;
                 let sweep = (ang(b) - ang(a)).rem_euclid(tau);
-                let at = (ang(mid) - ang(a)).rem_euclid(tau);
                 if dist(a, b) < 1e-9 {
                     return None;
                 }
-                segs.push(Seg::Arc { c, r, a, b, ccw: at < sweep });
+                let inside = pts.iter().filter(|q| (ang(**q) - ang(a)).rem_euclid(tau) < sweep).count();
+                let ccw = if 2 * inside == pts.len() { sweep < std::f64::consts::PI } else { 2 * inside > pts.len() };
+                segs.push(Seg::Arc { c, r, a, b, ccw });
             }
         }
     }

@@ -82,16 +82,17 @@ STL → mesh → face model → blends → sharp model → recognisers → tree 
 | Check | Exact distances both ways; residual regions |
 | Reply | The tree, its parameters, the gaps, and the Program |
 
-### 4.1 Face model (exists: `faces.rs`, `fit3d.rs`; to extend)
+### 4.1 Face model (`faces.rs`, `fit3d.rs`)
 
 The mesh is split into faces. Each face is on a plane, cylinder, cone, sphere or torus, or is freeform. The model also has the edges between faces (convex, concave or tangent) and the corners where three or more faces meet.
 
-**To add:**
-- each face's boundary loops: the outer loop and any inner ones, as ordered edges;
-- each edge's exact curve where its faces' surfaces meet: a line, a circle, or fitted;
-- each corner's point, where its surfaces meet.
+**Added in M1a:**
+- each face's boundary loops: the outer loop and any inner ones, as ordered runs, each with its kind (`BoundaryLoop`);
+- each run's exact curve where its faces' surfaces meet: a line, a circle, or fitted (`EdgeCurve`).
 
-**To make cheap and complete on real STLs.** Most faces of prismatic parts are planes and cylinders. Find those first, by clustering normals and axes, and grow fitted surfaces only for the rest. Today the model can run out of its work budget on the user's STLs (20mm, the over-split exports). Whatever an incomplete model leaves unfitted becomes a gap, never a slice.
+**Still to add:** each corner's exact point.
+
+**Cost.** The cheaper fits tried in M1a (cylinders first, planes and cylinders over the whole mesh first) changed the faces found, so they were dropped: the tree's accuracy comes first (decision 185). The designer pipeline gives the model 120 million residuals instead, which covers every user STL so far. Whatever an incomplete model leaves unfitted becomes a gap, never a slice.
 
 ### 4.2 Blends (exists: `blends.rs`)
 
@@ -102,11 +103,13 @@ The blends module already finds:
 - for each, its two supports and the sharp edge it replaced;
 - chains of blends, and rolling-ball and setback corners.
 
-### 4.3 Sharp model (new)
+### 4.3 Sharp model (`sharp.rs`)
 
 Blend faces are taken out, and their supports meet along the traced sharp edges. Each restored edge takes its convexity from the blend.
 
-Every recogniser works on the sharp model, so a rounded boss reads as a boss and a chamfered hole as a hole. The blends come back at the end as Fillet and Chamfer features, in dependency order (`blend_build.rs`).
+Every recogniser works on the sharp model, so a rounded boss reads as a boss and a chamfered hole as a hole. The blends come back at the end as Fillet and Chamfer features, one per kind and size, in dependency order (decision 188).
+
+Also set aside (decisions 186, 190): corner patches (small faces meeting only blends), and unsized rounds (a curved face tangent to two faces that no blend explains), which are reported as gaps. A "chamfer" as wide as a face it cuts, or joining a smaller chamfer, is a face of the shape and stays.
 
 ### 4.4 Recognisers (new)
 
@@ -153,7 +156,7 @@ Each recogniser returns candidates. A candidate gives:
 
 **Loft and sweep.** A run of faces between two planar profiles, smooth or ruled between them, is a loft. A constant profile along a path is a sweep. Use them only when the region is clearly one of these; otherwise it is a gap.
 
-### 4.5 Tree assembly (new)
+### 4.5 Tree assembly (`assemble.rs`)
 
 - **Choose.** Cover the sharp model's faces with candidates, each face explained once, using the fewest features. A pattern or mirror of equal candidates counts as its seed plus one. Ties go, in order, to:
   1. cutting from the block;
@@ -218,7 +221,7 @@ The reply:
 
 The last run's Program is saved in the design.
 
-Until M1a lands (§8), the entries still behave the old way, and the `help` text still describes it.
+Since M1a (§8) the entries work this way; `legacy_routes: true` on `rebuild`, `rebuild-mesh`, `build` and `analyse` runs the retired routes (§10).
 
 ## 6. AI refinement
 
@@ -283,7 +286,7 @@ The order is the user's (decision 174): prismatic, turned, multi-axis, threads.
 | M | Scope | Done when |
 |---|---|---|
 | M0 | Design, decisions and the removal of the old documents | Done 2026-12-08 |
-| M1a | **Prismatic core:** face boundary loops and exact edges; a faster, complete face model for planes and cylinders; the sharp model; extrusion and hole recognisers; tree assembly; builder extensions; `rebuild` uses the new pipeline, the old routes behind `legacy_routes`; `analyse` returns candidates; `build` takes a Program; new help, skill and Assistant prompt; G1–G7 in the golden runner | G1 holds everywhere. G2 is at least 0.8 on the goldens built by extrusion. second_box, 18 DP, 20mm, the Dyson mount and perno stond come out as designer trees with their gaps listed. |
+| M1a | **Done 2026-12-08** (decisions 185–195). **Prismatic core:** face boundary loops and exact edges; a faster, complete face model for planes and cylinders; the sharp model; extrusion and hole recognisers; tree assembly; builder extensions; `rebuild` uses the new pipeline, the old routes behind `legacy_routes`; `analyse` returns candidates; `build` takes a Program; new help, skill and Assistant prompt; G1–G7 in the golden runner | G1 holds everywhere. G2 is at least 0.8 on the goldens built by extrusion. second_box, 18 DP, 20mm, the Dyson mount and perno stond come out as designer trees with their gaps listed. |
 | M1b | Patterns and mirror; shell; draft and taper; key dimensions named in sketches, symmetric about the origin | The tier C shell, draft and pattern parts rebuild as those features; G5 is at least 70%. |
 | M2 | **Turned parts from faces:** revolved bases, grooves, partial revolves (lugs, windows, slots) with their patterns; cross holes and flats as features | HYDRO_4, HYDRO_5, HYDRO_6_1 and the turned goldens rebuild as designer trees. |
 | M3 | **Multi-axis parts:** features on any axis, each branch its own revolve or extrude | HYDRO_1 rebuilds as a hub and its branches. |
@@ -326,7 +329,7 @@ Each milestone ends with:
   - sides (outline trims and side additions);
   - sections (stacked section extrudes);
   - the slab fallback.
-- **Status:** the user chose to keep them as an opt-in (decision 173). They are still the default code path until M1a. From M1a, they run only with `legacy_routes: true`.
+- **Status:** the user chose to keep them as an opt-in (decision 173). Since M1a they run only with `legacy_routes: true`.
 - **Rules:**
   - Don't extend or tune them.
   - Never use them as a fallback for the new pipeline.

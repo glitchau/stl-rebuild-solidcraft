@@ -234,6 +234,39 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], base: usize) -> Vec<usize> {
     chosen
 }
 
+/// Whether world point `q` lies inside prism `p`'s volume.
+fn inside_prism(p: &crate::recognise::Prism, q: V3) -> bool {
+    let h = p.frame.level(q);
+    let (lo, hi) = match p.to {
+        Some(t) => (p.sketch.min(t), p.sketch.max(t)),
+        None if p.towards > 0.0 => (p.sketch, f64::INFINITY),
+        None => (f64::NEG_INFINITY, p.sketch),
+    };
+    let q2 = p.frame.to2(q);
+    h > lo + 1e-6 && h < hi - 1e-6 && p.outer.contains(q2) && !p.islands.iter().any(|i| i.contains(q2))
+}
+
+/// The area of the faces no feature explains that lie inside material the tree adds and no cut
+/// of it removes: gaps the tree would fill.
+fn filled(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover) -> f64 {
+    let part = ctx.part;
+    let mut out = 0.0;
+    for f in 0..ctx.wanted.len() as u32 {
+        if !ctx.wanted[f as usize] || cover.explained(ctx, f) {
+            continue;
+        }
+        let Some(q) = crate::recognise::extrude::inside_point(part, f) else { continue };
+        // A point a hair inside the material, off the face itself.
+        let q = geom::sub(q, geom::scale(part.outward[f as usize], 1e-3 * part.size.max(1.0)));
+        let added = chosen.iter().any(|&i| matches!(&all[i].shape, Shape::Prism(p) if p.adds && inside_prism(p, q)));
+        let cut = chosen.iter().any(|&i| matches!(&all[i].shape, Shape::Prism(p) if !p.adds && inside_prism(p, q)));
+        if added && !cut {
+            out += part.area(f) * (1.0 - cover.share(ctx, f));
+        }
+    }
+    out
+}
+
 /// A tree's score, least best: unexplained area (in steps), features, area drawn, and cuts
 /// (counted down).
 type Score = (i64, usize, i64, usize);
@@ -263,7 +296,9 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
         if !valid(ctx, all, &chosen) {
             continue;
         }
-        let left = ctx.total - cover_of(ctx, all, &chosen).area(ctx);
+        let cover = cover_of(ctx, all, &chosen);
+        // Gaps inside added material are filled, which decision 170 forbids: they weigh double.
+        let left = ctx.total - cover.area(ctx) + filled(ctx, all, &chosen, &cover);
         let cuts = chosen.iter().filter(|&&i| matches!(all[i].kind, Kind::Pocket | Kind::Step | Kind::Through)).count();
         // A tie in features goes to the tree that draws less (the ribs, not the gaps between
         // them; the step, not the block beside it), then to cutting from the block (decisions
@@ -390,7 +425,9 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     }
     // Each group's seed and pattern (a group that makes none is left as it is).
     let mut patterns: Vec<(usize, Vec<usize>, Pattern)> = Vec::new();
-    for (_, members) in &pgroups {
+    // Two alike are one feature with both profiles in its sketch (decision 189).
+    let pairs: Vec<(usize, usize)> = pgroups.iter().filter(|(_, m)| m.len() == 2).map(|(_, m)| (m[0], m[1])).collect();
+    for (_, members) in pgroups.iter().filter(|(_, m)| m.len() >= 3) {
         let refs: Vec<V3> = members.iter().map(|&j| if let Shape::Prism(q) = &all[j].shape { reference(q) } else { [0.0; 3] }).collect();
         let Shape::Prism(p0) = &all[members[0]].shape else { continue };
         let mut spacing: Vec<(String, f64)> = Vec::new();
@@ -477,9 +514,10 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     for &i in &order {
         let c = &all[i];
         // A pattern's copies are made by its Pattern feature.
-        if patterns.iter().any(|(seed, m, _)| *seed != i && m.contains(&i)) {
+        if patterns.iter().any(|(seed, m, _)| *seed != i && m.contains(&i)) || pairs.iter().any(|&(_, b)| b == i) {
             continue;
         }
+        let pair = pairs.iter().find(|&&(a, _)| a == i).map(|&(_, b)| b);
         match &c.shape {
             Shape::Prism(p) => {
                 let role = match c.kind {
@@ -497,6 +535,10 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                 let sketch_level = snap(p.sketch, snap_tol);
                 let mut loops = vec![curves(&p.outer)];
                 loops.extend(p.islands.iter().map(curves));
+                let twin = pair.and_then(|b| if let Shape::Prism(q) = &all[b].shape { Some(q) } else { None });
+                if let Some(q) = twin {
+                    loops.push(curves(&q.outer));
+                }
                 let mut sk = program::Sketch::new(plane(p.frame.normal, p.frame.x, p.frame.y, sketch_level), loops);
                 sk.name = Some(format!("{label} sketch"));
                 sk.face = p.face_point.map(|q| {
@@ -512,6 +554,9 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     // The region drawn, by a point in it (a face's sketch holds its outline too).
                     if let Some(q) = p.outer.region_point(&p.islands) {
                         sk.regions = vec![[round6(q[0]), round6(q[1])]];
+                    }
+                    if let Some(q) = twin.and_then(|q| q.outer.region_point(&[])) {
+                        sk.regions.push([round6(q[0]), round6(q[1])]);
                     }
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
@@ -550,7 +595,16 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     name: Some(label.clone()),
                     after: Vec::new(),
                     op: Op::Extrude { sketch: sk, extent, operation },
-                    explains: Some(explains(c)),
+                    explains: Some({
+                        let mut e = explains(c);
+                        if let Some(b) = pair {
+                            e.faces.extend(explains(&all[b]).faces);
+                            e.faces.sort_unstable();
+                            e.faces.dedup();
+                            e.area_mm2 = (e.faces.iter().map(|&f| part.area(f)).sum::<f64>() * 100.0).round() / 100.0;
+                        }
+                        e
+                    }),
                     confidence: c.confidence,
                 });
                 kinds.push((label.clone(), c.kind.feature_kind()));
@@ -878,7 +932,8 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
 /// they make a row, a grid or a full circle, evenly spaced; else all the points.
 fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMut(&str, f64) -> String) -> (Vec<V3>, Option<Pattern>) {
     let n = points.len();
-    if n < 2 {
+    // Two are drilled from one sketch: a pattern needs three (decision 189).
+    if n < 3 {
         return (points.to_vec(), None);
     }
     let eq = |a: f64, b: f64| (a - b).abs() <= 1e-3;

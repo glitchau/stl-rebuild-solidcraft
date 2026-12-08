@@ -37,10 +37,6 @@
           {
             "feature": "Holes 3",
             "kind": "hole"
-          },
-          {
-            "feature": "Holes 3 pattern",
-            "kind": "pattern"
           }
         ],
         "check": {

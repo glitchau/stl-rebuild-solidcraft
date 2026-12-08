@@ -141,3 +141,67 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - M2: turned parts from faces. M3: multi-axis parts. M4: modelled threads. M5: loft and sweep.
     - Program-level `build` and the agent skill come in M1a, not last, so the AI refinement of decision 171 is there from the first new tree.
     - *Else:* shell and draft with threads in M4. Tier C and printed boxes need them sooner.
+
+## M1a: the prismatic core (2026-12-08)
+
+185. **The face model stays as accurate as it was; the designer pipeline gives it a larger budget instead.** *(2026-12-08)*
+    - DESIGN.md §4.1 asked for a cheaper face model, planes and cylinders first. Three speed-ups were tried and measured against golden/faces_check.py (90 of 96 goldens have the original's faces) and the user's STLs:
+      - a cylinder fitted on each seed's neighbourhood before every other kind: 20mm's work fell from 77 to 49 million residuals, but 18 DP and 20mm came out with 12 and 25 more tori;
+      - planes and cylinders over the whole mesh before any other fit: 84 of 96, and the setback corners shattered into 476 tori;
+      - refitting two neighbouring faces as one only when their parameters are alike: more split faces on 18 DP and 20mm.
+    - The user said during the work that the accuracy of the tree matters more than speed. So only the change that leaves every face the same is kept: the pass that tries simpler surfaces looks only at axes the face's normals pass near (20mm 77 → 73 million, perno stond 108 → 107 million).
+    - The designer pipeline fits the whole model once with a budget of 120 million residuals (`designer::FACE_WORK`), at most about 2e11 of the 3e11 fuel the plugin asks for. What a model left unfitted becomes a gap.
+    - Boundary loops (outer and inner, ordered runs, each with its kind) and exact edge curves (line, circle, or fitted) are added to the model (`BoundaryLoop`, `EdgeCurve`).
+    - *Else:* (a) keep the cheap cylinder-first fit and accept the extra faces; (b) raise the plugin's fuel request toward SolidCraft's 1e13 cap.
+
+186. **What the sharp model takes out, and how cuts are sketched.** *(2026-12-08)*
+    - A "chamfer" the blend finder reports is a face of the shape, not a cut-off edge, when it joins a chamfer no bigger than itself or cuts as far into a face as that face is wide. Hexagon sides (each a "chamfer" of its neighbours) and a top face between two chamfers were taken out otherwise, and the parts lost their base.
+    - Corner patches go with the blends: small curved or freeform faces that meet only blends, other such patches, or faces they run into tangentially, and that no blend rounds (a setback corner split into many small faces by the exporter).
+    - A step or slot open to the side is sketched on its plane, past the part's edge by 1 mm (2.5% of the part's size on parts under 40 mm), never on a face; a closed pocket and a through cut are sketched on the face they start from.
+    - *Else:* trust every chamfer the blend finder reports; sketch steps exactly to the outline (coincident faces, #2963).
+
+187. **A tie in feature count goes to the tree that draws less, then to cutting from the block.** *(2026-12-08, refining decision 172 after the user said accuracy to how the original was made comes first)*
+    - With the same number of features, the tree whose sketches (past the base) enclose less area wins: ribs rather than the gaps between them, a step rather than the block beside it. Only then does cutting from the block win, as decision 172 says.
+    - Material standing on a face whose outline is all convex (a plate's top round a boss) is a base with a boss joined, never a block cut down round the boss: on the goldens, designers drew bosses as joins (filleted-boss, boss-fillet-chamfer, patterned bosses).
+    - *Else:* decision 172 as written (any tie to cutting), which turned every boss into a cut round it and scored 0.6 on those goldens.
+
+188. **Blends of one kind and size are one feature,** convex and concave together and across levels (a top outline round over a vertical round of the same radius is the same pick), placed at its members' last dependency level. A variable round stays a feature of its own. *(2026-12-08)*
+    - *Else:* one feature per level and convexity, which split star-plate-blends' R2 into two features and block-three-blends' rounds into three.
+
+189. **A pattern needs three copies; two alike are one feature.** *(2026-12-08)*
+    - Two equal holes are one Hole feature drilled at both points; two equal pockets or bosses at one level are one extrude with both profiles in its sketch. Three or more in a row, a grid or a full circle are the first and a Pattern feature (holes: the Hole's own pattern).
+    - Feature patterns are found in tree assembly: copies by a move (rectangular) or a turn about one axis (circular), checked curve by curve.
+    - *Else:* a pattern of two, which counted as two features against the golden designers' one or two holes.
+
+190. **An unsized round is taken out of the sharp model and reported as a gap.** *(2026-12-08; for the user to review, as it leaves a sharp corner where the STL has a round)*
+    - A torus, cone, sphere or freeform face tangent to two or more faces that the blend finder could not size (18 DP's rounded outline corners, whose radius changes with height) is set aside like a blend. Its neighbours' traces meet at the sharp corner, and the face is listed in the gaps.
+    - Without it, 18 DP's outline never closed and the whole part came back as one gap with no body; with it, 87% of its surface is explained by a designer tree.
+    - This puts a little material where the round was, which decision 170's "gaps are never filled" could be read to forbid. The gap is reported with the face, so an agent can add the round (a fillet, or a variable one) to the Program.
+    - *Else:* keep such faces and return no body whenever an outline has an unsized round.
+
+191. **SolidCraft 0.58.1** (pre-release, 8 Dec) is the default CLI, as the latest-release rule says. Checksum verified; unpacked to `C:\dev-ai\solidcraft-0.58.1\cli`. Nothing the plugin uses changed; `solid.extrude` documents `taper`, `to`, `distance2` and `through_all2`, which the builder now uses. *(2026-12-08)*
+
+192. **How the gates are measured in M1a.** *(2026-12-08)*
+    - "Built by extrusion" (DESIGN.md §8's G2 target of 0.8) means a golden whose original has no revolve, shell, draft, thread, tapped hole, loft or sweep: 74 of the 96.
+    - G4 with gaps: the solid is incomplete by design, so what is built must not add material the STL lacks (the check's extra area at most 0.5% of the STL's surface). A per-feature check of the faces each feature explains is left for M1b.
+    - G1 fails a part whose reply has a mode of the retired routes or a feature kind of slab, section, trim or addition.
+    - *Else:* G2 over all 96 (turned and shelled parts are M1b and M2); G4 as shape match only (every part with a gap would fail).
+
+193. **Tests of the old routes are kept, marked legacy.** The 25 plugin test cases that checked the retired routes are now `legacy-*.json` with `legacy_routes: true`; new cases check the designer trees of the same test parts, a Program built with `build`, and `analyse`. A recipe given to `build` without `legacy_routes` is refused with a message saying a Program is wanted. *(2026-12-08)*
+
+194. **Holes: coaxial pieces are one hole; a wide cone at the mouth is a countersink.** *(2026-12-08)*
+    - Pieces of one cylinder cut apart by a crossing hole are one hole, read from their outermost rims (cross-block's two holes had read as one starting inside the other).
+    - A cone the blend finder took for a chamfer round a hole's mouth is a countersink when it cuts in at least half the hole's radius; a narrower one stays a chamfer (countersunk-strip against chamfered-holes, where the golden designers drew a countersink and a chamfer).
+    - *Else:* every cone at a mouth a countersink (chamfered-holes' designer drew a chamfer).
+
+195. **Names and dimensions.** *(2026-12-08)*
+    - Features are named by role (`Base`, `Boss 1`, `Pocket 2`, `Step 1`, `Cut 1`, `Hole 1`, `Holes 2` for several, `Fillet 1`, `Chamfer 1`, `<feature> pattern`). Holes are renamed after `solid.hole` makes them (it takes no name).
+    - Parameters by role: `base_length`, `base_width`, `base_height`, `base_diameter`, `boss_1_height`, `pocket_1_depth`, `hole_1_diameter`, `hole_1_spacing`, `fillet_1_radius`, `chamfer_1_distance`. Values within 0.2 × tolerance (at most 0.01 mm) of a round number are snapped, and levels with them, so features that meet share exact numbers.
+    - A rectangle's two sides and a circle's diameter are dimensioned in the sketch with their parameters (`sketch.dimension`, placed as driven if the sketch already fixes them) before auto-constrain does the rest. Hole positions, pattern counts and symmetric sketches are M1b.
+    - *Else:* every dimension named by rules (decision 175 chose auto-constrain for the rest).
+
+196. **Profiles are checked before they become features; a refused cut is reported as extra material.** *(2026-12-08, after the first runs on the user's STLs)*
+    - The first SolidCraft runs on 18 DP, 20mm and second_box left the big cut that hollows each part out ("its sketch has no closed profile"), so the block stayed whole: 18 DP came out at +278% volume. Two faults: a small concave corner round pushed past the part's edge shrank to nothing, and the corner solver accepted a line that no longer reached the circle.
+    - Now every traced profile is checked (each arc's ends on its circle, each curve ending where the next starts, no two curves crossing) and a bad one is dropped at recognition, so assembly picks another tree rather than SolidCraft refusing it. A pushed concave round is left out (it lies past the part's edge, where its neighbours can meet sharp); where a push still can't be made, the exact outline is used. An arc goes the way round that covers most of its run's points.
+    - When SolidCraft still refuses a cut, the reply says the material it would have removed is still in the solid and counts as extra in the check. Removing the block it was cut from is not attempted (no automatic repair, DESIGN.md §4.7).
+    - *Else:* build the block only when every cut it depends on is made, and otherwise fall back to another tree in the plugin: left for later, as it needs the cover search in the plugin run.

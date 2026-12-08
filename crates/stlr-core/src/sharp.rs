@@ -35,6 +35,8 @@ pub struct SharpModel {
     /// Faces explained with the blends though not blends themselves: rolling-ball and setback
     /// corner patches, which every fillet meeting there makes.
     pub corner_patch: Vec<bool>,
+    /// Rounds no blend explains (decision 190): out of the sharp model, and gaps in the tree.
+    pub unsized_round: Vec<bool>,
     /// Each face's loops with the blends taken out (empty for a blend).
     pub loops: Vec<Vec<SharpLoop>>,
 }
@@ -42,7 +44,7 @@ pub struct SharpModel {
 impl SharpModel {
     /// Whether the face is part of the sharp model (not a blend or a corner patch).
     pub fn kept(&self, f: u32) -> bool {
-        self.blend_of.get(f as usize).is_some_and(Option::is_none) && !self.corner_patch.get(f as usize).copied().unwrap_or(false)
+        self.blend_of.get(f as usize).is_some_and(Option::is_none) && !self.corner_patch.get(f as usize).copied().unwrap_or(false) && !self.unsized_round.get(f as usize).copied().unwrap_or(false)
     }
 
     /// The faces next to `f` in the sharp model, with the edge's kind (each once).
@@ -80,20 +82,60 @@ pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
             *slot = Some(i);
         }
     }
-    // A face with no surface of its own whose every neighbour is a blend: a corner patch.
-    let corner_patch: Vec<bool> = (0..n)
+    // Corner patches: small curved or freeform faces that meet only blends, other such patches,
+    // or faces they run into tangentially (a setback corner's patches, which the exporter can
+    // split into many small pieces). Found as what is left of the small curved faces once those
+    // that meet anything else are taken out, until none is.
+    let total: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
+    // A face a blend rounds is a face of the shape (a slot's round end), never a patch.
+    let supports: Vec<u32> = blends.blends.iter().flat_map(|b| b.supports).collect();
+    let mut corner_patch: Vec<bool> =
+        (0..n).map(|f| blend_of[f].is_none() && !matches!(model.faces[f].surface, Some(Surface::Plane { .. })) && model.faces[f].area < 0.02 * total && !supports.contains(&(f as u32))).collect();
+    // Unsized rounds (decision 190): a torus, cone, sphere or freeform face that runs into two or
+    // more faces tangentially, which the blend finder could not size, comes out with the blends:
+    // the corner it rounds is left sharp, and the face is reported as a gap.
+    let round: Vec<bool> = (0..n)
         .map(|f| {
             blend_of[f].is_none()
-                && model.faces[f].surface.is_none()
+                && !supports.contains(&(f as u32))
+                && !matches!(model.faces[f].surface, Some(Surface::Plane { .. } | Surface::Cylinder { .. }))
                 && model.loops.get(f).is_some_and(|ls| {
-                    let others: Vec<u32> = ls.iter().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
-                    !others.is_empty() && others.iter().all(|&o| blend_of.get(o as usize).is_some_and(Option::is_some))
+                    let mut tangent: Vec<u32> = ls.iter().flat_map(|l| l.edges.iter()).filter(|e| e.kind == EdgeKind::Tangent && e.other != u32::MAX).map(|e| e.other).collect();
+                    tangent.sort_unstable();
+                    tangent.dedup();
+                    tangent.len() >= 2
                 })
         })
         .collect();
+    loop {
+        let mut changed = false;
+        for f in 0..n {
+            if !corner_patch[f] {
+                continue;
+            }
+            let ok = model.loops.get(f).is_some_and(|ls| {
+                let edges: Vec<_> = ls.iter().flat_map(|l| l.edges.iter()).collect();
+                let touches_blend = edges.iter().any(|e| blend_of.get(e.other as usize).is_some_and(Option::is_some));
+                touches_blend
+                    && edges.iter().all(|e| {
+                        let o = e.other as usize;
+                        blend_of.get(o).is_some_and(Option::is_some) || corner_patch.get(o).copied().unwrap_or(false) || e.kind == EdgeKind::Tangent
+                    })
+            });
+            if !ok {
+                corner_patch[f] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let unsized_round: Vec<bool> = (0..n).map(|f| round[f] && !corner_patch[f]).collect();
+    let aside: Vec<bool> = (0..n).map(|f| corner_patch[f] || unsized_round[f]).collect();
     let mut loops = Vec::with_capacity(n);
     for f in 0..n {
-        if blend_of[f].is_some() || corner_patch[f] {
+        if blend_of[f].is_some() || aside[f] {
             loops.push(Vec::new());
             continue;
         }
@@ -101,7 +143,7 @@ pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
         for l in model.loops.get(f).map(Vec::as_slice).unwrap_or(&[]) {
             let mut edges: Vec<SharpEdge> = Vec::new();
             for e in &l.edges {
-                let resolved = resolve(f as u32, e.other, e.kind, &blend_of, blends, 0);
+                let resolved = resolve(f as u32, e.other, e.kind, &blend_of, &aside, blends, 0);
                 let Some((other, kind, restored)) = resolved else { continue };
                 // Runs that now have the same neighbour are one.
                 if let Some(last) = edges.last_mut()
@@ -130,12 +172,16 @@ pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
         }
         loops.push(out);
     }
-    SharpModel { blend_of, corner_patch, loops }
+    SharpModel { blend_of, corner_patch, unsized_round, loops }
 }
 
 /// What `f`'s run along `other` becomes with the blends out: the face across it, the kind and
 /// whether it was restored; `None` when the run goes (it touched a blend at the blend's end).
-fn resolve(f: u32, other: u32, kind: EdgeKind, blend_of: &[Option<usize>], blends: &Blends, depth: usize) -> Option<(u32, EdgeKind, bool)> {
+fn resolve(f: u32, other: u32, kind: EdgeKind, blend_of: &[Option<usize>], corner_patch: &[bool], blends: &Blends, depth: usize) -> Option<(u32, EdgeKind, bool)> {
+    // A corner patch goes, as a blend's end does.
+    if corner_patch.get(other as usize).copied().unwrap_or(false) {
+        return None;
+    }
     let Some(Some(b)) = blend_of.get(other as usize) else { return Some((other, kind, false)) };
     let blend = blends.blends.get(*b)?;
     let [s1, s2] = blend.supports;
@@ -151,7 +197,7 @@ fn resolve(f: u32, other: u32, kind: EdgeKind, blend_of: &[Option<usize>], blend
     if depth < 3
         && let Some(Some(_)) = blend_of.get(across as usize)
     {
-        return resolve(f, across, kind, blend_of, blends, depth + 1).map(|(o, _, _)| (o, kind, true));
+        return resolve(f, across, kind, blend_of, corner_patch, blends, depth + 1).map(|(o, _, _)| (o, kind, true));
     }
     Some((across, kind, true))
 }
