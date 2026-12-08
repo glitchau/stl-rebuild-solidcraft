@@ -1,12 +1,12 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-08 (after M1b, plugin 0.11.0). A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
+As of 2026-12-09 (M2 in progress, plugin 0.12.0). A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary
 
 - **Both pipelines now run (decision 208, your direction).** `rebuild` builds the designer tree; when it isn't within tolerance, the 0.8.0 routes (turned, extrusions, sides, sections) run too and the solid nearer the STL is kept (the designer tree on a tie within 0.1% of the surface). The reply's `route` says which. Your STLs are back to their 0.8.0 results; HYDRO_4 comes out as its 0.8.0 tree (revolve, lug slots and lugs in patterns).
 - **M1b done (decisions 197–207):** shells (walls paired at one thickness, openings, inner rounds; ribs and bosses inside), tapered extrudes for drafted walls, patterns over part of a circle, sizes named for L, step and slot profiles, bases centred on the origin drawn symmetric, round tangent chains picked as a designer does. The plugin asks for SolidCraft's most fuel, 1e13 (decision 207).
-- **M2 started:** a revolve recogniser reads a turned part's exact half profile from its faces (blends taken out for Fillet and Chamfer features). The turned goldens now come out as revolves.
+- **M2 in progress (0.12.0, decisions 209–213):** revolved bases from the exact half profile; partial revolves (lugs, slots) read from their sides, joined or cut by a material test, patterned round the axis; separate rings merged by their joins; spokes spanning between walls. HYDRO_4 now keeps a designer tree (revolve and two lug sets, each patterned) at 0% off. Goldens: 90 of 96 match the original's shape.
 - **Upstream:** posted [tangency-labs/solidcraft#28744](https://github.com/tangency-labs/solidcraft/issues/28744) (a shell added with `timeline.add` loses its face pick on a parameter change).
 - **Next: M2:** partial revolves (lugs, windows, slots) and their patterns, grooves, cross holes and flats, so turned parts like HYDRO_4–6 win as designer trees.
 
@@ -18,7 +18,7 @@ As of 2026-12-08 (after M1b, plugin 0.11.0). A copy of the shared status doc, ke
 | M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; tree gates in the golden runner | Done 8 Dec |
 | M1b | Shell, taper, partial-circle patterns, named key dimensions, symmetric bases | Done 8 Dec |
 | Combined | Designer tree, else the 0.8.0 routes, the nearer solid kept (0.11.0) | Done 8 Dec |
-| M2 | Turned parts from faces (HYDRO_4, HYDRO_5, HYDRO_6_1) | Started: revolved bases |
+| M2 | Turned parts from faces (HYDRO_4, HYDRO_5, HYDRO_6_1) | In progress: revolves, lugs and slots; HYDRO_4 done |
 | M3 | Multi-axis parts (HYDRO_1) | Not started |
 | M4 | Modelled threads (Nut, Nut3) | Not started |
 | M5 | Loft and sweep | Not started |
@@ -46,7 +46,7 @@ As of 2026-12-08 (after M1b, plugin 0.11.0). A copy of the shared status doc, ke
 | Extruder Cable Holder MK3 | routes, within tolerance | 54% / 0% | 2 |
 | Dyson V7 wall mount | routes | 60% / 1.0% | 25 |
 | perno stond | routes | no body / 3.8% | 13 |
-| HYDRO_4 | routes (revolve, lug slots and lugs, patterned) | 0.72% / 0.0% | 6 |
+| HYDRO_4 | designer (0.12.0): revolve, two lug sets, patterned | 0% / 0% | 5 |
 | HYDRO_5 | routes, within tolerance | 52% / 0% | 6 |
 | HYDRO_6_1 | routes | 43% / 0.7% | 5 |
 | HYDRO_1 | designer | 36% / 48% | 4 |

@@ -168,6 +168,21 @@ impl Mesh {
         self.sharp_patches.get_or_init(|| crate::segment::compute(self, crate::segment::SHARP_DEG))
     }
 
+    /// Whether `p` is inside the closed mesh: its winding number, the triangles' solid angles
+    /// seen from `p` summed (Van Oosterom and Strackee), is about one inside and zero outside.
+    pub fn contains(&self, p: V3) -> bool {
+        let mut total = 0.0;
+        for t in 0..self.triangles.len() {
+            let Some([a, b, c]) = self.corners(t) else { continue };
+            let (a, b, c) = (crate::geom::sub(a, p), crate::geom::sub(b, p), crate::geom::sub(c, p));
+            let (la, lb, lc) = (crate::geom::norm(a), crate::geom::norm(b), crate::geom::norm(c));
+            let det = crate::geom::dot(a, crate::geom::cross(b, c));
+            let div = la * lb * lc + crate::geom::dot(a, b) * lc + crate::geom::dot(b, c) * la + crate::geom::dot(c, a) * lb;
+            total += 2.0 * det.atan2(div);
+        }
+        total / (4.0 * std::f64::consts::PI) > 0.5
+    }
+
     pub fn stats(&self) -> Stats {
         let (bbox_min, bbox_max) = geom::bounds(self.vertices.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
         let mut area = 0.0;

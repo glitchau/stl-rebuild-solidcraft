@@ -250,3 +250,19 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - `rebuild` and `rebuild-mesh` build the designer tree first. Within tolerance, it is kept. Otherwise the design goes back (a checkpoint) and the routes of 0.8.0 run (turned, extrusions, sides, sections, the slab fallback). The one whose solid has less of the STL's surface beyond tolerance is kept; on a near tie (within 0.1% of the surface) the designer tree, which is then made again. The reply says which (`route`: designer or routes) and how far off each was (`compared`), with a note.
     - This reverses parts of decisions 169, 170 and 173 and DESIGN.md §2 rules 1 and 3 and §10: the routes are now the fallback when the designer tree falls short, and their features (slabs, sections, trims) can be in a default run, so G1 counts them. `legacy_routes: true` still runs the routes alone. The designer work goes on (M2–M5): each milestone moves more parts onto designer trees, which win whenever they are within tolerance.
     - *Else:* designer trees only with gaps (the user found the shapes too far off), or 0.8.0 alone (its trees are slices on most prismatic parts).
+
+## M2 (from 2026-12-09)
+
+209. **Partial revolves: lugs, slots and windows read from their sides.** *(2026-12-09)*
+    - Round a revolved base's axis, faces that turn only part of the way round, with two planes through the axis as their sides, are one partial revolve. Its profile is a side's outline, each run traced exactly in (radius, height) from the face beside it (a small face fitted a hair off the axis traces as the line its vertices lie on). Its angle is the span between the sides, revolved symmetrically from the middle. It joins when the part has material just inside the span at a point of the profile (a winding-number test on the mesh), and cuts when that is empty.
+    - Equal ones evenly round the axis are the first and a circular pattern. Named `lug_<k>_angle` / `slot_<k>_angle`.
+    - HYDRO_4 becomes a revolved base and two lug sets, each patterned; HYDRO_6_1 a base with lugs, slots and bosses, each patterned. A group with more than two sides (a stepped lug) is left as a gap for now.
+    - *Else:* only full revolves, the rest gaps (as M2 began).
+
+210. **A revolve explains only the faces on its sharp profile, and keeps drawn any corner whose round or chamfer is a face of the shape.** A group of faces turning round the axis can be left out of the profile at a junction (HYDRO_6_1's lug ring); the base no longer claims those faces, so they show as gaps or are made by partial revolves. A corner round or 45° cut that the blend finder did not take as a blend stays in the sketch: no Fillet or Chamfer feature would bring it back. *(2026-12-09)*
+
+211. **A base of separate rings stays several bodies until a join merges them.** A revolved profile of loops apart makes several bodies; the designer run keeps them all and gives every join (a bridge, a spoke, a boss) all of them as targets, so it merges them, as the turned route did. Before, everything after the base was built on the first ring only (HYDRO_6_1's disc and its 54 holes went missing, 40% off). *(2026-12-09)*
+
+212. **A rib or spoke spanning between walls of the part joins it, even standing on nothing.** A prism whose profile ends on the walls it meets (its top's concave runs) is a join onto those walls, sketched at its far end, when it has no face to stand on (a spoke flush with the part's bottom between two rings). HYDRO_4's spokes still aren't read: their sides slope at 45°, past the 15° a tapered extrude takes. *(2026-12-09)*
+
+213. **Known, for later:** HYDRO_5's barrel-like cylinder is fitted as a torus, because a few fillet triangles of its long tessellation strips landed in its face; its turned profile then has a corner off its faces, and the designer finds no revolve (the routes build it within tolerance). Face segmentation on sliver triangles is the fix. *(2026-12-09)*

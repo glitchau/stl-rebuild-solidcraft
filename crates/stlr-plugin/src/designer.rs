@@ -196,6 +196,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     built.1.reference = reference.clone();
     built.1.name_holes = true;
     let mut body: Option<String> = None;
+    // Every body the first feature made: a turned profile of rings apart revolves into several,
+    // which joins (the spokes, the bridges) merge into one.
+    let mut bodies: Vec<String> = Vec::new();
     let mut made: Vec<Value> = Vec::new();
     let mut not_made: Vec<(String, Vec<u32>, String)> = Vec::new();
     let total = program.features.len().max(1);
@@ -217,11 +220,28 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             not_made.push((feature.id.clone(), faces, "there is no body to make it on".to_string()));
             continue;
         };
-        let outcome = make(&mut built, &on, feature, &program, &mut notes)?;
+        let joins = matches!(&feature.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. });
+        let outcome = if joins && bodies.len() > 1 {
+            let declared = program.parameters.clone();
+            let out = builder::run_on(&mut built, &bodies, feature.clone(), declared).map_err(PluginError::Unsupported)?;
+            // The bodies still there, the first named kept as the one to build on.
+            let measured = features::step("inspect.measure", json!({})).map_err(PluginError::Unsupported)?;
+            let alive: Vec<String> = measured["bodies"].as_array().map(|v| v.iter().filter_map(|b| b["name"].as_str().or(b["body"].as_str()).map(str::to_string)).collect()).unwrap_or_default();
+            if !alive.is_empty() {
+                bodies.retain(|b| alive.contains(b));
+                if let Some(first) = bodies.first() {
+                    body = Some(first.clone());
+                }
+            }
+            out
+        } else {
+            make(&mut built, &on, feature, &program, &mut notes)?
+        };
         match outcome {
             Outcome::Made(done) => {
                 if body.is_none() {
                     body = done.bodies.first().cloned();
+                    bodies = done.bodies.clone();
                 }
                 for f in &done.features {
                     let mut entry = json!({"feature": f, "id": feature.id, "kind": kind_of(feature, f, &done.features), "explains_faces": feature.explains.as_ref().map_or(0, |e| e.faces.len()), "confidence": feature.confidence});

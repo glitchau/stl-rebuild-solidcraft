@@ -11,9 +11,25 @@ fn main() {
     let tol: f64 = args.get(2).and_then(|t| t.parse().ok()).unwrap_or(0.05);
     let soup = stl::parse(&std::fs::read(path).expect("read")).expect("parse");
     let mesh = Mesh::weld(&soup, 1e-9);
+    // STLR_RING=r,h: which way round the Y axis the part has material at radius r, height h.
+    if let Ok(v) = std::env::var("STLR_RING") {
+        let n: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+        let line: String = (0..72).map(|k| {
+            let t = (5.0 * k as f64).to_radians();
+            if mesh.contains([n[0] * t.cos(), n[1], n[0] * t.sin()]) { '#' } else { '.' }
+        }).collect();
+        println!("ring r {} h {}: {line}", n[0], n[1]);
+    }
+    // STLR_TURN=1: the face groups turning about the Y axis through the origin.
+    let explain_turn = std::env::var("STLR_TURN").is_ok();
     let budget = std::env::var("STLR_WORK").ok().and_then(|w| w.parse().ok()).unwrap_or(u64::MAX);
     let t0 = std::time::Instant::now();
     let (tree, model, ncand) = assemble::tree(&mesh, tol, budget, "Part");
+    if explain_turn {
+        for l in stlr_core::turn_faces::explain(&mesh, &model, [0.0; 3], [0.0, 1.0, 0.0], tol) {
+            println!("{l}");
+        }
+    }
     if std::env::var("STLR_DEBUG").is_ok() {
         let blends = stlr_core::blends::blends(&mesh, &model);
         let sharp = stlr_core::sharp::sharp(&model, &blends);
@@ -21,7 +37,7 @@ fn main() {
         println!("directions {:?}", stlr_core::recognise::directions(&part));
         for (i, f) in model.faces.iter().enumerate() {
             let loops: Vec<String> = sharp.loops[i].iter().map(|l| format!("{}[{}]", if l.outer { "o" } else { "i" }, l.edges.iter().map(|e| format!("{}{}{}", e.other, match e.kind { stlr_core::faces::EdgeKind::Convex => "+", stlr_core::faces::EdgeKind::Concave => "-", _ => "~" }, if e.restored { "r" } else { "" })).collect::<Vec<_>>().join(" "))).collect();
-            println!("face {i} {} area {:.1} blend {:?} {:?} {}", f.kind(), f.area, sharp.blend_of[i].map(|b| &blends.blends[b].kind), f.surface.as_ref().map(|s| format!("{s:?}").chars().take(90).collect::<String>()), loops.join(" "));
+            println!("face {i} {} area {:.1} blend {:?} {:?} {}", f.kind(), f.area, sharp.blend_of[i].map(|b| &blends.blends[b].kind), f.surface.as_ref().map(|s| format!("{s:?}").chars().take(400).collect::<String>()), loops.join(" "));
         }
         for c in stlr_core::recognise::candidates(&part, 6) {
             let sh = match &c.shape { stlr_core::recognise::Shape::Prism(p) => format!("n {:?} sketch {:.3} to {:?} segs {} islands {} adds {}", p.frame.normal, p.sketch, p.to, p.outer.segs.len(), p.islands.len(), p.adds), stlr_core::recognise::Shape::Hole(h) => format!("{h:?}"), stlr_core::recognise::Shape::Shell(s) => format!("t {:.3} rims {:?} outer {:?} inner blends {:?}", s.thickness, s.rims, s.outer, s.inner_blends), stlr_core::recognise::Shape::Revolve(r) => format!("axis {:?} {:?} loops {:?}", r.origin, r.dir, r.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>()) };

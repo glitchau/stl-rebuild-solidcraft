@@ -191,8 +191,15 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             .filter(|x| x.hi > x.lo)
             .collect();
         let short: Vec<(u32, f64)> = walls.iter().zip(&fars).filter(|(_, f)| deeper(he, **f) && (**f - he).abs() > same).map(|(w, f)| (*w, *f)).collect();
-        let boss = !stood.is_empty() && bottoms.is_empty();
-        let (sketch, to, face_point) = if boss {
+        // A rib or spoke spanning between walls of the part joins it there, even where it stands
+        // on nothing (a spoke flush with the part's bottom, between two rings).
+        let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
+        let spans_walls = stood.is_empty() && bottoms.is_empty() && !met.is_empty();
+        let boss = (!stood.is_empty() && bottoms.is_empty()) || spans_walls;
+        let stood = if spans_walls { met } else { stood };
+        let (sketch, to, face_point) = if spans_walls {
+            (he, h, None)
+        } else if boss {
             (he, h, stood.first().and_then(|&g| inside_point(part, g)))
         } else {
             // A solid: sketched at its low end along the frame, going up.
@@ -212,7 +219,8 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             faces,
             walls: spans,
             needs: if boss { stood } else { Vec::new() },
-            short,
+            // A join spanning between walls is no block cut down later.
+            short: if spans_walls { Vec::new() } else { short },
             confidence: if bridged { 0.8 } else { 1.0 },
         });
     }

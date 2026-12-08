@@ -637,6 +637,41 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
     let groups: Vec<(bool, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (before_shell(&m), k, m)).collect();
     let mut blend_k = (0usize, 0usize);
+    // Partial revolves alike (profile, angle, cut or join) evenly round their axis: the first and
+    // a circular pattern of it.
+    let mut rev_patterns: Vec<(usize, Vec<usize>, Pattern)> = Vec::new();
+    for &i in &order {
+        let Shape::Revolve(a) = &all[i].shape else { continue };
+        if a.angle.is_none() || rev_patterns.iter().any(|(_, m, _)| m.contains(&i)) {
+            continue;
+        }
+        let members: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&j| {
+                matches!(&all[j].shape, Shape::Revolve(b) if b.angle.is_some_and(|x| a.angle.is_some_and(|y| (x - y).abs() < 1e-3))
+                    && b.adds == a.adds
+                    && geom::dot(a.dir, b.dir) > 1.0 - 1e-6
+                    && geom::norm(geom::sub(a.origin, b.origin)) < 1e-6
+                    && a.loops.len() == b.loops.len()
+                    && a.loops.iter().zip(&b.loops).all(|(x, y)| same_loop_within(x, y, (0.2 * part.tol).max(1e-3))))
+                    && !rev_patterns.iter().any(|(_, m, _)| m.contains(&j))
+            })
+            .collect();
+        if members.len() < 2 {
+            continue;
+        }
+        // Evenly round a full turn, the copies' angles from the first.
+        let perp = geom::cross(a.dir, a.radial);
+        let angle_of = |j: usize| if let Shape::Revolve(b) = &all[j].shape { geom::dot(b.radial, perp).atan2(geom::dot(b.radial, a.radial)).rem_euclid(std::f64::consts::TAU) } else { 0.0 };
+        let mut angles: Vec<f64> = members.iter().map(|&j| angle_of(j)).collect();
+        angles.sort_by(f64::total_cmp);
+        let step = std::f64::consts::TAU / members.len() as f64;
+        if angles.iter().enumerate().all(|(k, x)| (x - step * k as f64).abs() < 1e-3) {
+            rev_patterns.push((i, members.clone(), Pattern::Circular { axis: program::Axis { origin: a.origin.map(round6), dir: a.dir.map(round6) }, count: members.len() as u32, angle: None }));
+        }
+    }
+
     let mut prog = Program::new(body_name);
     let mut kinds: Vec<(String, &'static str)> = Vec::new();
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
@@ -835,11 +870,20 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                 }
             }
             Shape::Revolve(rv) => {
+                // A copy in a pattern of partial revolves is made by the pattern.
+                if rev_patterns.iter().any(|(seed, m, _)| *seed != i && m.contains(&i)) {
+                    continue;
+                }
                 let first = prog.features.is_empty();
-                let k = counts.entry("revolve").or_default();
+                let role = match (rv.angle.is_some(), rv.adds) {
+                    (false, _) => "revolve",
+                    (true, true) => "lug",
+                    (true, false) => "slot",
+                };
+                let k = counts.entry(role).or_default();
                 *k += 1;
-                let label = if first { "Base".to_string() } else { format!("Revolve {k}") };
-                let key = if first { "base".to_string() } else { format!("revolve_{k}") };
+                let label = if first { "Base".to_string() } else { format!("{}{} {k}", role[..1].to_uppercase(), &role[1..]) };
+                let key = if first { "base".to_string() } else { format!("{role}_{k}") };
                 let mut sk = program::Sketch::new(rv.plane.clone(), rv.loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
                 // Its lengths along and across the axis, where the profile is square.
@@ -856,14 +900,36 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     op: Op::Revolve {
                         sketch: sk,
                         axis: program::Axis { origin: rv.origin.map(round6), dir: rv.dir.map(round6) },
-                        angle: None,
-                        symmetric: false,
-                        operation: if first { Operation::New } else { Operation::Join },
+                        angle: rv.angle.map(|a| Size::Expr(add_param(&mut params, format!("{key}_angle"), profile::snap_steps(a, 0.05, &[1.0, 0.5]), "revolve.angle", Unit::Deg))),
+                        symmetric: rv.angle.is_some(),
+                        operation: if first {
+                            Operation::New
+                        } else if rv.adds {
+                            Operation::Join
+                        } else {
+                            Operation::Cut
+                        },
                     },
                     explains: Some(explains(c)),
                     confidence: c.confidence,
                 });
-                kinds.push((label, "revolve"));
+                kinds.push((label.clone(), "revolve"));
+                if let Some((_, members, pattern)) = rev_patterns.iter().find(|(seed, _, _)| *seed == i) {
+                    let mut faces: Vec<u32> = members.iter().filter(|&&j| j != i).flat_map(|&j| explains(&all[j]).faces).collect();
+                    faces.sort_unstable();
+                    faces.dedup();
+                    let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
+                    let plabel = format!("{label} pattern");
+                    prog.features.push(Feature {
+                        id: plabel.clone(),
+                        name: Some(plabel.clone()),
+                        after: Vec::new(),
+                        op: Op::Pattern(program::Copies { features: vec![label.clone()], pattern: pattern.clone() }),
+                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 }),
+                        confidence: 1.0,
+                    });
+                    kinds.push((plabel, "pattern"));
+                }
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.
@@ -1125,11 +1191,16 @@ fn shifted(l: &Loop, d: [f64; 2]) -> Loop {
 
 /// Whether two loops have the same curves, in any order.
 fn same_loop(a: &Loop, b: &Loop) -> bool {
-    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() <= 1e-3 && (p[1] - q[1]).abs() <= 1e-3;
+    same_loop_within(a, b, 1e-3)
+}
+
+/// [`same_loop`], ends and centres within `eps`.
+fn same_loop_within(a: &Loop, b: &Loop, eps: f64) -> bool {
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() <= eps && (p[1] - q[1]).abs() <= eps;
     let same = |x: &Seg, y: &Seg| match (x, y) {
         (Seg::Line { a, b }, Seg::Line { a: c, b: d }) => (near(*a, *c) && near(*b, *d)) || (near(*a, *d) && near(*b, *c)),
-        (Seg::Arc { c, r, .. }, Seg::Arc { c: d, r: s, .. }) => near(*c, *d) && (r - s).abs() <= 1e-3 && near(x.start(), y.start()) | near(x.start(), y.end()),
-        (Seg::Circle { c, r }, Seg::Circle { c: d, r: s }) => near(*c, *d) && (r - s).abs() <= 1e-3,
+        (Seg::Arc { c, r, .. }, Seg::Arc { c: d, r: s, .. }) => near(*c, *d) && (r - s).abs() <= eps && near(x.start(), y.start()) | near(x.start(), y.end()),
+        (Seg::Circle { c, r }, Seg::Circle { c: d, r: s }) => near(*c, *d) && (r - s).abs() <= eps,
         _ => false,
     };
     a.segs.len() == b.segs.len() && a.segs.iter().all(|x| b.segs.iter().any(|y| same(x, y)))
