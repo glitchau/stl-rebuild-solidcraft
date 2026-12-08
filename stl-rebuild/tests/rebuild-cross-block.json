@@ -1,6 +1,55 @@
 {
   "entry": "rebuild",
-  "params": {"file": "cross-block.stl"},
-  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"reply": {"result": {"verdict": "within tolerance", "mode": "sides"}}}
+  "params": {
+    "file": "cross-block.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Hole 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Hole 2",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 3",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 3 pattern",
+            "kind": "pattern"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 22056.7
+          }
+        }
+      }
+    },
+    "tolerance": 0.05
+  }
 }

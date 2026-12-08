@@ -46,11 +46,13 @@ pub struct Log {
     pub tolerance: f64,
     /// The STL's body in the design, whose sections a section sketch fits.
     pub reference: String,
+    /// Holes take their Program names (the designer pipeline; the old routes rename their own).
+    pub name_holes: bool,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new() }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), name_holes: false }
     }
 }
 
@@ -196,7 +198,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             tried(def, &name)?
         }
         Op::Revolve { sketch, axis, angle, symmetric, operation } => {
-            let (id, dof, _) = draw(params, &sizes, sketch, &name, None)?;
+            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None)?;
             let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name});
             if let Some(a) = angle {
                 args["angle"] = sizes.get(params, a)?;
@@ -212,6 +214,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                 Operation::New => "new",
                 Operation::Join => "join",
                 Operation::Cut => "cut",
+                Operation::Intersect => "intersect",
                 Operation::Trim => return Err(format!("{}: a revolve doesn't trim", feature.id)),
             });
             // Made outright, as the turned route always has (a revolve it can't make ends it).
@@ -228,15 +231,40 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             }
             match &c.pattern {
                 Pattern::Circular { axis, count, angle } => {
-                    let mut args = json!({"features": copied, "axis": axis_value(axis), "count": count});
+                    let mut args = json!({"features": copied, "axis": axis_value(axis), "count": count, "name": name});
                     if let Some(a) = angle {
                         args["angle"] = sizes.get(params, a)?;
                     }
                     let made = step("solid.pattern.circular", args)?;
                     Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
                 }
-                Pattern::Grid { .. } => return Err(format!("{}: the builder patterns features round an axis only, so far", feature.id)),
+                Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => {
+                    let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?, "name": name});
+                    if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
+                        args["dir2"] = json!(round3(*d2));
+                        args["count2"] = json!(c2);
+                        args["spacing2"] = sizes.get(params, s2)?;
+                    }
+                    let made = step("solid.pattern.rectangular", args)?;
+                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
+                }
             }
+        }
+        Op::Mirror(m) => {
+            let mut copied = Vec::new();
+            for of in &m.features {
+                match params.1.made.iter().find(|x| x.id == *of).and_then(|x| x.features.first()) {
+                    Some(f) => copied.push(f.clone()),
+                    None => return Err(format!("{}: it mirrors {of:?}, which was not made", feature.id)),
+                }
+            }
+            let (origin, x, y) = frame(params, &sizes, &m.plane)?;
+            let plane = match &m.plane {
+                Plane::World { world, .. } if origin == [0.0; 3] => json!(world),
+                _ => json!({"origin": round3(origin), "normal": geom::cross(x, y)}),
+            };
+            let made = step("solid.mirror", json!({"features": copied, "plane": plane, "name": name}))?;
+            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
         }
     };
     let Outcome::Made(done) = &outcome else {
@@ -430,14 +458,16 @@ fn created(made: &Value) -> Vec<String> {
     made["created_bodies"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// Draws `sk` (on its face when `on` is given, else its plane): the sketch, its degrees of
-/// freedom and its closed profiles.
-fn draw(params: &Params, sizes: &Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>) -> Result<(Value, i64, u64), String> {
+/// Draws `sk` (on its face when `on` is given, else its plane), with its named dimensions: the
+/// sketch, its degrees of freedom, its closed profiles, and whether the sketch's normal is the
+/// plane's (a face's sketch can face the other way).
+fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>) -> Result<(Value, i64, u64, bool), String> {
     let (origin, x, y) = frame(params, sizes, &sk.plane)?;
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
     let name = sk.name.clone().unwrap_or_else(|| format!("{feature} sketch"));
     let sketch = Sketch::open(on.unwrap_or_else(|| plane_value(&sk.plane, origin, x, y)), &name)?;
+    let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
     for c in &sk.loops {
         sketch.draw_mapped(&to_loop(c), &place)?;
     }
@@ -445,7 +475,46 @@ fn draw(params: &Params, sizes: &Sizes, sk: &program::Sketch, feature: &str, on:
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
-    sketch.finish_counted()
+    if !sk.dimensions.is_empty() && !crate::features::loose() {
+        dimension(params, sizes, sk, &sketch, &place)?;
+    }
+    let (id, dof, profiles) = sketch.finish_counted()?;
+    Ok((id, dof, profiles, same_way))
+}
+
+/// The sketch's named dimensions (M1a, decision 175): each Program curve found among the drawn
+/// ones by its geometry and dimensioned by its parameter, before auto-constrain does the rest. A
+/// dimension the sketch already fixes is placed as a driven one (a refused command would end the
+/// run).
+fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketch: &Sketch, place: &dyn Fn([f64; 2]) -> V3) -> Result<(), String> {
+    let curves: Vec<&Curve> = sk.loops.iter().flatten().chain(sk.curves.iter()).collect();
+    let inspected = step("sketch.inspect", json!({}))?;
+    let drawn = inspected["curves"].as_array().cloned().unwrap_or_default();
+    let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
+    for d in &sk.dimensions {
+        let Some(c) = curves.get(d.curve) else { continue };
+        let at = |q: [f64; 2]| sketch.at(place(q));
+        let found = drawn.iter().find(|x| match (c, x["type"].as_str()) {
+            (Curve::Line([a, b]), Some("line")) => match (p2(&x["start_at"]), p2(&x["end_at"])) {
+                (Some(s), Some(e)) => (near(s, at(*a)) && near(e, at(*b))) || (near(s, at(*b)) && near(e, at(*a))),
+                _ => false,
+            },
+            (Curve::Circle { center, .. } | Curve::Arc { center, .. }, Some("circle" | "arc")) => p2(&x["center_at"]).is_some_and(|q| near(q, at(*center))),
+            _ => false,
+        });
+        let Some(id) = found.and_then(|x| x["id"].as_str()) else { continue };
+        let kind = match d.kind {
+            program::DimensionKind::Length => "length",
+            program::DimensionKind::Radius => "radius",
+            program::DimensionKind::Diameter => "diameter",
+            program::DimensionKind::Distance => "distance",
+            program::DimensionKind::Angle => "angle",
+        };
+        let value = sizes.get(params, &Size::Expr(d.name.clone()))?;
+        step("sketch.dimension", json!({"entities": [id], "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false}))?;
+    }
+    Ok(())
 }
 
 /// A section sketch: SolidCraft fits the STL's section on the plane into it, unconstrained. The
@@ -622,13 +691,14 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     // The regions to use, when the sketch says (a section's material, or regions by point).
     let mut picked: Option<Value> = None;
     let (mut id, mut dof, mut profiles, curves);
+    let mut same_way = true;
     if sk.section {
         let Some((sketch, n)) = draw_section(params, sizes, sk, &name)? else { return Ok(Outcome::Empty) };
         let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
         picked = material_loops(&inspected);
         (id, dof, profiles, curves) = (sketch, 0, u64::from(picked.is_some()), n);
     } else {
-        (id, dof, profiles) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
+        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
             picked = regions_at(&id, &sk.regions)?;
@@ -644,7 +714,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         if !complete && on_face {
             step("timeline.delete", json!({"feature": id}))?;
             on_face = false;
-            (id, dof, profiles) = draw(params, sizes, sk, &name, None)?;
+            (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None)?;
             if profiles > 0 {
                 chosen = material_profiles(&id)?;
             }
@@ -655,20 +725,41 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         return Ok(Outcome::NoProfile);
     }
     let distance = extent.distance.as_ref().map(|d| sizes.get(params, d)).transpose()?;
-    let direction = match extent.direction {
-        ExtentDirection::Positive => "positive",
-        ExtentDirection::Negative => "negative",
-        ExtentDirection::Symmetric => "symmetric",
+    // Along the Program plane's normal: flipped where the face's sketch faces the other way.
+    let direction = match (extent.direction, same_way) {
+        (ExtentDirection::Symmetric, _) => "symmetric",
+        (ExtentDirection::Positive, true) | (ExtentDirection::Negative, false) => "positive",
+        _ => "negative",
     };
+    // The rest of the extent: taper, up to a face, a second side (M1a).
+    let mut more = serde_json::Map::new();
+    if let Some(t) = &extent.taper {
+        more.insert("taper".into(), sizes.get(params, t)?);
+    }
+    if let Some(p) = extent.to {
+        more.insert("to".into(), json!(round3(p)));
+    }
+    if let Some(d2) = &extent.distance2 {
+        more.insert("distance2".into(), sizes.get(params, d2)?);
+    }
+    if extent.through_all2 {
+        more.insert("through_all2".into(), json!(true));
+    }
+    let up_to = extent.to.is_some();
     if operation == Operation::New {
         // The first feature: made outright (a body is needed for anything after it).
         let mut args = json!({"sketch": id, "name": name, "operation": "new", "body_name": params.1.program.body_name});
-        args["distance"] = distance.unwrap_or(json!(0));
-        if extent.direction != ExtentDirection::Positive {
+        if !up_to {
+            args["distance"] = distance.unwrap_or(json!(0));
+        }
+        if direction != "positive" {
             args["direction"] = json!(direction);
         }
-        if extent.distance.is_none() {
+        if extent.distance.is_none() && !up_to {
             args["through_all"] = json!(true);
+        }
+        for (k, v) in &more {
+            args[k] = v.clone();
         }
         let made = step("solid.extrude", args)?;
         return Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face, dof, bodies: created(&made), removed: Vec::new(), curves }));
@@ -686,14 +777,23 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let mut ext = json!({"convention": "total_distance", "direction": direction});
     match distance {
         Some(d) => ext["distance"] = extent_text(d),
+        None if up_to => {}
         None => {
             ext["distance"] = json!("0");
             ext["through_all"] = json!(true);
         }
     }
+    // `timeline.add` takes sizes as text, as it does a distance.
+    for (k, v) in more {
+        ext[k.as_str()] = match v.as_f64() {
+            Some(x) => json!(format!("{x}")),
+            None => v,
+        };
+    }
     let (op, profiles) = match operation {
         Operation::Join => ("join", chosen),
         Operation::Cut => ("cut", picked.unwrap_or_else(|| json!({"type": "all"}))),
+        Operation::Intersect => ("intersect", picked.unwrap_or_else(|| json!({"type": "all"}))),
         Operation::Trim | Operation::New => return Err(format!("{}: the builder makes no trims yet", f.id)),
     };
     let def = json!({"type": "extrude", "name": name, "sketch": id, "operation": op, "targets": [body], "extent": ext, "profiles": profiles});
@@ -817,10 +917,22 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?
     };
+    // Named as the Program names it (`solid.hole` takes no name).
+    let label = f.name.clone().unwrap_or_else(|| f.id.clone());
+    let made = match made["name"].as_str() {
+        Some(old) if old != label && params.1.name_holes => {
+            step("timeline.rename", json!({"feature": old, "name": label}))?;
+            json!({"name": label})
+        }
+        _ => made,
+    };
     let mut features = vec![made["name"].clone()];
     match &h.pattern {
         Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 }) => {
             let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?});
+            if params.1.name_holes {
+                args["name"] = json!(format!("{label} pattern"));
+            }
             if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
                 args["dir2"] = json!(round3(*d2));
                 args["count2"] = json!(c2);
@@ -830,6 +942,9 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         }
         Some(Pattern::Circular { axis, count, angle }) => {
             let mut args = json!({"features": [made["name"]], "axis": {"origin": round3(axis.origin), "dir": axis.dir}, "count": count});
+            if params.1.name_holes {
+                args["name"] = json!(format!("{label} pattern"));
+            }
             if let Some(a) = angle {
                 args["angle"] = sizes.get(params, a)?;
             }

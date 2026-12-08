@@ -75,7 +75,7 @@ pub fn plan(mesh: &Mesh, tolerance: f64) -> Result<(Prism, bool), String> {
 }
 
 /// Where `file.insert_mesh` finds the STL: in the folder field's folder, else in the `stl` grant.
-fn insert_path(file: &str, folder: Option<&str>) -> String {
+pub fn insert_path(file: &str, folder: Option<&str>) -> String {
     match folder {
         Some(dir) => {
             let sep = if dir.contains('\\') { '\\' } else { '/' };
@@ -91,6 +91,9 @@ pub fn round3(v: V3) -> V3 {
 
 /// The `rebuild` entry: the plugin's own choices, from the dialog's options.
 pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
+    if !crate::designer::legacy(params) {
+        return crate::designer::rebuild(params, &Source::File);
+    }
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
         loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
@@ -110,6 +113,9 @@ pub enum Source {
 /// plugin's own choices. The STL was read by SolidCraft, from wherever the user browsed to.
 pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
     let body = entries::mesh_body(params)?;
+    if !crate::designer::legacy(params) {
+        return crate::designer::rebuild(params, &Source::Body(body));
+    }
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
         loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
@@ -121,6 +127,13 @@ pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
 /// The `build` entry: exactly the recipe given (from `analyse` or a `rebuild` reply, perhaps
 /// changed by an agent or a person).
 pub fn build(params: &Value) -> Result<Value, PluginError> {
+    let has = |k: &str| params.get(k).is_some_and(|v| !(v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())));
+    if !crate::designer::legacy(params) {
+        if has("recipe") && !has("program") {
+            return Err(host::invalid("recipe", "a recipe is for the retired routes (legacy_routes: true); build takes a Program (`program`), from analyse or a rebuild reply"));
+        }
+        return crate::designer::build(params);
+    }
     let recipe = params.get("recipe").ok_or_else(|| host::invalid("recipe", "give the recipe to build, from analyse or a rebuild reply"))?;
     let recipe = match recipe {
         Value::String(s) => serde_json::from_str(s).map_err(|e| host::invalid("recipe", format!("not JSON: {e}")))?,
@@ -1087,7 +1100,7 @@ fn build_slabs_with(ctx: &Context) -> Result<Built, PluginError> {
         }
         let first = features.is_empty();
         let sketch = program::Sketch { name: Some(format!("Section {}", i + 1)), section: true, ..program::Sketch::new(program::Plane::Frame { origin, x_dir: prism.x_dir, y_dir: prism.y_dir }, Vec::new()) };
-        let extent = program::Extent { distance: Some(round_len(slab.thickness()).into()), direction: program::ExtentDirection::Symmetric };
+        let extent = program::Extent { distance: Some(round_len(slab.thickness()).into()), direction: program::ExtentDirection::Symmetric, ..Default::default() };
         let operation = if first { program::Operation::New } else { program::Operation::Join };
         let op = program::Op::Extrude { sketch, extent, operation };
         match crate::builder::run(&mut params, &body, features::feature(&format!("Extrude {}", i + 1), op), Vec::new()).map_err(PluginError::Unsupported)? {

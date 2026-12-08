@@ -1,0 +1,27 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "cross-block.stl",
+    "legacy_routes": true
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "sides"
+      }
+    }
+  }
+}

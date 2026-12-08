@@ -221,6 +221,26 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
         notes.push(format!("{} triangles with no area were left out", mesh.dropped_degenerate));
     }
     let tolerance = params.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
+    if !crate::designer::legacy(params) {
+        // The designer pipeline (M1a): candidates, the proposed Program and the gaps.
+        let file = params.get("file").and_then(Value::as_str).unwrap_or("");
+        let stem = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        let stem = stem.rsplit_once('.').map_or(stem, |(a, _)| a);
+        host::progress(0.1, "Finding the faces and the features");
+        let mut out = if s.closed() { crate::designer::analyse(&mesh, tolerance, stem) } else { json!({"candidates": [], "program": null, "gaps": []}) };
+        if let Some(o) = out.as_object_mut() {
+            o.insert("file".into(), json!(params.get("file")));
+            o.insert("format".into(), json!(if ascii { "ascii" } else { "binary" }));
+            o.insert("triangles".into(), json!(s.triangles));
+            o.insert("vertices".into(), json!(s.vertices));
+            o.insert("bbox_mm".into(), json!({ "min": s.bbox_min, "max": s.bbox_max, "size": size }));
+            o.insert("area_mm2".into(), json!(s.area));
+            o.insert("volume_mm3".into(), json!(s.volume.abs()));
+            o.insert("closed".into(), json!(s.closed()));
+            o.insert("notes".into(), json!(notes));
+        }
+        return Ok(out);
+    }
     let plan = match crate::rebuild::plan(&mesh, tolerance) {
         Ok((p, rounds)) => json!({
             "rounded_edges": rounds,

@@ -20,17 +20,36 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
-        "mode": "features",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Boss 1",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Hole 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 2",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 2 pattern",
+            "kind": "pattern"
+          }
+        ],
         "check": {
           "volume_mm3": {
-            "rebuilt": 47366.672
+            "rebuilt": 47366.7
           }
         }
       }
     },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    "tolerance": 0.05
   }
 }

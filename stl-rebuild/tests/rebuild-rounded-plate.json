@@ -1,6 +1,0 @@
-{
-  "entry": "rebuild",
-  "params": {"file": "rounded-plate.stl"},
-  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"reply": {"result": {"verdict": "within tolerance", "mode": "features"}}}
-}

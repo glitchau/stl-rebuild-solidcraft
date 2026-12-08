@@ -1,0 +1,322 @@
+//! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
+//! with the faces it explains. M1a has extrusions ([`extrude`]) and holes ([`hole`]).
+//!
+//! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
+//! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
+//! standing flush on it is explained in two parts).
+
+pub mod extrude;
+pub mod hole;
+pub mod trace;
+
+use crate::blends::Blends;
+use crate::faces::FaceModel;
+use crate::geom::{self, V3};
+use crate::mesh::Mesh;
+use crate::profile::Loop;
+use crate::sharp::SharpModel;
+use crate::surface::Surface;
+
+/// What a candidate is, as a designer would call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A solid prism: the part's base, or a body joined to it.
+    Prism,
+    /// A prism standing on a face of the part (a boss, a rib, an upright).
+    Boss,
+    /// A cut down to a floor, closed all round (a blind pocket).
+    Pocket,
+    /// A cut down to a floor, open to the side (a step or a slot).
+    Step,
+    /// A cut through the part.
+    Through,
+    Hole,
+}
+
+impl Kind {
+    /// The feature kind in the reply and the golden runner's scale.
+    pub fn feature_kind(self) -> &'static str {
+        match self {
+            Kind::Prism | Kind::Boss => "extrude",
+            Kind::Pocket | Kind::Step | Kind::Through => "cut",
+            Kind::Hole => "hole",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Prism => "prism",
+            Kind::Boss => "boss",
+            Kind::Pocket => "pocket",
+            Kind::Step => "step",
+            Kind::Through => "through cut",
+            Kind::Hole => "hole",
+        }
+    }
+}
+
+/// A sketch plane: square to `normal`, its x and y in the world; 2D points are (p·x, p·y), so
+/// every plane square to one direction shares the same 2D coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub normal: V3,
+    pub x: V3,
+    pub y: V3,
+}
+
+impl Frame {
+    /// The frame square to `d`: a world plane's own frame when `d` is a world axis (either
+    /// way), so sketches go on XY, XZ and YZ with SolidCraft's axes.
+    pub fn along(d: V3) -> Frame {
+        for (n, x, y) in [([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])] {
+            if geom::dot(d, n).abs() > 1.0 - 1e-9 {
+                return Frame { normal: n, x, y };
+            }
+        }
+        let (x, y) = geom::frame(d);
+        // x × y must be the normal.
+        let y = if geom::dot(geom::cross(x, y), d) < 0.0 { geom::scale(y, -1.0) } else { y };
+        Frame { normal: d, x, y }
+    }
+
+    pub fn to2(&self, p: V3) -> [f64; 2] {
+        [geom::dot(p, self.x), geom::dot(p, self.y)]
+    }
+
+    /// The world point of `q` at `level` along the normal.
+    pub fn to3(&self, q: [f64; 2], level: f64) -> V3 {
+        geom::add(geom::scale(self.normal, level), geom::add(geom::scale(self.x, q[0]), geom::scale(self.y, q[1])))
+    }
+
+    pub fn level(&self, p: V3) -> f64 {
+        geom::dot(p, self.normal)
+    }
+}
+
+/// A prism: a profile (outer loop and islands) between two levels along the frame's normal.
+#[derive(Debug, Clone)]
+pub struct Prism {
+    pub frame: Frame,
+    pub outer: Loop,
+    pub islands: Vec<Loop>,
+    /// The sketch's level along the normal.
+    pub sketch: f64,
+    /// Where it goes to; `None`: through all, away from `towards`'s sign.
+    pub to: Option<f64>,
+    /// Through all: +1 along the normal, -1 against it.
+    pub towards: f64,
+    /// Whether it adds material (else it cuts).
+    pub adds: bool,
+    /// A point on the face the sketch goes on, when the part has one there.
+    pub face_point: Option<V3>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoleShape {
+    /// On the axis, at the mouth.
+    pub at: V3,
+    /// Into the material.
+    pub into: V3,
+    pub diameter: f64,
+    /// From the mouth to the end of the straight wall; `None`: through.
+    pub depth: Option<f64>,
+    /// Diameter and depth.
+    pub counterbore: Option<(f64, f64)>,
+    /// Diameter at the mouth and included angle (degrees).
+    pub countersink: Option<(f64, f64)>,
+    /// The drill point's included angle (degrees).
+    pub tip_angle: Option<f64>,
+    /// The face the hole starts on.
+    pub mouth_face: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Shape {
+    Prism(Prism),
+    Hole(HoleShape),
+}
+
+/// A wall explained over a range of heights along a direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallSpan {
+    pub face: u32,
+    pub dir: V3,
+    pub lo: f64,
+    pub hi: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub kind: Kind,
+    pub shape: Shape,
+    /// Faces explained whole.
+    pub faces: Vec<u32>,
+    pub walls: Vec<WallSpan>,
+    /// Faces that must be in the part before this is made (the face a boss stands on).
+    pub needs: Vec<u32>,
+    /// Walls whose far end falls short of the prism's (a block cut down later): each with the
+    /// level it ends at.
+    pub short: Vec<(u32, f64)>,
+    pub confidence: f64,
+}
+
+impl Candidate {
+    pub fn adds(&self) -> bool {
+        matches!(&self.shape, Shape::Prism(p) if p.adds)
+    }
+}
+
+/// The STL as the recognisers see it.
+pub struct Part<'a> {
+    pub mesh: &'a Mesh,
+    pub model: &'a FaceModel,
+    pub sharp: &'a SharpModel,
+    pub blends: &'a Blends,
+    /// The run's tolerance.
+    pub tol: f64,
+    /// The bounding box's diagonal.
+    pub size: f64,
+    /// Each face's outward normal (its facets' mean).
+    pub outward: Vec<V3>,
+    /// Each face's vertices.
+    pub verts: Vec<Vec<V3>>,
+}
+
+impl<'a> Part<'a> {
+    pub fn new(mesh: &'a Mesh, model: &'a FaceModel, sharp: &'a SharpModel, blends: &'a Blends, tol: f64) -> Part<'a> {
+        let s = mesh.stats();
+        let size = geom::norm(geom::sub(s.bbox_max, s.bbox_min));
+        let mut outward = Vec::with_capacity(model.faces.len());
+        let mut verts = Vec::with_capacity(model.faces.len());
+        for f in &model.faces {
+            let mut sum = [0.0; 3];
+            let mut seen = std::collections::HashSet::new();
+            let mut vs = Vec::new();
+            for &t in &f.triangles {
+                if let Some((n, a)) = mesh.normal_area(t as usize) {
+                    sum = geom::add(sum, geom::scale(n, a));
+                }
+                for &v in mesh.triangles.get(t as usize).map(|x| x.as_slice()).unwrap_or(&[]) {
+                    if seen.insert(v)
+                        && let Some(p) = mesh.vertices.get(v as usize)
+                    {
+                        vs.push(*p);
+                    }
+                }
+            }
+            outward.push(geom::unit(sum).unwrap_or([0.0; 3]));
+            verts.push(vs);
+        }
+        Part { mesh, model, sharp, blends, tol, size, outward, verts }
+    }
+
+    pub fn surface(&self, f: u32) -> Option<&Surface> {
+        self.model.faces.get(f as usize)?.surface.as_ref()
+    }
+
+    pub fn area(&self, f: u32) -> f64 {
+        self.model.faces.get(f as usize).map_or(0.0, |x| x.area)
+    }
+
+    /// The face's lowest and highest vertex along `d`.
+    pub fn span(&self, f: u32, d: V3) -> (f64, f64) {
+        self.verts.get(f as usize).map_or((0.0, 0.0), |vs| vs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(geom::dot(*p, d)), hi.max(geom::dot(*p, d)))))
+    }
+
+    /// The face's extent along `d` in the sharp model: its vertices', stretched to the caps of
+    /// `d` it meets (a wall that stops short of a cap at a round reaches the cap once the round
+    /// is out).
+    pub fn sharp_span(&self, f: u32, d: V3) -> (f64, f64) {
+        let (mut lo, mut hi) = self.span(f, d);
+        for (g, _) in self.sharp.neighbours(f) {
+            if self.cap_side(g, d).is_some() {
+                let l = self.level(g, d);
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The part's lowest and highest vertex along `d`.
+    pub fn extent(&self, d: V3) -> (f64, f64) {
+        self.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(geom::dot(*p, d)), hi.max(geom::dot(*p, d))))
+    }
+
+    /// How far apart two levels may be and still be one.
+    pub fn same_level(&self) -> f64 {
+        (0.5 * self.tol).max(1e-4)
+    }
+
+    /// Whether `f` is a cap of `d`: a plane square to it. Its outward side: +1 along `d`, -1
+    /// against.
+    pub fn cap_side(&self, f: u32, d: V3) -> Option<f64> {
+        match self.surface(f)? {
+            Surface::Plane { normal, .. } if geom::dot(*normal, d).abs() >= CAP_COS => Some(if geom::dot(self.outward[f as usize], d) >= 0.0 { 1.0 } else { -1.0 }),
+            _ => None,
+        }
+    }
+
+    /// Whether `f` is a wall along `d`: a plane containing it, or a cylinder along it.
+    pub fn is_wall(&self, f: u32, d: V3) -> bool {
+        match self.surface(f) {
+            Some(Surface::Plane { normal, .. }) => geom::dot(*normal, d).abs() <= WALL_SIN,
+            Some(Surface::Cylinder { axis, .. }) => geom::dot(*axis, d).abs() >= CAP_COS,
+            _ => false,
+        }
+    }
+
+    /// The level of a cap along `d`.
+    pub fn level(&self, f: u32, d: V3) -> f64 {
+        match self.surface(f) {
+            Some(Surface::Plane { point, .. }) => geom::dot(*point, d),
+            _ => 0.5 * (self.span(f, d).0 + self.span(f, d).1),
+        }
+    }
+}
+
+/// A cap's normal is within 0.25° of the direction; a wall's within 0.25° of square to it.
+pub const CAP_COS: f64 = 0.999_990_480_720_734;
+pub const WALL_SIN: f64 = 0.004_363_309_284_7;
+
+/// The directions extrusions are looked for along: the normals of planes and axes of cylinders
+/// in the sharp model, either way round as one, by the area of faces that are caps or walls of
+/// each, largest first.
+pub fn directions(part: &Part) -> Vec<V3> {
+    let mut dirs: Vec<(V3, f64)> = Vec::new();
+    let canon = |d: V3| {
+        let k = (0..3).max_by(|&a, &b| d[a].abs().total_cmp(&d[b].abs())).unwrap_or(0);
+        if d[k] < 0.0 { geom::scale(d, -1.0) } else { d }
+    };
+    for (f, face) in part.model.faces.iter().enumerate() {
+        if !part.sharp.kept(f as u32) {
+            continue;
+        }
+        let d = match &face.surface {
+            Some(Surface::Plane { normal, .. }) => *normal,
+            Some(Surface::Cylinder { axis, .. }) => *axis,
+            _ => continue,
+        };
+        let d = canon(d);
+        // Snapped to a world axis when within the cap angle of one.
+        let d = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, d) >= CAP_COS).unwrap_or(d);
+        if !dirs.iter().any(|(e, _)| geom::dot(*e, d).abs() >= CAP_COS) {
+            dirs.push((d, 0.0));
+        }
+    }
+    for (d, score) in &mut dirs {
+        *score = (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f) && (part.cap_side(f, *d).is_some() || part.is_wall(f, *d))).map(|f| part.area(f)).sum();
+    }
+    dirs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    dirs.into_iter().map(|(d, _)| d).collect()
+}
+
+/// Every candidate the recognisers find, over the first `max_dirs` directions.
+pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for d in directions(part).into_iter().take(max_dirs) {
+        out.extend(extrude::along(part, d));
+    }
+    out.extend(hole::holes(part));
+    out
+}

@@ -1,0 +1,367 @@
+//! The designer pipeline (DESIGN.md §4, M1a): the STL's faces, its blends taken out, designer
+//! features recognised and assembled into the shortest tree (`stlr_core::assemble`), built here
+//! one Program feature at a time through the builder, checked against the STL, and replied with
+//! the tree, its parameters, the gaps and the Program.
+//!
+//! Nothing here fills a gap (decision 170): a feature SolidCraft refuses is left out, and the
+//! faces it stood for join the gaps. The legacy routes (`rebuild.rs`) run only when asked for
+//! with `legacy_routes: true` (decision 173), never as a fallback.
+
+use serde_json::{Value, json};
+use stlr_core::assemble::{self, Gap};
+use stlr_core::mesh::Mesh;
+use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
+use stlr_core::recognise::{Candidate, Shape};
+
+use crate::builder::{self, Outcome, Params};
+use crate::craft::plugin::types::PluginError;
+use crate::entries;
+use crate::features;
+use crate::host;
+use crate::rebuild::{self, Settings, Source, round3};
+
+/// The face model's work budget in this pipeline (fit residuals, `stlr_core::fit3d::work`): the
+/// whole model is fitted once, and the planes and cylinders a prismatic part needs come first.
+/// At up to 1,600 fuel a residual, 120 million stay under about 2e11 of the 3e11 the plugin asks
+/// for (the user's perno stond needs 107 million, 20mm 73 million; decision 185).
+pub const FACE_WORK: u64 = 120_000_000;
+
+/// Whether the parameters ask for the retired routes (decision 173).
+pub fn legacy(params: &Value) -> bool {
+    params.get("legacy_routes").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn r2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// A gap as the reply lists it.
+fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
+    json!({
+        "region": k,
+        "area_mm2": r2(g.area),
+        "faces": g.faces,
+        "surfaces": g.kinds,
+        "centre": round3(g.centre),
+        "bbox": {"min": round3(g.min), "max": round3(g.max)},
+        "why": why.unwrap_or("no designer feature explains these faces"),
+    })
+}
+
+/// A candidate as `analyse` lists it.
+fn candidate_json(i: usize, c: &Candidate) -> Value {
+    let mut faces = c.faces.clone();
+    faces.extend(c.walls.iter().map(|w| w.face));
+    faces.sort_unstable();
+    faces.dedup();
+    let shape = match &c.shape {
+        Shape::Prism(p) => json!({
+            "direction": round3(p.frame.normal),
+            "sketch_level_mm": r2(p.sketch),
+            "to_level_mm": p.to.map(r2),
+            "through_all": p.to.is_none(),
+            "adds": p.adds,
+            "profile_curves": p.outer.segs.len(),
+            "islands": p.islands.len(),
+            "profile_area_mm2": r2(p.outer.area()),
+        }),
+        Shape::Hole(h) => json!({
+            "at": round3(h.at),
+            "into": round3(h.into),
+            "diameter_mm": r2(h.diameter),
+            "depth_mm": h.depth.map(r2),
+            "counterbore": h.counterbore.map(|(d, t)| json!({"diameter_mm": r2(d), "depth_mm": r2(t)})),
+            "countersink": h.countersink.map(|(d, a)| json!({"diameter_mm": r2(d), "angle_deg": r2(a)})),
+            "tip_angle_deg": h.tip_angle.map(r2),
+        }),
+    };
+    json!({"id": i, "kind": c.kind.name(), "feature": c.kind.feature_kind(), "faces": faces, "confidence": c.confidence, "shape": shape})
+}
+
+/// Turns the triangles the right way out when they all face inwards (a negative volume): the
+/// recognisers read which side of each face the material is on.
+pub fn outward(mesh: &mut Mesh) {
+    if mesh.stats().volume < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+}
+
+/// What `analyse` adds for the designer pipeline: the candidates, the proposed Program and the
+/// gaps. Changes nothing in the design.
+pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str) -> Value {
+    let mut mesh = mesh.clone();
+    outward(&mut mesh);
+    let (tree, model, cands) = assemble::tree_and_candidates(&mesh, tolerance, FACE_WORK, body_name);
+    json!({
+        "candidates": cands.iter().enumerate().map(|(i, c)| candidate_json(i, c)).collect::<Vec<_>>(),
+        "program": serde_json::from_str::<Value>(&tree.program.to_json()).unwrap_or(Value::Null),
+        "gaps": tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect::<Vec<_>>(),
+        "explained_share": r2(100.0 * tree.explained) / 100.0,
+        "face_model_complete": model.complete,
+    })
+}
+
+/// The `rebuild` and `rebuild-mesh` entries: the plugin's own tree.
+pub fn rebuild(params: &Value, source: &Source) -> Result<Value, PluginError> {
+    run(params, source, None)
+}
+
+/// The `build` entry: the Program given (from `analyse` or a reply, perhaps edited by an agent).
+pub fn build(params: &Value) -> Result<Value, PluginError> {
+    let text = params.get("program").ok_or_else(|| host::invalid("program", "give the Program to build, from analyse or a rebuild reply"))?;
+    let program = match text {
+        Value::String(s) => Program::from_json(s).map_err(|e| host::invalid("program", format!("not a Program: {e}")))?,
+        v => serde_json::from_value::<Program>(v.clone()).map_err(|e| host::invalid("program", format!("not a Program: {e}")))?,
+    };
+    if let Err(problems) = program.check() {
+        return Err(host::invalid("program", problems.join("; ")));
+    }
+    let source = if params.get("file").and_then(Value::as_str).is_some_and(|f| !f.trim().is_empty()) { Source::File } else { Source::Body(entries::mesh_body(params)?) };
+    run(params, &source, Some(program))
+}
+
+fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value, PluginError> {
+    let file = match source {
+        Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+        Source::Body(name) => name.clone(),
+    };
+    let mut settings = Settings::from(params, &file)?;
+    if let Source::Body(name) = source {
+        if params.get("name").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
+            settings.body_name = name.clone();
+        }
+        settings.keep_reference = true;
+    }
+    features::set_loose(false);
+    host::progress(0.0, "Reading the STL");
+    let mut mesh = match source {
+        Source::File => entries::load(params)?.0,
+        Source::Body(name) => entries::load_body(name)?,
+    };
+    outward(&mut mesh);
+    let stats = mesh.stats();
+    if !stats.closed() {
+        return Err(PluginError::Unsupported(format!(
+            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
+            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
+        )));
+    }
+    if let Some(why) = entries::size_problem(&stats) {
+        return Err(PluginError::Unsupported(why));
+    }
+    let tolerance = settings.tolerance;
+    host::progress(0.05, "Finding the faces and the features");
+    let (tree, model, _) = assemble::tree_and_candidates(&mesh, tolerance, FACE_WORK, &settings.body_name);
+    let mut notes: Vec<String> = Vec::new();
+    if !model.complete {
+        notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
+    }
+    let mut program = given.unwrap_or_else(|| tree.program.clone());
+    program.body_name = settings.body_name.clone();
+    let proposed = given_is_none(&program, &tree.program);
+
+    // The STL in the design, hidden, as the reference.
+    let reference = match source {
+        Source::Body(name) => name.clone(),
+        Source::File => {
+            host::progress(0.1, "Inserting the STL as the reference mesh");
+            let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
+            let inserted = host::run(
+                "file.insert_mesh",
+                &json!({"path": rebuild::insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
+            )?;
+            inserted["created_bodies"][0].as_str().ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?.to_string()
+        }
+    };
+    let reference_name = format!("{} (STL)", settings.body_name);
+    let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
+    let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
+
+    // The features, one by one.
+    host::progress(0.2, "Building the feature tree");
+    let mut built = Params::new(&settings.body_name, tolerance);
+    built.1.reference = reference.clone();
+    built.1.name_holes = true;
+    let mut body: Option<String> = None;
+    let mut made: Vec<Value> = Vec::new();
+    let mut not_made: Vec<(String, Vec<u32>, String)> = Vec::new();
+    let total = program.features.len().max(1);
+    for (k, feature) in program.features.iter().enumerate() {
+        host::progress(0.2 + 0.6 * k as f32 / total as f32, &format!("Building {}", feature.name.clone().unwrap_or_else(|| feature.id.clone())));
+        // A copy of a feature that was not made can't be made either.
+        let copies: Vec<String> = match &feature.op {
+            Op::Pattern(c) => c.features.clone(),
+            Op::Mirror(m) => m.features.clone(),
+            _ => Vec::new(),
+        };
+        if let Some(missing) = copies.iter().find(|of| not_made.iter().any(|(id, _, _)| id == *of)) {
+            let faces = feature.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default();
+            not_made.push((feature.id.clone(), faces, format!("it copies {missing}, which was not made")));
+            continue;
+        }
+        let Some(on) = body.clone().or_else(|| first_makes(feature).then(String::new)) else {
+            let faces = feature.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default();
+            not_made.push((feature.id.clone(), faces, "there is no body to make it on".to_string()));
+            continue;
+        };
+        let outcome = make(&mut built, &on, feature, &program, &mut notes)?;
+        match outcome {
+            Outcome::Made(done) => {
+                if body.is_none() {
+                    body = done.bodies.first().cloned();
+                }
+                for f in &done.features {
+                    made.push(json!({"feature": f, "id": feature.id, "kind": kind_of(feature, f, &done.features), "sketch_dof": if done.curves > 0 { json!(done.dof) } else { Value::Null }, "explains_faces": feature.explains.as_ref().map_or(0, |e| e.faces.len()), "confidence": feature.confidence}));
+                }
+            }
+            other => {
+                let why = features::refusal(other);
+                notes.push(format!("{} was left out: {why}", feature.id));
+                let faces = feature.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default();
+                not_made.push((feature.id.clone(), faces, why));
+            }
+        }
+    }
+
+    // The gaps: the tree's, and the faces of features that were not made.
+    let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
+    let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
+    let mut missing_area = 0.0;
+    for (id, faces, why) in &not_made {
+        let area: f64 = faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+        missing_area += area;
+        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "feature": id, "why": format!("{id} could not be built: {why}")}));
+    }
+    let explained = (tree.explained - missing_area / all_area).max(0.0);
+    let mut log = built.1.program.clone();
+    log.leftovers = program.leftovers.clone();
+    for (id, faces, why) in &not_made {
+        log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind: format!("{id} not built: {why}"), area_mm2: r2(faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum()), faces: faces.clone(), centre: None });
+    }
+
+    let Some(body) = body else {
+        // Nothing recognised (or the base refused): no body, only the gaps (decision 170).
+        if settings.keep_reference {
+            host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
+        }
+        host::progress(1.0, "Done");
+        notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
+        let reply = json!({
+            "body": Value::Null, "reference": reference, "mode": "designer", "features": made, "parameters": [],
+            "notes": notes, "flex_test": Value::Null, "verdict": "no body", "check": Value::Null,
+            "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
+            "explained_share": 0.0, "proposed": proposed,
+        });
+        save(&reply, source, &file, tolerance)?;
+        return Ok(reply);
+    };
+
+    host::progress(0.85, "Checking the rebuild against the STL");
+    let check = rebuild::check(&mesh, &body, tolerance)?;
+    if !gaps.is_empty() {
+        notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
+    }
+    let flex = features::flex(&built.0)?;
+    if settings.keep_reference {
+        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+    }
+    host::progress(1.0, "Done");
+    let reply = json!({
+        "body": body,
+        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+        "mode": "designer",
+        "features": made,
+        "parameters": built.0.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
+        "notes": notes,
+        "flex_test": flex,
+        "verdict": check["verdict"].clone(),
+        "check": check,
+        "gaps": gaps,
+        "explained_share": r2(100.0 * explained) / 100.0,
+        "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
+        "proposed": proposed,
+        "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
+    });
+    save(&reply, source, &file, tolerance)?;
+    Ok(reply)
+}
+
+/// Whether the Program built is the one the plugin proposed (else an agent's).
+fn given_is_none(built: &Program, proposed: &Program) -> bool {
+    built.features == proposed.features
+}
+
+/// Kept in the design, so the run can be read back and built again.
+fn save(reply: &Value, source: &Source, file: &str, tolerance: f64) -> Result<(), PluginError> {
+    let saved = json!({
+        "program": reply["program"].clone(),
+        "file": if matches!(source, Source::File) { json!(file) } else { Value::Null },
+        "mesh_body": if let Source::Body(n) = source { json!(n) } else { Value::Null },
+        "tolerance_mm": tolerance,
+        "verdict": reply["verdict"].clone(),
+        "body": reply["body"].clone(),
+    });
+    host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
+    Ok(())
+}
+
+/// Whether `f` makes the body (the first feature).
+fn first_makes(f: &Feature) -> bool {
+    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. })
+}
+
+/// A made SolidCraft feature's kind, for the reply: a cut extrude is a cut, a patterned hole's
+/// second feature its pattern.
+fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
+    match &f.op {
+        Op::Extrude { operation: Operation::Cut, .. } => "cut",
+        Op::Extrude { .. } => "extrude",
+        Op::Revolve { .. } => "revolve",
+        Op::Hole(_) if all.first() != Some(made) => "pattern",
+        Op::Hole(_) => "hole",
+        Op::Fillet(_) => "fillet",
+        Op::Chamfer(_) => "chamfer",
+        Op::Pattern(_) => "pattern",
+        Op::Mirror(_) => "mirror",
+    }
+}
+
+/// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried edge by
+/// edge (the edges that take it are kept, as one feature each).
+fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
+    let declared = program.parameters.clone();
+    let outcome = builder::run(built, body, feature.clone(), declared.clone()).map_err(PluginError::Unsupported)?;
+    let edges: Vec<EdgeRef> = match &feature.op {
+        Op::Fillet(f) => f.edges.clone(),
+        Op::Chamfer(c) => c.edges.clone(),
+        _ => return Ok(outcome),
+    };
+    if matches!(outcome, Outcome::Made(_)) || edges.len() < 2 {
+        return Ok(outcome);
+    }
+    let mut all: Vec<Value> = Vec::new();
+    let mut refused = 0;
+    for (k, e) in edges.iter().enumerate() {
+        let mut one = feature.clone();
+        one.id = format!("{} edge {}", feature.id, k + 1);
+        one.name = Some(one.id.clone());
+        match &mut one.op {
+            Op::Fillet(f) => f.edges = vec![e.clone()],
+            Op::Chamfer(c) => c.edges = vec![e.clone()],
+            _ => {}
+        }
+        match builder::run(built, body, one, declared.clone()).map_err(PluginError::Unsupported)? {
+            Outcome::Made(d) => all.extend(d.features),
+            _ => refused += 1,
+        }
+    }
+    if all.is_empty() {
+        return Ok(outcome);
+    }
+    if refused > 0 {
+        notes.push(format!("{}: SolidCraft refused {refused} of its {} edges, which are left sharp", feature.id, edges.len()));
+    }
+    Ok(Outcome::Made(builder::Done { features: all, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+}

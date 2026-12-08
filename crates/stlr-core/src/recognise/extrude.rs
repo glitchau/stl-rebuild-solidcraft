@@ -1,0 +1,284 @@
+//! Extrusion features along one direction (DESIGN.md §4.4). Caps are planes square to it, walls
+//! are planes and cylinders along it. From each cap's loops:
+//!
+//! - **Prisms**: a cap's outer loop, its walls' traces, extruded into the material to where its
+//!   walls end. Where every wall ends at an opposite cap it is a solid prism (the base); where
+//!   walls end on a face, concave, it is a boss standing on that face. Runs of the loop that are
+//!   concave (something stands on the cap there) are bridged by the traces either side, so a plate
+//!   with an upright flush at its edge is still a plate. Each cap gives the prism to its walls'
+//!   nearest end and to their farthest (a block, cut down later by the steps that make the rest).
+//! - **Cuts down to a floor**: a cap with concave runs in its outer loop is the floor of a
+//!   pocket (all concave) or a step or slot (open to the side, sketched past the part's edge).
+//!   The cut goes from the mouth, where the floor's walls end, down to the floor; islands that
+//!   rise to the mouth stay in its sketch.
+//! - **Through cuts**: an inner loop of convex runs whose walls reach an opposite cap with the
+//!   same loop.
+
+use crate::faces::EdgeKind;
+use crate::geom::{self, V3};
+use crate::profile::{Loop, P2};
+use crate::sharp::SharpLoop;
+
+use super::trace::{Run, Trace, trace_loop};
+use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
+
+/// How far a step's sketch goes past the part's edge.
+fn past(part: &Part) -> f64 {
+    if part.size >= 40.0 { 1.0 } else { (0.025 * part.size).max(0.01) }
+}
+
+/// A point inside face `f` (the middle of its largest triangle).
+pub fn inside_point(part: &Part, f: u32) -> Option<V3> {
+    let face = part.model.faces.get(f as usize)?;
+    let t = face.triangles.iter().copied().max_by(|a, b| {
+        let area = |t: u32| part.mesh.normal_area(t as usize).map_or(0.0, |x| x.1);
+        area(*a).total_cmp(&area(*b))
+    })?;
+    let c = part.mesh.corners(t as usize)?;
+    Some(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0))
+}
+
+/// Whether face `f` lies inside `lp` seen along the frame (its inside point does).
+fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
+    inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
+}
+
+/// The runs of `l` to trace in `frame`, the walls they lie on, and the edges left out: `None`
+/// when a run's face is not a wall. `keep(kind)`: whether a run of that kind is traced (the
+/// others are bridged); `push(kind)`: how far it is pushed out.
+fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64) -> Option<(Vec<Run>, Vec<u32>)> {
+    let mut out = Vec::new();
+    let mut walls = Vec::new();
+    for e in &l.edges {
+        if !keep(e.kind) {
+            continue;
+        }
+        if e.other == u32::MAX || !part.sharp.kept(e.other) || !part.is_wall(e.other, frame.normal) {
+            return None;
+        }
+        let trace = Trace::of(part.surface(e.other)?, frame)?;
+        let points: Vec<P2> = e.points.iter().map(|p| frame.to2(*p)).collect();
+        out.push(Run { trace, points, own: !e.restored, push: push(e.kind) });
+        if !walls.contains(&e.other) {
+            walls.push(e.other);
+        }
+    }
+    (!out.is_empty()).then_some((out, walls))
+}
+
+/// How far a corner may be from the mesh's: a round taken out moves it by up to its radius.
+fn reach(part: &Part) -> f64 {
+    (0.25 * part.size).max(10.0 * part.tol)
+}
+
+/// The candidates along `d`.
+pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
+    let frame = Frame::along(d);
+    let e = frame.normal;
+    let mut out = Vec::new();
+    let tol = part.tol.max(1e-3);
+    for c in 0..part.model.faces.len() as u32 {
+        if !part.sharp.kept(c) {
+            continue;
+        }
+        let Some(s) = part.cap_side(c, e) else { continue };
+        let Some(loops) = part.sharp.loops.get(c as usize) else { continue };
+        let Some(outer) = loops.iter().find(|l| l.outer) else { continue };
+        let h = part.level(c, e);
+        let concave = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).count();
+        if concave < outer.edges.len() {
+            out.extend(prisms(part, &frame, c, s, h, outer, concave > 0, tol));
+        }
+        if concave > 0 {
+            out.extend(floor_cut(part, &frame, c, s, h, outer, loops, tol));
+        }
+        for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
+            out.extend(through_cut(part, &frame, c, s, h, inner, tol));
+        }
+    }
+    out
+}
+
+/// A wall's end going away from a cap whose outside is `s`: into the material (`into`) or out.
+fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
+    let (lo, hi) = part.sharp_span(w, e);
+    if (s > 0.0) == into { lo } else { hi }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
+    let e = frame.normal;
+    let Some((rs, walls)) = runs(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0) else { return Vec::new() };
+    let reach = if bridged { part.size } else { reach(part) };
+    let Some(profile) = trace_loop(&rs, tol, reach) else { return Vec::new() };
+    if profile.area() < 1e-9 {
+        return Vec::new();
+    }
+    let same = part.same_level();
+    let fars: Vec<f64> = walls.iter().map(|&w| far_end(part, w, e, s, true)).collect();
+    // Nearest and farthest ends, into the material (−s).
+    let deeper = |a: f64, b: f64| if s > 0.0 { a < b } else { a > b };
+    let nearest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(m, x) { x } else { m });
+    let farthest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(x, m) { x } else { m });
+    let mut ends = vec![nearest];
+    if (farthest - nearest).abs() > same {
+        ends.push(farthest);
+    }
+    let mut out = Vec::new();
+    for he in ends {
+        if (he - h).abs() <= same || !he.is_finite() {
+            continue;
+        }
+        let ids = 0..part.model.faces.len() as u32;
+        // Caps at the far end facing out the other way, inside the profile: the prism's bottom.
+        let bottoms: Vec<u32> = ids.clone().filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - he).abs() <= same && within(part, frame, g, &profile)).collect();
+        // Faces at the far end the walls meet concave, facing out this cap's way: stood on.
+        let stood: Vec<u32> = ids
+            .clone()
+            .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - he).abs() <= same)
+            .filter(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && walls.contains(o)))
+            .collect();
+        // Caps level with this one, facing the same way, inside the profile: its top too.
+        let mut faces = vec![c];
+        faces.extend(ids.filter(|&g| g != c && part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - h).abs() <= same && within(part, frame, g, &profile)));
+        faces.extend(bottoms.iter().copied());
+        let (lo, hi) = (h.min(he), h.max(he));
+        let spans: Vec<WallSpan> = walls
+            .iter()
+            .map(|&w| {
+                let (a, b) = part.sharp_span(w, e);
+                WallSpan { face: w, dir: e, lo: a.max(lo), hi: b.min(hi) }
+            })
+            .filter(|x| x.hi > x.lo)
+            .collect();
+        let short: Vec<(u32, f64)> = walls.iter().zip(&fars).filter(|(_, f)| deeper(he, **f) && (**f - he).abs() > same).map(|(w, f)| (*w, *f)).collect();
+        let boss = !stood.is_empty() && bottoms.is_empty();
+        let (sketch, to, face_point) = if boss {
+            (he, h, stood.first().and_then(|&g| inside_point(part, g)))
+        } else {
+            // A solid: sketched at its low end along the frame, going up.
+            (lo, hi, None)
+        };
+        out.push(Candidate {
+            kind: if boss { Kind::Boss } else { Kind::Prism },
+            shape: Shape::Prism(Prism { frame: *frame, outer: profile.clone(), islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point }),
+            faces,
+            walls: spans,
+            needs: if boss { stood } else { Vec::new() },
+            short,
+            confidence: if bridged { 0.8 } else { 1.0 },
+        });
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLoop, loops: &[SharpLoop], tol: f64) -> Option<Candidate> {
+    let e = frame.normal;
+    let gap = past(part);
+    let (rs, walls) = runs(part, frame, outer, &|_| true, &|k| if k == EdgeKind::Concave { 0.0 } else { gap })?;
+    // A round floor alone is a hole's.
+    if rs.len() == 1 && matches!(rs[0].trace, Trace::Circle { .. }) {
+        return None;
+    }
+    let concave: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
+    let same = part.same_level();
+    // The mouth: where the floor's walls end, out of the material (+s).
+    let outward = |a: f64, b: f64| if s > 0.0 { a > b } else { a < b };
+    let hm = concave.iter().map(|&w| far_end(part, w, e, s, false)).fold(f64::NAN, |m, x| if m.is_nan() || outward(x, m) { x } else { m });
+    if !hm.is_finite() || (hm - h).abs() <= same {
+        return None;
+    }
+    let profile = trace_loop(&rs, tol, reach(part))?;
+    let (lo, hi) = (h.min(hm), h.max(hm));
+    let span = |w: u32| {
+        let (a, b) = part.sharp_span(w, e);
+        WallSpan { face: w, dir: e, lo: a.max(lo), hi: b.min(hi) }
+    };
+    let mut spans: Vec<WallSpan> = concave.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo).collect();
+    let _ = walls;
+    // Islands rising to the mouth stay; lower ones are bosses of their own.
+    let mut islands = Vec::new();
+    for l in loops.iter().filter(|l| !l.outer) {
+        if !l.edges.iter().all(|x| x.kind == EdgeKind::Concave) {
+            continue;
+        }
+        let Some((irs, iwalls)) = runs(part, frame, l, &|_| true, &|_| 0.0) else { continue };
+        if !iwalls.iter().all(|&w| !outward(hm, far_end(part, w, e, s, false) + if s > 0.0 { same } else { -same })) {
+            continue;
+        }
+        if let Some(lp) = trace_loop(&irs, tol, reach(part)) {
+            islands.push(lp);
+            spans.extend(iwalls.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo));
+        }
+    }
+    // The face at the mouth to sketch on: a cap level with it, beside the floor's walls.
+    let mouth = (0..part.model.faces.len() as u32)
+        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
+        .find(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Convex && concave.contains(o)));
+    let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
+    Some(Candidate {
+        kind: if open { Kind::Step } else { Kind::Pocket },
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)) }),
+        faces: vec![f],
+        walls: spans,
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: if open { 0.9 } else { 1.0 },
+    })
+}
+
+fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLoop, tol: f64) -> Option<Candidate> {
+    let e = frame.normal;
+    if !inner.edges.iter().all(|x| x.kind == EdgeKind::Convex) {
+        return None;
+    }
+    let (rs, walls) = runs(part, frame, inner, &|_| true, &|_| 0.0)?;
+    // A round hole is a hole's.
+    if rs.len() == 1 && matches!(rs[0].trace, Trace::Circle { .. }) {
+        return None;
+    }
+    let same = part.same_level();
+    let fars: Vec<f64> = walls.iter().map(|&w| far_end(part, w, e, s, true)).collect();
+    let hf = *fars.first()?;
+    if fars.iter().any(|f| (f - hf).abs() > same) {
+        return None;
+    }
+    // The opposite cap with the same loop round a hole in it.
+    let mut ws = walls.clone();
+    ws.sort_unstable();
+    let opposite = (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - hf).abs() <= same).any(|g| {
+        part.sharp.loops.get(g as usize).is_some_and(|ls| {
+            ls.iter().filter(|l| !l.outer).any(|l| {
+                let mut o: Vec<u32> = l.edges.iter().map(|x| x.other).collect();
+                o.sort_unstable();
+                o.dedup();
+                o == ws
+            })
+        })
+    });
+    if !opposite {
+        return None;
+    }
+    let profile = trace_loop(&rs, tol, reach(part))?;
+    // Through all when nothing lies beyond the far cap; else to it and a little past.
+    let (lo, hi) = part.extent(e);
+    let beyond = if s > 0.0 { hf - lo } else { hi - hf };
+    let to = if beyond <= same { None } else { Some(hf - s * past(part).min(0.5 * beyond)) };
+    let spans: Vec<WallSpan> = walls
+        .iter()
+        .map(|&w| {
+            let (a, b) = part.sharp_span(w, e);
+            WallSpan { face: w, dir: e, lo: a, hi: b }
+        })
+        .collect();
+    Some(Candidate {
+        kind: Kind::Through,
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to, towards: -s, adds: false, face_point: inside_point(part, c) }),
+        faces: Vec::new(),
+        walls: spans,
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 1.0,
+    })
+}

@@ -1,0 +1,25 @@
+{
+  "entry": "analyse",
+  "params": {
+    "file": "block-pocket.stl"
+  },
+  "grants": {
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "closed": true,
+        "gaps": [],
+        "explained_share": 1.0
+      }
+    },
+    "tolerance": 0.001
+  }
+}

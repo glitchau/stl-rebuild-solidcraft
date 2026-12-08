@@ -1,6 +1,39 @@
 {
   "entry": "rebuild",
-  "params": {"file": "side-profile.stl", "tolerance": 0.05},
-  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"reply": {"result": {"verdict": "within tolerance", "mode": "features"}}, "model": {"body_count": 2}}
+  "params": {
+    "file": "side-profile.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 12400.0
+          }
+        }
+      }
+    },
+    "tolerance": 0.05
+  }
 }

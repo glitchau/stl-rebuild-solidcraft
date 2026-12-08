@@ -1,0 +1,62 @@
+#![allow(clippy::expect_used)]
+//! The designer tree the plugin would propose for an STL (M1a), without SolidCraft:
+//! `cargo run --release --example tree -- FILE.stl [TOLERANCE] [--json]`.
+//! Prints each feature with what it explains, and the gaps; with --json, one JSON line with the
+//! feature kinds, counts and the Program.
+use stlr_core::{assemble, mesh::Mesh, stl};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let path = args.get(1).expect("an STL path");
+    let tol: f64 = args.get(2).and_then(|t| t.parse().ok()).unwrap_or(0.05);
+    let soup = stl::parse(&std::fs::read(path).expect("read")).expect("parse");
+    let mesh = Mesh::weld(&soup, 1e-9);
+    let budget = std::env::var("STLR_WORK").ok().and_then(|w| w.parse().ok()).unwrap_or(u64::MAX);
+    let t0 = std::time::Instant::now();
+    let (tree, model, ncand) = assemble::tree(&mesh, tol, budget, "Part");
+    if std::env::var("STLR_DEBUG").is_ok() {
+        let blends = stlr_core::blends::blends(&mesh, &model);
+        let sharp = stlr_core::sharp::sharp(&model, &blends);
+        let part = stlr_core::recognise::Part::new(&mesh, &model, &sharp, &blends, tol);
+        println!("directions {:?}", stlr_core::recognise::directions(&part));
+        for (i, f) in model.faces.iter().enumerate() {
+            let loops: Vec<String> = sharp.loops[i].iter().map(|l| format!("{}[{}]", if l.outer { "o" } else { "i" }, l.edges.iter().map(|e| format!("{}{}{}", e.other, match e.kind { stlr_core::faces::EdgeKind::Convex => "+", stlr_core::faces::EdgeKind::Concave => "-", _ => "~" }, if e.restored { "r" } else { "" })).collect::<Vec<_>>().join(" "))).collect();
+            println!("face {i} {} area {:.1} blend {:?} {:?} {}", f.kind(), f.area, sharp.blend_of[i].map(|b| &blends.blends[b].kind), f.surface.as_ref().map(|s| format!("{s:?}").chars().take(90).collect::<String>()), loops.join(" "));
+        }
+        for c in stlr_core::recognise::candidates(&part, 6) {
+            let sh = match &c.shape { stlr_core::recognise::Shape::Prism(p) => format!("n {:?} sketch {:.3} to {:?} segs {} islands {} adds {}", p.frame.normal, p.sketch, p.to, p.outer.segs.len(), p.islands.len(), p.adds), stlr_core::recognise::Shape::Hole(h) => format!("{h:?}") };
+            println!("cand {:?} faces {:?} walls {:?} needs {:?} short {:?} {sh}", c.kind, c.faces, c.walls.iter().map(|w| (w.face, (w.lo * 100.0).round() / 100.0, (w.hi * 100.0).round() / 100.0)).collect::<Vec<_>>(), c.needs, c.short);
+        }
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1e3;
+    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+    for (_, k) in &tree.kinds {
+        *kinds.entry(k).or_default() += 1;
+    }
+    if args.iter().any(|a| a == "--json") {
+        let gaps: Vec<serde_json::Value> = tree.gaps.iter().map(|g| serde_json::json!({"area": g.area, "kinds": g.kinds, "faces": g.faces.len(), "centre": g.centre})).collect();
+        println!("{}", serde_json::json!({"kinds": kinds, "features": tree.program.features.len(), "explained": tree.explained, "gaps": gaps, "candidates": ncand, "faces": model.faces.len(), "ms": ms, "program": serde_json::from_str::<serde_json::Value>(&tree.program.to_json()).ok(), "check": tree.program.check().err()}));
+        return;
+    }
+    println!("{} faces, {} candidates, {:.1} ms; explained {:.1}%", model.faces.len(), ncand, ms, 100.0 * tree.explained);
+    for f in &tree.program.features {
+        let ex = f.explains.as_ref().map(|e| format!("{} faces, {:.1} mm2", e.faces.len(), e.area_mm2)).unwrap_or_default();
+        let what = match &f.op {
+            stlr_core::program::Op::Extrude { extent, operation, sketch } => format!("extrude {operation:?} {:?} {:?} on {:?} face {:?} loops {}", extent.distance, extent.direction, sketch.plane, sketch.face, sketch.loops.iter().map(|l| l.len().to_string()).collect::<Vec<_>>().join("+")),
+            stlr_core::program::Op::Hole(h) => format!("hole x{} d {:?} depth {:?} cb {} cs {} tip {:?} pattern {}", h.at.len(), h.diameter, h.depth, h.counterbore.is_some(), h.countersink.is_some(), h.tip_angle, h.pattern.is_some()),
+            stlr_core::program::Op::Fillet(fl) => format!("fillet {} edges r {:?}", fl.edges.len(), fl.radius),
+            stlr_core::program::Op::Chamfer(c) => format!("chamfer {} edges d {:?}", c.edges.len(), c.distance),
+            other => format!("{other:?}"),
+        };
+        println!("  {:12} {what}  [{ex}]", f.id);
+    }
+    for p in &tree.program.parameters {
+        println!("  param {} = {}", p.name, p.value);
+    }
+    for g in &tree.gaps {
+        println!("  gap {:.1} mm2, {} faces, {:?} at {:?}", g.area, g.faces.len(), g.kinds, g.centre.map(|v| (v * 100.0).round() / 100.0));
+    }
+    if let Err(e) = tree.program.check() {
+        println!("  PROGRAM CHECK: {e:?}");
+    }
+}

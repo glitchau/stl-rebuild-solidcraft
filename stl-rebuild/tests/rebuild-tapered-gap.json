@@ -1,0 +1,29 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "tapered.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "no body",
+        "mode": "designer",
+        "body": null,
+        "features": []
+      }
+    }
+  }
+}

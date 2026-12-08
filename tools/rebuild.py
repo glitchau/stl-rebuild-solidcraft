@@ -27,7 +27,7 @@ KERNEL_REFUSAL = "certified_vertex_gaps"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.57.0", "cli", "solidcraft-cli-0.57.0-windows-x64", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.58.1", "cli", "solidcraft-cli-0.58.1-windows-x64", "solidcraft-cli.exe"
 )
 
 
@@ -66,10 +66,13 @@ def main():
     ap.add_argument("--no-rounds", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "runs"))
     ap.add_argument("--analyse", action="store_true", help="run analyse and print its candidates")
-    ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry")
+    ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry (old slice routes only)")
+    ap.add_argument("--program", help="a Program JSON file (stl-rebuild.program/1) to build with the build entry")
+    ap.add_argument("--legacy", action="store_true", help="the retired slice-based routes (legacy_routes: true)")
     ap.add_argument("--open", action="store_true", help="open the STL in SolidCraft and run rebuild-mesh on it, as the ribbon button does")
     a = ap.parse_args()
     recipe = json.load(open(a.recipe, encoding="utf-8")) if a.recipe else None
+    program = json.load(open(a.program, encoding="utf-8")) if a.program else None
 
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
     # STLR_ZIP: a fixed copy of the plugin to install (golden/run.py takes one when it starts, so
@@ -85,6 +88,8 @@ def main():
         name = os.path.splitext(os.path.basename(f))[0]
         approval = install(zip_path, os.path.dirname(f), plugins)
         params = {"file": os.path.basename(f), "tolerance": a.tolerance, "units": a.units, "folder": os.path.dirname(f)}
+        if a.legacy or recipe is not None:
+            params["legacy_routes"] = True
         run = {"path": os.path.join(plugins, "stl-rebuild"), "approval": approval, "entry": "rebuild", "params": params}
         if a.analyse:
             run["entry"] = "analyse"
@@ -96,14 +101,20 @@ def main():
             reply = json.load(open(reply_path, encoding="utf-8"))
             result = reply[0].get("result", reply[0]) if isinstance(reply, list) else reply
             json.dump(result, open(reply_path, "w", encoding="utf-8"), indent=1)
-            for c in result.get("candidates", []):
-                mark = "*" if c.get("plugin_choice") else " "
-                print(f"{name}: {mark} {c['route']:<10} {c['direction']}  {c['surface_explained_percent']:.2f}%  {c['summary']}")
-            if not result.get("candidates"):
-                print(f"{name}: no candidates: {result.get('plan', {}).get('why')}")
+            if a.legacy:
+                for c in result.get("candidates", []):
+                    mark = "*" if c.get("plugin_choice") else " "
+                    print(f"{name}: {mark} {c['route']:<10} {c['direction']}  {c['surface_explained_percent']:.2f}%  {c['summary']}")
+                continue
+            prog = result.get("program") or {}
+            print(f"{name}: {len(result.get('candidates', []))} candidates; proposed: "
+                  + ", ".join(f.get("id", "?") for f in prog.get("features", []))
+                  + f"; {len(result.get('gaps', []))} gap(s); {100 * (result.get('explained_share') or 0):.1f}% explained")
             continue
-        if recipe is not None:
+        if recipe is not None or program is not None:
             run["entry"] = "build"
+            if program is not None:
+                params["program"] = json.dumps(program)
         elif a.open:
             run["entry"] = "rebuild-mesh"
             run["params"] = params = {"tolerance": a.tolerance, "round_edges": not a.no_rounds}
@@ -116,6 +127,8 @@ def main():
         def attempt(loose):
             if recipe is not None:
                 run["params"]["recipe"] = json.dumps(dict(recipe, loose_sketches=loose or recipe.get("loose_sketches", False)))
+            elif program is not None or not run["params"].get("legacy_routes"):
+                pass
             else:
                 run["params"]["loose_sketches"] = loose
             with open(script, "w", encoding="utf-8") as s:
@@ -143,7 +156,7 @@ def main():
                 result["usage"] = usage  # kept with the reply, to calibrate the plugin's work budget
             with open(reply_path, "w", encoding="utf-8") as r:
                 json.dump(result, r, indent=1)
-            check = result.get("check", {})
+            check = result.get("check") or {}
             dev = check.get("deviation", {})
             vol = check.get("volume_mm3", {})
             kinds = {}
@@ -163,6 +176,10 @@ def main():
                 + f"{time.time() - start:.1f} s"
                 + (f"; fuel {usage['fuel_consumed']:.3g} of {usage['fuel_limit']:.3g}" if usage and "fuel_consumed" in usage else "")
             )
+            gaps = result.get("gaps") or []
+            if gaps:
+                print(f"    {len(gaps)} gap(s), {sum(g.get('area_mm2', 0) for g in gaps):.1f} mm2: "
+                      + "; ".join(f"{g.get('area_mm2')} mm2 {'/'.join(g.get('surfaces') or [])} at {g.get('centre')}" + (f" ({g['why']})" if g.get("feature") else "") for g in gaps[:6]))
             # Check v2 (WP0.3): the share of the STL beyond tolerance, p95, and the largest
             # residual regions, so a reader sees where the rebuild is still off.
             s2r = dev.get("stl_to_rebuilt", {})

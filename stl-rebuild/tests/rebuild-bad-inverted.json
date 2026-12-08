@@ -19,11 +19,21 @@
   "expect": {
     "reply": {
       "result": {
-        "verdict": "within tolerance"
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 1000.0
+          }
+        }
       }
     },
-    "model": {
-      "body_count": 2
-    }
+    "tolerance": 0.05
   }
 }

@@ -1,0 +1,74 @@
+{
+  "entry": "build",
+  "params": {
+    "file": "plate-holes.stl",
+    "tolerance": 0.05,
+    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\", \"route\": \"extrusions\", \"direction\": [0, 0, 1], \"body_name\": \"Plate\", \"features\": {\"Base\": \"Plate\", \"Hole1\": \"Mount hole\"}, \"parameters\": {\"base_height\": {\"name\": \"plate_thickness\", \"comment\": \"from the STL\"}, \"hole_1_diameter\": {\"name\": \"mount_hole_diameter\"}}}",
+    "legacy_routes": true
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "body": "Plate",
+        "sketches": "constrained",
+        "features": [
+          {
+            "feature": "Plate"
+          },
+          {
+            "feature": "Fillet 1"
+          },
+          {
+            "feature": "Mount hole"
+          },
+          {
+            "feature": "RectangularPattern1"
+          }
+        ],
+        "recipe": {
+          "route": "extrusions",
+          "body_name": "Plate"
+        },
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 38560.0
+          }
+        },
+        "parameters": [
+          {
+            "name": "plate_thickness"
+          },
+          {
+            "name": "fillet_1_radius"
+          },
+          {
+            "name": "mount_hole_diameter"
+          },
+          {
+            "name": "hole_1_spacing_1"
+          },
+          {
+            "name": "hole_1_spacing_2"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.0001
+  }
+}

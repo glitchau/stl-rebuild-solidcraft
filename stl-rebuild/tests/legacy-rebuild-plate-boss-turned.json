@@ -1,0 +1,31 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "plate-boss-turned.stl",
+    "tolerance": 0.05,
+    "legacy_routes": true
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "features"
+      }
+    },
+    "model": {
+      "body_count": 2
+    }
+  }
+}

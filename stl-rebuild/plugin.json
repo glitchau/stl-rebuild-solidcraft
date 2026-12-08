@@ -1,8 +1,8 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.8.0",
-  "description": "Rebuilds an STL exported from CAD as an editable feature tree: sketches, extrudes, revolves, holes, fillets and named parameters. Agents: call stl-rebuild.help first; it has the workflow and the recipe format.",
+  "version": "0.9.0",
+  "description": "Rebuilds an STL exported from CAD as the feature tree a designer would draw: extrudes, cuts, holes, patterns, fillets, chamfers and named parameters; gaps are listed, not filled. Agents: call stl-rebuild.help first.",
   "capabilities": [
     "commands@0.2",
     "folders@0.1",
@@ -18,7 +18,6 @@
       "edit.restore_checkpoint",
       "file.insert_mesh",
       "inspect.classify_points",
-      "view.pick",
       "inspect.measure",
       "inspect.parameter_variants",
       "model.edges",
@@ -33,6 +32,7 @@
       "sketch.cancel",
       "sketch.circle.center",
       "sketch.create",
+      "sketch.dimension",
       "sketch.finish",
       "sketch.fit_curves_to_section",
       "sketch.inspect",
@@ -42,6 +42,7 @@
       "solid.extrude",
       "solid.fillet",
       "solid.hole",
+      "solid.mirror",
       "solid.pattern.circular",
       "solid.pattern.rectangular",
       "solid.revolve",
@@ -50,7 +51,8 @@
       "timeline.delete",
       "timeline.inspect",
       "timeline.rename",
-      "timeline.suppress"
+      "timeline.suppress",
+      "view.pick"
     ],
     "entries": [
       {
@@ -101,13 +103,19 @@
             "round_edges": {
               "type": "boolean",
               "title": "Round edges",
-              "description": "Put rounded edges along the part's faces back as fillets",
+              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
             },
             "loose_sketches": {
               "type": "boolean",
               "title": "Unconstrained sketches",
-              "description": "Only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "description": "Only with the old slice routes: only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "default": false
+            },
+            "legacy_routes": {
+              "type": "boolean",
+              "title": "Old slice routes",
+              "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
               "default": false
             }
           }
@@ -172,13 +180,19 @@
             "round_edges": {
               "type": "boolean",
               "title": "Round edges",
-              "description": "Put rounded edges along the part's faces back as fillets",
+              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
             },
             "loose_sketches": {
               "type": "boolean",
               "title": "Unconstrained sketches",
-              "description": "Only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "description": "Only with the old slice routes: only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
+              "default": false
+            },
+            "legacy_routes": {
+              "type": "boolean",
+              "title": "Old slice routes",
+              "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
               "default": false
             }
           }
@@ -197,8 +211,7 @@
         "input_schema": {
           "type": "object",
           "required": [
-            "file",
-            "recipe"
+            "file"
           ],
           "properties": {
             "file": {
@@ -241,11 +254,23 @@
               "default": "",
               "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
             },
+            "program": {
+              "type": "string",
+              "title": "Program",
+              "default": "",
+              "description": "The feature tree as JSON (schema stl-rebuild.program/1): from analyse or a rebuild reply, perhaps edited"
+            },
             "recipe": {
               "type": "string",
               "title": "Recipe",
               "default": "",
-              "description": "The recipe as JSON text (schema stl-rebuild.recipe/1): from analyse's candidates or a rebuild reply, perhaps with names changed"
+              "description": "Only with the old slice routes: a recipe (schema stl-rebuild.recipe/1)"
+            },
+            "legacy_routes": {
+              "type": "boolean",
+              "title": "Old slice routes",
+              "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
+              "default": false
             }
           }
         }
@@ -293,6 +318,12 @@
               "x-solidcraft-grant": "read",
               "default": "",
               "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            },
+            "legacy_routes": {
+              "type": "boolean",
+              "title": "Old slice routes",
+              "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
+              "default": false
             }
           }
         },

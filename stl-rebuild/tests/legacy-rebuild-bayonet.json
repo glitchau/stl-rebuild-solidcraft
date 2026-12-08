@@ -1,9 +1,8 @@
 {
   "entry": "rebuild",
   "params": {
-    "file": "plate-holes.stl",
-    "tolerance": 0.05,
-    "loose_sketches": true
+    "file": "bayonet.stl",
+    "legacy_routes": true
   },
   "grants": {
     "command_groups": [
@@ -20,19 +19,15 @@
   "expect": {
     "reply": {
       "result": {
+        "mode": "turned",
         "verdict": "within tolerance",
-        "mode": "features",
-        "check": {
-          "volume_mm3": {
-            "rebuilt": 38560.0
+        "parameters": [
+          {
+            "name": "lug_angle",
+            "value": 24
           }
-        },
-        "sketches": "unconstrained"
+        ]
       }
-    },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    }
   }
 }

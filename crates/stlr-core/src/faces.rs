@@ -52,6 +52,38 @@ pub struct Edge {
     pub angle_deg: f64,
 }
 
+/// The exact curve of a boundary run, where its two faces' surfaces meet (DESIGN.md §4.1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdgeCurve {
+    /// A straight run: its ends, on the line where the two surfaces meet.
+    Line { a: V3, b: V3 },
+    /// A run on a circle (a plane square to a cylinder's, cone's or sphere's axis).
+    Circle { centre: V3, axis: V3, radius: f64 },
+    /// No closed form: the run's own points are its curve.
+    Fitted,
+}
+
+/// One run of a face's boundary along one neighbouring face, in the loop's order.
+#[derive(Debug, Clone)]
+pub struct BoundaryEdge {
+    /// The face on the other side (`u32::MAX`: an open edge of the mesh).
+    pub other: u32,
+    /// Its points in order (a run that is the whole loop repeats its first point last).
+    pub points: Vec<V3>,
+    pub kind: EdgeKind,
+    pub curve: EdgeCurve,
+}
+
+/// A closed boundary of a face: its runs in order, anticlockwise round the face seen from
+/// outside the part (a loop round a hole in the face goes clockwise).
+#[derive(Debug, Clone)]
+pub struct BoundaryLoop {
+    pub edges: Vec<BoundaryEdge>,
+    /// The face's outer boundary (for a plane, its largest loop with material inside); else a
+    /// loop round a hole in the face.
+    pub outer: bool,
+}
+
 /// A point where three or more faces meet.
 #[derive(Debug, Clone)]
 pub struct Corner {
@@ -66,6 +98,8 @@ pub struct FaceModel {
     pub of: Vec<u32>,
     pub edges: Vec<Edge>,
     pub corners: Vec<Corner>,
+    /// Each face's boundary loops (M1a), the outer one first.
+    pub loops: Vec<Vec<BoundaryLoop>>,
     /// False when the work budget ran out ([`faces_within`]): some curved patches are left whole
     /// as freeform faces.
     pub complete: bool,
@@ -272,6 +306,7 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
         // The tidying passes refit too: skipped, with what was found so far reported as is.
         model.complete = false;
         edges_and_corners(&ctx, &mut model);
+        boundary_loops(&ctx, &mut model);
         return model;
     }
     merge(&ctx, &mut model);
@@ -281,7 +316,214 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
     edges_and_corners(&ctx, &mut model);
+    boundary_loops(&ctx, &mut model);
     model
+}
+
+/// The angle across the mesh edge `k` of triangle `t` (to its neighbour `u`) between the faces'
+/// own surfaces, and whether the bend is convex (read as `edges_and_corners` reads it).
+fn bend(ctx: &Ctx, model: &FaceModel, t: usize, k: usize, u: u32) -> Option<(f64, bool)> {
+    let mesh = ctx.mesh;
+    let ids = mesh.triangles.get(t)?;
+    let (p, q) = (ids[k], ids[(k + 1) % 3]);
+    let nt = ctx.facets.get(t).copied().flatten()?;
+    let nu = ctx.facets.get(u as usize).copied().flatten()?;
+    let (a, b) = (*model.of.get(t)?, *model.of.get(u as usize)?);
+    let mid = geom::scale(geom::add(*mesh.vertices.get(p as usize)?, *mesh.vertices.get(q as usize)?), 0.5);
+    let normal_of = |f: u32, facet: V3| model.faces.get(f as usize).and_then(|f| f.surface.as_ref()).and_then(|s| s.normal(mid)).unwrap_or(facet);
+    let (na, nb) = (normal_of(a, nt.1), normal_of(b, nu.1));
+    let angle = geom::dot(na, nb).abs().clamp(-1.0, 1.0).acos().to_degrees();
+    let angle = if geom::dot(nt.1, nu.1) < 0.0 { 180.0 - angle } else { angle };
+    let far = mesh.triangles.get(u as usize).and_then(|w| w.iter().copied().find(|v| *v != p && *v != q));
+    let convex = match (far.and_then(|v| mesh.vertices.get(v as usize)), mesh.vertices.get(p as usize)) {
+        (Some(w), Some(pp)) => geom::dot(geom::sub(*w, *pp), nt.1) < 0.0,
+        _ => true,
+    };
+    Some((angle, convex))
+}
+
+/// A boundary half-edge of a face: from, to, the face on the other side, angle, convex.
+type Half = (u32, u32, u32, f64, bool);
+
+/// Each face's boundary loops (M1a, DESIGN.md §4.1): the mesh edges between the face and
+/// another (or none), directed as the face's triangles run, chained into closed loops and split
+/// into runs, one per neighbouring face, each with its kind and exact curve.
+fn boundary_loops(ctx: &Ctx, model: &mut FaceModel) {
+    let mesh = ctx.mesh;
+    let mut halves: Vec<Vec<Half>> = vec![Vec::new(); model.faces.len()];
+    for (t, ids) in mesh.triangles.iter().enumerate() {
+        let Some(&f) = model.of.get(t) else { continue };
+        if f == u32::MAX {
+            continue;
+        }
+        for k in 0..3 {
+            let u = ctx.neighbours.get(t).and_then(|n| n[k]);
+            let other = u.and_then(|u| model.of.get(u as usize).copied()).unwrap_or(u32::MAX);
+            if other == f {
+                continue;
+            }
+            let (angle, convex) = u.and_then(|u| bend(ctx, model, t, k, u)).unwrap_or((90.0, true));
+            if let Some(list) = halves.get_mut(f as usize) {
+                list.push((ids[k], ids[(k + 1) % 3], other, angle, convex));
+            }
+        }
+    }
+    let point = |v: u32| mesh.vertices.get(v as usize).copied().unwrap_or([0.0; 3]);
+    let mut all = Vec::with_capacity(model.faces.len());
+    for (f, list) in halves.iter().enumerate() {
+        let mut from: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (i, h) in list.iter().enumerate() {
+            from.entry(h.0).or_default().push(i);
+        }
+        let mut used = vec![false; list.len()];
+        let mut loops: Vec<BoundaryLoop> = Vec::new();
+        for start in 0..list.len() {
+            if used[start] {
+                continue;
+            }
+            // Follow the half-edges round to where the loop started.
+            let mut chain = vec![start];
+            used[start] = true;
+            let mut at = list[start].1;
+            while at != list[start].0 {
+                let Some(&next) = from.get(&at).and_then(|v| v.iter().find(|&&i| !used[i])) else { break };
+                used[next] = true;
+                chain.push(next);
+                at = list[next].1;
+            }
+            // Runs, one per neighbouring face, starting where the neighbour changes.
+            let n = chain.len();
+            let shift = (0..n).find(|&i| list[chain[i]].2 != list[chain[(i + n - 1) % n]].2).unwrap_or(0);
+            chain.rotate_left(shift);
+            let mut edges: Vec<BoundaryEdge> = Vec::new();
+            let mut i = 0;
+            while i < n {
+                let other = list[chain[i]].2;
+                let mut j = i;
+                let (mut angle, mut convex, mut count) = (0.0, 0usize, 0usize);
+                let mut points = vec![point(list[chain[i]].0)];
+                while j < n && list[chain[j]].2 == other {
+                    let h = list[chain[j]];
+                    points.push(point(h.1));
+                    angle += h.3;
+                    convex += usize::from(h.4);
+                    count += 1;
+                    j += 1;
+                }
+                let angle = angle / count.max(1) as f64;
+                let kind = if angle < 2.0 {
+                    EdgeKind::Tangent
+                } else if 2 * convex >= count {
+                    EdgeKind::Convex
+                } else {
+                    EdgeKind::Concave
+                };
+                let surfaces = (model.faces.get(f).and_then(|x| x.surface.as_ref()), model.faces.get(other as usize).and_then(|x| x.surface.as_ref()));
+                let curve = match surfaces {
+                    (Some(a), Some(b)) => edge_curve(a, b, &points),
+                    _ => EdgeCurve::Fitted,
+                };
+                edges.push(BoundaryEdge { other, points, kind, curve });
+                i = j;
+            }
+            // Outer or inner, from the area the loop turns round the face's outward normal.
+            let normal = model.faces.get(f).map(|x| outward(ctx, &x.triangles)).unwrap_or([0.0; 3]);
+            let pts: Vec<V3> = edges.iter().flat_map(|e| e.points[..e.points.len().saturating_sub(1)].iter().copied()).collect();
+            let mut area = [0.0; 3];
+            for k in 0..pts.len() {
+                area = geom::add(area, geom::cross(pts[k], pts[(k + 1) % pts.len()]));
+            }
+            loops.push(BoundaryLoop { edges, outer: geom::dot(area, normal) > 0.0 });
+        }
+        // Of a plane's loops, only the largest that turns the outer way is outer.
+        let size = |l: &BoundaryLoop| geom::bounds(l.edges.iter().flat_map(|e| e.points.iter().copied())).map_or(0.0, |(lo, hi)| geom::norm(geom::sub(hi, lo)));
+        if matches!(model.faces.get(f).and_then(|x| x.surface.as_ref()), Some(Surface::Plane { .. })) {
+            let biggest = (0..loops.len()).filter(|&i| loops[i].outer).max_by(|&a, &b| size(&loops[a]).total_cmp(&size(&loops[b])));
+            for (i, l) in loops.iter_mut().enumerate() {
+                l.outer = Some(i) == biggest;
+            }
+        }
+        loops.sort_by_key(|l| !l.outer);
+        all.push(loops);
+    }
+    model.loops = all;
+}
+
+/// The facets' area-weighted mean normal: which way a face faces out of the part.
+fn outward(ctx: &Ctx, tris: &[u32]) -> V3 {
+    let sum = tris.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).fold([0.0; 3], |acc, (_, n, a)| geom::add(acc, geom::scale(n, a)));
+    geom::unit(sum).unwrap_or([0.0; 3])
+}
+
+/// The point on both surfaces nearest `p`, projecting onto each in turn.
+fn on_both(a: &Surface, b: &Surface, p: V3) -> V3 {
+    let mut q = p;
+    for _ in 0..200 {
+        let next = a.project(b.project(q));
+        let moved = geom::norm(geom::sub(next, q));
+        q = next;
+        if moved < 1e-12 {
+            break;
+        }
+    }
+    q
+}
+
+/// Where surfaces `a` and `b` meet along `points`: a line between two planes, between a plane and
+/// a cylinder lying along it, or between two cylinders along one direction; a circle where a
+/// plane is square to a surface of revolution's axis; else fitted (the points themselves).
+pub fn edge_curve(a: &Surface, b: &Surface, points: &[V3]) -> EdgeCurve {
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else { return EdgeCurve::Fitted };
+    let closed = points.len() > 2 && geom::norm(geom::sub(first, last)) < 1e-9;
+    let square = 0.5f64.to_radians().cos();
+    let mid = points[points.len() / 2];
+    // A straight run along `dir`: its ends, on the line through the point of both surfaces
+    // nearest the run's middle.
+    let line = |dir: V3| -> EdgeCurve {
+        if closed {
+            return EdgeCurve::Fitted;
+        }
+        let q = on_both(a, b, mid);
+        let at = |x: V3| geom::add(q, geom::scale(dir, geom::dot(geom::sub(x, q), dir)));
+        EdgeCurve::Line { a: at(first), b: at(last) }
+    };
+    let plane_and = |p: V3, n: V3, other: &Surface| -> EdgeCurve {
+        match other {
+            Surface::Plane { normal, .. } => match geom::unit(geom::cross(n, *normal)) {
+                Some(dir) => line(dir),
+                None => EdgeCurve::Fitted,
+            },
+            Surface::Cylinder { origin, axis, radius } if geom::dot(*axis, n).abs() >= square => {
+                let t = geom::dot(geom::sub(p, *origin), n) / geom::dot(*axis, n);
+                EdgeCurve::Circle { centre: geom::add(*origin, geom::scale(*axis, t)), axis: *axis, radius: *radius }
+            }
+            Surface::Cylinder { axis, .. } if geom::dot(*axis, n).abs() <= 1.0 - square => line(*axis),
+            Surface::Cone { apex, axis, half_angle } if geom::dot(*axis, n).abs() >= square => {
+                let t = geom::dot(geom::sub(p, *apex), n) / geom::dot(*axis, n);
+                EdgeCurve::Circle { centre: geom::add(*apex, geom::scale(*axis, t)), axis: *axis, radius: t.abs() * half_angle.tan() }
+            }
+            Surface::Torus { centre, axis, .. } if geom::dot(*axis, n).abs() >= square => {
+                let t = geom::dot(geom::sub(p, *centre), n) / geom::dot(*axis, n);
+                let c = geom::add(*centre, geom::scale(*axis, t));
+                let r = points.iter().map(|x| geom::norm(geom::sub(*x, c))).sum::<f64>() / points.len() as f64;
+                EdgeCurve::Circle { centre: c, axis: *axis, radius: r }
+            }
+            Surface::Sphere { centre, radius } => {
+                let h = geom::dot(geom::sub(*centre, p), n);
+                let r2 = radius * radius - h * h;
+                if r2 <= 0.0 {
+                    return EdgeCurve::Fitted;
+                }
+                EdgeCurve::Circle { centre: geom::sub(*centre, geom::scale(n, h)), axis: n, radius: r2.sqrt() }
+            }
+            _ => EdgeCurve::Fitted,
+        }
+    };
+    match (a, b) {
+        (Surface::Plane { point, normal }, other) | (other, Surface::Plane { point, normal }) => plane_and(*point, *normal, other),
+        (Surface::Cylinder { axis: a1, .. }, Surface::Cylinder { axis: a2, .. }) if geom::dot(*a1, *a2).abs() >= square => line(*a1),
+        _ => EdgeCurve::Fitted,
+    }
 }
 
 /// A mesh edge between two faces: its vertices, the angle across it, and whether it is convex.
@@ -417,8 +659,20 @@ fn simplify(ctx: &Ctx, model: &mut FaceModel) {
         let all = |c: &Surface| fit3d::max_residual(c, &pts) <= ctx.eps;
         // Free fits first, simplest first; then about the known axes.
         let free = fit3d::simplest_below(&s, ctx.eps, below).filter(all);
+        // Only the axes the facets' normal lines pass near (as `Ctx::about_axes`).
+        let (lo, hi) = geom::bounds(sample.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let reach = 0.5 * geom::norm(geom::sub(hi, lo)) + 10.0 * ctx.eps;
+        let near = |p: V3, a: V3| {
+            let mut d: Vec<f64> = facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
+            if d.is_empty() {
+                return true;
+            }
+            d.sort_by(f64::total_cmp);
+            d[d.len() / 2] <= reach
+        };
         let found = free.or_else(|| {
             axes.iter()
+                .filter(|(p, a)| near(*p, *a))
                 .flat_map(|(p, a)| fit3d::about_axis_kinds(&s, *p, *a, ctx.eps, below))
                 .map(|(c, _)| c)
                 .filter(all)
@@ -925,7 +1179,7 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
                     && ((ctx.vertices(&fb.triangles).iter().all(|p| sa.distance(*p) <= ctx.eps)
                         && ctx.vertices(&fa.triangles).iter().all(|p| sb.distance(*p) <= ctx.eps))
                         // Or one surface through both (each fitted on a part, a little apart).
-                        || ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some())
+                        || (ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some()))
             }
             _ => false,
         };

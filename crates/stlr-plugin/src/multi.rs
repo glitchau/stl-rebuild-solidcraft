@@ -508,7 +508,7 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
         let regions = builder::region_points(&inspected, &cut).unwrap_or_default();
         let op = Op::Extrude {
             sketch: program::Sketch { regions, ..sk },
-            extent: program::Extent { distance: Some(crate::rebuild::round_len(to - from).into()), direction: program::ExtentDirection::Symmetric },
+            extent: program::Extent { distance: Some(crate::rebuild::round_len(to - from).into()), direction: program::ExtentDirection::Symmetric, ..Default::default() },
             operation: if add { program::Operation::Join } else { program::Operation::Cut },
         };
         match builder::extrude_parked(params, body, features::feature(&name, op), &sketch_id, cut, &offset)? {

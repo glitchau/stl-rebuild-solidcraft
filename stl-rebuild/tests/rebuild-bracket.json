@@ -1,6 +1,51 @@
 {
   "entry": "rebuild",
-  "params": {"file": "bracket.stl"},
-  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"reply": {"result": {"verdict": "within tolerance", "mode": "sides"}}}
+  "params": {
+    "file": "bracket.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Hole 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 2",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 2 pattern",
+            "kind": "pattern"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 20059.1
+          }
+        }
+      }
+    },
+    "tolerance": 0.05
+  }
 }

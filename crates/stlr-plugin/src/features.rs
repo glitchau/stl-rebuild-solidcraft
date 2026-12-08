@@ -312,6 +312,11 @@ impl Sketch {
         Ok(Sketch { id: created["sketch"].clone(), origin, x, y })
     }
 
+    /// The sketch plane's normal in the world (x × y).
+    pub fn normal(&self) -> V3 {
+        geom::cross(self.x, self.y)
+    }
+
     pub fn at(&self, w: V3) -> P2 {
         let v = geom::sub(w, self.origin);
         [round9(geom::dot(v, self.x)), round9(geom::dot(v, self.y))]
@@ -798,7 +803,7 @@ pub fn build_from(ctx: &Context, sections: &[SlabSection]) -> Result<Built, Stri
         let base = ex.side == Side::Base;
         let (name, param) = if base { ("Base".to_string(), "base_height".to_string()) } else { (format!("Extrude {}", k + 1), format!("extrude_{}_height", k + 1)) };
         let sketch = if base { plan_base_sketch(ctx, &ex.loops, ex.from) } else { plan_sketch(ctx, &ex.loops, ex.sketch_level(), ex.side == Side::Up) };
-        let extent = Extent { distance: Some(param.as_str().into()), direction: ExtentDirection::Positive };
+        let extent = Extent { distance: Some(param.as_str().into()), direction: ExtentDirection::Positive, ..Default::default() };
         let op = Op::Extrude { sketch, extent, operation: if base { Operation::New } else { Operation::Join } };
         match builder::run(&mut params, &body, feature(&name, op), vec![length(&param, ex.height(), "extrude.height")])? {
             Outcome::Made(done) => {
@@ -852,7 +857,7 @@ pub fn build_pockets(ctx: &Context, pockets: &[recipe::Pocket], label: &str, par
         // decision 125).
         let param = format!("{}_{}_depth", label.to_lowercase().replace(' ', "_"), k + 1);
         let declared: Vec<Parameter> = pocket.depth.map(|d| length(&param, d, "pocket.depth")).into_iter().collect();
-        let extent = Extent { distance: declared.first().map(|p| Size::from(p.name.as_str())), direction: ExtentDirection::Negative };
+        let extent = Extent { distance: declared.first().map(|p| Size::from(p.name.as_str())), direction: ExtentDirection::Negative, ..Default::default() };
         let op = Op::Extrude { sketch, extent, operation: Operation::Cut };
         match builder::run(params, body, feature(&name, op), declared)? {
             Outcome::Made(_) => features.push(json!({"feature": name, "kind": "pocket", "depth_mm": pocket.depth.map(round_len)})),

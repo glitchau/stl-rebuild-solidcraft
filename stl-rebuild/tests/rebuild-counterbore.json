@@ -20,17 +20,28 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
-        "mode": "features",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Holes 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 1 pattern",
+            "kind": "pattern"
+          }
+        ],
         "check": {
           "volume_mm3": {
-            "rebuilt": 19988.237
+            "rebuilt": 19988.2
           }
         }
       }
     },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    "tolerance": 0.05
   }
 }

@@ -150,6 +150,15 @@ pub enum Op {
     Chamfer(Chamfer),
     /// Copies of earlier features (by id) as one feature: lugs round a bore.
     Pattern(Copies),
+    /// Earlier features (by id) mirrored in a plane.
+    Mirror(Mirrored),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mirrored {
+    pub features: Vec<String>,
+    pub plane: Plane,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -223,6 +232,8 @@ pub enum Operation {
     New,
     Join,
     Cut,
+    /// Keep only what the feature and the body share.
+    Intersect,
     /// Cut away what lies outside the sketch's regions, over the extent (an outline trim).
     Trim,
 }
@@ -367,19 +378,32 @@ pub enum SketchAxis {
     YAxis,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extent {
-    /// `None`: through all.
+    /// `None`: through all (or up to `to`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance: Option<Size>,
     pub direction: ExtentDirection,
+    /// A draft on the walls, in degrees: positive widens the far end, negative narrows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper: Option<Size>,
+    /// Up to a face: a point on it (parallel to the sketch), instead of a distance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<P3>,
+    /// Two sides: the distance on the other side of the sketch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance2: Option<Size>,
+    /// Two sides: the other side runs through all.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub through_all2: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtentDirection {
     /// Along the sketch's normal.
+    #[default]
     Positive,
     Negative,
     Symmetric,
@@ -486,6 +510,12 @@ pub struct Leftover {
     pub region: u32,
     pub kind: String,
     pub area_mm2: f64,
+    /// The face model's faces in the region.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<u32>,
+    /// The middle of its bounding box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre: Option<P3>,
 }
 
 impl Pattern {
@@ -536,7 +566,10 @@ impl Feature {
             Op::Extrude { sketch, extent, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(extent.distance.as_mut());
+                out.extend(extent.taper.as_mut());
+                out.extend(extent.distance2.as_mut());
             }
+            Op::Mirror(m) => out.extend(plane(&mut m.plane)),
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(angle.as_mut());
@@ -643,6 +676,14 @@ impl Program {
                 Op::Extrude { sketch, extent, operation } => {
                     check_sketch(sketch, &names, &at, &mut bad, &mut sizes);
                     sizes.extend(extent.distance.as_ref());
+                    sizes.extend(extent.taper.as_ref());
+                    sizes.extend(extent.distance2.as_ref());
+                    if extent.distance.is_some() && extent.to.is_some() {
+                        bad.push(format!("{at}: an extent goes a distance or up to a face, not both"));
+                    }
+                    if extent.direction == ExtentDirection::Symmetric && (extent.distance2.is_some() || extent.through_all2) {
+                        bad.push(format!("{at}: a symmetric extent has no second side"));
+                    }
                     if k == 0 && *operation != Operation::New {
                         bad.push(format!("{at}: the first feature must make the body (operation new)"));
                     }
@@ -703,6 +744,19 @@ impl Program {
                         if !ids[..ids.len() - 1].contains(&of.as_str()) {
                             bad.push(format!("{at}: it copies {of:?}, which is not an earlier feature"));
                         }
+                    }
+                }
+                Op::Mirror(m) => {
+                    if m.features.is_empty() {
+                        bad.push(format!("{at}: a mirror copies at least one feature"));
+                    }
+                    for of in &m.features {
+                        if !ids[..ids.len() - 1].contains(&of.as_str()) {
+                            bad.push(format!("{at}: it mirrors {of:?}, which is not an earlier feature"));
+                        }
+                    }
+                    if let Plane::World { offset, .. } = &m.plane {
+                        sizes.push(offset);
                     }
                 }
                 Op::Chamfer(c) => {
@@ -902,18 +956,18 @@ mod tests {
             }),
             feat("slab", Op::Extrude {
                 sketch: Sketch { name: Some("Section 2".into()), section: true, ..Sketch::new(frame.clone(), Vec::new()) },
-                extent: Extent { distance: Some(2.5.into()), direction: ExtentDirection::Symmetric },
+                extent: Extent { distance: Some(2.5.into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
             feat("side trim", Op::Extrude {
                 sketch: Sketch { curves: sq(3.0).into_iter().chain([Curve::Line([[1.0, 0.0], [1.0, 3.0]])]).collect(), regions: vec![[0.5, 1.5]], ..Sketch::new(frame.clone(), Vec::new()) },
-                extent: Extent { distance: Some(4.0.into()), direction: ExtentDirection::Symmetric },
+                extent: Extent { distance: Some(4.0.into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Cut,
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
                 sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
-                extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric },
+                extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
             feat("trim", Op::Extrude {
@@ -933,7 +987,7 @@ mod tests {
                     section: false,
                     regions: Vec::new(),
                 },
-                extent: Extent { distance: None, direction: ExtentDirection::Negative },
+                extent: Extent { distance: None, direction: ExtentDirection::Negative, ..Default::default() },
                 operation: Operation::Trim,
             }),
             feat("holes", Op::Hole(Hole {
@@ -994,8 +1048,8 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern"]));
-        assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "trim"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror"]));
+        assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");
         let v = serde_json::to_value(&p).expect("to JSON");

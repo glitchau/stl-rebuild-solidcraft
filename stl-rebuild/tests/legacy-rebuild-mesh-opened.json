@@ -1,0 +1,29 @@
+{
+  "entry": "rebuild-mesh",
+  "description": "An STL opened with File > Open is rebuilt with no file or folder given; the mesh is kept, hidden",
+  "design": "designs/mesh-opened.sc",
+  "params": {
+    "tolerance": 0.05,
+    "legacy_routes": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "features",
+        "body": "plate-holes",
+        "reference": "plate-holes (STL)",
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 38560.0
+          }
+        },
+        "sketches": "constrained"
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.0001
+  }
+}

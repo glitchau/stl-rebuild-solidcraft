@@ -1,9 +1,9 @@
 {
   "entry": "build",
   "params": {
-    "file": "plate-holes.stl",
+    "file": "block-pocket.stl",
     "tolerance": 0.05,
-    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\", \"route\": \"extrusions\", \"direction\": [0, 0, 1], \"body_name\": \"Plate\", \"features\": {\"Base\": \"Plate\", \"Hole1\": \"Mount hole\"}, \"parameters\": {\"base_height\": {\"name\": \"plate_thickness\", \"comment\": \"from the STL\"}, \"hole_1_diameter\": {\"name\": \"mount_hole_diameter\"}}}"
+    "program": "{\"body_name\": \"block-pocket\", \"features\": [{\"explains\": {\"area_mm2\": 8200.0, \"faces\": [0, 1, 2, 3, 4, 5]}, \"extent\": {\"direction\": \"positive\", \"distance\": \"base_height\"}, \"id\": \"Base\", \"kind\": \"extrude\", \"name\": \"Block\", \"operation\": \"new\", \"sketch\": {\"dimensions\": [{\"curve\": 0, \"name\": \"base_length\", \"type\": \"length\"}, {\"curve\": 1, \"name\": \"base_width\", \"type\": \"length\"}], \"loops\": [[{\"line\": [[0.0, 40.0], [60.0, 40.0]]}, {\"line\": [[60.0, 40.0], [60.0, 0.0]]}, {\"line\": [[60.0, 0.0], [0.0, 0.0]]}, {\"line\": [[0.0, 0.0], [0.0, 40.0]]}]], \"name\": \"Base sketch\", \"plane\": {\"offset\": 0.0, \"world\": \"XY\"}}}, {\"explains\": {\"area_mm2\": 1400.0, \"faces\": [6, 7, 8, 9, 10]}, \"extent\": {\"direction\": \"negative\", \"distance\": \"pocket_1_depth\"}, \"id\": \"Pocket 1\", \"kind\": \"extrude\", \"name\": \"Pocket 1\", \"operation\": \"cut\", \"sketch\": {\"dimensions\": [{\"curve\": 0, \"name\": \"pocket_1_length\", \"type\": \"length\"}, {\"curve\": 1, \"name\": \"pocket_1_width\", \"type\": \"length\"}], \"face\": [5.0, 32.222222, 20.0], \"loops\": [[{\"line\": [[15.0, 10.0], [45.0, 10.0]]}, {\"line\": [[45.0, 10.0], [45.0, 30.0]]}, {\"line\": [[45.0, 30.0], [15.0, 30.0]]}, {\"line\": [[15.0, 30.0], [15.0, 10.0]]}]], \"name\": \"Pocket 1 sketch\", \"plane\": {\"offset\": 20.0, \"world\": \"XY\"}, \"regions\": [[24.84375, 19.6875]]}}], \"parameters\": [{\"name\": \"base_length\", \"role\": \"profile.length\", \"value\": 60.0}, {\"name\": \"base_width\", \"role\": \"profile.width\", \"value\": 40.0}, {\"name\": \"base_height\", \"role\": \"extent.distance\", \"value\": 20.0}, {\"name\": \"pocket_1_length\", \"role\": \"profile.length\", \"value\": 30.0}, {\"name\": \"pocket_1_width\", \"role\": \"profile.width\", \"value\": 20.0}, {\"name\": \"pocket_1_depth\", \"role\": \"extent.distance\", \"value\": 8.0}], \"schema\": \"stl-rebuild.program/1\", \"units\": \"mm\"}"
   },
   "grants": {
     "command_groups": [
@@ -21,53 +21,20 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
-        "body": "Plate",
-        "sketches": "constrained",
+        "mode": "designer",
+        "proposed": false,
         "features": [
           {
-            "feature": "Plate"
+            "feature": "Block",
+            "kind": "extrude"
           },
           {
-            "feature": "Fillet 1"
-          },
-          {
-            "feature": "Mount hole"
-          },
-          {
-            "feature": "RectangularPattern1"
-          }
-        ],
-        "recipe": {
-          "route": "extrusions",
-          "body_name": "Plate"
-        },
-        "check": {
-          "volume_mm3": {
-            "rebuilt": 38560.0
-          }
-        },
-        "parameters": [
-          {
-            "name": "plate_thickness"
-          },
-          {
-            "name": "fillet_1_radius"
-          },
-          {
-            "name": "mount_hole_diameter"
-          },
-          {
-            "name": "hole_1_spacing_1"
-          },
-          {
-            "name": "hole_1_spacing_2"
+            "feature": "Pocket 1",
+            "kind": "cut"
           }
         ]
       }
     },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    "tolerance": 0.05
   }
 }

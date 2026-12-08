@@ -1,6 +1,0 @@
-{
-  "entry": "rebuild",
-  "params": {"file": "bayonet.stl"},
-  "grants": {"command_groups": ["file"], "folders": [{"name": "stl", "read": true, "from": "stl"}]},
-  "expect": {"reply": {"result": {"mode": "turned", "verdict": "within tolerance", "parameters": [{"name": "lug_angle", "value": 24}]}}}
-}

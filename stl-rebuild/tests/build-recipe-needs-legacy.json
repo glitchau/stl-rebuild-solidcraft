@@ -1,9 +1,8 @@
 {
   "entry": "build",
   "params": {
-    "file": "plate-holes.stl",
-    "tolerance": 0.05,
-    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\", \"route\": \"extrusions\", \"direction\": [1, 1, 0]}"
+    "file": "block-pocket.stl",
+    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\"}"
   },
   "grants": {
     "command_groups": [
@@ -19,6 +18,6 @@
   },
   "expect": {
     "error": "invalid_input",
-    "message": "not one of the directions"
+    "message": "retired routes"
   }
 }

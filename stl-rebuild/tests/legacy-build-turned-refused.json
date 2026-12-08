@@ -3,7 +3,8 @@
   "params": {
     "file": "plate-holes.stl",
     "tolerance": 0.05,
-    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\", \"route\": \"turned\"}"
+    "recipe": "{\"schema\": \"stl-rebuild.recipe/1\", \"route\": \"turned\"}",
+    "legacy_routes": true
   },
   "grants": {
     "command_groups": [

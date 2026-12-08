@@ -1,0 +1,33 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "spool.stl",
+    "legacy_routes": true
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "mode": "turned",
+        "verdict": "within tolerance",
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 39220.88
+          }
+        }
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

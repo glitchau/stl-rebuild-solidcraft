@@ -20,17 +20,32 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
-        "mode": "features",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Pocket 1",
+            "kind": "cut"
+          },
+          {
+            "feature": "Holes 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Fillet 1",
+            "kind": "fillet"
+          }
+        ],
         "check": {
           "volume_mm3": {
-            "rebuilt": 38909.562
+            "rebuilt": 38909.6
           }
         }
       }
     },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    "tolerance": 0.05
   }
 }

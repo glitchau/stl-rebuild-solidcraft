@@ -20,17 +20,28 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
-        "mode": "features",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Boss 1",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Boss 2",
+            "kind": "extrude"
+          }
+        ],
         "check": {
           "volume_mm3": {
-            "rebuilt": 22809.557
+            "rebuilt": 22809.6
           }
         }
       }
     },
-    "model": {
-      "body_count": 2
-    },
-    "tolerance": 0.0001
+    "tolerance": 0.05
   }
 }

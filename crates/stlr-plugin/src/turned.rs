@@ -453,7 +453,7 @@ fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Fr
         let name = format!("Bridge {}", made.len() + 1);
         let op = program::Op::Extrude {
             sketch: features::plan_sketch_on(ctx, &sec.loops, 0.5 * (sec.from + sec.to)),
-            extent: program::Extent { distance: Some(crate::rebuild::round_len(sec.to - sec.from).into()), direction: program::ExtentDirection::Symmetric },
+            extent: program::Extent { distance: Some(crate::rebuild::round_len(sec.to - sec.from).into()), direction: program::ExtentDirection::Symmetric, ..Default::default() },
             operation: program::Operation::Join,
         };
         // On several bodies, made outright and merging them; on one, a trial.
