@@ -152,6 +152,31 @@ pub enum Op {
     Pattern(Copies),
     /// Earlier features (by id) mirrored in a plane.
     Mirror(Mirrored),
+    /// The body hollowed to a wall `thickness` thick, inside its faces, open at `faces`.
+    Shell(Shelled),
+    /// `faces` leaned by `angle` from the pull direction, hinged on the neutral plane.
+    Draft(Drafted),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shelled {
+    /// A point on each face taken away (the openings); none: a closed hollow body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<P3>,
+    pub thickness: Size,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drafted {
+    /// A point on each face drafted.
+    pub faces: Vec<P3>,
+    /// Degrees.
+    pub angle: Size,
+    /// The neutral plane: a point on it and its normal, which is the pull direction.
+    pub origin: P3,
+    pub normal: P3,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -570,6 +595,8 @@ impl Feature {
                 out.extend(extent.distance2.as_mut());
             }
             Op::Mirror(m) => out.extend(plane(&mut m.plane)),
+            Op::Shell(sh) => out.push(&mut sh.thickness),
+            Op::Draft(d) => out.push(&mut d.angle),
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(angle.as_mut());
@@ -759,6 +786,24 @@ impl Program {
                         sizes.push(offset);
                     }
                 }
+                Op::Shell(sh) => {
+                    sizes.push(&sh.thickness);
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Draft(d) => {
+                    sizes.push(&d.angle);
+                    if d.faces.is_empty() {
+                        bad.push(format!("{at}: no faces"));
+                    }
+                    if norm(d.normal) < 1e-9 {
+                        bad.push(format!("{at}: the neutral plane has no normal"));
+                    }
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
                 Op::Chamfer(c) => {
                     sizes.push(&c.distance);
                     sizes.extend(c.distance2.as_ref());
@@ -915,7 +960,9 @@ mod tests {
         {"id": "f3", "kind": "hole", "at": [[10, 10, 20]], "diameter": "hole_diameter",
          "pattern": {"type": "grid", "dir1": [1, 0, 0], "count1": 2, "spacing1": "plate_length - 20", "dir2": [0, 1, 0], "count2": 2, "spacing2": 30},
          "confidence": 0.9},
-        {"id": "f4", "kind": "chamfer", "edges": [{"point": [40, 0, 20]}], "distance": 1.5, "tangent_chain": true}
+        {"id": "f4", "kind": "chamfer", "edges": [{"point": [40, 0, 20]}], "distance": 1.5, "tangent_chain": true},
+        {"id": "f5", "kind": "shell", "faces": [[40, 25, 20]], "thickness": 2},
+        {"id": "f6", "kind": "draft", "faces": [[40, 0, 10]], "angle": 3, "origin": [0, 0, 0], "normal": [0, 0, 1]}
       ],
       "leftovers": [{"region": 3, "kind": "text", "area_mm2": 42.0}]
     }"#;
@@ -924,7 +971,9 @@ mod tests {
     fn e14s_example_reads_checks_and_round_trips() {
         let p = Program::from_json(E14).expect("parses");
         assert_eq!(p.check(), Ok(()));
-        assert_eq!(p.features.len(), 4);
+        assert_eq!(p.features.len(), 6);
+        assert!(matches!(&p.features[4].op, Op::Shell(s) if s.faces.len() == 1));
+        assert!(matches!(&p.features[5].op, Op::Draft(d) if d.normal == [0.0, 0.0, 1.0]));
         assert!(matches!(p.features[2].op, Op::Hole(Hole { pattern: Some(Pattern::Grid { count1: 2, .. }), .. })));
         assert_eq!(p.features[2].confidence, 0.9);
         let again = Program::from_json(&p.to_json()).expect("its own JSON parses");
@@ -1048,7 +1097,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");

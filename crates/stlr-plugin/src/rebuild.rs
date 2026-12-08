@@ -91,15 +91,64 @@ pub fn round3(v: V3) -> V3 {
 
 /// The `rebuild` entry: the plugin's own choices, from the dialog's options.
 pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
-    if !crate::designer::legacy(params) {
-        return crate::designer::rebuild(params, &Source::File);
-    }
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
         loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
         ..Intent::default()
     };
+    if !crate::designer::legacy(params) {
+        return combined(params, intent, &Source::File);
+    }
     run(params, intent, &Source::File)
+}
+
+/// How much of the STL's surface a reply's solid is off by (1: no solid).
+fn off_share(reply: &Value) -> f64 {
+    reply["check"]["beyond_area"]["share"].as_f64().unwrap_or(1.0)
+}
+
+/// Both pipelines, the better kept (decision 208): the designer tree, and when it isn't within
+/// the tolerance, the route-based rebuild too (0.8.0's turned, extrusion, sides and sections
+/// routes). The one whose solid is nearer the STL is kept; on a near tie, the designer tree.
+fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
+    let start = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let designer = crate::designer::rebuild(params, source)?;
+    let d = off_share(&designer);
+    if designer["verdict"].as_str() == Some("within tolerance") {
+        features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
+        return Ok(with_route(designer, "designer", d, None));
+    }
+    features::step("edit.restore_checkpoint", json!({"checkpoint": start})).map_err(PluginError::Unsupported)?;
+    let before_routes = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let routes = run(params, intent, source);
+    let r = routes.as_ref().map_or(1.0, off_share);
+    match routes {
+        Ok(reply) if r < d - 0.001 => {
+            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
+            Ok(with_route(reply, "routes", d, Some(r)))
+        }
+        _ => {
+            // The designer tree was nearer: made again (it is the same each time).
+            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes})).map_err(PluginError::Unsupported)?;
+            let again = crate::designer::rebuild(params, source)?;
+            Ok(with_route(again, "designer", d, Some(r)))
+        }
+    }
+}
+
+/// The reply, saying which pipeline made it and how far off each was.
+fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>) -> Value {
+    let pct = |x: f64| (x * 1e4).round() / 1e2;
+    reply["route"] = json!(route);
+    reply["compared"] = json!({"designer_off_percent": pct(designer), "routes_off_percent": routes.map(pct)});
+    if let Some(notes) = reply["notes"].as_array_mut() {
+        notes.push(json!(match (route, routes) {
+            ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off, against the designer tree's {}%", pct(r), pct(designer)),
+            (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off, against the routes' {}%", pct(designer), pct(r)),
+            _ => "the designer tree is within tolerance".to_string(),
+        }));
+    }
+    reply
 }
 
 /// Where the STL comes from: the file the parameters name, or a mesh body already in the design
@@ -113,14 +162,14 @@ pub enum Source {
 /// plugin's own choices. The STL was read by SolidCraft, from wherever the user browsed to.
 pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
     let body = entries::mesh_body(params)?;
-    if !crate::designer::legacy(params) {
-        return crate::designer::rebuild(params, &Source::Body(body));
-    }
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
         loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
         ..Intent::default()
     };
+    if !crate::designer::legacy(params) {
+        return combined(params, intent, &Source::Body(body));
+    }
     run(params, intent, &Source::Body(body))
 }
 
@@ -431,8 +480,9 @@ pub fn fuel_estimate() -> f64 {
 }
 
 /// Optional trials (other sides as the main one, other sides' features) stop past this much
-/// estimated fuel, so the run ends with its best build so far inside the 3e11 the plugin asks for.
-pub const TRIAL_FUEL: f64 = 2.25e11;
+/// estimated fuel, so the run ends with its best build so far inside the 1e13 the plugin asks for
+/// (decision 207; three quarters of it, as 2.25e11 was of 3e11).
+pub const TRIAL_FUEL: f64 = 7.5e12;
 
 /// Whether optional trials should stop (see [`TRIAL_FUEL`]).
 pub fn over_budget() -> bool {
@@ -775,7 +825,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             // Past the work budget, no more sides are tried as the main one: the best so far is
             // built again below (decision 161).
             if k > 0 && best.is_some() && over_budget() {
-                failed.push(format!("the other sides were not tried as the main one: the run had used about {:.1e} of its 3e11 fuel", fuel_estimate()));
+                failed.push(format!("the other sides were not tried as the main one: the run had used about {:.1e} of its 1e13 fuel", fuel_estimate()));
                 break;
             }
             let before = host::run("edit.checkpoint", &json!({}))?["checkpoint"].clone();

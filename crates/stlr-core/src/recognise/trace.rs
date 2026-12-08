@@ -53,6 +53,35 @@ impl Trace {
         }
     }
 
+    /// The trace of wall `s` on the plane at `level` along the frame's normal: also for a plane
+    /// or a cone leaning from the normal (a drafted wall), whose trace moves with the level.
+    pub fn at(s: &Surface, frame: &Frame, level: f64) -> Option<Trace> {
+        let e = frame.normal;
+        match s {
+            Surface::Plane { point, normal } => {
+                let m = [crate::geom::dot(*normal, frame.x), crate::geom::dot(*normal, frame.y)];
+                let l = len(m);
+                if l < 0.9 {
+                    return None;
+                }
+                // Points q of the plane at the level: m·q = n·p − (n·e)·level.
+                let c = crate::geom::dot(*normal, *point) - crate::geom::dot(*normal, e) * level;
+                Some(Trace::Line { p: mul(m, c / (l * l)), t: [-m[1] / l, m[0] / l] })
+            }
+            Surface::Cylinder { origin, radius, .. } => Some(Trace::Circle { c: frame.to2(*origin), r: *radius }),
+            Surface::Cone { apex, axis, half_angle } => {
+                let ue = crate::geom::dot(*axis, e);
+                if ue.abs() < 0.9 {
+                    return None;
+                }
+                let t = (level - crate::geom::dot(*apex, e)) / ue;
+                let r = t.abs() * half_angle.tan();
+                (r > 1e-9).then(|| Trace::Circle { c: frame.to2(crate::geom::add(*apex, crate::geom::scale(*axis, t))), r })
+            }
+            _ => None,
+        }
+    }
+
     /// How far `q` is from the trace.
     pub fn distance(&self, q: P2) -> f64 {
         match self {

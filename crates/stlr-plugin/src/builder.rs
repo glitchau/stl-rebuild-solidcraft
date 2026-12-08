@@ -250,6 +250,28 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                 }
             }
         }
+        Op::Shell(sh) => {
+            // Tried on the timeline first (a refused command would end the run), then made with
+            // solid.shell, whose face picks follow the faces when the sizes change; the
+            // timeline's own keep the points, which leave the top when the height changes.
+            let faces: Vec<V3> = sh.faces.iter().map(|p| round3(*p)).collect();
+            let thickness = sizes.get(params, &sh.thickness)?;
+            let def = json!({"type": "shell", "name": name, "body": body, "faces": faces, "thickness": thickness});
+            match add_feature_checked(def)? {
+                Ok(added) => {
+                    step("timeline.delete", json!({"feature": added["feature"]}))?;
+                    let made = step("solid.shell", json!({"faces": faces, "thickness": thickness, "body": body, "name": name}))?;
+                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
+                }
+                Err(why) => Outcome::Refused(why),
+            }
+        }
+        Op::Draft(d) => {
+            let (x, y) = geom::frame(d.normal);
+            let def = json!({"type": "draft", "name": name, "body": body, "faces": d.faces.iter().map(|p| round3(*p)).collect::<Vec<_>>(), "angle": sizes.get(params, &d.angle)?,
+                             "neutral": {"type": "custom", "plane": {"origin": round3(d.origin), "x_dir": x, "y_dir": y}}, "pull": d.normal});
+            tried(def, &name)?
+        }
         Op::Mirror(m) => {
             let mut copied = Vec::new();
             for of in &m.features {
@@ -475,7 +497,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
-    if !sk.dimensions.is_empty() && !crate::features::loose() {
+    if (!sk.dimensions.is_empty() || !sk.constraints.is_empty()) && !crate::features::loose() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
     let (id, dof, profiles) = sketch.finish_counted()?;
@@ -492,18 +514,38 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
     let drawn = inspected["curves"].as_array().cloned().unwrap_or_default();
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
+    let at = |q: [f64; 2]| sketch.at(place(q));
+    // The drawn curve that is the Program's `c`: its id.
+    let id_of = |c: &Curve| -> Option<String> {
+        drawn
+            .iter()
+            .find(|x| match (c, x["type"].as_str()) {
+                (Curve::Line([a, b]), Some("line")) => match (p2(&x["start_at"]), p2(&x["end_at"])) {
+                    (Some(s), Some(e)) => (near(s, at(*a)) && near(e, at(*b))) || (near(s, at(*b)) && near(e, at(*a))),
+                    _ => false,
+                },
+                (Curve::Circle { center, .. }, Some("circle")) => p2(&x["center_at"]).is_some_and(|q| near(q, at(*center))),
+                // Concentric arcs share a centre: an arc is also found by its ends.
+                (Curve::Arc { center, start, end, .. }, Some("arc")) => {
+                    p2(&x["center_at"]).is_some_and(|q| near(q, at(*center)))
+                        && match (p2(&x["start_at"]), p2(&x["end_at"])) {
+                            (Some(s), Some(e)) => (near(s, at(*start)) && near(e, at(*end))) || (near(s, at(*end)) && near(e, at(*start))),
+                            _ => true,
+                        }
+                }
+                _ => false,
+            })
+            .and_then(|x| x["id"].as_str().map(str::to_string))
+    };
     for d in &sk.dimensions {
         let Some(c) = curves.get(d.curve) else { continue };
-        let at = |q: [f64; 2]| sketch.at(place(q));
-        let found = drawn.iter().find(|x| match (c, x["type"].as_str()) {
-            (Curve::Line([a, b]), Some("line")) => match (p2(&x["start_at"]), p2(&x["end_at"])) {
-                (Some(s), Some(e)) => (near(s, at(*a)) && near(e, at(*b))) || (near(s, at(*b)) && near(e, at(*a))),
-                _ => false,
-            },
-            (Curve::Circle { center, .. } | Curve::Arc { center, .. }, Some("circle" | "arc")) => p2(&x["center_at"]).is_some_and(|q| near(q, at(*center))),
-            _ => false,
-        });
-        let Some(id) = found.and_then(|x| x["id"].as_str()) else { continue };
+        let Some(id) = id_of(c) else { continue };
+        // A distance between two curves (across a hexagon's flats).
+        let mut entities = vec![id];
+        if let Some(t) = d.to {
+            let Some(other) = curves.get(t).and_then(|c| id_of(c)) else { continue };
+            entities.push(other);
+        }
         let kind = match d.kind {
             program::DimensionKind::Length => "length",
             program::DimensionKind::Radius => "radius",
@@ -512,7 +554,23 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
             program::DimensionKind::Angle => "angle",
         };
         let value = sizes.get(params, &Size::Expr(d.name.clone()))?;
-        step("sketch.dimension", json!({"entities": [id], "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false}))?;
+        step("sketch.dimension", json!({"entities": entities, "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false}))?;
+    }
+    // Symmetry about the sketch's axes (a base centred on the origin), only where the drawn
+    // sketch's axes are the Program's: on its plane, not moved onto a face's own axes.
+    let same_axes = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].iter().all(|q| near(at(*q), *q));
+    for c in &sk.constraints {
+        let program::Constraint::Symmetric { curves: [a, b], about } = c else { continue };
+        if !same_axes {
+            break;
+        }
+        let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
+        let line = match about {
+            program::SketchAxis::XAxis => "x",
+            program::SketchAxis::YAxis => "y",
+        };
+        // A constraint the sketch can't take is left out: auto-constrain does the rest.
+        let _ = step("sketch.constraint.symmetry", json!({"a": a, "b": b, "line": line, "mode": "lines"}));
     }
     Ok(())
 }
@@ -822,7 +880,15 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
                 .flat_map(|p| (0..*count1).flat_map(move |i| (0..n2).map(move |j| geom::add(*p, geom::add(geom::scale(*dir1, s1 * i as f64), geom::scale(d2, s2 * j as f64))))))
                 .collect();
         }
-        Some(Pattern::Circular { axis, count, angle: None }) => {
+        Some(Pattern::Circular { axis, count, angle }) => {
+            // A full turn shared out, or a spread from the first copy to the last.
+            let each = match angle {
+                None => std::f64::consts::TAU / *count as f64,
+                Some(a) => match sizes.value(params, a) {
+                    Some(deg) => deg.to_radians() / (*count as f64 - 1.0).max(1.0),
+                    None => return out,
+                },
+            };
             let k = geom::scale(axis.dir, 1.0 / geom::norm(axis.dir));
             out = h
                 .at
@@ -830,7 +896,7 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
                 .flat_map(|p| {
                     let v = geom::sub(*p, axis.origin);
                     (0..*count).map(move |i| {
-                        let t = std::f64::consts::TAU * i as f64 / *count as f64;
+                        let t = each * i as f64;
                         let (s, c) = t.sin_cos();
                         let along = geom::scale(k, geom::dot(k, v) * (1.0 - c));
                         geom::add(axis.origin, geom::add(geom::add(geom::scale(v, c), geom::scale(geom::cross(k, v), s)), along))

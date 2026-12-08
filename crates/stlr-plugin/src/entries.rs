@@ -23,8 +23,8 @@ Entries:\n\
 The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
 For a file over 1 MB, also pick that folder in the STL folder field. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
-The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude, hole, fillet, chamfer, pattern or mirror, \
-its sketch, extent and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
+The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude, hole, fillet, chamfer, pattern, mirror, shell or draft, \
+its sketch, extent (a distance, through all, up to a face, two sides, a taper) and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
 Sizes are numbers or expressions over the parameters. Edges and faces are named by points on them, never by SolidCraft's ids.\n\
 \n\
 For agents (the plugin proposes, you refine):\n\
@@ -36,7 +36,7 @@ turn equal features into a pattern; drop a low-confidence feature (its faces bec
 Never add geometry just to close a gap, and never raise the tolerance.\n\
 4. Each run is one undo step: undo the last one before building again, or the design gets a second body.\n\
 5. Report the verdict, the gaps, the volume difference, the largest deviation, the flex test and the notes as they are.\n\
-legacy_routes: true runs the retired slice-based routes (stacked extrudes, recipes); they are kept only for comparison and are never used otherwise.\n\
+rebuild and rebuild-mesh build the designer tree; when it is not within tolerance they also try the routes (turned profiles, extrusions, sides, sections) and keep whichever solid is nearer the STL: the reply's `route` says which. legacy_routes: true runs the routes alone.\n\
 In the SolidCraft Assistant, each plugin run asks the user first.";
 
 pub fn help() -> Value {

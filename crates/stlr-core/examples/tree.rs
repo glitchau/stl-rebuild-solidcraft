@@ -24,7 +24,7 @@ fn main() {
             println!("face {i} {} area {:.1} blend {:?} {:?} {}", f.kind(), f.area, sharp.blend_of[i].map(|b| &blends.blends[b].kind), f.surface.as_ref().map(|s| format!("{s:?}").chars().take(90).collect::<String>()), loops.join(" "));
         }
         for c in stlr_core::recognise::candidates(&part, 6) {
-            let sh = match &c.shape { stlr_core::recognise::Shape::Prism(p) => format!("n {:?} sketch {:.3} to {:?} segs {} islands {} adds {}", p.frame.normal, p.sketch, p.to, p.outer.segs.len(), p.islands.len(), p.adds), stlr_core::recognise::Shape::Hole(h) => format!("{h:?}") };
+            let sh = match &c.shape { stlr_core::recognise::Shape::Prism(p) => format!("n {:?} sketch {:.3} to {:?} segs {} islands {} adds {}", p.frame.normal, p.sketch, p.to, p.outer.segs.len(), p.islands.len(), p.adds), stlr_core::recognise::Shape::Hole(h) => format!("{h:?}"), stlr_core::recognise::Shape::Shell(s) => format!("t {:.3} rims {:?} outer {:?} inner blends {:?}", s.thickness, s.rims, s.outer, s.inner_blends), stlr_core::recognise::Shape::Revolve(r) => format!("axis {:?} {:?} loops {:?}", r.origin, r.dir, r.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>()) };
             println!("cand {:?} faces {:?} walls {:?} needs {:?} short {:?} {sh}", c.kind, c.faces, c.walls.iter().map(|w| (w.face, (w.lo * 100.0).round() / 100.0, (w.hi * 100.0).round() / 100.0)).collect::<Vec<_>>(), c.needs, c.short);
         }
     }

@@ -1,7 +1,7 @@
 {
   "entry": "rebuild",
   "params": {
-    "file": "tapered.stl",
+    "file": "tapered-square.stl",
     "tolerance": 0.05
   },
   "grants": {
@@ -19,11 +19,16 @@
   "expect": {
     "reply": {
       "result": {
-        "verdict": "no body",
+        "verdict": "within tolerance",
         "mode": "designer",
-        "body": null,
-        "features": []
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          }
+        ]
       }
-    }
+    },
+    "tolerance": 0.05
   }
 }

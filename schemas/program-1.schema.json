@@ -557,7 +557,9 @@
             "fillet",
             "chamfer",
             "pattern",
-            "mirror"
+            "mirror",
+            "shell",
+            "draft"
           ]
         },
         "explains": {
@@ -920,6 +922,72 @@
               "plane": {
                 "$ref": "#/$defs/plane",
                 "description": "The plane the copies are mirrored in."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shell"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "thickness"
+            ],
+            "properties": {
+              "faces": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/p3"
+                },
+                "description": "A point on each face taken away (the openings); none: a closed hollow body."
+              },
+              "thickness": {
+                "$ref": "#/$defs/size",
+                "description": "The wall's thickness, inside the faces."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "draft"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "faces",
+              "angle",
+              "origin",
+              "normal"
+            ],
+            "properties": {
+              "faces": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/p3"
+                },
+                "description": "A point on each face drafted."
+              },
+              "angle": {
+                "$ref": "#/$defs/size",
+                "description": "Degrees."
+              },
+              "origin": {
+                "$ref": "#/$defs/p3",
+                "description": "A point on the neutral plane."
+              },
+              "normal": {
+                "$ref": "#/$defs/p3",
+                "description": "The neutral plane's normal: the pull direction."
               }
             }
           }

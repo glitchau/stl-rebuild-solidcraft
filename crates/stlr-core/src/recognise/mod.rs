@@ -1,5 +1,6 @@
 //! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
-//! with the faces it explains. M1a has extrusions ([`extrude`]) and holes ([`hole`]).
+//! with the faces it explains. Extrusions ([`extrude`]), holes ([`hole`]) and shells
+//! ([`shell`]).
 //!
 //! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
@@ -7,6 +8,8 @@
 
 pub mod extrude;
 pub mod hole;
+pub mod revolve;
+pub mod shell;
 pub mod trace;
 
 use crate::blends::Blends;
@@ -31,6 +34,10 @@ pub enum Kind {
     /// A cut through the part.
     Through,
     Hole,
+    /// The body hollowed to one wall thickness.
+    Shell,
+    /// A turned base: a half profile revolved about an axis.
+    Revolve,
 }
 
 impl Kind {
@@ -40,6 +47,8 @@ impl Kind {
             Kind::Prism | Kind::Boss => "extrude",
             Kind::Pocket | Kind::Step | Kind::Through => "cut",
             Kind::Hole => "hole",
+            Kind::Shell => "shell",
+            Kind::Revolve => "revolve",
         }
     }
 
@@ -51,6 +60,8 @@ impl Kind {
             Kind::Step => "step",
             Kind::Through => "through cut",
             Kind::Hole => "hole",
+            Kind::Shell => "shell",
+            Kind::Revolve => "revolve",
         }
     }
 }
@@ -109,6 +120,8 @@ pub struct Prism {
     pub adds: bool,
     /// A point on the face the sketch goes on, when the part has one there.
     pub face_point: Option<V3>,
+    /// Degrees the walls lean, positive when the far end is the wider (a drafted extrude).
+    pub taper: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -134,6 +147,8 @@ pub struct HoleShape {
 pub enum Shape {
     Prism(Prism),
     Hole(HoleShape),
+    Shell(shell::ShellShape),
+    Revolve(revolve::RevolveShape),
 }
 
 /// A wall explained over a range of heights along a direction.
@@ -266,6 +281,23 @@ impl<'a> Part<'a> {
         }
     }
 
+    /// How far wall `f` leans from `d`, in radians: 0 for a wall along it, up to 15° for a
+    /// drafted plane or a cone round `d`; `None` for a face that is no wall of `d`.
+    pub fn lean(&self, f: u32, d: V3) -> Option<f64> {
+        if self.is_wall(f, d) {
+            return Some(0.0);
+        }
+        let max = 15f64.to_radians();
+        match self.surface(f)? {
+            Surface::Plane { normal, .. } => {
+                let s = geom::dot(*normal, d).abs();
+                (s <= max.sin()).then(|| s.asin())
+            }
+            Surface::Cone { axis, half_angle, .. } if geom::dot(*axis, d).abs() >= CAP_COS && *half_angle <= max => Some(*half_angle),
+            _ => None,
+        }
+    }
+
     /// The level of a cap along `d`.
     pub fn level(&self, f: u32, d: V3) -> f64 {
         match self.surface(f) {
@@ -318,5 +350,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
     }
     out.extend(hole::holes(part));
+    out.extend(shell::shell(part));
+    out.extend(revolve::revolves(part));
     out
 }

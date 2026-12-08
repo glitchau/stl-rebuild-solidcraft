@@ -8,7 +8,7 @@ Facts about SolidCraft that shape how STL Rebuild builds features, checked up to
   - One run is one undo step.
   - Entry names can't contain underscores (`rebuild-mesh`, not `rebuild_mesh`).
   - A running app reloads plugin menus only on restart.
-- **Fuel.** The plugin asks for 3e11.
+- **Fuel.** The plugin asks for 1e13, SolidCraft's most (decision 207; it asked 3e11 before).
   - SolidCraft's default "Max plugin fuel" is 1e11. Installing in the app asks the user to approve the higher figure, which can go up to 1e13 (#20034).
   - The CLI has no install review, so the tools pass `--plugin-limits tools/plugin-limits.json`.
   - `plugin.run` reports the fuel a run used, but only when it ends (#26189).

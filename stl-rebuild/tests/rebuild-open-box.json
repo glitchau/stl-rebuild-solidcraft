@@ -1,0 +1,41 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "open-box.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Fillet 1",
+            "kind": "fillet"
+          },
+          {
+            "feature": "Shell",
+            "kind": "shell"
+          }
+        ]
+      }
+    }
+  }
+}

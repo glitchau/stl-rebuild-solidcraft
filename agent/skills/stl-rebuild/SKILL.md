@@ -59,6 +59,10 @@ better than it is.
    - change a feature's kind where its faces allow (a blind pocket into a through cut);
    - move a sketch to another plane or face;
    - turn equal features into a pattern (`kind: pattern`) or a mirror (`kind: mirror`);
+   - hollow the part with a shell (`kind: shell`: `faces`, a point on each opening, and
+     `thickness`), or lean walls with a draft (`kind: draft`: `faces`, `angle`, and the neutral
+     plane's `origin` and `normal`), where the faces say so; drafted walls are usually one
+     tapered extrude (`extent.taper`, degrees, positive widening the far end);
    - drop a low-confidence feature (its faces become a gap).
 4. Undo the rebuild, then `stl-rebuild.build` with `program` (the edited JSON, as text), `file` and
    `tolerance`. An edit that makes the part worse is reported as worse: compare the verdict, the

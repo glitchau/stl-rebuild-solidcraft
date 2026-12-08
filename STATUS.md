@@ -1,57 +1,56 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-08 (after M1a). A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
+As of 2026-12-08 (after M1b, plugin 0.11.0). A copy of the shared status doc, kept in step with it. The design is [DESIGN.md](DESIGN.md); decisions are in [DECISIONS.md](DECISIONS.md); SolidCraft's limits are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary
 
-The plugin now builds the feature tree a person would have drawn, recognised from the STL's faces (milestone M1a, done 8 Dec). Nothing is sliced: what it can't recognise is left out of the solid and listed as a gap.
-
-- **What M1a added:** each face's boundary loops and exact edges; the sharp model (blends taken out); recognisers for extrusions (base, bosses, pockets, steps, slots, through cuts) and holes (counterbore, countersink, drill point); tree assembly (fewest features, designer order, key sizes named, patterns of three or more); the builder's taper, up-to-face and two-sided extents, named sketch dimensions, feature patterns and mirror; `rebuild`, `rebuild-mesh` and `analyse` on the new pipeline; `build` takes a Program; replies list `gaps` and the `program`; new help text, agent skill and Assistant prompt. The old routes run only with `legacy_routes: true`.
-- **Goldens (SolidCraft 0.58.1):** no slab, section, trim or addition features on any part (G1); tree similarity 0.802 on the 74 parts built by extrusion (target 0.8; it was 0.675); 71.4% of named dimensions recovered (was 41.6%); every sketch fully defined. Shape match fell from 82 to 71 of 96, because unrecognised regions are now gaps instead of slabs.
-- **Your STLs:** 18 DP, 20mm, second_box and the cable holder come out as designer trees (base, cuts, holes, fillets, chamfers) explaining 61–86% of their surface, with the rest listed as gaps. The Dyson mount (cones and freeform blends) and perno stond (a turned part) are almost all gaps; the turned and threaded parts wait for M2–M4.
-- **Decisions 185–196** are logged. You confirmed both open ones on 2026-12-08: 187 (a tie in feature count goes to the tree that draws less, then to cutting, refining 172 after your note that accuracy to the original matters most) and 190 (an unrecognised rounded corner is taken out and listed as a gap, leaving the corner sharp, rather than giving no body at all).
-- **Next: M1b:** patterns and mirror beyond holes and simple copies, shell, draft and taper, named key dimensions in every sketch; then turned parts (M2).
+- **Both pipelines now run (decision 208, your direction).** `rebuild` builds the designer tree; when it isn't within tolerance, the 0.8.0 routes (turned, extrusions, sides, sections) run too and the solid nearer the STL is kept (the designer tree on a tie within 0.1% of the surface). The reply's `route` says which. Your STLs are back to their 0.8.0 results; HYDRO_4 comes out as its 0.8.0 tree (revolve, lug slots and lugs in patterns).
+- **M1b done (decisions 197–207):** shells (walls paired at one thickness, openings, inner rounds; ribs and bosses inside), tapered extrudes for drafted walls, patterns over part of a circle, sizes named for L, step and slot profiles, bases centred on the origin drawn symmetric, round tangent chains picked as a designer does. The plugin asks for SolidCraft's most fuel, 1e13 (decision 207).
+- **M2 started:** a revolve recogniser reads a turned part's exact half profile from its faces (blends taken out for Fillet and Chamfer features). The turned goldens now come out as revolves.
+- **Upstream:** posted [tangency-labs/solidcraft#28744](https://github.com/tangency-labs/solidcraft/issues/28744) (a shell added with `timeline.add` loses its face pick on a parameter change).
+- **Next: M2:** partial revolves (lugs, windows, slots) and their patterns, grooves, cross holes and flats, so turned parts like HYDRO_4–6 win as designer trees.
 
 ## Milestones
 
 | Milestone | What | Status |
 | --- | --- | --- |
 | M0 | Design, decisions; old documents removed | Done |
-| M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; old routes behind `legacy_routes`; tree gates in the golden runner | Done 8 Dec |
-| M1b | Patterns and mirror, shell, draft, named key dimensions | Next |
-| M2 | Turned parts from faces (HYDRO_4, HYDRO_5, HYDRO_6_1) | Not started |
+| M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; tree gates in the golden runner | Done 8 Dec |
+| M1b | Shell, taper, partial-circle patterns, named key dimensions, symmetric bases | Done 8 Dec |
+| Combined | Designer tree, else the 0.8.0 routes, the nearer solid kept (0.11.0) | Done 8 Dec |
+| M2 | Turned parts from faces (HYDRO_4, HYDRO_5, HYDRO_6_1) | Started: revolved bases |
 | M3 | Multi-axis parts (HYDRO_1) | Not started |
 | M4 | Modelled threads (Nut, Nut3) | Not started |
 | M5 | Loft and sweep | Not started |
 
 ## The gates (goldens, SolidCraft 0.58.1, 8 Dec)
 
-| Gate | Target | M1a | Retired design |
-| --- | --- | --- | --- |
-| G1 no slab, section, trim or addition features | None | Holds on 96 of 96 | Failed on all |
-| G2 tree similarity | 0.85 (M1a: 0.8 on the 74 built by extrusion) | 0.802 (0.677 on all 96) | 0.675 |
-| G3 at most 1.5× the original's features | Every part | 94 of 96 | |
-| G4 geometry (a match, or with gaps no extra material) | Every part | 85 of 96 | |
-| G5 named key dimensions | 70% | 71.4% | 41.6% |
-| G6 sketches fully defined | All | All | |
-| G7 flex test | All | 87 of 96 parts | |
-| Shape match (0.05 mm, 0.1% volume) | one column | 71 of 96 | 82 of 96 |
-
-## Your real-world STLs (8 Dec, plugin 0.9.0)
-
-The share is of the STL's surface explained by features; the rest is listed as gaps and left out of the solid.
-
-| STL | Features | Explained | Gaps | Retired design | Milestone |
+| Gate | Target | 0.11.0 combined | M1b designer only | M1a | 0.8.0 |
 | --- | --- | --- | --- | --- | --- |
-| second_box | 17: base, 13 cuts, a pattern, a fillet, a chamfer | 64% | 8 (its interior) | 73 | M1a |
-| 18 DP | 13: base, 8 cuts, 3 fillets, a chamfer | 86% | 18 small | 47 | M1a |
-| 20mm | 17: base, 11 cuts, a hole, 3 fillets, a chamfer | 65% | 17 | 54 | M1a |
-| Extruder Cable Holder MK3 | 9: 3 extrudes, 3 cuts, 3 fillets | 61% | 5 | 2 | M1a |
-| Dyson V7 wall mount | 2 | 0% | 1 (cones, freeform) | 25 | M1b+ |
-| perno stond | none (turned) | 0% | 1 | 13 | M2 |
-| HYDRO_4, HYDRO_5, HYDRO_6_1 | 1–4 | 9–46% | 1–3 | 6, 6, 5 | M2 |
-| HYDRO_1 | 6 | 22% | 3 | 17 slabs | M3 |
-| Nut, Nut3 | none, 1 | 0–3% | 1 | 8, 19 slabs | M4 |
+| G1 no slab, section, trim or addition features | None | 85 of 96 (11 parts built by the routes) | 96 of 96 | 96 of 96 | Failed on all |
+| G2 tree similarity | 0.85 | 0.815 extrusion parts, 0.793 all | 0.820, 0.728 | 0.802, 0.677 | 0.675 |
+| G3 at most 1.5× the original's features | Every part | 94 of 96 | 95 | 94 | |
+| G4 geometry | Every part | 90 of 96 | 88 | 85 | |
+| G5 named key dimensions | 70% | 73.5% | 81.6% | 71.4% | 41.6% |
+| G6 sketches fully defined | All | All | All | All | |
+| G7 flex test | All | 93 of 96 | 94 | 87 | |
+| Shape match (0.05 mm, 0.1% volume) | one column | **89 of 96** | 76 | 71 | 82 |
+
+## Your real-world STLs (8 Dec, plugin 0.11.0)
+
+| STL | Kept | Off the STL (designer / routes) | Features |
+| --- | --- | --- | --- |
+| second_box | routes | 93% / 7.4% | 73 |
+| 18 DP | routes | 12% / 6.1% | 47 |
+| 20mm | routes | 51% / 8.5% | 54 |
+| Extruder Cable Holder MK3 | routes, within tolerance | 54% / 0% | 2 |
+| Dyson V7 wall mount | routes | 60% / 1.0% | 25 |
+| perno stond | routes | no body / 3.8% | 13 |
+| HYDRO_4 | routes (revolve, lug slots and lugs, patterned) | 0.72% / 0.0% | 6 |
+| HYDRO_5 | routes, within tolerance | 52% / 0% | 6 |
+| HYDRO_6_1 | routes | 43% / 0.7% | 5 |
+| HYDRO_1 | designer | 36% / 48% | 4 |
+| Nut, Nut3 | routes | no body, 97% / 33%, 25% | 8, 19 |
 
 ## Upstream SolidCraft issues
 

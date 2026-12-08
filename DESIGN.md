@@ -24,7 +24,7 @@ The STL is the reference. Each feature the plugin makes reproduces the faces it 
 
 ## 2. Rules for every change
 
-1. **No slices.** Never build the part, or any region of it, from:
+1. **No slices in the designer pipeline.** (Since decision 208 the routes of §10 are the fallback when the designer tree isn't within tolerance; the rule below is for the designer pipeline itself.) Never build the part, or any region of it, from:
    - stacked section extrudes;
    - one extrude per level;
    - extrudes of the difference between two outlines.
@@ -36,7 +36,7 @@ The STL is the reference. Each feature the plugin makes reproduces the faces it 
    - a fillet's round.
 
    No feature may exist only to move the shape closer to the STL.
-3. **Gaps are reported, never filled** (decision 170). Faces that no recogniser explains are left out of the solid. The reply lists each gap: where it is, how big, which faces and what kind of surface. The STL stays in the design as a hidden reference mesh. When nothing is recognised, there is no body, only the gaps.
+3. **Gaps are reported, never filled by the designer pipeline** (decision 170; the fallback of decision 208 may build the whole part by the routes instead). Faces that no recogniser explains are left out of the solid. The reply lists each gap: where it is, how big, which faces and what kind of surface. The STL stays in the design as a hidden reference mesh. When nothing is recognised, there is no body, only the gaps.
 4. **Fewest features wins** (decision 172). Among trees that explain the same faces, choose the one with fewer features. On a tie, cutting from the block wins over building up.
 5. **Blends last** (decision 176). Sketches are sharp, and edge rounds and chamfers are Fillet and Chamfer features near the end of the tree, in the order the faces imply.
    - An arc stays in a sketch only where it is the shape itself: a slot's ends, a round boss, an arc that isn't a corner round.
@@ -92,7 +92,7 @@ The mesh is split into faces. Each face is on a plane, cylinder, cone, sphere or
 
 **Still to add:** each corner's exact point.
 
-**Cost.** The cheaper fits tried in M1a (cylinders first, planes and cylinders over the whole mesh first) changed the faces found, so they were dropped: the tree's accuracy comes first (decision 185). The designer pipeline gives the model 120 million residuals instead, which covers every user STL so far. Whatever an incomplete model leaves unfitted becomes a gap, never a slice.
+**Cost.** The cheaper fits tried in M1a (cylinders first, planes and cylinders over the whole mesh first) changed the faces found, so they were dropped: the tree's accuracy comes first (decision 185). The designer pipeline gives the model 5 billion residuals (decision 207), so fuel never cuts it short on any STL so far. Whatever an incomplete model leaves unfitted becomes a gap, never a slice.
 
 ### 4.2 Blends (exists: `blends.rs`)
 
@@ -148,11 +148,11 @@ Each recogniser returns candidates. A candidate gives:
 - Faces that turn only part of the way round become partial revolves (lugs, windows, slots), patterned round the axis when they are equal and evenly spaced.
 - The axis can point any way: each branch of a multi-axis part has its own.
 
-**Shell.** The outer and inner faces pair up at one offset: parallel planes, or cylinders whose radii differ by it. The faces the shell leaves open come with them. The Shell goes after the outer shape and its outer blends, and inner features go after it.
+**Shell** (M1b, `recognise/shell.rs`, decisions 197 and 203). The outer and inner faces pair up at one offset: parallel planes (the outer one a plane the whole part lies behind), or cylinders whose radii differ by it. The openings are rims whose inner loop runs along inner walls. Inner blends that are outer ones offset in come with the shell; inner faces touching outer ones don't count. Only clear shells: three pairs or more, a thin wall, a cavity at least four walls deep. A shell tree is grown beside each plain tree and wins when it explains as much. The Shell goes straight after the base and the outer blends it offsets, and inner features (ribs, bosses) after it.
 
-**Draft.** Walls that lean by one small angle from a neutral plane. When all of an extrude's walls lean, the draft is a taper on that extrude; otherwise it is a Draft feature.
+**Draft** (M1b, decision 200). Walls that lean by one small angle (up to 15°): planes, and cones round the direction. When all of an extrude's walls lean by one angle, it is a tapered extrude, its profile traced where the sketch is; the angle is named. A Draft feature is in the Program and builder for agents and for walls leaning by different angles, which assembly doesn't make yet.
 
-**Patterns and mirror.** Candidates that are equal up to a translation (linear or grid), a turn (circular, full or partial) or a reflection (mirror). The part's own symmetry planes also put the sketches symmetric about the origin.
+**Patterns and mirror.** Candidates that are equal up to a translation (linear or grid), a turn (circular, full, or part of a circle spanning first to last: decision 198) or a reflection (mirror). Two alike are one feature with both profiles (decision 189). A mirror is made only where it saves features, which no part has needed yet (decision 201). A base centred on the origin is drawn symmetric about the sketch's axes (decision 199).
 
 **Loft and sweep.** A run of faces between two planar profiles, smooth or ruled between them, is a loft. A constant profile along a path is a sweep. Use them only when the region is clearly one of these; otherwise it is a gap.
 
@@ -209,7 +209,7 @@ Each recogniser returns candidates. A candidate gives:
 
 | Entry | Behaviour |
 |---|---|
-| `rebuild`, `rebuild-mesh` | The new pipeline. `legacy_routes: true` runs the retired routes (§10). |
+| `rebuild`, `rebuild-mesh` | The designer pipeline; when its tree isn't within tolerance, the routes (§10) too, keeping the nearer solid (decision 208). `legacy_routes: true` runs the routes alone. |
 | `analyse` | Returns the face model, the candidates (id, kind, sizes, faces explained, confidence), the proposed Program and the gaps. Changes nothing. |
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
 | `help` | Rewritten for the above, with the agent workflow. |
@@ -287,7 +287,7 @@ The order is the user's (decision 174): prismatic, turned, multi-axis, threads.
 |---|---|---|
 | M0 | Design, decisions and the removal of the old documents | Done 2026-12-08 |
 | M1a | **Done 2026-12-08** (decisions 185–195). **Prismatic core:** face boundary loops and exact edges; a faster, complete face model for planes and cylinders; the sharp model; extrusion and hole recognisers; tree assembly; builder extensions; `rebuild` uses the new pipeline, the old routes behind `legacy_routes`; `analyse` returns candidates; `build` takes a Program; new help, skill and Assistant prompt; G1–G7 in the golden runner | G1 holds everywhere. G2 is at least 0.8 on the goldens built by extrusion. second_box, 18 DP, 20mm, the Dyson mount and perno stond come out as designer trees with their gaps listed. |
-| M1b | Patterns and mirror; shell; draft and taper; key dimensions named in sketches, symmetric about the origin | The tier C shell, draft and pattern parts rebuild as those features; G5 is at least 70%. |
+| M1b | **Done 2026-12-08** (decisions 197–207). Patterns and mirror; shell; draft and taper; key dimensions named in sketches, symmetric about the origin | The tier C shell, draft and pattern parts rebuild as those features; G5 is at least 70%. |
 | M2 | **Turned parts from faces:** revolved bases, grooves, partial revolves (lugs, windows, slots) with their patterns; cross holes and flats as features | HYDRO_4, HYDRO_5, HYDRO_6_1 and the turned goldens rebuild as designer trees. |
 | M3 | **Multi-axis parts:** features on any axis, each branch its own revolve or extrude | HYDRO_1 rebuilds as a hub and its branches. |
 | M4 | **Modelled threads** | Nut, Nut3, threaded-rod-m10 and tapped-hole-m6 rebuild with thread features. |
@@ -329,16 +329,15 @@ Each milestone ends with:
   - sides (outline trims and side additions);
   - sections (stacked section extrudes);
   - the slab fallback.
-- **Status:** the user chose to keep them as an opt-in (decision 173). Since M1a they run only with `legacy_routes: true`.
+- **Status (decision 208, the user's direction):** they are the fallback. `rebuild` and `rebuild-mesh` build the designer tree; when it isn't within tolerance, the routes run too and the solid nearer the STL is kept (the designer tree on a near tie). `legacy_routes: true` runs them alone.
 - **Rules:**
-  - Don't extend or tune them.
-  - Never use them as a fallback for the new pipeline.
-  - Never offer them to users as a way to finish a part.
+  - Don't extend them; the designer pipeline is where new work goes, and each milestone moves more parts onto designer trees.
+  - Their budgets follow the fuel the plugin asks for (decision 207); otherwise they stay as 0.8.0 had them.
   - Deleting them later is the user's call: ask first.
 
 ## 11. Risks
 
-- **Face model cost and completeness on large STLs.** Plugin fuel is capped (the plugin asks for 3e11, and SolidCraft can approve up to 1e13). Planes and cylinders come first and cheaply, and an incomplete model gives gaps, not failures.
+- **Face model cost and completeness on large STLs.** Plugin fuel is capped: the plugin asks for SolidCraft's most, 1e13 (decision 207), and the designer face model may use up to 5 billion residuals of it. Planes and cylinders come first and cheaply, and an incomplete model gives gaps, not failures.
 - **Interacting features** (a slot through a boss, a pocket cut by a hole). Each candidate rests on its own walls and caps, which stay recognisable when another feature takes part of them away. Assembly must not count a face twice.
 - **Kernel refusals.** SolidCraft refuses near-coincident geometry and some fillets. Every risky feature goes through a safe trial. Profiles traced from exact surfaces share their corners, so features meet exactly.
 - **Thread recognition.** Helical faces don't fit the face model's surfaces. Read threads from their periodic shape along the axis, and match them to ISO metric sizes first.

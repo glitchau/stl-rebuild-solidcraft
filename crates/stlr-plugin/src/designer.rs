@@ -22,9 +22,10 @@ use crate::rebuild::{self, Settings, Source, round3};
 
 /// The face model's work budget in this pipeline (fit residuals, `stlr_core::fit3d::work`): the
 /// whole model is fitted once, and the planes and cylinders a prismatic part needs come first.
-/// At up to 1,600 fuel a residual, 120 million stay under about 2e11 of the 3e11 the plugin asks
-/// for (the user's perno stond needs 107 million, 20mm 73 million; decision 185).
-pub const FACE_WORK: u64 = 120_000_000;
+/// The plugin asks for SolidCraft's most fuel, 1e13, so the model is never cut short for fuel
+/// (the user's request, decision 207): at up to 1,600 fuel a residual, 5 billion stay under
+/// about 8e12, leaving the rest for building. The user's largest STL so far needs 107 million.
+pub const FACE_WORK: u64 = 5_000_000_000;
 
 /// Whether the parameters ask for the retired routes (decision 173).
 pub fn legacy(params: &Value) -> bool {
@@ -64,6 +65,16 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
             "profile_curves": p.outer.segs.len(),
             "islands": p.islands.len(),
             "profile_area_mm2": r2(p.outer.area()),
+            "taper_deg": (p.taper != 0.0).then(|| r2(p.taper)),
+        }),
+        Shape::Revolve(rv) => json!({
+            "axis_origin": round3(rv.origin),
+            "axis_direction": round3(rv.dir),
+            "profile_curves": rv.loops.iter().map(|l| l.segs.len()).sum::<usize>(),
+        }),
+        Shape::Shell(sh) => json!({
+            "thickness_mm": r2(sh.thickness),
+            "openings": sh.open.iter().map(|q| round3(*q)).collect::<Vec<_>>(),
         }),
         Shape::Hole(h) => json!({
             "at": round3(h.at),
@@ -334,6 +345,8 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Chamfer(_) => "chamfer",
         Op::Pattern(_) => "pattern",
         Op::Mirror(_) => "mirror",
+        Op::Shell(_) => "shell",
+        Op::Draft(_) => "draft",
     }
 }
 

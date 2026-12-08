@@ -1,0 +1,213 @@
+//! Shells (DESIGN.md §4.4): a body hollowed to one wall thickness, open at one or more faces.
+//!
+//! The sharp model's faces pair up across the wall: an outer plane and an inner one facing the
+//! other way, `t` further in; an outer cylinder and a coaxial inner one `t` smaller. The
+//! thickness is the `t` most of the inner area pairs at. A face taken away by the shell is a rim:
+//! a plane whose inner loop runs only along inner walls, whose outer loop runs only along outer
+//! walls that are paired. The inner blends that are the outer blends offset by `t` are the shell's
+//! too (a box's R6 corners come out R4 inside).
+//!
+//! A shell is only read where it is clearly one: three pairs or more (or two with a floor), a
+//! wall no thicker than a tenth of the part's size, and a cavity at least four walls deep, so a
+//! washer or a plate with a window stays an extrude with a cut.
+
+use crate::blends::BlendKind;
+use crate::faces::EdgeKind;
+use crate::geom::{self, V3};
+use crate::surface::Surface;
+
+use super::extrude::inside_point;
+use super::{Candidate, Kind, Part, Shape};
+
+/// A shell found: its thickness, the openings, and the faces on each side of the wall.
+#[derive(Debug, Clone)]
+pub struct ShellShape {
+    pub thickness: f64,
+    /// A point on each face the shell takes away (on its rim).
+    pub open: Vec<V3>,
+    /// The rim faces.
+    pub rims: Vec<u32>,
+    /// The outer faces paired with an inner one.
+    pub outer: Vec<u32>,
+    /// The inner blend faces the shell makes from outer ones.
+    pub inner_blends: Vec<u32>,
+}
+
+/// How an inner face sits against an outer one: `Some(t)`, the wall's thickness, when `b` is `a`
+/// moved in by `t` and facing the other way.
+fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
+    let tol = part.tol.max(1e-3);
+    match (part.surface(a)?, part.surface(b)?) {
+        (Surface::Plane { point: pa, .. }, Surface::Plane { point: pb, .. }) => {
+            let (na, nb) = (part.outward[a as usize], part.outward[b as usize]);
+            if geom::dot(na, nb) > -0.9999 {
+                return None;
+            }
+            let t = geom::dot(geom::sub(*pb, *pa), geom::scale(na, -1.0));
+            if t <= 2.0 * tol {
+                return None;
+            }
+            // `a` is on the outside: the whole part lies behind its plane.
+            if part.mesh.vertices.iter().any(|p| geom::dot(geom::sub(*p, *pa), na) > tol) {
+                return None;
+            }
+            // `b` lies over `a`: its vertices, seen along the normal, inside `a`'s box widened by `t`.
+            let (amin, amax) = geom::bounds(part.verts[a as usize].iter().copied())?;
+            let inside = part.verts[b as usize].iter().all(|p| (0..3).all(|k| na[k].abs() > 0.5 || (p[k] >= amin[k] - t - tol && p[k] <= amax[k] + t + tol)));
+            inside.then_some(t)
+        }
+        (Surface::Cylinder { origin: oa, axis: da, radius: ra }, Surface::Cylinder { origin: ob, axis: db, radius: rb }) => {
+            if geom::dot(*da, *db).abs() < 0.9999 || rb >= ra {
+                return None;
+            }
+            let w = geom::sub(*ob, *oa);
+            let off = geom::norm(geom::sub(w, geom::scale(*da, geom::dot(w, *da))));
+            if off > tol {
+                return None;
+            }
+            // The outer convex (facing away from the axis), the inner concave (facing it).
+            let away = |f: u32, o: V3, d: V3| {
+                let q = inside_point(part, f).unwrap_or(o);
+                let w = geom::sub(q, o);
+                let radial = geom::sub(w, geom::scale(d, geom::dot(w, d)));
+                geom::dot(radial, part.outward[f as usize]) > 0.0
+            };
+            (away(a, *oa, *da) && !away(b, *ob, *db)).then_some(ra - rb)
+        }
+        _ => None,
+    }
+}
+
+/// Whether blend face `inner` is blend face `outer` offset in by `t`.
+fn blend_offset(part: &Part, outer: u32, inner: u32, t: f64) -> bool {
+    let tol = part.tol.max(1e-3);
+    let close = |a: f64, b: f64| (a - b).abs() <= 2.0 * tol;
+    let near = |a: V3, b: V3| geom::norm(geom::sub(a, b)) <= 2.0 * tol;
+    match (part.surface(outer), part.surface(inner)) {
+        (Some(Surface::Cylinder { origin: oa, axis: da, radius: ra }), Some(Surface::Cylinder { origin: ob, radius: rb, .. })) => {
+            let w = geom::sub(*ob, *oa);
+            geom::norm(geom::sub(w, geom::scale(*da, geom::dot(w, *da)))) <= 2.0 * tol && close(*rb, ra - t)
+        }
+        (Some(Surface::Torus { centre: ca, major: ma, minor: ra, .. }), Some(Surface::Torus { centre: cb, major: mb, minor: rb, .. })) => near(*ca, *cb) && close(*ma, *mb) && close(*rb, ra - t),
+        (Some(Surface::Sphere { centre: ca, radius: ra }), Some(Surface::Sphere { centre: cb, radius: rb })) => near(*ca, *cb) && close(*rb, ra - t),
+        (Some(Surface::Plane { point: pa, .. }), Some(Surface::Plane { point: pb, .. })) => {
+            let (na, nb) = (part.outward[outer as usize], part.outward[inner as usize]);
+            geom::dot(na, nb) < -0.9999 && close(geom::dot(geom::sub(*pb, *pa), geom::scale(na, -1.0)), t)
+        }
+        _ => false,
+    }
+}
+
+/// The shell, if the part is one.
+pub fn shell(part: &Part) -> Option<Candidate> {
+    let n = part.model.faces.len() as u32;
+    let tol = part.tol.max(1e-3);
+    let kept: Vec<u32> = (0..n).filter(|&f| part.sharp.kept(f)).collect();
+    // Every pair across a wall.
+    let mut pairs: Vec<(u32, u32, f64)> = Vec::new();
+    for &a in &kept {
+        for &b in &kept {
+            if a != b
+                && let Some(t) = offset(part, a, b)
+            {
+                pairs.push((a, b, t));
+            }
+        }
+    }
+    // The thickness most inner area pairs at.
+    let mut best: Option<(f64, f64)> = None;
+    for &(_, _, t) in &pairs {
+        let mut inner: Vec<u32> = pairs.iter().filter(|x| (x.2 - t).abs() <= 2.0 * tol).map(|x| x.1).collect();
+        inner.sort_unstable();
+        inner.dedup();
+        let area: f64 = inner.iter().map(|&f| part.area(f)).sum();
+        if best.is_none_or(|(_, a)| area > a + 1e-9) {
+            best = Some((t, area));
+        }
+    }
+    let dbg = std::env::var("STLR_DEBUG").is_ok();
+    if dbg {
+        eprintln!("shell pairs {:?} best {:?}", pairs, best);
+    }
+    let (t0, _) = best?;
+    let at: Vec<&(u32, u32, f64)> = pairs.iter().filter(|x| (x.2 - t0).abs() <= 2.0 * tol).collect();
+    let t = at.iter().map(|x| x.2).sum::<f64>() / at.len() as f64;
+    if t > 0.1 * part.size {
+        return None;
+    }
+    let mut outer: Vec<u32> = at.iter().map(|x| x.0).collect();
+    outer.sort_unstable();
+    outer.dedup();
+    let mut inner: Vec<u32> = at.iter().map(|x| x.1).collect();
+    inner.sort_unstable();
+    inner.dedup();
+    // A face both outer and inner (a rib's side against another) is neither.
+    let both: Vec<u32> = outer.iter().copied().filter(|f| inner.contains(f)).collect();
+    outer.retain(|f| !both.contains(f));
+    inner.retain(|f| !both.contains(f));
+    // A cavity's faces meet each other, the rims and what stands inside, never the outside: a
+    // flange's top beside its hub, or a bore running out of the bottom, is no shell's inside.
+    inner.retain(|&f| !part.sharp.neighbours(f).iter().any(|(o, _)| outer.contains(o)));
+    let at: Vec<&(u32, u32, f64)> = at.into_iter().filter(|x| inner.contains(&x.1)).collect();
+    outer.retain(|f| at.iter().any(|x| x.0 == *f));
+    if outer.len() < 2 || inner.is_empty() {
+        return None;
+    }
+    // The openings: rims whose inner loop runs along inner walls only and whose outer loop along
+    // outer walls only.
+    let mut rims: Vec<u32> = Vec::new();
+    for &f in &kept {
+        if !matches!(part.surface(f), Some(Surface::Plane { .. })) || inner.contains(&f) || outer.contains(&f) {
+            continue;
+        }
+        let Some(loops) = part.sharp.loops.get(f as usize) else { continue };
+        let Some(out) = loops.iter().find(|l| l.outer) else { continue };
+        let holes: Vec<_> = loops.iter().filter(|l| !l.outer).collect();
+        let along = |l: &crate::sharp::SharpLoop, set: &[u32], kind: EdgeKind| l.edges.iter().all(|e| set.contains(&e.other) && e.kind == kind);
+        if !holes.is_empty() && along(out, &outer, EdgeKind::Convex) && holes.iter().any(|l| along(l, &inner, EdgeKind::Convex)) {
+            rims.push(f);
+        }
+    }
+    if dbg {
+        eprintln!("shell t {t} outer {outer:?} inner {inner:?} rims {rims:?}");
+    }
+    if rims.is_empty() {
+        return None;
+    }
+    // Clearly a shell: enough pairs (two with a floor facing the opening's way), and a cavity at
+    // least four walls deep below the opening.
+    let rim_n = part.outward[rims[0] as usize];
+    let floor = at.iter().any(|x| geom::dot(part.outward[x.1 as usize], rim_n) > 0.9999);
+    let pair_n = at.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len();
+    if pair_n < 3 && !(pair_n >= 2 && floor) {
+        return None;
+    }
+    let (lo, hi) = part.extent(rim_n);
+    if hi - lo < 4.0 * t {
+        return None;
+    }
+    // Inner blends that are outer ones offset in.
+    let blends = &part.blends.blends;
+    let mut inner_blends: Vec<u32> = Vec::new();
+    for bi in blends.iter().filter(|b| !b.convex) {
+        if !bi.supports.iter().all(|s| inner.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)) {
+            continue;
+        }
+        let same_kind = |b: &crate::blends::Blend| matches!((&b.kind, &bi.kind), (BlendKind::Fillet { .. }, BlendKind::Fillet { .. }) | (BlendKind::Chamfer { .. }, BlendKind::Chamfer { .. }));
+        if blends.iter().any(|bo| bo.convex && same_kind(bo) && blend_offset(part, bo.face, bi.face, t)) {
+            inner_blends.push(bi.face);
+        }
+    }
+    let open: Vec<V3> = rims.iter().filter_map(|&f| inside_point(part, f)).collect();
+    let mut faces = inner.clone();
+    faces.extend(inner_blends.iter().copied());
+    Some(Candidate {
+        kind: Kind::Shell,
+        shape: Shape::Shell(ShellShape { thickness: t, open, rims, outer, inner_blends }),
+        faces,
+        walls: Vec::new(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.9,
+    })
+}

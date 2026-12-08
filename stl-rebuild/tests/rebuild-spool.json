@@ -24,22 +24,14 @@
         "features": [
           {
             "feature": "Base",
-            "kind": "extrude"
+            "kind": "revolve"
           },
           {
-            "feature": "Boss 1",
-            "kind": "extrude"
-          },
-          {
-            "feature": "Hole 1",
+            "feature": "Holes 1",
             "kind": "hole"
           },
           {
-            "feature": "Holes 2",
-            "kind": "hole"
-          },
-          {
-            "feature": "Holes 2 pattern",
+            "feature": "Holes 1 pattern",
             "kind": "pattern"
           },
           {

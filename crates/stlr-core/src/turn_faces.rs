@@ -267,6 +267,15 @@ pub fn explain(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> V
     out
 }
 
+/// The faces that turn all the way round the axis through `origin` along `d` (each on a curve of
+/// the profile): what a revolve about it makes.
+pub fn full_turn_faces(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Vec<u32> {
+    let (full, _) = groups(mesh, model, origin, d, tol.max(1e-3));
+    let mut out: Vec<u32> = full.iter().flat_map(|t| t.faces.iter().map(|&f| f as u32)).collect();
+    out.sort_unstable();
+    out
+}
+
 /// A segment of the profile: from node `a` to node `b` (corners, or ends on the axis).
 struct Piece {
     a: usize,

@@ -17,7 +17,7 @@ use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
 use crate::profile::{self, Loop, Seg};
 use crate::program::{
-    self, Chamfer, Curve, Dimension, DimensionKind, EdgeRef, Explains, Extent, ExtentDirection, Feature, Fillet, Hole, Leftover, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit,
+    self, Chamfer, Constraint, Curve, Dimension, DimensionKind, EdgeRef, Explains, Extent, ExtentDirection, Feature, Fillet, Hole, Leftover, Op, Operation, Parameter, Pattern, Plane, Program, Size, SketchAxis, Unit,
     WorldPlane,
 };
 use crate::recognise::{Candidate, Kind, Part, Shape};
@@ -171,9 +171,9 @@ fn valid(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> bool {
     true
 }
 
-/// Greedy cover from `base`.
-fn grow(ctx: &mut Ctx, all: &[Candidate], base: usize) -> Vec<usize> {
-    let mut chosen = vec![base];
+/// Greedy cover from `start` (the base, and the shell when the tree has one).
+fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize]) -> Vec<usize> {
+    let mut chosen = start.to_vec();
     let mut cover = cover_of(ctx, all, &chosen);
     let floor = 1e-4 * ctx.total;
     loop {
@@ -182,8 +182,13 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], base: usize) -> Vec<usize> {
             if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
                 continue;
             }
-            // Another solid prism is a second body unless it stands on the part: bases only.
-            if c.kind == Kind::Prism {
+            // Another solid prism is a second body unless it stands on the part: bases only. A
+            // shell is tried from the start or not at all.
+            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) {
+                continue;
+            }
+            // A cut whose floor is the shell's inside carves the cavity the shell made.
+            if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
                 continue;
             }
             if !c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f)) {
@@ -267,9 +272,9 @@ fn filled(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover) -> f64 
     out
 }
 
-/// A tree's score, least best: unexplained area (in steps), features, area drawn, and cuts
-/// (counted down).
-type Score = (i64, usize, i64, usize);
+/// A tree's score, least best: unexplained area (in steps), no shell, features, area drawn, and
+/// cuts (counted down).
+type Score = (i64, u8, usize, i64, usize);
 
 /// Blends made by one feature: level, kind, sizes.
 type BlendKey = (usize, u8, i64, i64);
@@ -279,20 +284,26 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
-        if c.kind == Kind::Prism && c.adds() {
+        if c.kind == Kind::Prism && c.adds() || c.kind == Kind::Revolve {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
     }
-    bases.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // Most explained first; on a tie, the larger footprint (a box is sketched on its largest
+    // face), so the first of equal trees is the one a designer draws.
+    let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
+    let step = 0.002 * ctx.total;
+    bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
     let mut best: Option<(Vec<usize>, Score)> = None;
     let bucket = 0.002 * ctx.total;
     // The area a tree's sketches draw, past its base.
     let drawn = |chosen: &[usize]| -> f64 {
         chosen.iter().skip(1).filter_map(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.outer.area() - p.islands.iter().map(Loop::area).sum::<f64>()) } else { None }).sum()
     };
-    for &(b, _) in bases.iter().take(8) {
-        let chosen = grow(ctx, all, b);
+    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
+    let starts: Vec<Vec<usize>> = bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect();
+    for start in &starts {
+        let chosen = grow(ctx, all, start);
         if !valid(ctx, all, &chosen) {
             continue;
         }
@@ -305,9 +316,11 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
         // 172 and 187).
         let base_area = match &all[chosen[0]].shape {
             Shape::Prism(p) => p.outer.area().max(1e-9),
-            Shape::Hole(_) => 1.0,
+            _ => 1.0,
         };
-        let score = ((left / bucket.max(1e-12)).round() as i64, chosen.len(), (100.0 * drawn(&chosen) / base_area).round() as i64, usize::MAX - cuts);
+        // A shell that explains as much is how the part was made: it wins (decision 197).
+        let no_shell = u8::from(!chosen.iter().any(|&i| all[i].kind == Kind::Shell));
+        let score = ((left / bucket.max(1e-12)).round() as i64, no_shell, chosen.len(), (100.0 * drawn(&chosen) / base_area).round() as i64, usize::MAX - cuts);
         if best.as_ref().is_none_or(|(_, s)| score < *s) {
             best = Some((chosen, score));
         }
@@ -356,7 +369,7 @@ fn rectangle(lp: &Loop) -> Option<(f64, f64)> {
     let mut ys = Vec::new();
     for s in &lp.segs {
         let Seg::Line { a, b } = s else { return None };
-        if (a[0] - b[0]).abs() > 1e-9 && (a[1] - b[1]).abs() > 1e-9 {
+        if (a[0] - b[0]).abs() > 1e-6 && (a[1] - b[1]).abs() > 1e-6 {
             return None;
         }
         xs.extend([a[0], b[0]]);
@@ -364,6 +377,109 @@ fn rectangle(lp: &Loop) -> Option<(f64, f64)> {
     }
     let span = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max) - v.iter().copied().fold(f64::INFINITY, f64::min);
     Some((span(&xs), span(&ys)))
+}
+
+/// Adds parameter `name` (made unique) with `value`; its name.
+fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, unit: Unit) -> String {
+    let mut unique = name.clone();
+    let mut k = 2;
+    while params.iter().any(|p| p.name == unique) {
+        unique = format!("{name}_{k}");
+        k += 1;
+    }
+    params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
+    unique
+}
+
+/// The sizes a designer gives a profile that is not a rectangle or a circle, each once and none
+/// following from the others, where the sketch still rebuilds when they change (decision 202):
+/// - a profile of lines all along the sketch's axes (an L, a step, a T): the lengths of its
+///   lines, longest first, then shortest up, each kept only when it sets a width or height the
+///   ones before don't;
+/// - a slot (two parallel lines and two round ends): its width and its straight length.
+///
+/// Profiles with slanted sides or corner arcs are left to auto-constrain: a length fixed there
+/// fights the constraints it adds when the size changes. Each: its name's end, kind, curve,
+/// other curve, value. `up`: the sketch's y is the world's up (its sizes along y are heights).
+fn profile_sizes(lp: &Loop, up: bool) -> Vec<(String, DimensionKind, usize, Option<usize>, f64)> {
+    let mut out = Vec::new();
+    let segs = &lp.segs;
+    let n = segs.len();
+    let line = |s: &Seg| if let Seg::Line { a, b } = s { Some((*a, *b)) } else { None };
+    let length = |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+    let square = |s: &Seg| line(s).is_some_and(|(a, b)| (a[0] - b[0]).abs() <= 1e-6 || (a[1] - b[1]).abs() <= 1e-6);
+    // A slot: line, round end, line, round end, the ends half turns of one radius.
+    if n == 4 {
+        let arcs: Vec<(usize, f64)> = segs.iter().enumerate().filter_map(|(i, s)| if let Seg::Arc { r, .. } = s { Some((i, *r)) } else { None }).collect();
+        let lines: Vec<usize> = (0..n).filter(|&i| line(&segs[i]).is_some()).collect();
+        if arcs.len() == 2 && lines.len() == 2 && (arcs[0].1 - arcs[1].1).abs() <= 1e-3 && arcs[0].0 % 2 == arcs[1].0 % 2 {
+            let (a, b) = line(&segs[lines[0]]).unwrap_or_default();
+            out.push(("width".to_string(), DimensionKind::Diameter, arcs[0].0, None, 2.0 * arcs[0].1));
+            out.push(("length".to_string(), DimensionKind::Length, lines[0], None, length(a, b)));
+        }
+        return out;
+    }
+    if !segs.iter().all(square) {
+        return out;
+    }
+    // Lines along x set widths between x values, lines along y heights between y values: a line
+    // is kept when its two values aren't yet tied by the lines kept before it. The overall size
+    // first, then the shortest up (an L's thicknesses, a step's width and depth), as a designer
+    // dimensions them.
+    let mut order: Vec<usize> = (0..n).filter(|&k| line(&segs[k]).is_some()).collect();
+    let len_of = |i: usize| {
+        let (a, b) = line(&segs[i]).unwrap_or_default();
+        length(a, b)
+    };
+    order.sort_by(|&i, &j| len_of(i).total_cmp(&len_of(j)));
+    for axis in 0..2usize {
+        // The longest line along this axis goes first.
+        let along = |i: usize| {
+            let (a, b) = line(&segs[i]).unwrap_or_default();
+            (a[1 - axis] - b[1 - axis]).abs() <= 1e-6 && (a[axis] - b[axis]).abs() > 1e-6
+        };
+        if let Some(pos) = order.iter().enumerate().filter(|(_, i)| along(**i)).map(|(k, _)| k).next_back() {
+            let i = order.remove(pos);
+            order.insert(0, i);
+        }
+    }
+    for axis in 0..2 {
+        let along = 1 - axis;
+        // Union-find over the values along `axis`, rounded.
+        let key = |v: f64| (v * 1e4).round() as i64;
+        let mut parent: HashMap<i64, i64> = HashMap::new();
+        fn root(p: &mut HashMap<i64, i64>, x: i64) -> i64 {
+            let mut r = x;
+            while let Some(&q) = p.get(&r) {
+                if q == r {
+                    break;
+                }
+                r = q;
+            }
+            p.insert(x, r);
+            r
+        }
+        let mut k = 0;
+        for &i in &order {
+            let (a, b) = line(&segs[i]).unwrap_or_default();
+            if (a[along] - b[along]).abs() > 1e-6 || (a[axis] - b[axis]).abs() <= 1e-6 {
+                continue;
+            }
+            let (x, y) = (key(a[axis]), key(b[axis]));
+            parent.entry(x).or_insert(x);
+            parent.entry(y).or_insert(y);
+            let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+            if rx == ry {
+                continue;
+            }
+            parent.insert(rx, ry);
+            k += 1;
+            let base = if axis == 0 { "length" } else if up { "height" } else { "width" };
+            let name = if k == 1 { base.to_string() } else { format!("{base}_{k}") };
+            out.push((name, DimensionKind::Length, i, None, (a[axis] - b[axis]).abs()));
+        }
+    }
+    out
 }
 
 /// Builds the Program of the tree for `part` from `all` candidates.
@@ -377,11 +493,14 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let snap_tol = (0.2 * part.tol).min(0.01);
 
     // Designer order: base, bosses (each after the feature that makes its face), cuts, holes.
+    // The shell straight after the base: what stands on its outside comes after it too, or the
+    // shell would hollow it.
     let rank = |k: Kind| match k {
-        Kind::Prism => 0,
-        Kind::Boss => 1,
-        Kind::Pocket | Kind::Step | Kind::Through => 2,
-        Kind::Hole => 3,
+        Kind::Prism | Kind::Revolve => 0,
+        Kind::Shell => 1,
+        Kind::Boss => 2,
+        Kind::Pocket | Kind::Step | Kind::Through => 3,
+        Kind::Hole => 4,
     };
     let mut order: Vec<usize> = chosen.clone();
     if let Some((&base, rest)) = chosen.split_first() {
@@ -444,11 +563,20 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
         let Some(pattern) = pattern else { continue };
         let Some(k) = refs.iter().position(|r| geom::norm(geom::sub(*r, seed[0])) < 1e-6) else { continue };
         // A turn copies by rotation: every member must be the seed turned.
-        if let Pattern::Circular { axis, count, .. } = &pattern {
+        if let Pattern::Circular { axis, count, angle } = &pattern {
             let Shape::Prism(sp) = &all[members[k]].shape else { continue };
+            // The turn between copies: a full turn shared out, or the spread over the gaps.
+            let spread = angle.as_ref().and_then(|a| match a {
+                Size::Expr(e) => spacing.iter().find(|(n, _)| n == e).map(|x| x.1),
+                Size::Number(v) => Some(*v),
+            });
+            let each = match spread {
+                Some(deg) => deg.to_radians() / (*count as f64 - 1.0).max(1.0),
+                None => std::f64::consts::TAU / *count as f64,
+            };
             let ok = members.iter().all(|&j| {
                 let Shape::Prism(q) = &all[j].shape else { return false };
-                (0..*count).any(|step| turned(sp, axis, std::f64::consts::TAU * step as f64 / *count as f64).is_some_and(|t| same_loop(&t, &q.outer)))
+                (0..*count).any(|step| turned(sp, axis, each * step as f64).is_some_and(|t| same_loop(&t, &q.outer)))
             });
             if !ok {
                 continue;
@@ -457,20 +585,62 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
         patterns.push((members[k], members.clone(), named_pattern(pattern, &spacing)));
     }
 
+    // Blends whose supports are both explained, as Fillet and Chamfer features: one per kind and
+    // size at each level (a blend on another blend's face comes after it).
+    let blends = &part.blends.blends;
+    let explained_face = |f: u32| cover.explained(&ctx, f);
+    // Blends a feature has taken (a countersink found as a chamfer) are that feature's.
+    let taken: Vec<u32> = chosen.iter().flat_map(|&i| all[i].faces.iter().copied()).collect();
+    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some))).collect();
+    let level_of = |b: usize| -> usize {
+        let mut l = 0;
+        let mut at = b;
+        for _ in 0..4 {
+            match blends[at].supports.iter().find_map(|&s| part.sharp.blend_of.get(s as usize).copied().flatten()) {
+                Some(next) if next != at => {
+                    l += 1;
+                    at = next;
+                }
+                _ => break,
+            }
+        }
+        l
+    };
+    let size_key = |k: &BlendKind| -> (u8, i64, i64) {
+        let q = |v: f64| (snap(v, snap_tol) * 1e4).round() as i64;
+        match k {
+            BlendKind::Fillet { r } => (0, q(*r), 0),
+            BlendKind::VariableFillet { r1, r2 } => (1, q(*r1), q(*r2)),
+            BlendKind::Chamfer { d1, d2 } => (2, q(d1.min(*d2)), q(d1.max(*d2))),
+        }
+    };
+    // One feature per kind and size at each level, convex and concave together, as a designer
+    // picks every edge of one radius at once.
+    let mut groups: Vec<(BlendKey, Vec<usize>)> = Vec::new();
+    for &b in &usable {
+        let (k, x, y) = size_key(&blends[b].kind);
+        // A variable round is a feature of its own.
+        // Of every level: a round running on round another one of its size (a top outline round
+        // over a vertical round) is the same pick (the group goes at its members' last level).
+        let key = (level_of(b), k, x, if k == 1 { b as i64 } else { y });
+        match groups.iter_mut().find(|(g, _)| (g.1, g.2, g.3) == (key.1, key.2, key.3)) {
+            Some((g, v)) => {
+                g.0 = g.0.max(key.0);
+                v.push(b);
+            }
+            None => groups.push((key, vec![b])),
+        }
+    }
+    groups.sort_by_key(|(k, _)| (k.0, k.1 == 2));
+    // Blends the shell offsets (both supports outer faces it hollows) go before it.
+    let shell_outer: Vec<u32> = chosen.iter().find_map(|&i| if let Shape::Shell(sh) = &all[i].shape { Some(sh.outer.clone()) } else { None }).unwrap_or_default();
+    let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
+    let groups: Vec<(bool, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (before_shell(&m), k, m)).collect();
+    let mut blend_k = (0usize, 0usize);
     let mut prog = Program::new(body_name);
     let mut kinds: Vec<(String, &'static str)> = Vec::new();
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
     let mut params: Vec<Parameter> = Vec::new();
-    let add_param = |params: &mut Vec<Parameter>, name: String, value: f64, role: &str, unit: Unit| -> String {
-        let mut unique = name.clone();
-        let mut k = 2;
-        while params.iter().any(|p| p.name == unique) {
-            unique = format!("{name}_{k}");
-            k += 1;
-        }
-        params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
-        unique
-    };
     let explains = |c: &Candidate| -> Explains {
         let mut faces = c.faces.clone();
         faces.extend(c.walls.iter().map(|w| w.face));
@@ -565,15 +735,31 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     let wn = add_param(&mut params, wn, snap(w, snap_tol), "profile.length", Unit::Mm);
                     let hn = add_param(&mut params, hn, snap(h, snap_tol), "profile.width", Unit::Mm);
                     // The first side along x and the first along y.
-                    let xi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-9)).unwrap_or(0);
-                    let yi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-9)).unwrap_or(1);
+                    let xi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-6)).unwrap_or(0);
+                    let yi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-6)).unwrap_or(1);
                     sk.dimensions.push(Dimension { name: wn, kind: DimensionKind::Length, curve: xi, to: None });
                     sk.dimensions.push(Dimension { name: hn, kind: DimensionKind::Length, curve: yi, to: None });
+                    // Centred on the sketch's origin: its sides symmetric about the axes, so it
+                    // stays centred as its sizes change (decision 199).
+                    let along = |k: usize| -> Vec<usize> { p.outer.segs.iter().enumerate().filter(|(_, s)| matches!(s, Seg::Line { a, b } if (a[k] - b[k]).abs() <= 1e-6)).map(|(i, _)| i).collect() };
+                    let mid = |k: usize| p.outer.segs.iter().map(|s| s.start()[k]).fold(f64::INFINITY, f64::min) + 0.5 * if k == 0 { w } else { h };
+                    for (k, about) in [(0, SketchAxis::YAxis), (1, SketchAxis::XAxis)] {
+                        let sides = along(k);
+                        if mid(k).abs() <= snap_tol.max(1e-6) && sides.len() == 2 {
+                            sk.constraints.push(Constraint::Symmetric { curves: [sides[0], sides[1]], about });
+                        }
+                    }
                 } else if let Some((_, r)) = p.outer.circle() {
                     let dn = add_param(&mut params, if first { "base_diameter".to_string() } else { format!("{key}_diameter") }, snap(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
                     sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None });
+                } else {
+                    let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
+                    for (name, kind, curve, to, value) in profile_sizes(&p.outer, up) {
+                        let n = add_param(&mut params, format!("{key}_{name}"), snap(value, snap_tol), "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
+                        sk.dimensions.push(Dimension { name: n, kind, curve, to });
+                    }
                 }
-                let extent = match p.to {
+                let mut extent = match p.to {
                     Some(t) => {
                         let t = snap(t, snap_tol);
                         let dist = (t - sketch_level).abs();
@@ -583,6 +769,12 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     }
                     None => Extent { distance: None, direction: if p.towards > 0.0 { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                 };
+                // Drafted walls: a tapered extrude, its angle named.
+                if p.taper.abs() > 1e-6 {
+                    let a = profile::snap_steps(p.taper.abs(), 0.05, &[1.0, 0.5, 0.25]);
+                    let name = add_param(&mut params, format!("{key}_draft_angle"), a, "extent.taper", Unit::Deg);
+                    extent.taper = Some(Size::Expr(if p.taper > 0.0 { name } else { format!("-{name}") }));
+                }
                 let operation = if first {
                     Operation::New
                 } else if p.adds {
@@ -618,6 +810,11 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                             }
                         }
                     }
+                    if let Pattern::Circular { angle: Some(sz), .. } = &mut pattern
+                        && let Size::Number(v) = sz
+                    {
+                        *sz = Size::Expr(add_param(&mut params, format!("{key}_angle"), *v, "pattern.angle", Unit::Deg));
+                    }
                     let mut faces: Vec<u32> = Vec::new();
                     for &j in members.iter().filter(|&&j| j != i) {
                         faces.extend(explains(&all[j]).faces);
@@ -636,6 +833,53 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                     });
                     kinds.push((plabel, "pattern"));
                 }
+            }
+            Shape::Revolve(rv) => {
+                let first = prog.features.is_empty();
+                let k = counts.entry("revolve").or_default();
+                *k += 1;
+                let label = if first { "Base".to_string() } else { format!("Revolve {k}") };
+                let key = if first { "base".to_string() } else { format!("revolve_{k}") };
+                let mut sk = program::Sketch::new(rv.plane.clone(), rv.loops.iter().map(curves).collect());
+                sk.name = Some(format!("{label} sketch"));
+                // Its lengths along and across the axis, where the profile is square.
+                if let Some(lp) = rv.loops.first() {
+                    for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
+                        let n = add_param(&mut params, format!("{key}_{name}"), snap(value, snap_tol), "profile.size", Unit::Mm);
+                        sk.dimensions.push(Dimension { name: n, kind, curve, to });
+                    }
+                }
+                prog.features.push(Feature {
+                    id: label.clone(),
+                    name: Some(label.clone()),
+                    after: Vec::new(),
+                    op: Op::Revolve {
+                        sketch: sk,
+                        axis: program::Axis { origin: rv.origin.map(round6), dir: rv.dir.map(round6) },
+                        angle: None,
+                        symmetric: false,
+                        operation: if first { Operation::New } else { Operation::Join },
+                    },
+                    explains: Some(explains(c)),
+                    confidence: c.confidence,
+                });
+                kinds.push((label, "revolve"));
+            }
+            Shape::Shell(sh) => {
+                // The outer blends it offsets first.
+                for (_, kind, members) in groups.iter().filter(|g| g.0) {
+                    blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+                }
+                let name = add_param(&mut params, "wall_thickness".to_string(), snap(sh.thickness, snap_tol), "shell.thickness", Unit::Mm);
+                prog.features.push(Feature {
+                    id: "Shell".to_string(),
+                    name: Some("Shell".to_string()),
+                    after: Vec::new(),
+                    op: Op::Shell(program::Shelled { faces: sh.open.iter().map(|q| q.map(round6)).collect(), thickness: Size::Expr(name) }),
+                    explains: Some(explains(c)),
+                    confidence: c.confidence,
+                });
+                kinds.push(("Shell".to_string(), "shell"));
             }
             Shape::Hole(_) => {
                 // Each group once, at its first hole.
@@ -658,7 +902,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                 });
                 let tip_angle = h0.tip_angle.map(|a| Size::Number(profile::snap_steps(a, 0.5, &[1.0])));
                 let points: Vec<V3> = holes.iter().map(|h| h.at.map(round6)).collect();
-                let (at, pattern) = pattern_of(&points, h0.into, snap_tol, true, &mut |name, v| add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm));
+                let (at, pattern) = pattern_of(&points, h0.into, snap_tol, true, &mut |name, v| if name == "angle" { add_param(&mut params, format!("{key}_{name}"), v, "pattern.angle", Unit::Deg) } else { add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm) });
                 let mut faces: Vec<u32> = grp.iter().flat_map(|&j| all[j].faces.iter().copied()).collect();
                 faces.sort_unstable();
                 faces.dedup();
@@ -690,119 +934,8 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
         }
     }
 
-    // Blends whose supports are both explained, as Fillet and Chamfer features: one per kind and
-    // size at each level (a blend on another blend's face comes after it).
-    let blends = &part.blends.blends;
-    let explained_face = |f: u32| cover.explained(&ctx, f);
-    // Blends a feature has taken (a countersink found as a chamfer) are that feature's.
-    let taken: Vec<u32> = chosen.iter().flat_map(|&i| all[i].faces.iter().copied()).collect();
-    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some))).collect();
-    let level_of = |b: usize| -> usize {
-        let mut l = 0;
-        let mut at = b;
-        for _ in 0..4 {
-            match blends[at].supports.iter().find_map(|&s| part.sharp.blend_of.get(s as usize).copied().flatten()) {
-                Some(next) if next != at => {
-                    l += 1;
-                    at = next;
-                }
-                _ => break,
-            }
-        }
-        l
-    };
-    let size_key = |k: &BlendKind| -> (u8, i64, i64) {
-        let q = |v: f64| (snap(v, snap_tol) * 1e4).round() as i64;
-        match k {
-            BlendKind::Fillet { r } => (0, q(*r), 0),
-            BlendKind::VariableFillet { r1, r2 } => (1, q(*r1), q(*r2)),
-            BlendKind::Chamfer { d1, d2 } => (2, q(d1.min(*d2)), q(d1.max(*d2))),
-        }
-    };
-    // One feature per kind and size at each level, convex and concave together, as a designer
-    // picks every edge of one radius at once.
-    let mut groups: Vec<(BlendKey, Vec<usize>)> = Vec::new();
-    for &b in &usable {
-        let (k, x, y) = size_key(&blends[b].kind);
-        // A variable round is a feature of its own.
-        // Of every level: a round running on round another one of its size (a top outline round
-        // over a vertical round) is the same pick (the group goes at its members' last level).
-        let key = (level_of(b), k, x, if k == 1 { b as i64 } else { y });
-        match groups.iter_mut().find(|(g, _)| (g.1, g.2, g.3) == (key.1, key.2, key.3)) {
-            Some((g, v)) => {
-                g.0 = g.0.max(key.0);
-                v.push(b);
-            }
-            None => groups.push((key, vec![b])),
-        }
-    }
-    groups.sort_by_key(|(k, _)| (k.0, k.1 == 2));
-    let mid = |pts: &[V3]| -> V3 {
-        let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
-        let mut acc = 0.0;
-        for w in pts.windows(2) {
-            let l = geom::norm(geom::sub(w[1], w[0]));
-            if acc + l >= 0.5 * total && l > 0.0 {
-                let t = (0.5 * total - acc) / l;
-                return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
-            }
-            acc += l;
-        }
-        pts.first().copied().unwrap_or([0.0; 3])
-    };
-    let mut fillet_k = 0;
-    let mut chamfer_k = 0;
-    for ((_, kind, _, _), members) in &groups {
-        let edges: Vec<EdgeRef> = members.iter().map(|&b| EdgeRef::Point(mid(&blends[b].sharp_edge).map(round6))).collect();
-        let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
-        // Corner patches beside these blends go with them.
-        for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
-            if patch && part.model.loops.get(f).is_some_and(|ls| ls.iter().flat_map(|l| l.edges.iter()).any(|e| faces.contains(&e.other))) && !faces.contains(&(f as u32)) {
-                faces.push(f as u32);
-            }
-        }
-        let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
-        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 });
-        let first = &blends[members[0]];
-        match (kind, &first.kind) {
-            (0, BlendKind::Fillet { r }) => {
-                fillet_k += 1;
-                let label = format!("Fillet {fillet_k}");
-                let name = add_param(&mut params, format!("fillet_{fillet_k}_radius"), snap(*r, snap_tol), "fillet.radius", Unit::Mm);
-                let mut fl = Fillet::new(edges, Size::Expr(name));
-                fl.tangent_chain = false;
-                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 1.0 });
-                kinds.push((label, "fillet"));
-            }
-            (1, BlendKind::VariableFillet { r1, r2 }) => {
-                fillet_k += 1;
-                let label = format!("Fillet {fillet_k}");
-                let n1 = add_param(&mut params, format!("fillet_{fillet_k}_radius"), snap(*r1, snap_tol), "fillet.radius", Unit::Mm);
-                let n2 = add_param(&mut params, format!("fillet_{fillet_k}_radius2"), snap(*r2, snap_tol), "fillet.radius", Unit::Mm);
-                let mut fl = Fillet::new(edges, Size::Expr(n1));
-                fl.radius2 = Some(Size::Expr(n2));
-                fl.start = first.sharp_edge.first().map(|p| p.map(round6));
-                fl.tangent_chain = false;
-                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 0.9 });
-                kinds.push((label, "fillet"));
-            }
-            (2, BlendKind::Chamfer { d1, d2 }) => {
-                chamfer_k += 1;
-                let label = format!("Chamfer {chamfer_k}");
-                // `distance` is along the support facing up most.
-                let up = |s: u32| part.outward.get(s as usize).map_or(0.0, |n| n[2]);
-                let (a, b) = if up(first.supports[0]) >= up(first.supports[1]) { (*d1, *d2) } else { (*d2, *d1) };
-                let name = add_param(&mut params, format!("chamfer_{chamfer_k}_distance"), snap(a, snap_tol), "chamfer.distance", Unit::Mm);
-                let mut ch = Chamfer::new(edges, Size::Expr(name));
-                if (a - b).abs() > snap_tol.max(1e-3) {
-                    ch.distance2 = Some(Size::Expr(add_param(&mut params, format!("chamfer_{chamfer_k}_distance2"), snap(b, snap_tol), "chamfer.distance", Unit::Mm)));
-                }
-                ch.tangent_chain = false;
-                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Chamfer(ch), explains: ex, confidence: 1.0 });
-                kinds.push((label, "chamfer"));
-            }
-            _ => {}
-        }
+    for (_, kind, members) in groups.iter().filter(|g| !g.0) {
+        blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
 
@@ -824,12 +957,98 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     Tree { program: prog, gaps, explained, kinds }
 }
 
+/// The Fillet or Chamfer feature for one group of blends of one kind and size.
+#[allow(clippy::too_many_arguments)]
+fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
+    let blends = &part.blends.blends;
+    let kind = &kind;
+    let mid = |pts: &[V3]| -> V3 {
+        let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
+        let mut acc = 0.0;
+        for w in pts.windows(2) {
+            let l = geom::norm(geom::sub(w[1], w[0]));
+            if acc + l >= 0.5 * total && l > 0.0 {
+                let t = (0.5 * total - acc) / l;
+                return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
+            }
+            acc += l;
+        }
+        pts.first().copied().unwrap_or([0.0; 3])
+    };
+        // Blends that make whole tangent chains are picked as a designer does: one edge of each
+        // chain, the chain followed (a box's bottom round all round from one edge). Picks of
+        // every piece go astray when the sizes change.
+        let whole: Vec<&crate::blends::BlendChain> = part.blends.chains.iter().filter(|c| c.blends.len() > 1 && c.blends.iter().all(|b| members.contains(b))).collect();
+        // Fillets only: chamfers chain at sharp corners too, which the pick's chain doesn't follow.
+        let chained = *kind != 2 && !whole.is_empty() && members.iter().all(|b| whole.iter().any(|c| c.blends.contains(b)));
+        let length = |b: usize| blends[b].sharp_edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum::<f64>();
+        let picked: Vec<usize> = if chained {
+            whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).collect()
+        } else {
+            members.to_vec()
+        };
+        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(mid(&blends[b].sharp_edge).map(round6))).collect();
+        let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
+        // Corner patches beside these blends go with them.
+        for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
+            if patch && part.model.loops.get(f).is_some_and(|ls| ls.iter().flat_map(|l| l.edges.iter()).any(|e| faces.contains(&e.other))) && !faces.contains(&(f as u32)) {
+                faces.push(f as u32);
+            }
+        }
+        let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
+        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 });
+        let first = &blends[members[0]];
+        match (kind, &first.kind) {
+            (0, BlendKind::Fillet { r }) => {
+                k.0 += 1;
+                let fillet_k = k.0;
+                let label = format!("Fillet {fillet_k}");
+                let name = add_param(params, format!("fillet_{fillet_k}_radius"), snap(*r, snap_tol), "fillet.radius", Unit::Mm);
+                let mut fl = Fillet::new(edges, Size::Expr(name));
+                fl.tangent_chain = chained;
+                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 1.0 });
+                kinds.push((label, "fillet"));
+            }
+            (1, BlendKind::VariableFillet { r1, r2 }) => {
+                k.0 += 1;
+                let fillet_k = k.0;
+                let label = format!("Fillet {fillet_k}");
+                let n1 = add_param(params, format!("fillet_{fillet_k}_radius"), snap(*r1, snap_tol), "fillet.radius", Unit::Mm);
+                let n2 = add_param(params, format!("fillet_{fillet_k}_radius2"), snap(*r2, snap_tol), "fillet.radius", Unit::Mm);
+                let mut fl = Fillet::new(edges, Size::Expr(n1));
+                fl.radius2 = Some(Size::Expr(n2));
+                fl.start = first.sharp_edge.first().map(|p| p.map(round6));
+                fl.tangent_chain = chained;
+                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 0.9 });
+                kinds.push((label, "fillet"));
+            }
+            (2, BlendKind::Chamfer { d1, d2 }) => {
+                k.1 += 1;
+                let chamfer_k = k.1;
+                let label = format!("Chamfer {chamfer_k}");
+                // `distance` is along the support facing up most.
+                let up = |s: u32| part.outward.get(s as usize).map_or(0.0, |n| n[2]);
+                let (a, b) = if up(first.supports[0]) >= up(first.supports[1]) { (*d1, *d2) } else { (*d2, *d1) };
+                let name = add_param(params, format!("chamfer_{chamfer_k}_distance"), snap(a, snap_tol), "chamfer.distance", Unit::Mm);
+                let mut ch = Chamfer::new(edges, Size::Expr(name));
+                if (a - b).abs() > snap_tol.max(1e-3) {
+                    ch.distance2 = Some(Size::Expr(add_param(params, format!("chamfer_{chamfer_k}_distance2"), snap(b, snap_tol), "chamfer.distance", Unit::Mm)));
+                }
+                ch.tangent_chain = false;
+                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Chamfer(ch), explains: ex, confidence: 1.0 });
+                kinds.push((label, "chamfer"));
+            }
+            _ => {}
+        }
+}
+
 /// Whether two prisms are copies of each other: the same kind of feature, levels, extent and
 /// profile up to a move or a turn (the same curves, the same sizes).
 fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     let close = |x: f64, y: f64| (x - y).abs() <= 1e-3;
     geom::dot(a.frame.normal, b.frame.normal) > 1.0 - 1e-9
         && a.adds == b.adds
+        && (a.taper - b.taper).abs() <= 1e-6
         && close(a.sketch, b.sketch)
         && match (a.to, b.to) {
             (Some(x), Some(y)) => close(x, y),
@@ -924,7 +1143,7 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
     };
     match p {
         Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value) },
-        other => other,
+        Pattern::Circular { axis, count, angle } => Pattern::Circular { axis, count, angle: angle.as_ref().map(value) },
     }
 }
 
@@ -978,8 +1197,57 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
             let origin = frame.to3(c, level).map(round6);
             return (vec![points[0]], Some(Pattern::Circular { axis: program::Axis { origin, dir: into.map(round6) }, count: n as u32, angle: None }));
         }
+        // Part of a circle: evenly spaced from the first to the last, which the pattern's angle
+        // spans (decision 198).
+        if let Some((c, r)) = circle_through(&flat) {
+            let mut order: Vec<(f64, usize)> = flat.iter().enumerate().map(|(k, q)| ((q[1] - c[1]).atan2(q[0] - c[0]), k)).collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Start after the widest gap, so the run doesn't wrap.
+            let gaps: Vec<f64> = (0..n).map(|k| (order[(k + 1) % n].0 - order[k].0).rem_euclid(std::f64::consts::TAU)).collect();
+            let widest = (0..n).max_by(|&a, &b| gaps[a].total_cmp(&gaps[b])).unwrap_or(0);
+            let run: Vec<usize> = (1..=n).map(|k| (widest + k) % n).collect();
+            let steps: Vec<f64> = run.windows(2).map(|w| gaps[w[0]]).collect();
+            let step = steps[0];
+            let on = flat.iter().all(|q| eq(((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt(), r));
+            if on && r > 1e-6 && step > 1e-3 && steps.iter().all(|x| (x - step).abs() < 1e-4) {
+                let level = geom::dot(points[0], frame.normal);
+                let origin = frame.to3(c, level).map(round6);
+                let spread = profile::snap_steps((step * (n - 1) as f64).to_degrees(), 0.01, &[1.0, 0.5]);
+                let angle = name("angle", spread);
+                let seed = points[order[run[0]].1];
+                // Counterclockwise in the frame: about its normal.
+                return (vec![seed], Some(Pattern::Circular { axis: program::Axis { origin, dir: frame.normal.map(round6) }, count: n as u32, angle: Some(Size::Expr(angle)) }));
+            }
+        }
     }
     (points.to_vec(), None)
+}
+
+/// The circle through `pts` (a least-squares fit), when there are three or more.
+fn circle_through(pts: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
+    let n = pts.len();
+    if n < 3 {
+        return None;
+    }
+    // About the mean, solve for the centre: [Σuu Σuv; Σuv Σvv] c = ½ [Σu(uu+vv); Σv(uu+vv)].
+    let m = [pts.iter().map(|q| q[0]).sum::<f64>() / n as f64, pts.iter().map(|q| q[1]).sum::<f64>() / n as f64];
+    let (mut suu, mut suv, mut svv, mut a, mut b) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for q in pts {
+        let (u, v) = (q[0] - m[0], q[1] - m[1]);
+        suu += u * u;
+        suv += u * v;
+        svv += v * v;
+        a += 0.5 * u * (u * u + v * v);
+        b += 0.5 * v * (u * u + v * v);
+    }
+    let det = suu * svv - suv * suv;
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let c = [(a * svv - b * suv) / det, (suu * b - suv * a) / det];
+    let centre = [c[0] + m[0], c[1] + m[1]];
+    let r = pts.iter().map(|q| ((q[0] - centre[0]).powi(2) + (q[1] - centre[1]).powi(2)).sqrt()).sum::<f64>() / n as f64;
+    Some((centre, r))
 }
 
 /// `faces` in connected regions, each with its area, kinds and place.
@@ -1029,4 +1297,77 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
     let t = assemble(&part, &cands, body_name);
     drop(part);
     (t, model, cands)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poly(pts: &[[f64; 2]]) -> Loop {
+        Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }
+    }
+
+    #[test]
+    fn an_ls_sizes_are_its_length_height_and_two_thicknesses() {
+        // An L: 50 long, 45 tall, 6 thick both ways.
+        let l = poly(&[[0.0, 0.0], [50.0, 0.0], [50.0, 6.0], [6.0, 6.0], [6.0, 45.0], [0.0, 45.0]]);
+        let sizes = profile_sizes(&l, true);
+        let mut values: Vec<f64> = sizes.iter().map(|s| s.4).collect();
+        values.sort_by(f64::total_cmp);
+        assert_eq!(values, vec![6.0, 6.0, 45.0, 50.0]);
+        assert!(sizes.iter().any(|s| s.0 == "length" && s.4 == 50.0));
+        assert!(sizes.iter().any(|s| s.0 == "height" && s.4 == 45.0));
+    }
+
+    #[test]
+    fn slanted_profiles_are_left_to_auto_constrain() {
+        let pts: Vec<[f64; 2]> = (0..6).map(|k| {
+            let a = std::f64::consts::PI / 3.0 * k as f64;
+            [10.0 * a.cos(), 10.0 * a.sin()]
+        }).collect();
+        assert!(profile_sizes(&poly(&pts), false).is_empty());
+    }
+
+    #[test]
+    fn a_slots_round_ends_are_sized_by_their_diameter_once() {
+        let slot = Loop {
+            segs: vec![
+                Seg::Line { a: [0.0, -3.0], b: [10.0, -3.0] },
+                Seg::Arc { c: [10.0, 0.0], r: 3.0, a: [10.0, -3.0], b: [10.0, 3.0], ccw: true },
+                Seg::Line { a: [10.0, 3.0], b: [0.0, 3.0] },
+                Seg::Arc { c: [0.0, 0.0], r: 3.0, a: [0.0, 3.0], b: [0.0, -3.0], ccw: true },
+            ],
+        };
+        let sizes = profile_sizes(&slot, false);
+        assert_eq!(sizes.len(), 2);
+        assert!(sizes.iter().any(|s| s.0 == "width" && s.1 == DimensionKind::Diameter && s.4 == 6.0));
+        assert!(sizes.iter().any(|s| s.0 == "length" && s.4 == 10.0));
+    }
+
+    #[test]
+    fn holes_over_part_of_a_circle_are_a_pattern_spanning_first_to_last() {
+        // Five holes from 0° to 120° on a 40 mm radius, out of order.
+        let pts: Vec<V3> = [60.0, 0.0, 120.0, 30.0, 90.0].iter().map(|d: &f64| [40.0 * d.to_radians().cos(), 40.0 * d.to_radians().sin(), 10.0]).collect();
+        let mut named = Vec::new();
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, -1.0], 0.01, true, &mut |n, v| {
+            named.push((n.to_string(), v));
+            n.to_string()
+        });
+        assert_eq!(seed.len(), 1);
+        assert!((seed[0][0] - 40.0).abs() < 1e-9 && seed[0][1].abs() < 1e-9, "the seed is the first counterclockwise");
+        let Some(Pattern::Circular { count, angle: Some(Size::Expr(a)), axis }) = pattern else { panic!("a partial circular pattern") };
+        assert_eq!(count, 5);
+        assert_eq!(a, "angle");
+        assert_eq!(named, vec![("angle".to_string(), 120.0)]);
+        assert_eq!(axis.dir, [0.0, 0.0, 1.0]);
+        assert!(geom::norm(axis.origin).abs() < 1e-5 || (axis.origin[0].abs() < 1e-5 && axis.origin[1].abs() < 1e-5));
+    }
+
+    #[test]
+    fn uneven_holes_on_an_arc_are_no_pattern() {
+        let pts: Vec<V3> = [0.0, 30.0, 70.0].iter().map(|d: &f64| [40.0 * d.to_radians().cos(), 40.0 * d.to_radians().sin(), 0.0]).collect();
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, _| n.to_string());
+        assert!(pattern.is_none());
+        assert_eq!(seed.len(), 3);
+    }
 }

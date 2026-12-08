@@ -75,7 +75,7 @@ def main():
                 row.update(status="failed", error=(done.stdout.strip() or done.stderr.strip()).splitlines()[-1][:300] if (done.stdout or done.stderr) else "")
             else:
                 r = json.load(open(reply_path, encoding="utf-8"))
-                check = r.get("check", {})
+                check = r.get("check") or {}
                 dev = check.get("deviation", {})
                 s2r, r2s = dev.get("stl_to_rebuilt", {}), dev.get("rebuilt_to_stl", {})
                 regions = check.get("regions") or []
