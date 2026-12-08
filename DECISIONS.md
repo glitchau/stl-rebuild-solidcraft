@@ -160,7 +160,7 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - A step or slot open to the side is sketched on its plane, past the part's edge by 1 mm (2.5% of the part's size on parts under 40 mm), never on a face; a closed pocket and a through cut are sketched on the face they start from.
     - *Else:* trust every chamfer the blend finder reports; sketch steps exactly to the outline (coincident faces, #2963).
 
-187. **A tie in feature count goes to the tree that draws less, then to cutting from the block.** *(2026-12-08, refining decision 172 after the user said accuracy to how the original was made comes first)*
+187. **A tie in feature count goes to the tree that draws less, then to cutting from the block.** *(2026-12-08, refining decision 172 after the user said accuracy to how the original was made comes first; confirmed by the user 2026-12-08)*
     - With the same number of features, the tree whose sketches (past the base) enclose less area wins: ribs rather than the gaps between them, a step rather than the block beside it. Only then does cutting from the block win, as decision 172 says.
     - Material standing on a face whose outline is all convex (a plate's top round a boss) is a base with a boss joined, never a block cut down round the boss: on the goldens, designers drew bosses as joins (filleted-boss, boss-fillet-chamfer, patterned bosses).
     - *Else:* decision 172 as written (any tie to cutting), which turned every boss into a cut round it and scored 0.6 on those goldens.
@@ -173,7 +173,7 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - Feature patterns are found in tree assembly: copies by a move (rectangular) or a turn about one axis (circular), checked curve by curve.
     - *Else:* a pattern of two, which counted as two features against the golden designers' one or two holes.
 
-190. **An unsized round is taken out of the sharp model and reported as a gap.** *(2026-12-08; for the user to review, as it leaves a sharp corner where the STL has a round)*
+190. **An unsized round is taken out of the sharp model and reported as a gap.** *(2026-12-08; reviewed and confirmed by the user 2026-12-08, though it leaves a sharp corner where the STL has a round)*
     - A torus, cone, sphere or freeform face tangent to two or more faces that the blend finder could not size (18 DP's rounded outline corners, whose radius changes with height) is set aside like a blend. Its neighbours' traces meet at the sharp corner, and the face is listed in the gaps.
     - Without it, 18 DP's outline never closed and the whole part came back as one gap with no body; with it, 87% of its surface is explained by a designer tree.
     - This puts a little material where the round was, which decision 170's "gaps are never filled" could be read to forbid. The gap is reported with the face, so an agent can add the round (a fillet, or a variable one) to the Program.
