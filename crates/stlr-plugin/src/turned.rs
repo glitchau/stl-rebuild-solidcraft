@@ -18,49 +18,6 @@ use crate::rebuild::{Built, Context, round3};
 /// How far apart two fitted curve ends may be and still join.
 const CHAIN: f64 = 1e-4;
 
-/// How far past the profile's boundary a cut's sides along it are pushed (mm, at least the
-/// tolerance).
-const CUT_CLEARANCE: f64 = 0.05;
-
-/// `lp` (lines only; anything else is returned as it is) with each side that lies on one of
-/// `reference`'s boundaries moved `by` outward, away from `lp`'s inside, and its corners where
-/// the moved and unmoved sides meet again.
-fn clear_of(lp: &Loop, reference: &[Loop], by: f64) -> Loop {
-    if lp.segs.iter().any(|s| !matches!(s, profile::Seg::Line { .. })) {
-        return lp.clone();
-    }
-    let lp = if lp.signed_area() < 0.0 { lp.reversed() } else { lp.clone() };
-    let on = |p: P2| reference.iter().any(|r| r.boundary_distance(p) <= 0.5 * by);
-    // Each side as a point and direction, moved when it lies on the reference.
-    let lines: Vec<(P2, P2)> = lp
-        .segs
-        .iter()
-        .map(|s| {
-            let (a, b) = (s.start(), s.end());
-            let d = [b[0] - a[0], b[1] - a[1]];
-            let len = d[0].hypot(d[1]).max(1e-12);
-            let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-            // Outward of a counter-clockwise loop is to the right of each side.
-            let shift = if on(a) && on(b) && on(m) { by } else { 0.0 };
-            ([a[0] + shift * d[1] / len, a[1] - shift * d[0] / len], [d[0] / len, d[1] / len])
-        })
-        .collect();
-    let n = lines.len();
-    let mut corners: Vec<P2> = Vec::with_capacity(n);
-    for k in 0..n {
-        let (Some(&(p, u)), Some(&(q, v))) = (lines.get((k + n - 1) % n), lines.get(k)) else { return lp };
-        let cross = u[0] * v[1] - u[1] * v[0];
-        if cross.abs() < 1e-9 {
-            // Straight on: the corner stays where the side starts.
-            corners.push(q);
-            continue;
-        }
-        let t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / cross;
-        corners.push([p[0] + t * u[0], p[1] + t * u[1]]);
-    }
-    Loop { segs: (0..n).filter_map(|k| Some(profile::Seg::Line { a: *corners.get(k)?, b: *corners.get((k + 1) % n)? })).collect() }
-}
-
 /// A lug's sector across the axis: its middle angle, its angular width and its area.
 type Sector = (f64, f64, f64);
 
@@ -182,7 +139,7 @@ pub fn build(ctx: &Context, axis: &Axis) -> Result<Built, String> {
     })];
     let bridges_none = bridges.is_empty();
     features_out.extend(bridges);
-    if dof != 0 && !crate::features::loose() {
+    if dof != 0 {
         notes.push(format!("the profile sketch has {dof} degrees of freedom left"));
     }
     features::build_fillets(ctx, &fillets, &|c, _| place(c), &mut params, &body, &mut features_out)?;
@@ -631,10 +588,9 @@ fn build_lug_set(
     // A bump inside the profile's material is where the section has less (a slot through a
     // ring, the user's HYDRO_4): cut, not joined.
     let (cuts, joins): (Vec<&Loop>, Vec<&Loop>) = bumps.iter().partition(|b| profile_loops.iter().any(|r| r.contains(b.interior_point())));
-    // A cut's sides along the profile's own boundary are pushed out past it into the empty
-    // space beyond: a cut face lying exactly on a face of the body leaves a sheet of no
-    // thickness behind (HYDRO_4's slots kept the skirt's top as one, 2.5 mm off the STL).
-    let cuts: Vec<Loop> = cuts.into_iter().map(|b| clear_of(b, profile_loops, CUT_CLEARANCE.max(ctx.settings.tolerance))).collect();
+    // A cut is drawn as read, its sides on the profile's own boundary (decision 221: they were
+    // pushed 0.05 mm past it, #2963's workaround).
+    let cuts: Vec<Loop> = cuts.into_iter().cloned().collect();
     let joins: Vec<Loop> = joins.into_iter().cloned().collect();
     for (group, cut) in [(joins, false), (cuts, true)] {
         if group.is_empty() {

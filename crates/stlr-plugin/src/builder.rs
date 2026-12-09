@@ -251,20 +251,13 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             }
         }
         Op::Shell(sh) => {
-            // Tried on the timeline first (a refused command would end the run), then made with
-            // solid.shell, whose face picks follow the faces when the sizes change; the
-            // timeline's own keep the points, which leave the top when the height changes.
+            // Tried on the timeline (a refused command would end the run) and kept there. Its face
+            // picks follow the faces when the sizes change from SolidCraft 0.59.1 (#28744); before
+            // that the flex test of a shelled part fails, and its golden waits (decision 221).
             let faces: Vec<V3> = sh.faces.iter().map(|p| round3(*p)).collect();
             let thickness = sizes.get(params, &sh.thickness)?;
             let def = json!({"type": "shell", "name": name, "body": body, "faces": faces, "thickness": thickness});
-            match add_feature_checked(def)? {
-                Ok(added) => {
-                    step("timeline.delete", json!({"feature": added["feature"]}))?;
-                    let made = step("solid.shell", json!({"faces": faces, "thickness": thickness, "body": body, "name": name}))?;
-                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
-                }
-                Err(why) => Outcome::Refused(why),
-            }
+            tried(def, &name)?
         }
         Op::Draft(d) => {
             let (x, y) = geom::frame(d.normal);
@@ -349,11 +342,10 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
 
 /// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
 /// with the regions `picked` (each by its outer curves; the feature's sketch names them by
-/// point). Added parked, it meets nothing, so the kernel has nothing to refuse; then a copy is
-/// rebuilt with `offset` at 0, and the feature is kept there only if the copy rebuilds cleanly,
-/// with as many bodies as before (a cut leaving a piece of its own, decision 152) and a changed
-/// volume. Otherwise the feature, its sketch and `offset` are taken out again: refused with the
-/// reason for a note, or with none when SolidCraft wouldn't add it at all.
+/// point). The sketch is moved into place (`offset` at 0) and the feature tried on the timeline;
+/// it is kept only if SolidCraft takes it, it leaves as many bodies as before (a cut leaving a
+/// piece of its own, decision 152) and it changes the volume. Otherwise the feature, its sketch
+/// and `offset` are taken out again, and the reason given for a note.
 pub fn extrude_parked(params: &mut Params, body: &str, feature: Feature, sketch: &Value, picked: Vec<Value>, offset: &str) -> Result<Outcome, String> {
     let name = feature.name.clone().unwrap_or_else(|| feature.id.clone());
     let Op::Extrude { extent, operation, .. } = &feature.op else { return Err(format!("{}: only an extrude is tried parked", feature.id)) };
@@ -377,35 +369,33 @@ pub fn extrude_parked(params: &mut Params, body: &str, feature: Feature, sketch:
         step("parameters.delete", json!({"name": offset}))?;
         Ok(())
     };
-    // The part before, to judge the change by: parked, a join is a piece of its own far away,
-    // which the copy's baseline already counts.
+    // The part before, to judge the change by. The sketch is moved into place first (a sketch
+    // alone can't be refused), then the feature is tried on the timeline, SolidCraft's safe trial
+    // (decision 221: no longer rebuilt parked in a copy, #25682's workaround).
     let pre = step("inspect.measure", json!({}))?;
-    let added = step("timeline.add", json!({"feature": def}))?;
-    if !added["error"].is_null() {
-        give_up(Some(&added["feature"]))?;
-        return Ok(Outcome::Refused(String::new()));
-    }
-    let probe = step("inspect.parameter_variants", json!({"variants": [{"name": "in place", "set": {offset: 0}}]}))?;
-    let result = &probe["results"][0];
-    let clean = result["ok"].as_bool() == Some(true) && result["diagnostics"]["failed"].as_array().is_some_and(Vec::is_empty) && result["metrics"]["bodies"] == pre["body_count"];
-    // And it changes the part (a cut that removes nothing, a join that adds nothing, is no use).
+    step("parameters.change", json!({"name": offset, "expression": "0"}))?;
+    let added = match add_feature_checked(def)? {
+        Ok(added) => added,
+        Err(why) => {
+            give_up(None)?;
+            return Ok(Outcome::Refused(format!("{name} was tried and left out: SolidCraft refused it ({why})")));
+        }
+    };
+    let after_measure = step("inspect.measure", json!({}))?;
     let before = pre["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
-    let after = result["metrics"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    let after = after_measure["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    // And it changes the part (a cut that removes nothing, a join that adds nothing, is no use),
+    // leaving as many bodies as before (a cut leaving a piece of its own, decision 152).
     let changes = (after - before).abs() > 1e-6 * before.abs().max(1.0);
-    if !(clean && changes) {
-        let why = if result["ok"].as_bool() != Some(true) {
-            format!("it would not rebuild cleanly ({})", result["error"].as_str().map(str::to_string).unwrap_or_else(|| result["diagnostics"]["failed"].to_string()))
-        } else if result["metrics"]["bodies"] != pre["body_count"] {
-            format!("it would leave {} bodies where there are {}", result["metrics"]["bodies"], pre["body_count"])
-        } else if !clean {
-            format!("it would not rebuild cleanly ({})", result["diagnostics"]["failed"])
+    if after_measure["body_count"] != pre["body_count"] || !changes {
+        let why = if after_measure["body_count"] != pre["body_count"] {
+            format!("it would leave {} bodies where there are {}", after_measure["body_count"], pre["body_count"])
         } else {
             "it changes nothing".to_string()
         };
         give_up(Some(&added["feature"]))?;
-        return Ok(Outcome::Refused(format!("{name} was tried in a copy and left out: {why}")));
+        return Ok(Outcome::Refused(format!("{name} was tried and left out: {why}")));
     }
-    step("parameters.change", json!({"name": offset, "expression": "0"}))?;
     record(params, feature, &sizes, vec![json!(name)], vec![offset.to_string()]);
     Ok(Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
@@ -497,7 +487,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
-    if (!sk.dimensions.is_empty() || !sk.constraints.is_empty()) && !crate::features::loose() {
+    if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
     let (id, dof, profiles) = sketch.finish_counted()?;

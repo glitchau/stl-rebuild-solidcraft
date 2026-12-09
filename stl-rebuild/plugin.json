@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Rebuilds an STL exported from CAD as the feature tree a designer would draw: extrudes, cuts, holes, patterns, fillets, chamfers and named parameters; gaps are listed, not filled. Agents: call stl-rebuild.help first.",
   "capabilities": [
     "commands@0.2",
@@ -108,12 +108,6 @@
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
             },
-            "loose_sketches": {
-              "type": "boolean",
-              "title": "Unconstrained sketches",
-              "description": "Only with the old slice routes: only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
-              "default": false
-            },
             "legacy_routes": {
               "type": "boolean",
               "title": "Old slice routes",
@@ -184,12 +178,6 @@
               "title": "Round edges",
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
-            },
-            "loose_sketches": {
-              "type": "boolean",
-              "title": "Unconstrained sketches",
-              "description": "Only with the old slice routes: only when the rebuild is refused by SolidCraft's kernel (\"imprinting on a face failed\"): leave the sketches unconstrained so the part can build",
-              "default": false
             },
             "legacy_routes": {
               "type": "boolean",

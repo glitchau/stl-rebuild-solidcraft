@@ -44,13 +44,15 @@ The accommodations in the code today:
 | Fillets with `fit: "reduce"` | — | A documented option | Keep |
 | Expressions sent as text to `timeline.add` | — | The schema takes text for any size | Keep |
 | Replies kept under 1 MiB (`model.edges` guard); meshes under 16,384 triangles | #25866, #22706 | Staying inside documented limits | Keep; the issues ask for more room |
-| A shell tried on the timeline, deleted, then made with `solid.shell` (decision 206) | #28744 (fixed 9 Dec, not yet released) | A bug workaround | Remove; shell goldens' flex tests on hold until the release |
-| Joins and cuts tried "parked" through `inspect.parameter_variants` | #25682 | A bug workaround (a refused command ends the run) | Remove; use `timeline.add` trials |
-| Cut sides pushed 0.05 mm past a face | #2963 | A bug workaround | Remove; the parts that need it on hold |
-| Unconstrained sketches retried (`loose_sketches`) | #22139 | A bug workaround | Remove; the parts that need it on hold |
-| The check's mesh refined in steps of at most 15% | #25864 | A bug workaround | Remove; the parts that need it on hold |
+| The check's mesh refined in steps of at most 15% | #25864 | Staying under the documented 16,384-triangle cap of `model.mesh`, whose count jumps between close chords; no feature changes | Keep (decision 221: one coarse mesh made the check fail parts that match) |
 
-The removals come with the rework of decision 219. No new workaround is added meanwhile.
+Removed in T1 (decision 221), with the parts that need them on hold in `golden/holds.json`:
+- a shell tried on the timeline, deleted, then made with `solid.shell` (#28744, fixed 9 Dec, after 0.59.0): the timeline's shell is kept, and its flex test fails until the release;
+- joins and cuts tried "parked" through `inspect.parameter_variants` (#25682): now tried in place on the timeline;
+- cut sides pushed 0.05 mm past a face (#2963): cuts are drawn as read;
+- unconstrained sketches (`loose_sketches`, #22139): the option is gone, and a recipe asking for it is refused.
+
+No new workaround is added.
 
 ## Commands that fail end the run
 

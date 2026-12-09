@@ -29,6 +29,11 @@ FIELDS = [
     "parameters", "flex_ok", "fallback", "error",
     # Measured by area (decision 159): the STL's surface beyond tolerance, over every region.
     "beyond_area_mm2", "beyond_area_share", "missing_mm2", "extra_mm2",
+    # The user board (DESIGN.md §7.3, milestone T1): which tree was kept, how far off both ways
+    # (the STL's test points classified against the solid), what it explains, its kinds and gaps,
+    # and any question it would ask.
+    "route", "designer_off_percent", "routes_off_percent", "both_surface_off_share", "both_volume_off_share",
+    "explained_share", "gaps", "gap_area_mm2", "kinds", "questions",
 ]
 
 
@@ -99,12 +104,26 @@ def main():
                 area = check.get("beyond_area") or {}
                 row.update(beyond_area_mm2=area.get("mm2", ""), beyond_area_share=area.get("share", ""),
                            missing_mm2=area.get("missing_mm2", ""), extra_mm2=area.get("extra_mm2", ""))
+                both = check.get("both_ways") or {}
+                compared = r.get("compared") or {}
+                gaps = r.get("gaps") or []
+                kinds = {}
+                for x in feats:
+                    kinds[x.get("kind", "?")] = kinds.get(x.get("kind", "?"), 0) + 1
+                row.update(route=r.get("route", ""), designer_off_percent=compared.get("designer_off_percent", ""),
+                           routes_off_percent="" if compared.get("routes_off_percent") is None else compared["routes_off_percent"],
+                           both_surface_off_share=both.get("surface_off_share", ""), both_volume_off_share=both.get("volume_off_share", ""),
+                           explained_share=r.get("explained_share", ""), gaps=len(gaps),
+                           gap_area_mm2=round(sum(g.get("area_mm2", 0) for g in gaps), 1),
+                           kinds="; ".join(f"{v} {k}" for k, v in kinds.items()),
+                           questions=1 if (r.get("choices") or {}).get("person_needed") else 0)
             w.writerow(row)
             out.flush()
-            print(f"{row['file']}: {row['status']} {row['mode']} {row['verdict']} "
+            print(f"{row['file']}: {row['status']} {row['route'] or row['mode']} {row['verdict']} "
                   f"max {row['stl_to_rebuilt_max_mm']}/{row['rebuilt_to_stl_max_mm']} mm, "
                   f"{row['regions']} regions"
                   + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
+                  + (f", {100 * row['both_surface_off_share']:.2f}% off by test points" if row["both_surface_off_share"] != "" else "")
                   + f", {row['seconds']} s {row['error']}")
 
 

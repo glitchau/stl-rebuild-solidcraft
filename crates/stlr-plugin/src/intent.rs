@@ -8,7 +8,6 @@
 //!   "route": "auto | extrusions | turned | sides",
 //!   "direction": [0, 0, 1],
 //!   "round_edges": true,
-//!   "loose_sketches": false,
 //!   "body_name": "Bracket",
 //!   "features": {"Extrude 1": "Base plate"},
 //!   "parameters": {"extrude_1_height": {"name": "base_thickness", "comment": "plate"}}
@@ -75,7 +74,6 @@ pub struct Intent {
     pub route: Route,
     pub direction: Option<V3>,
     pub round_edges: bool,
-    pub loose_sketches: bool,
     pub body_name: Option<String>,
     pub features: BTreeMap<String, String>,
     pub parameters: BTreeMap<String, ParamIntent>,
@@ -87,7 +85,6 @@ impl Default for Intent {
             route: Route::Auto,
             direction: None,
             round_edges: true,
-            loose_sketches: false,
             body_name: None,
             features: BTreeMap::new(),
             parameters: BTreeMap::new(),
@@ -144,10 +141,13 @@ impl Intent {
         if it.route == Route::Auto && it.direction.is_some() {
             return Err(bad("`direction` needs a `route` other than auto"));
         }
-        for (key, slot) in [("round_edges", &mut it.round_edges), ("loose_sketches", &mut it.loose_sketches)] {
-            if let Some(b) = o.get(key) {
-                *slot = b.as_bool().ok_or_else(|| bad(format!("`{key}` is true or false")))?;
-            }
+        if let Some(b) = o.get("round_edges") {
+            it.round_edges = b.as_bool().ok_or_else(|| bad("`round_edges` is true or false"))?;
+        }
+        // Unconstrained sketches were a workaround for a SolidCraft bug (#22139), removed by
+        // decision 221: an old recipe's `false` still reads, `true` is refused.
+        if o.get("loose_sketches").is_some_and(|b| b.as_bool() != Some(false)) {
+            return Err(bad("`loose_sketches` is no longer offered: sketches are always constrained"));
         }
         if let Some(n) = o.get("body_name").filter(|n| !n.is_null()) {
             let n = n.as_str().ok_or_else(|| bad("`body_name` is text"))?;
@@ -219,7 +219,6 @@ impl Intent {
             o.insert("direction".into(), json!(d.map(|x| (x * 1e9).round() / 1e9 + 0.0)));
         }
         o.insert("round_edges".into(), json!(self.round_edges));
-        o.insert("loose_sketches".into(), json!(self.loose_sketches));
         if let Some(n) = &self.body_name {
             o.insert("body_name".into(), json!(n));
         }

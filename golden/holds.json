@@ -1,4 +1,30 @@
 {
  "_about": "Golden parts on hold because SolidCraft itself fails them (decision 217): the plugin does not work around SolidCraft bugs. Each entry names the SolidCraft issue; the part stays out of the gates until a release fixes it (rerun with `python -I golden/run.py --held`), then its entry is removed.",
- "holds": {}
+ "holds": {
+  "open-box": {
+   "issue": "tangency-labs/solidcraft#28744",
+   "since": "2026-12-10",
+   "why": "Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches."
+  },
+  "rect-tube": {
+   "issue": "tangency-labs/solidcraft#28744",
+   "since": "2026-12-10",
+   "why": "Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches."
+  },
+  "shelled-box": {
+   "issue": "tangency-labs/solidcraft#28744",
+   "since": "2026-12-10",
+   "why": "Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches."
+  },
+  "shelled-box-ribs": {
+   "issue": "tangency-labs/solidcraft#28744",
+   "since": "2026-12-10",
+   "why": "Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches."
+  },
+  "shelled-box-bosses": {
+   "issue": "tangency-labs/solidcraft#28744",
+   "since": "2026-12-10",
+   "why": "Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches."
+  }
+ }
 }

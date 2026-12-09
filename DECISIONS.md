@@ -430,3 +430,34 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - (b) Ask at every near-tie. Too many questions: the user said only when absolutely required.
       - (c) A docked panel of choices (`ui@0.1`). More machinery than a rare question needs.
 
+## T1: measured both ways, workarounds removed (2026-12-10)
+
+221. **T1, part 1: results are measured both ways, G2 is face-kind agreement, and four SolidCraft workarounds are gone (plugin 0.13.0).** *(2026-12-10)*
+    - **The STL's test points** (`stlr-core::sample`). Each sampled facet gets a point on each side, standing off twice the tolerance plus its own sag, labelled by construction. A point is kept only while its own facet is still the nearest. Volume points on a jittered grid are labelled by winding number. The check classifies them against the solid (`inspect.classify_points`) and reports `both_ways`: the area whose points the solid holds on the wrong side (missing, extra), and the volume.
+    - **The choice between the designer tree and the routes** takes the largest of:
+      - the STL's area beyond tolerance;
+      - that surface share;
+      - the volume share.
+
+      It is capped at 1. A facet wrong on one side counts its whole area, so an uncut slot counts in full.
+      - *Else:* the area share alone (the routes' solid net cup scored 5% where its slots are 10% of the surface); or a weighted sum (no basis for the weights).
+    - **What it changed on the goldens:** no match changed. The net cup's routes now score 11.6% off, not 0%. The designer tree scores 20.4% both ways, so the routes are still kept. "The net cup keeps its slots" waits for T3–T4's proposals and search; the measure now tells the truth about both.
+    - **On the user board:** HYDRO_4 and HYDRO_1 now keep the routes' trees. HYDRO_4's designer tree left its sloped spokes and a cone face as gaps (2% short, 5.8% off both ways), which the STL-side measure read as 0%. The routes' tree (1.6%) is the revolve with patterned lugs the user called designer-like (decision 208). The new 3-Way Planting Module is nearly all gaps (T3).
+    - **Known blind spot:** a sheet of no thickness (boss-on-slope: volumes equal, a face 6 mm off) is seen only by the vertex check's rebuilt-to-STL side, whose verdict already says "outside tolerance".
+    - **G2 is face-kind agreement** (decision 218), in `golden/face_kinds.py`. SolidCraft names faces by timeline feature id (`F2:side:l6`), and the `.sc` file's document.json gives each id's type and operation. Each face of the original is matched with the rebuilt face on the same surface (through a point on it; a cylinder's centroid is on its axis) and nearest by centroid. The share is the area whose features agree in kind:
+      - every cut and hole is one kind;
+      - extrude and box adds are one kind, revolve adds another;
+      - a cylinder primitive is either;
+      - patterns and mirrors count as their seeds;
+      - fillet, chamfer, shell, draft and thread are each their own.
+
+      An original scores 1.0 against itself. The Jaccard index of kind counts is still reported beside it. G8 counts `choices.person_needed` (0 until T5).
+    - **Removed** (decision 217's list):
+      - the shell made twice, now kept as tried on the timeline (#28744);
+      - joins and cuts tried parked through `inspect.parameter_variants`, now moved into place and tried with `timeline.add` (#25682);
+      - the 0.05 mm push of cut sides in the sides and turned routes (#2963);
+      - `loose_sketches`, gone from the dialog and tools/rebuild.py; a recipe asking for it is refused (#22139).
+
+      On the goldens only the shell's removal showed: open-box, rect-tube, shelled-box, shelled-box-ribs and shelled-box-bosses still match, but each fails one flex test. #28744's fix was merged after 0.59.0, the newest build, so the five are on hold (golden/holds.json).
+    - **Kept: the check's mesh refined in steps of at most 15% (#25864).** It only keeps `model.mesh` under its documented 16,384-triangle cap, like the reply-size guards, and changes no feature. One coarse mesh was tried: the rebuilt-to-STL side then read 0.11–0.21 mm on curved faces, and five plugin tests that match failed. The table in docs/solidcraft-notes.md says so.
+    - **Still open in T1:** the three tier-D runs ended by a refused command (end cap, reducer, sensor lid; decision 216) need checks before the command, or a hold if SolidCraft's. Tier D's 0.46 face-kind agreement is T3's work.

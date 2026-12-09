@@ -273,12 +273,13 @@ Each change is kept only if the test still passes:
   - parameters added as they are first used;
   - named sketch dimensions and symmetry constraints;
   - the log of what each Program feature made.
-- **Going** (decision 217): the workarounds for SolidCraft bugs listed in docs/solidcraft-notes.md, removed in T1 with the parts that need them on hold.
+- **Gone** (decisions 217 and 221): the workarounds for SolidCraft bugs (the shell made twice, parked trials, the 0.05 mm cut push, unconstrained sketches). The parts that needed them are on hold.
 
 ### 4.11 Check and gaps (`rebuild::check`, `residual.rs`)
 
 - **The check:** exact distances both ways, the residual regions, and the area beyond tolerance.
-- **Choosing between results** (the designer tree and the routes, until T4) compares both sides, not the STL's side alone (decision 216; T1).
+- **Both ways** (decisions 216 and 221): the check also classifies the STL's test points (`sample`: points standing off each side of its surface, and through its volume by winding number) against the solid with `inspect.classify_points`. It reports `both_ways`: the STL's area whose points the solid holds on the wrong side, missing and extra, and the volume.
+- **Choosing between results** (the designer tree and the routes, until T4) takes the larger of the STL's area beyond tolerance and that share, so an uncut slot counts.
 - **Gaps:** the faces no feature explains and the residual regions, each with its area, kind and place. They are listed in the reply and in the Program's `leftovers`.
 - **No automatic repair.** A gap is reported, and an agent may change the Program.
 
@@ -330,7 +331,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | Gate | Measure | Target |
 |---|---|---|
 | G1 | Features of the retired kinds (slab, section, outline trim, side addition) in a default run | None |
-| G2 | Face-kind agreement (decision 218): the share of the original's surface made by a kind of feature compatible with the rebuilt feature that explains it. SolidCraft names each face of an original by the feature that made it (`F2:side:l4`). Until T1 the runner reports the Jaccard index of feature-kind counts instead | At least 0.85 |
+| G2 | Face-kind agreement (decision 218): the share of the original's surface made by a kind of feature compatible with the rebuilt feature that explains it. SolidCraft names each face by the feature that made it (`F2:side:l4`); `golden/face_kinds.py` matches each face of the original with the rebuilt face on the same surface. Patterns and mirrors count as their seeds; every cut and hole is one kind; a cylinder primitive is an extrude or a revolve. The Jaccard index of kind counts is still reported beside it | At least 0.85 |
 | G3 | Feature count against the original's | At most 1.5 times, on every part |
 | G4 | Geometry: a match both ways (0.05 mm, volume within 0.1%), or with gaps no extra material | Every part |
 | G5 | Named key dimensions recovered | At least 70% |

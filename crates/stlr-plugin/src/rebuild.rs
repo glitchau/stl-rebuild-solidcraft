@@ -10,6 +10,7 @@ use stlr_core::index::Grid;
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
 use stlr_core::residual;
+use stlr_core::sample::{self, Held};
 use stlr_core::program;
 use stlr_core::revolve;
 
@@ -33,8 +34,6 @@ pub struct Settings {
     pub round_edges: bool,
     pub body_name: String,
     pub keep_reference: bool,
-    /// Leave sketches unconstrained; see [`crate::features::set_loose`].
-    pub loose_sketches: bool,
 }
 
 impl Settings {
@@ -51,8 +50,7 @@ impl Settings {
         };
         let keep_reference = params.get("keep_reference").and_then(Value::as_bool).unwrap_or(true);
         let round_edges = params.get("round_edges").and_then(Value::as_bool).unwrap_or(true);
-        let loose_sketches = params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false);
-        Ok(Settings { tolerance, round_edges, body_name, keep_reference, loose_sketches })
+        Ok(Settings { tolerance, round_edges, body_name, keep_reference })
     }
 }
 
@@ -93,7 +91,6 @@ pub fn round3(v: V3) -> V3 {
 pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
-        loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
         ..Intent::default()
     };
     if !crate::designer::legacy(params) {
@@ -102,9 +99,16 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
     run(params, intent, &Source::File)
 }
 
-/// How much of the STL's surface a reply's solid is off by (1: no solid).
+/// How far a reply's solid is off the STL, both ways (1: no solid): the largest of the STL's area
+/// beyond tolerance (its vertices measured), the STL's area whose stand-off points the solid holds
+/// on the wrong side, and the volume the two don't share over the STL's (an uncut slot shows only
+/// in the last two; decisions 216 and 221).
 fn off_share(reply: &Value) -> f64 {
-    reply["check"]["beyond_area"]["share"].as_f64().unwrap_or(1.0)
+    let check = &reply["check"];
+    let stl_side = check["beyond_area"]["share"].as_f64().unwrap_or(1.0);
+    let surface = check["both_ways"]["surface_off_share"].as_f64().unwrap_or(0.0);
+    let volume = check["both_ways"]["volume_off_share"].as_f64().unwrap_or(0.0);
+    stl_side.max(surface).max(volume).min(1.0)
 }
 
 /// Both pipelines, the better kept (decision 208): the designer tree, and when it isn't within
@@ -143,8 +147,8 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
     reply["compared"] = json!({"designer_off_percent": pct(designer), "routes_off_percent": routes.map(pct)});
     if let Some(notes) = reply["notes"].as_array_mut() {
         notes.push(json!(match (route, routes) {
-            ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off, against the designer tree's {}%", pct(r), pct(designer)),
-            (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off, against the routes' {}%", pct(designer), pct(r)),
+            ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off both ways, against the designer tree's {}%", pct(r), pct(designer)),
+            (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off both ways, against the routes' {}%", pct(designer), pct(r)),
             _ => "the designer tree is within tolerance".to_string(),
         }));
     }
@@ -164,7 +168,6 @@ pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
     let body = entries::mesh_body(params)?;
     let intent = Intent {
         round_edges: params.get("round_edges").and_then(Value::as_bool).unwrap_or(true),
-        loose_sketches: params.get("loose_sketches").and_then(Value::as_bool).unwrap_or(false),
         ..Intent::default()
     };
     if !crate::designer::legacy(params) {
@@ -206,21 +209,13 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
         settings.keep_reference = true;
     }
     settings.round_edges = intent.round_edges;
-    settings.loose_sketches = intent.loose_sketches;
     if let Some(n) = &intent.body_name {
         settings.body_name = n.clone();
     }
-    crate::features::set_loose(settings.loose_sketches);
     let tolerance = settings.tolerance;
     let mut reply = rebuild_with(params, settings, &intent, source)?;
     if let Some(o) = reply.as_object_mut() {
-        let loose = crate::features::loose();
-        o.insert("sketches".into(), json!(if loose { "unconstrained" } else { "constrained" }));
-        if loose && let Some(notes) = o.get_mut("notes").and_then(Value::as_array_mut) {
-            notes.push(json!(
-                "sketches are left unconstrained, as asked: use this only when the constrained rebuild is refused by SolidCraft's kernel (tangency-labs/solidcraft#22139)"
-            ));
-        }
+        o.insert("sketches".into(), json!("constrained"));
     }
     // Kept in the design, so the run can be read back and repeated.
     let saved = json!({
@@ -1466,7 +1461,9 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
     let area_of = |kind: Option<&str>| found.iter().filter(|r| kind.is_none_or(|k| r.kind() == k)).map(|r| r.area).sum::<f64>();
     let beyond_area = area_of(None) + 0.0; // an empty sum is -0.0
     let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
+    let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     Ok(json!({
+        "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {
             json!({
@@ -1489,6 +1486,39 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
         "regions": regions,
         "region_count": found.len(),
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
+    }))
+}
+
+/// Facets sampled for the two-sided comparison (two points each), volume points, and the most
+/// point-facet winding tests the volume points may cost.
+const BOTH_WAYS_FACETS: usize = 1500;
+const BOTH_WAYS_VOLUME: usize = 1000;
+const BOTH_WAYS_BUDGET: f64 = 1.5e8;
+
+/// The STL's test points (`stlr_core::sample`) classified against the body's exact faces: the
+/// comparison both ways that the vertex check misses (an uncut slot, a missing boss; decision 216).
+fn both_ways(mesh: &Mesh, body: &str, tolerance: f64, stl_volume: f64) -> Result<Value, PluginError> {
+    let points = sample::points(mesh, tolerance, BOTH_WAYS_FACETS, BOTH_WAYS_VOLUME, BOTH_WAYS_BUDGET);
+    let at: Vec<V3> = points.iter().map(|p| p.p).collect();
+    let classes = features::classify(body, &at).map_err(PluginError::Unsupported)?;
+    let held: Vec<Option<Held>> = classes
+        .iter()
+        .map(|c| match c.as_str() {
+            "inside" => Some(Held::Inside),
+            "outside" => Some(Held::Outside),
+            "on" => Some(Held::On),
+            _ => None,
+        })
+        .collect();
+    let c = sample::compare(&points, &held, stl_volume);
+    Ok(json!({
+        "points": points.len(),
+        "surface_off_share": c.surface_share,
+        "surface_missing_mm2": round_len(c.surface_missing),
+        "surface_extra_mm2": round_len(c.surface_extra),
+        "volume_missing_mm3": round_len(c.volume_missing),
+        "volume_extra_mm3": round_len(c.volume_extra),
+        "volume_off_share": c.volume_share,
     }))
 }
 

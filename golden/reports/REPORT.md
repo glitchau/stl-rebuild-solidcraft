@@ -10,154 +10,163 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 
 | Gate | Measure | Target | Result |
 |---|---|---|---|
-| G1 | No retired feature kinds (slab, section, trim, addition) | None, ever | **fails**: 86 of 105 parts |
-| G2 | Tree similarity (mean Jaccard of feature kinds) | 0.85 (M1a: 0.8 on the 74 built by extrusion) | 0.818 built by extrusion; 0.747 all |
-| G3 | Features at most 1.5 times the original's | Every part | 100 of 105 |
-| G4 | Geometry: no gap and a match, or with gaps no extra material | Every part | 92 of 105 |
-| G5 | Named key dimensions recovered | 70% | 67.9% |
-| G6 | Sketches fully defined | All | 105 of 105 parts |
-| G7 | Flex test passes | All | 101 of 105 parts |
+| G1 | No retired feature kinds (slab, section, trim, addition) | None, ever | **fails**: 84 of 100 parts |
+| G2 | Face-kind agreement: the original's area made by a compatible kind of feature (decision 218) | 0.85 | 0.905 over 100 parts; 84 at 0.85 or more |
+| G3 | Features at most 1.5 times the original's | Every part | 95 of 100 |
+| G4 | Geometry: no gap and a match, or with gaps no extra material | Every part | 90 of 100 |
+| G5 | Named key dimensions recovered | 70% | 66.6% |
+| G6 | Sketches fully defined | All | 100 of 100 parts |
+| G7 | Flex test passes | All | 96 of 100 parts |
+| G8 | Questions a run would ask (decision 220) | None | 0 |
 
-Parts with gaps: 2; failed runs: 3.
+Parts with gaps: 5; failed runs: 3.
 
 ## Gates by tier
 
-| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 tree similarity | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |
+| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 face kinds | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |
 |---|---|---|---|---|---|---|---|---|---|
-| A | 1–60 | small parts | 60 | 58 | 52 | 0.786 | 58 | 70.1% | 3.6 → 3.0 |
-| B | 61–80 | blends | 20 | 19 | 18 | 0.926 | 19 | 85.6% | 3.5 → 3.2 |
-| C | 81–96 | feature types | 16 | 13 | 14 | 0.666 | 13 | 69.9% | 4.2 → 4.5 |
-| D | 97–108 | hydroponic system, complex parts | 12 (3 failed) | 1 | 2 | 0.237 | 2 | 9.7% | 9.2 → 11.4 |
+| A | 1–60 | small parts | 58 | 56 | 50 | 0.947 | 56 | 69.1% | 3.7 → 2.9 |
+| B | 61–80 | blends | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 |
+| C | 81–96 | feature types | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 |
+| D | 97–108 | hydroponic system, complex parts | 12 (3 failed) | 1 | 5 | 0.463 | 5 | 13.2% | 9.2 → 9.8 |
+
+## On hold: waiting for SolidCraft fixes
+
+These parts fail because of a SolidCraft bug, which the plugin does not work around (decision 217). They are
+left out of the gates above until a release fixes the bug; `python -I golden/run.py --held` runs them again.
+
+| Part | SolidCraft issue | Since | Why | Last result |
+|---|---|---|---|---|
+| open-box | tangency-labs/solidcraft#28744 | 2026-12-10 | Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches. | match |
+| rect-tube | tangency-labs/solidcraft#28744 | 2026-12-10 | Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches. | match |
+| shelled-box | tangency-labs/solidcraft#28744 | 2026-12-10 | Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches. | match |
+| shelled-box-ribs | tangency-labs/solidcraft#28744 | 2026-12-10 | Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches. | match |
+| shelled-box-bosses | tangency-labs/solidcraft#28744 | 2026-12-10 | Its shell is kept as made on the timeline (decision 221). Until a release has #28744's fix (merged 9 Dec, after 0.59.0), the shell's face pick stays a fixed point, so the flex test fails when a size moves the face. The shape matches. | match |
 
 ## The set in numbers
 
 | Measure | Value |
 |---|---|
-| Match | 91 of 108 |
-| Tree similarity (mean Jaccard of feature kinds) | 0.747 |
-| Trees the same mix of kinds | 53 of 105 |
-| Named dimensions recovered (mean per part) | 67.9% |
-| Sketches at 0 degrees of freedom | 136 of 136 (100.0%) |
-| Flex test (+10% per parameter) passing | 536 of 542 (98.9%) |
+| Match | 86 of 108 |
+| Tree similarity (mean Jaccard of feature kinds) | 0.758 |
+| Trees the same mix of kinds | 50 of 100 |
+| Named dimensions recovered (mean per part) | 66.6% |
+| Sketches at 0 degrees of freedom | 132 of 132 (100.0%) |
+| Flex test (+10% per parameter) passing | 508 of 514 (98.8%) |
 | Slab fallback used | 0 |
-| Share of STL vertices beyond tolerance (mean, plugin's check) | 4.706% |
-| Share of STL surface beyond tolerance (mean; worst) | 3.473%; 87.099% |
-| p95 deviation (mean, plugin's check) | 0.2606 mm |
+| Share of STL vertices beyond tolerance (mean, plugin's check) | 5.204% |
+| Share of STL surface beyond tolerance (mean; worst) | 3.838%; 87.099% |
+| p95 deviation (mean, plugin's check) | 0.9713 mm |
 
-Tree: the Jaccard index of feature kinds, original against rebuilt. Dof 0: sketches fully
+G2: the share of the original's area made by a feature kind compatible with the rebuilt one (golden/face_kinds.py). Dof 0: sketches fully
 constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;
 Area: the share of its surface beyond tolerance, over every residual region.
 
-| Part | G1 | G2 tree | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Flex | Area | Time |
+| Part | G1 | G2 face kinds | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Flex | Area | Time |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mount-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 2 hole, 1 pattern, 1 fillet | 6/7 | 1/1 | 8/8 | 0.00% | 3.5 s |
-| l-bracket | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | -0.0000% | 1 extrude, 1 fillet, 4 hole → 1 extrude, 2 hole, 1 fillet | 7/7 | 1/1 | 8/8 | 0.00% | 2.6 s |
-| flanged-bushing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern, 1 chamfer | 3/7 | 0/0 | 6/6 | 0.00% | 3.0 s |
-| v-pulley | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/6 | 0/0 | 0/0 | 0.00% | 1.9 s |
-| stepped-shaft | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet, 1 chamfer | 4/8 | 0/0 | 8/8 | 0.00% | 2.8 s |
-| pillow-block | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 3 hole → 1 extrude, 2 hole | 3/8 | 1/1 | 3/3 | 0.00% | 2.0 s |
-| clamp-block | yes | 0.60 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 5/9 | 1/1 | 5/5 | 0.00% | 2.5 s |
-| hex-standoff | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 chamfer | 3/4 | 1/1 | 3/3 | 0.00% | 1.9 s |
-| slotted-link | yes | 0.40 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0000% | 2 extrude, 2 hole → 1 extrude, 1 cut, 1 hole | 6/6 | 2/2 | 6/6 | 0.00% | 2.1 s |
-| enclosure-lid | yes | 0.71 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 2 extrude, 1 fillet, 1 shell, 1 hole | 7/7 | 2/2 | 9/9 | 0.00% | 3.4 s |
-| u-channel | yes | 0.62 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0000% | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 1 extrude, 2 cut, 1 hole, 1 pattern, 1 fillet | 9/9 | 3/3 | 12/12 | 0.00% | 5.3 s |
-| ribbed-tray | **no** | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 4 extrude, 1 cut → 7 extrude | 2/6 | 7/7 | 7/7 | 0.00% | 2.8 s |
-| rail-frame | **no** | 0.43 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 3 extrude, 3 rail, 1 window → 3 extrude | 1/8 | 3/3 | 3/3 | 0.00% | 4.4 s |
-| arch-rack | **no** | 0.38 | yes | **no** | 0 | differs | outside tolerance | 1.2047 mm | +0.0740% | 3 extrude, 6 post, 3 rail → 5 extrude, 1 outline trim | 0/7 | 5/5 | 4/5 | 0.53% | 29.3 s |
-| star-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | -0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1/1 | 2/2 | 0.00% | 1.5 s |
-| keyhole-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0088 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 5/6 | 2/2 | 4/4 | 0.00% | 1.9 s |
-| countersunk-strip | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 6/6 | 1/1 | 6/6 | 0.00% | 3.0 s |
-| pocket-island | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 pocket, 1 boss → 1 extrude, 1 cut | 4/5 | 2/2 | 6/6 | 0.00% | 1.7 s |
-| stepped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 3/3 | 1/1 | 7/7 | 0.00% | 1.3 s |
-| t-slot-block | yes | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | -0.0000% | 1 extrude, 1 cut, 2 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 11/11 | 0.00% | 2.2 s |
-| dovetail-slide | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 1 hole | 2/5 | 1/1 | 2/2 | 0.00% | 1.7 s |
-| gusset-angle | **no** | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude → 3 extrude | 2/4 | 3/3 | 3/3 | 0.00% | 1.6 s |
-| cross-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern, 1 fillet | 4/5 | 1/1 | 9/9 | 0.00% | 3.0 s |
-| washer | yes | 0.25 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | +0.0000% | 1 revolve, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 1.8 s |
-| flatted-spacer | yes | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0090 mm | +0.0000% | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 3/4 | 1/1 | 4/4 | 0.00% | 2.0 s |
-| domed-knob | yes | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0000% | 1 revolve, 1 hole → 1 revolve | 0/5 | 0/0 | 0/0 | 0.00% | 1.8 s |
-| keyed-pulley | **no** | 1.00 | yes | **no** | 0 | differs | outside tolerance | 0.3601 mm | +0.0040% | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1/1 | 0/0 | 0.00% | 4.3 s |
-| keyed-shaft | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 extrude, 1 pocket, 2 chamfer → 1 extrude, 1 cut, 1 chamfer | 6/6 | 2/2 | 6/6 | 0.00% | 2.1 s |
-| hex-bolt-blank | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 2 extrude, 1 chamfer → 2 extrude, 1 chamfer | 4/5 | 2/2 | 4/4 | 0.00% | 1.9 s |
-| flanged-pipe | yes | 0.22 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 3 extrude, 3 hole, 2 pattern → 1 revolve, 1 hole, 1 pattern | 4/6 | 0/0 | 6/6 | 0.00% | 3.6 s |
-| funnel | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | -0.0000% | 1 revolve → 1 revolve | 0/5 | 1/1 | 0/0 | 0.00% | 57.3 s |
-| round-end-pin | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/4 | 0/0 | 0/0 | 0.00% | 1.8 s |
-| open-box | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0088 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell → 1 extrude, 1 fillet, 1 shell | 5/5 | 1/1 | 5/5 | 0.00% | 3.3 s |
-| drafted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 hole → 2 extrude, 1 hole | 6/6 | 2/2 | 7/7 | 0.00% | 2.5 s |
-| chamfered-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 2/2 | 1/1 | 4/4 | 0.00% | 1.5 s |
-| filleted-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/2 | 1/1 | 4/4 | 0.00% | 3.0 s |
-| hinge-leaf | **no** | 0.60 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 3/3 | 4/4 | 0.00% | 3.6 s |
-| bearing-housing | yes | 0.60 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 3 hole → 1 extrude, 2 hole | 4/7 | 1/1 | 3/3 | 0.00% | 2.1 s |
+| mount-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 2 hole, 1 pattern, 1 fillet | 6/7 | 1/1 | 8/8 | 0.00% | 4.1 s |
+| l-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | -0.0000% | 1 extrude, 1 fillet, 4 hole → 1 extrude, 2 hole, 1 fillet | 7/7 | 1/1 | 8/8 | 0.00% | 3.0 s |
+| flanged-bushing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern, 1 chamfer | 3/7 | 0/0 | 6/6 | 0.00% | 3.9 s |
+| v-pulley | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/6 | 0/0 | 0/0 | 0.00% | 3.1 s |
+| stepped-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet, 1 chamfer | 4/8 | 0/0 | 8/8 | 0.00% | 3.6 s |
+| pillow-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 3 hole → 1 extrude, 2 hole | 3/8 | 1/1 | 3/3 | 0.00% | 2.5 s |
+| clamp-block | yes | 0.84 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 5/9 | 1/1 | 5/5 | 0.00% | 3.3 s |
+| hex-standoff | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 chamfer | 3/4 | 1/1 | 3/3 | 0.00% | 2.4 s |
+| slotted-link | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0000% | 2 extrude, 2 hole → 1 extrude, 1 cut, 1 hole | 6/6 | 2/2 | 6/6 | 0.00% | 2.4 s |
+| enclosure-lid | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 2 extrude, 1 fillet, 1 shell, 1 hole | 7/7 | 2/2 | 9/9 | 0.00% | 4.0 s |
+| u-channel | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0000% | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 1 extrude, 2 cut, 1 hole, 1 pattern, 1 fillet | 9/9 | 3/3 | 12/12 | 0.00% | 6.1 s |
+| ribbed-tray | **no** | 0.98 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 4 extrude, 1 cut → 7 extrude | 2/6 | 7/7 | 7/7 | 0.00% | 3.0 s |
+| rail-frame | **no** | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 3 extrude, 3 rail, 1 window → 3 extrude | 1/8 | 3/3 | 3/3 | 0.00% | 6.1 s |
+| arch-rack | **no** | 0.87 | yes | **no** | 0 | differs | outside tolerance | 1.2047 mm | +0.0740% | 3 extrude, 6 post, 3 rail → 5 extrude, 1 outline trim | 0/7 | 5/5 | 4/5 | 0.53% | 36.8 s |
+| star-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | -0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1/1 | 2/2 | 0.00% | 1.7 s |
+| keyhole-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0088 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 5/6 | 2/2 | 4/4 | 0.00% | 2.0 s |
+| countersunk-strip | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 6/6 | 1/1 | 6/6 | 0.00% | 3.5 s |
+| pocket-island | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 pocket, 1 boss → 1 extrude, 1 cut | 4/5 | 2/2 | 6/6 | 0.00% | 1.7 s |
+| stepped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 3/3 | 1/1 | 7/7 | 0.00% | 1.4 s |
+| t-slot-block | yes | 0.74 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | -0.0000% | 1 extrude, 1 cut, 2 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 11/11 | 0.00% | 2.5 s |
+| dovetail-slide | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 1 hole | 2/5 | 1/1 | 2/2 | 0.00% | 2.1 s |
+| gusset-angle | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude → 3 extrude | 2/4 | 3/3 | 3/3 | 0.00% | 1.6 s |
+| cross-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern, 1 fillet | 4/5 | 1/1 | 9/9 | 0.00% | 3.4 s |
+| washer | yes | 0.04 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | +0.0000% | 1 revolve, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 2.2 s |
+| flatted-spacer | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0090 mm | +0.0000% | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 3/4 | 1/1 | 4/4 | 0.00% | 2.7 s |
+| domed-knob | yes | 0.93 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0000% | 1 revolve, 1 hole → 1 revolve | 0/5 | 0/0 | 0/0 | 0.00% | 3.5 s |
+| keyed-pulley | **no** | 1.00 | yes | **no** | 0 | differs | outside tolerance | 0.6000 mm | +0.0097% | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1/1 | 0/0 | 0.00% | 4.8 s |
+| keyed-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 extrude, 1 pocket, 2 chamfer → 1 extrude, 1 cut, 1 chamfer | 6/6 | 2/2 | 6/6 | 0.00% | 3.3 s |
+| hex-bolt-blank | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 2 extrude, 1 chamfer → 2 extrude, 1 chamfer | 4/5 | 2/2 | 4/4 | 0.00% | 2.3 s |
+| flanged-pipe | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 3 extrude, 3 hole, 2 pattern → 1 revolve, 1 hole, 1 pattern | 4/6 | 0/0 | 6/6 | 0.00% | 4.6 s |
+| funnel | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | -0.0000% | 1 revolve → 1 revolve | 0/5 | 1/1 | 0/0 | 0.00% | 49.2 s |
+| round-end-pin | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/4 | 0/0 | 0/0 | 0.00% | 3.1 s |
+| drafted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 hole → 2 extrude, 1 hole | 6/6 | 2/2 | 7/7 | 0.00% | 2.9 s |
+| chamfered-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 2/2 | 1/1 | 4/4 | 0.00% | 1.6 s |
+| filleted-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/2 | 1/1 | 4/4 | 0.00% | 5.4 s |
+| hinge-leaf | **no** | 0.97 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 hole | 3/6 | 3/3 | 4/4 | 0.00% | 4.9 s |
+| bearing-housing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 3 hole → 1 extrude, 2 hole | 4/7 | 1/1 | 3/3 | 0.00% | 2.5 s |
 | lattice-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 pocket, 1 pattern → 1 extrude, 1 cut, 1 pattern | 4/4 | 2/2 | 7/7 | 0.00% | 1.9 s |
-| slotted-disc | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 cut, 1 pattern, 1 hole | 5/5 | 2/2 | 5/5 | 0.00% | 2.5 s |
-| cable-clip | yes | 0.40 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 1/1 | 2/2 | 0.00% | 1.7 s |
-| corner-bracket | yes | 0.57 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 3 extrude, 3 hole → 1 extrude, 1 cut, 3 hole | 2/3 | 2/2 | 9/9 | 0.00% | 2.3 s |
-| cross-drilled | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 2 hole | 3/3 | 1/1 | 4/4 | 0.00% | 2.8 s |
-| wedge | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1/1 | 3/3 | 0.00% | 1.5 s |
-| rect-tube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell → 1 extrude, 1 fillet, 1 shell | 5/5 | 1/1 | 5/5 | 0.00% | 3.5 s |
-| grooved-standoff | yes | 0.40 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 revolve, 2 chamfer, 2 hole → 1 revolve, 1 chamfer | 3/6 | 0/0 | 8/8 | 0.00% | 2.9 s |
-| u-handle | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole → 1 extrude, 1 hole, 1 fillet | 4/6 | 1/1 | 11/11 | 0.00% | 2.4 s |
-| snap-hook | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 1/5 | 1/1 | 1/1 | 0.00% | 1.3 s |
-| heat-sink | yes | 0.33 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 pattern → 1 extrude | 5/6 | 1/1 | 12/12 | 0.00% | 1.8 s |
-| sloped-block | **no** | 0.20 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer, 1 pocket → 3 extrude | 0/5 | 3/3 | 3/3 | 0.00% | 1.5 s |
-| round-top-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0075 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 3/5 | 0.00% | 2.3 s |
+| slotted-disc | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 cut, 1 pattern, 1 hole | 5/5 | 2/2 | 5/5 | 0.00% | 3.4 s |
+| cable-clip | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 1/1 | 2/2 | 0.00% | 2.1 s |
+| corner-bracket | yes | 0.61 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 3 extrude, 3 hole → 1 extrude, 1 cut, 3 hole | 2/3 | 2/2 | 9/9 | 0.00% | 2.4 s |
+| cross-drilled | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 2 hole | 3/3 | 1/1 | 4/4 | 0.00% | 4.2 s |
+| wedge | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1/1 | 3/3 | 0.00% | 1.7 s |
+| grooved-standoff | yes | 0.82 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 revolve, 2 chamfer, 2 hole → 1 revolve, 1 chamfer | 3/6 | 0/0 | 8/8 | 0.00% | 3.7 s |
+| u-handle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole → 1 extrude, 1 hole, 1 fillet | 4/6 | 1/1 | 11/11 | 0.00% | 2.5 s |
+| snap-hook | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 1/5 | 1/1 | 1/1 | 0.00% | 1.2 s |
+| heat-sink | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 pattern → 1 extrude | 5/6 | 1/1 | 12/12 | 0.00% | 1.9 s |
+| sloped-block | **no** | 0.85 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer, 1 pocket → 3 extrude | 0/5 | 3/3 | 3/3 | 0.00% | 1.5 s |
+| round-top-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0075 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 3/5 | 0.00% | 3.0 s |
 | chamfer-top-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 1.4 s |
-| filleted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 2 fillet → 2 extrude, 2 fillet | 6/6 | 2/2 | 7/7 | 0.00% | 2.2 s |
-| chamfered-holes | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 hole, 1 pattern, 1 chamfer | 5/5 | 1/1 | 7/7 | 0.00% | 2.8 s |
-| two-distance-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 1.4 s |
-| filleted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 cut, 2 fillet | 6/6 | 2/2 | 8/8 | 0.00% | 4.2 s |
-| round-and-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 1.6 s |
-| bent-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 7/7 | 0.00% | 1.9 s |
-| rounded-slot | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0063 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 6/6 | 2/2 | 6/6 | 0.00% | 2.1 s |
-| round-puck | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 2.1 s |
-| block-round-then-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0006 mm | -0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 2.3 s |
-| block-chamfer-then-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 chamfer, 1 fillet → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 2.1 s |
-| block-all-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 4/4 | 1/1 | 4/4 | 0.00% | 2.9 s |
+| filleted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 2 fillet → 2 extrude, 2 fillet | 6/6 | 2/2 | 7/7 | 0.00% | 2.7 s |
+| chamfered-holes | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 hole, 1 pattern, 1 chamfer | 5/5 | 1/1 | 7/7 | 0.00% | 3.3 s |
+| two-distance-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 1.3 s |
+| filleted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 cut, 2 fillet | 6/6 | 2/2 | 8/8 | 0.00% | 4.3 s |
+| round-and-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 1.7 s |
+| bent-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 7/7 | 0.00% | 2.1 s |
+| rounded-slot | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0063 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 6/6 | 2/2 | 6/6 | 0.00% | 2.4 s |
+| round-puck | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 3.5 s |
+| block-round-then-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0006 mm | -0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 2.6 s |
+| block-chamfer-then-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 chamfer, 1 fillet → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 2.3 s |
+| block-all-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 4/4 | 1/1 | 4/4 | 0.00% | 4.2 s |
 | block-all-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 4/4 | 0.00% | 1.5 s |
-| block-three-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | +0.0000% | 1 extrude, 2 fillet, 1 chamfer → 1 extrude, 2 fillet, 1 chamfer | 6/6 | 1/1 | 6/6 | 0.00% | 3.2 s |
-| block-setback-corners | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 edge round | 3/5 | 1/1 | 3/3 | 0.00% | 55.7 s |
-| block-variable-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 5/5 | 1/1 | 5/5 | 0.00% | 1.9 s |
-| pocket-floor-and-rim | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet, 1 chamfer → 1 extrude, 1 cut, 2 fillet, 1 chamfer | 9/9 | 2/2 | 7/9 | 0.00% | 6.7 s |
-| boss-fillet-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | -0.0000% | 2 extrude, 1 fillet, 1 chamfer → 2 extrude, 1 fillet, 1 chamfer | 6/6 | 2/2 | 7/7 | 0.00% | 2.1 s |
-| turned-pin-blends | yes | 0.80 | yes | yes | 0 | **match** | within tolerance | 0.0084 mm | +0.0000% | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet, 1 chamfer | 6/9 | 0/0 | 10/10 | 0.00% | 3.8 s |
-| l-bracket-blends | yes | 0.71 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 fillet, 2 hole, 1 chamfer → 1 extrude, 1 hole, 2 fillet, 1 chamfer | 8/8 | 1/1 | 9/9 | 0.00% | 2.9 s |
-| slot-round-and-chamfer | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet, 1 chamfer → 1 extrude, 1 cut, 1 fillet, 1 chamfer | 6/7 | 2/2 | 7/7 | 0.00% | 2.5 s |
-| star-plate-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 3/5 | 1/1 | 3/3 | 0.00% | 3.4 s |
+| block-three-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | +0.0000% | 1 extrude, 2 fillet, 1 chamfer → 1 extrude, 2 fillet, 1 chamfer | 6/6 | 1/1 | 6/6 | 0.00% | 3.8 s |
+| block-setback-corners | **no** | 0.90 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 edge round | 3/5 | 1/1 | 3/3 | 0.00% | 349.2 s |
+| block-variable-round | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 5/5 | 1/1 | 5/5 | 0.00% | 2.1 s |
+| pocket-floor-and-rim | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet, 1 chamfer → 1 extrude, 1 cut, 2 fillet, 1 chamfer | 9/9 | 2/2 | 7/9 | 0.00% | 6.8 s |
+| boss-fillet-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | -0.0000% | 2 extrude, 1 fillet, 1 chamfer → 2 extrude, 1 fillet, 1 chamfer | 6/6 | 2/2 | 7/7 | 0.00% | 2.4 s |
+| turned-pin-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0084 mm | +0.0000% | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet, 1 chamfer | 6/9 | 0/0 | 10/10 | 0.00% | 4.6 s |
+| l-bracket-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 fillet, 2 hole, 1 chamfer → 1 extrude, 1 hole, 2 fillet, 1 chamfer | 8/8 | 1/1 | 9/9 | 0.00% | 3.1 s |
+| slot-round-and-chamfer | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet, 1 chamfer → 1 extrude, 1 cut, 1 fillet, 1 chamfer | 6/7 | 2/2 | 7/7 | 0.00% | 2.8 s |
+| star-plate-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 3/5 | 1/1 | 3/3 | 0.00% | 4.0 s |
 | angle-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0081 mm | +0.0025% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 1.3 s |
-| hex-cone-chamfer | **no** | 0.50 | yes | **no** | 0 | differs | outside tolerance | 0.7760 mm | +0.1847% | 1 extrude, 1 revolve → 1 extrude | 1/3 | 1/1 | 1/1 | 0.70% | 1.8 s |
-| ridge-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0019 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/5 | 1/1 | 2/2 | 0.00% | 1.3 s |
-| t-slot-inside-rounds | yes | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 cut, 1 fillet → 1 extrude, 1 fillet | 4/6 | 1/1 | 10/10 | 0.00% | 2.2 s |
-| patterned-filleted-bosses | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 fillet, 1 pattern → 2 extrude, 1 pattern, 1 fillet | 8/8 | 2/2 | 8/8 | 0.00% | 3.1 s |
+| hex-cone-chamfer | **no** | 0.98 | yes | **no** | 0 | differs | outside tolerance | 0.7760 mm | +0.1847% | 1 extrude, 1 revolve → 1 extrude | 1/3 | 1/1 | 1/1 | 0.70% | 2.0 s |
+| ridge-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0019 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/5 | 1/1 | 2/2 | 0.00% | 1.5 s |
+| t-slot-inside-rounds | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 cut, 1 fillet → 1 extrude, 1 fillet | 4/6 | 1/1 | 10/10 | 0.00% | 2.5 s |
+| patterned-filleted-bosses | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 fillet, 1 pattern → 2 extrude, 1 pattern, 1 fillet | 8/8 | 2/2 | 8/8 | 0.00% | 3.5 s |
 | alternating-top-edges | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 5/5 | 0.00% | 2.1 s |
-| cover-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | +0.0000% | 1 extrude, 2 fillet, 1 hole, 1 pattern, 2 chamfer → 1 extrude, 1 hole, 1 pattern, 2 fillet, 2 chamfer | 9/9 | 1/1 | 10/10 | 0.00% | 8.9 s |
-| drafted-block-foot-fillet | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0000% | 2 extrude, 1 draft, 1 fillet → 2 extrude, 1 fillet | 8/8 | 2/2 | 8/8 | 0.00% | 2.3 s |
-| drafted-pocket | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 1 draft → 1 extrude, 1 cut | 7/7 | 2/2 | 7/7 | 0.00% | 1.5 s |
-| shelled-box | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0076 mm | +0.0000% | 1 extrude, 2 fillet, 1 shell → 1 extrude, 2 fillet, 1 shell | 6/6 | 1/1 | 6/6 | 0.00% | 4.7 s |
-| shelled-box-ribs | yes | 0.83 | yes | yes | 0 | **match** | within tolerance | 0.0038 mm | -0.0000% | 3 extrude, 2 fillet, 1 shell → 2 extrude, 2 fillet, 1 shell | 8/8 | 2/2 | 9/9 | 0.00% | 5.2 s |
-| shelled-box-bosses | yes | 0.43 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 5 extrude, 2 fillet, 1 shell, 4 hole → 2 extrude, 2 fillet, 1 shell, 2 pattern, 1 hole | 10/10 | 2/2 | 12/12 | 0.00% | 8.7 s |
-| hole-stacks | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 5 hole → 1 extrude, 5 hole | 8/8 | 1/1 | 12/12 | 0.00% | 4.5 s |
-| tapped-hole-m6 | **no** | 0.06 | **no** | **no** | 0 | differs | outside tolerance | 2.1286 mm | +0.0940% | 1 extrude, 1 tapped hole → 16 extrude | 0/2 | 0/0 | 0/0 | 4.68% | 11.3 s |
-| threaded-rod-m10 | **no** | 0.11 | **no** | **no** | 0 | differs | outside tolerance | 4.1834 mm | -49.9848% | 1 extrude, 1 thread → 8 extrude | 0/2 | 0/0 | 0/0 | 87.10% | 34.7 s |
-| partial-bolt-circle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 4/6 | 1/1 | 4/4 | 0.00% | 2.5 s |
-| slot-row | yes | 0.60 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 extrude, 3 cut, 1 pattern → 1 extrude, 1 cut, 1 pattern | 6/7 | 2/2 | 6/6 | 0.00% | 2.3 s |
-| mirrored-bracket | yes | 0.50 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 hole, 1 mirror → 1 extrude, 1 hole | 4/6 | 1/1 | 7/7 | 0.00% | 1.9 s |
-| flange-oring-groove | yes | 0.29 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 3 extrude, 2 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern | 3/9 | 0/0 | 6/6 | 0.00% | 3.2 s |
-| shaft-circlip-groove | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve, 1 chamfer → 1 revolve, 1 chamfer | 3/6 | 0/0 | 6/6 | 0.00% | 2.4 s |
-| bore-keyway-chamfered | yes | 0.75 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 hole, 1 cut, 1 chamfer → 1 extrude, 1 cut, 1 chamfer | 3/6 | 2/2 | 3/3 | 0.00% | 2.2 s |
-| side-step | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 cut, 1 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 6/6 | 0.00% | 1.7 s |
-| boss-on-slope | yes | 1.00 | yes | **no** | 0 | differs | outside tolerance | 5.9920 mm | -0.0000% | 2 extrude → 2 extrude | 4/6 | 2/2 | 3/3 | 0.00% | 2.6 s |
-| tower-segment-ports | **no** | 0.04 | yes | **no** | 0 | differs | outside tolerance | 11.3123 mm | -13.0224% | 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer → 15 extrude | 0/17 | 0/0 | 0/0 | 49.53% | 15.1 s |
-| three-way-hub | **no** | 0.04 | yes | **no** | 0 | differs | outside tolerance | 26.7654 mm | +65.6458% | 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer → 16 extrude | 0/19 | 0/0 | 0/0 | 56.34% | 14.5 s |
-| funnel-spoked | **no** | 0.27 | yes | **no** | 0 | differs | outside tolerance | 3.4886 mm | +5.3717% | 3 revolve, 1 extrude, 3 pattern, 1 chamfer → 1 revolve, 1 bridge (section across the axis), 1 chamfer, 1 lug (partial revolve), 1 circular pattern, 1 outline trim | 2/23 | 1/1 | 2/2 | 0.73% | 32.0 s |
-| strainer-perforated | yes | 0.59 | yes | yes | 3 | differs | outside tolerance | 1.5094 mm | -1.3981% | 4 revolve, 4 hole, 6 pattern, 1 cut, 1 chamfer → 3 revolve, 4 pattern, 2 cut, 1 hole, 1 chamfer | 4/26 | 2/2 | 6/6 | 1.61% | 77.7 s |
-| end-cap-drain | | | | | | **failed** | end-cap-drain: FAILED error: step 1 (plugin.run): STL Rebuild: command solid.hole failed: invalid parameters for `solid. | | | | | | | | 3.3 s |
-| elbow-90-bayonet | **no** | 0.04 | **no** | **no** | 0 | differs | outside tolerance | 27.4517 mm | +26.7730% | 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer → 18 extrude | 0/14 | 0/0 | 0/0 | 71.70% | 10.1 s |
-| reducer-coupler | | | | | | **failed** | reducer-coupler: FAILED error: step 1 (plugin.run): STL Rebuild: command sketch.fit_curves_to_section failed: invalid pa | | | | | | | | 29.4 s |
-| pump-impeller | yes | 0.67 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 revolve, 1 extrude, 2 pattern, 1 hole, 1 cut, 1 chamfer → 3 extrude, 2 pattern, 1 cut, 1 hole, 1 chamfer | 6/12 | 4/4 | 6/7 | 0.00% | 4.2 s |
-| bulkhead-fitting | **no** | 0.07 | **no** | **no** | 0 | differs | outside tolerance | 5.2168 mm | -47.4170% | 1 extrude, 2 revolve, 1 hole, 1 thread, 1 chamfer → 10 extrude | 0/12 | 0/0 | 0/0 | 56.68% | 18.4 s |
-| gland-nut | **no** | 0.05 | **no** | **no** | 0 | differs | outside tolerance | 0.9231 mm | -6.2296% | 1 extrude, 2 revolve, 1 tapped hole, 1 cut, 1 pattern, 1 chamfer → 16 extrude | 0/10 | 0/0 | 0/0 | 35.08% | 13.6 s |
-| net-cup | **no** | 0.38 | yes | **no** | 0 | differs | outside tolerance | 2.0017 mm | +24.0282% | 1 revolve, 1 fillet, 1 chamfer, 2 cut, 2 pattern, 1 hole → 1 revolve, 1 fillet, 1 chamfer | 2/15 | 1/1 | 2/2 | 0.00% | 73.7 s |
-| sensor-lid | | | | | | **failed** | sensor-lid: FAILED SmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature  | | | | | | | | 9.8 s |
+| cover-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | +0.0000% | 1 extrude, 2 fillet, 1 hole, 1 pattern, 2 chamfer → 1 extrude, 1 hole, 1 pattern, 2 fillet, 2 chamfer | 9/9 | 1/1 | 10/10 | 0.00% | 9.5 s |
+| drafted-block-foot-fillet | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0000% | 2 extrude, 1 draft, 1 fillet → 2 extrude, 1 fillet | 8/8 | 2/2 | 8/8 | 0.00% | 2.4 s |
+| drafted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 1 draft → 1 extrude, 1 cut | 7/7 | 2/2 | 7/7 | 0.00% | 1.4 s |
+| hole-stacks | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 5 hole → 1 extrude, 5 hole | 8/8 | 1/1 | 12/12 | 0.00% | 4.7 s |
+| tapped-hole-m6 | **no** | 0.94 | **no** | **no** | 0 | differs | outside tolerance | 2.1286 mm | +0.0940% | 1 extrude, 1 tapped hole → 16 extrude | 0/2 | 0/0 | 0/0 | 4.68% | 10.9 s |
+| threaded-rod-m10 | **no** | 0.12 | **no** | **no** | 0 | differs | outside tolerance | 4.1834 mm | -49.9848% | 1 extrude, 1 thread → 8 extrude | 0/2 | 0/0 | 0/0 | 87.10% | 32.4 s |
+| partial-bolt-circle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 4/6 | 1/1 | 4/4 | 0.00% | 2.6 s |
+| slot-row | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 extrude, 3 cut, 1 pattern → 1 extrude, 1 cut, 1 pattern | 6/7 | 2/2 | 6/6 | 0.00% | 2.7 s |
+| mirrored-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 hole, 1 mirror → 1 extrude, 1 hole | 4/6 | 1/1 | 7/7 | 0.00% | 2.0 s |
+| flange-oring-groove | yes | 0.86 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 3 extrude, 2 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern | 3/9 | 0/0 | 6/6 | 0.00% | 4.0 s |
+| shaft-circlip-groove | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve, 1 chamfer → 1 revolve, 1 chamfer | 3/6 | 0/0 | 6/6 | 0.00% | 2.9 s |
+| bore-keyway-chamfered | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 hole, 1 cut, 1 chamfer → 1 extrude, 1 cut, 1 chamfer | 3/6 | 2/2 | 3/3 | 0.00% | 2.8 s |
+| side-step | yes | 0.88 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 cut, 1 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 6/6 | 0.00% | 1.8 s |
+| boss-on-slope | yes | 1.00 | yes | **no** | 0 | differs | outside tolerance | 5.9920 mm | -0.0000% | 2 extrude → 2 extrude | 4/6 | 2/2 | 3/3 | 0.00% | 3.1 s |
+| tower-segment-ports | yes | 0.25 | yes | yes | 8 | differs | outside tolerance | 43.5446 mm | -38.2727% | 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer → 2 revolve, 3 pattern, 2 cut, 1 chamfer | 2/17 | 2/2 | 4/4 | 51.79% | 20.2 s |
+| three-way-hub | yes | 0.16 | yes | yes | 7 | differs | outside tolerance | 50.6153 mm | -46.3036% | 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer → 2 revolve, 3 pattern, 2 cut, 1 chamfer | 2/19 | 2/2 | 4/4 | 67.85% | 18.7 s |
+| funnel-spoked | yes | 0.94 | yes | yes | 1 | differs | outside tolerance | 9.0057 mm | -5.0915% | 3 revolve, 1 extrude, 3 pattern, 1 chamfer → 3 revolve, 2 pattern, 1 chamfer | 4/23 | 0/0 | 3/3 | 6.13% | 31.7 s |
+| strainer-perforated | yes | 1.00 | yes | yes | 3 | differs | outside tolerance | 1.5094 mm | -1.3981% | 4 revolve, 4 hole, 6 pattern, 1 cut, 1 chamfer → 3 revolve, 4 pattern, 2 cut, 1 hole, 1 chamfer | 4/26 | 2/2 | 6/6 | 1.61% | 68.7 s |
+| end-cap-drain | | | | | | **failed** | end-cap-drain: FAILED error: step 1 (plugin.run): STL Rebuild: command solid.hole failed: invalid parameters for `solid. | | | | | | | | 3.1 s |
+| elbow-90-bayonet | **no** | 0.01 | **no** | **no** | 0 | differs | outside tolerance | 27.4517 mm | +26.7730% | 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer → 18 extrude | 0/14 | 0/0 | 0/0 | 71.70% | 12.7 s |
+| reducer-coupler | | | | | | **failed** | reducer-coupler: FAILED error: step 1 (plugin.run): STL Rebuild: command sketch.fit_curves_to_section failed: invalid pa | | | | | | | | 23.0 s |
+| pump-impeller | yes | 0.36 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 revolve, 1 extrude, 2 pattern, 1 hole, 1 cut, 1 chamfer → 3 extrude, 2 pattern, 1 cut, 1 hole, 1 chamfer | 6/12 | 4/4 | 6/7 | 0.00% | 4.9 s |
+| bulkhead-fitting | **no** | 0.24 | **no** | **no** | 0 | differs | outside tolerance | 5.2168 mm | -47.4170% | 1 extrude, 2 revolve, 1 hole, 1 thread, 1 chamfer → 10 extrude | 0/12 | 0/0 | 0/0 | 56.68% | 21.4 s |
+| gland-nut | **no** | 0.31 | **no** | **no** | 0 | differs | outside tolerance | 0.9231 mm | -6.2296% | 1 extrude, 2 revolve, 1 tapped hole, 1 cut, 1 pattern, 1 chamfer → 16 extrude | 0/10 | 0/0 | 0/0 | 35.08% | 14.6 s |
+| net-cup | **no** | 0.90 | yes | **no** | 0 | differs | outside tolerance | 2.0017 mm | +24.0282% | 1 revolve, 1 fillet, 1 chamfer, 2 cut, 2 pattern, 1 hole → 1 revolve, 1 fillet, 1 chamfer | 2/15 | 1/1 | 2/2 | 0.00% | 60.3 s |
+| sensor-lid | | | | | | **failed** | sensor-lid: FAILED SmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature  | | | | | | | | 9.6 s |
 
 ## Each part
 
@@ -326,7 +335,7 @@ base plate with three cross ribs, each with a V notch cut from the top.
 - Features: original 4 extrude, 1 cut; rebuilt Base, Extrude 2, Extrude 3, Extrude 4, Extrude 5, Extrude 6, Extrude 7
 - Dimensions: tray_length 100 → **not found**; tray_width 60 → **not found**; base_thickness 4 → base_height; rib_thickness 4 → base_height; rib_height 30 → **not found**; notch_depth 18 → **not found**
 - Flex test: 7/7 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 45.11%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 210.65%
 
 ### rail-frame
 
@@ -340,7 +349,7 @@ base plate and two walls with windows, joined by three round rails across their 
 - Features: original 3 extrude, 3 rail, 1 window; rebuilt Base, Extrude 2, Extrude 3
 - Dimensions: frame_width 60 → **not found**; frame_length 100 → **not found**; base_thickness 5 → **not found**; wall_thickness 4 → base_height; wall_height 40 → **not found**; rail_diameter 6 → **not found**; window_length 20 → **not found**; window_height 18 → **not found**
 - Flex test: 3/3 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 52.68%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 56.52%
 
 ### arch-rack
 
@@ -354,7 +363,7 @@ U channel with three arches of round bars (posts and a top rail) standing on its
 - Features: original 3 extrude, 6 post, 3 rail; rebuilt Base, Extrude 2, Extrude 3, Extrude 4, Extrude 5, Z trim 1
 - Dimensions: channel_width 80 → **not found**; channel_length 100 → **not found**; base_thickness 4 → **not found**; wall_thickness 6 → **not found**; wall_height 20 → **not found**; bar_diameter 6 → **not found**; arch_height 60 → **not found**
 - Flex test: 4/5 ok (failed: extrude_2_height +10%)
-- Notes: built from the X side first / Z addition 1 was left out: none of its sketch's 43 region(s) is one to add (largest: 28.204 mm2 at [-36.999701678177146,49.99957338211773]; 28.204 mm2 at [-36.999699954760885,19.999574006368377]; 28.204 mm2 at [-36.999700088692165,79.99957430843584]) / Z addition 2 was left out: none of its sketch's 21 region(s) is one to add (largest: 434.358 mm2 at [-0.0002839801843317668,49.99942387469312]; 434.358 mm2 at [-0.000284217577944211,19.999424388336696]; 434.358 mm2 at [-0.00028398036396901387,79.99942401097769]) / Z trim 2 was left out: none of its sketch's 21 region(s) is one to cut (largest: 434.358 mm2 at [-0.0002839801843317668,49.99942387469312]; 434.358 mm2 at [-0.000284217577944211,19.999424388336696]; 434.358 mm2 at [-0.00028398036396901387,79.99942401097769]) / 1 outline trim(s) from the Z side / 72 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [-34.0, 77.030502, 58.527288], [-34.0, 47.030502, 58.527288], [-34.0, 17.030502, 58.527288], [34.0, 22.965387, 58.51344], [34.0, 52.965387, 58.51344], …) / the R3 round on 12 edge(s) could not be made: not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (40.000, 17.060, 58.741): one blend runs inside the band another takes off a face they share / still off the STL: 0.53% of its surface (172 mm²) is beyond the tolerance, in 197 region(s); the largest: material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 22.0, 58.8); material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 52.0, 58.8); material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 82.0, 58.8) / built by the routes (turned, extrusions, sides, sections): 0.53% of the STL's surface off, against the designer tree's 21.76%
+- Notes: built from the X side first / Z addition 1 was left out: none of its sketch's 43 region(s) is one to add (largest: 28.204 mm2 at [-36.999701678177146,49.99957338211773]; 28.204 mm2 at [-36.999699954760885,19.999574006368377]; 28.204 mm2 at [-36.999700088692165,79.99957430843584]) / Z addition 2 was left out: none of its sketch's 21 region(s) is one to add (largest: 434.358 mm2 at [-0.0002839801843317668,49.99942387469312]; 434.358 mm2 at [-0.000284217577944211,19.999424388336696]; 434.358 mm2 at [-0.00028398036396901387,79.99942401097769]) / Z trim 2 was left out: none of its sketch's 21 region(s) is one to cut (largest: 434.358 mm2 at [-0.0002839801843317668,49.99942387469312]; 434.358 mm2 at [-0.000284217577944211,19.999424388336696]; 434.358 mm2 at [-0.00028398036396901387,79.99942401097769]) / 1 outline trim(s) from the Z side / 72 edge(s) off the STL along the caps could not be measured as rounds or chamfers (first: [-34.0, 77.030502, 58.527288], [-34.0, 47.030502, 58.527288], [-34.0, 17.030502, 58.527288], [34.0, 22.965387, 58.51344], [34.0, 52.965387, 58.51344], …) / the R3 round on 12 edge(s) could not be made: not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (40.000, 17.060, 58.741): one blend runs inside the band another takes off a face they share / still off the STL: 0.53% of its surface (172 mm²) is beyond the tolerance, in 197 region(s); the largest: material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 22.0, 58.8); material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 52.0, 58.8); material the STL doesn't have over 6.7 mm², up to 0.825 mm off, around (39.0, 82.0, 58.8) / built by the routes (turned, extrusions, sides, sections): 0.53% of the STL's surface off both ways, against the designer tree's 28.03%
 
 ### star-plate
 
@@ -466,7 +475,7 @@ L angle stiffened by a triangular gusset in the middle.
 - Features: original 2 extrude; rebuilt Base, Extrude 2, Extrude 3
 - Dimensions: angle_length 60 → **not found**; leg 40 → **not found**; thickness 5 → extrude_2_height; gusset_thickness 5 → extrude_2_height
 - Flex test: 3/3 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 3.27%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 9.93%
 
 ### cross-plate
 
@@ -529,12 +538,12 @@ turned flat-belt pulley with a hub, a bore and a keyway along the bore.
 
 - STL: 12916 triangles
 - Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 4805 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0097 mm (at [-8.917, 18.0, 1.221]), rebuilt → original 0.3601 mm (at [-1.14, 0.0, 4.868])
-- Volume 15134.64 → 15135.24 mm³ (+0.0040%), area +0.4770%, bounding box within 0.0000 mm
+- Deviation: original → rebuilt 0.0461 mm (at [-1.5, 0.094, 4.872]), rebuilt → original 0.6000 mm (at [-0.9, 0.0, 4.918])
+- Volume 15134.64 → 15136.10 mm³ (+0.0097%), area +0.8048%, bounding box within 0.0000 mm
 - Faces: original 3 cylinder, 6 plane; rebuilt 3 cylinder, 8 plane
 - Features: original 1 revolve, 1 cut; rebuilt Revolve, X trim 1
 - Dimensions: pulley_diameter 40 → **not found**; rim_width 12 → **not found**; hub_diameter 18 → **not found**; hub_length 6 → **not found**; bore_diameter 10 → **not found**; key_width 3 → **not found**
-- Notes: X addition 1 was left out: none of its sketch's 3 region(s) is one to add (largest: 204.980 mm2 at [7.063511980123303,-11.796598299596493]; 185.473 mm2 at [6.859744115694809,12.463147848604258]; 19.470 mm2 at [9.0,5.4591665115]) / 1 outline trim(s) from the X side / Z trim 1 was left out: none of its sketch's 5 region(s) is one to cut (largest: 517.521 mm2 at [-2.098928005657418e-12,7.180498331058644]; 19.844 mm2 at [7.310434789487999,15.000000000000004]; 19.843 mm2 at [-7.310386192016003,15.000000000000004]) / still off the STL: 0.00% of its surface (0 mm²) is beyond the tolerance, in 0 region(s); the worst point is 0.360 mm off / built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 1.49%
+- Notes: X addition 1 was left out: none of its sketch's 3 region(s) is one to add (largest: 204.980 mm2 at [7.063511980123303,-11.796598299596493]; 185.473 mm2 at [6.859744115694809,12.463147848604258]; 19.470 mm2 at [9.0,5.4591665115]) / 1 outline trim(s) from the X side / Z trim 1 was left out: none of its sketch's 5 region(s) is one to cut (largest: 517.521 mm2 at [-2.098928005657418e-12,7.180498331058644]; 19.844 mm2 at [7.310434789487999,15.000000000000004]; 19.843 mm2 at [-7.310386192016003,15.000000000000004]) / still off the STL: 0.00% of its surface (0 mm²) is beyond the tolerance, in 0 region(s); the worst point is 0.600 mm off / built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 1.95%
 
 ### keyed-shaft
 
@@ -589,7 +598,7 @@ thin-walled turned funnel: a cone of 2 mm wall running into a spout.
 - Faces: original 2 cone, 2 cylinder, 2 plane; rebuilt 2 cone, 2 cylinder, 2 plane
 - Features: original 1 revolve; rebuilt Revolve
 - Dimensions: mouth_diameter 60 → **not found**; spout_diameter 12 → **not found**; wall 2 → **not found**; cone_height 30 → **not found**; spout_length 20 → **not found**
-- Notes: (0.91, 0.00, 0.42) addition 6 was left out: none of its sketch's 84 region(s) is one to add (largest: 136.147 mm2 at [0.01027299200566147,35.41896536386081]; 0.793 mm2 at [-1.6073693242494442,24.343038829930272]; 0.124 mm2 at [2.8242172093179776,27.07785969330573]) / side extrusion(s) from the (0.91, 0.00, 0.42) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.004 mm before, 1.125 mm after; volume +0.06% before, +2.69% after) / (0.91, 0.00, 0.42) trim 3 was left out: none of its sketch's 17 region(s) is one to cut (largest: 149.509 mm2 at [8.159542656537909,20.517853716222447]; 149.504 mm2 at [-8.158558284810157,20.51380787921976]; 43.806 mm2 at [-8.300930453457307,17.148741040137615]) / (0.91, 0.00, 0.42) trim 4 was left out: none of its sketch's 17 region(s) is one to cut (largest: 149.509 mm2 at [8.159542971225436,20.517853716526073]; 149.504 mm2 at [-8.158557969903313,20.5138078783771]; 43.806 mm2 at [-8.300930139410022,17.14874104124258]) / (0.91, 0.00, 0.42) trim 5 was tried in a copy and left out: it changes nothing / (0.91, 0.00, 0.42) trim 7 was tried in a copy and left out: it changes nothing / outline trim(s) from the (0.91, 0.00, 0.42) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.004 mm before, 0.036 mm after; volume +0.06% before, -0.16% after) / built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 76.25%
+- Notes: (0.91, 0.00, 0.42) addition 6 was left out: none of its sketch's 84 region(s) is one to add (largest: 136.147 mm2 at [0.01027299200566147,35.41896536386081]; 0.793 mm2 at [-1.6073693242494442,24.343038829930272]; 0.124 mm2 at [2.8242172093179776,27.07785969330573]) / side extrusion(s) from the (0.91, 0.00, 0.42) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.004 mm before, 1.125 mm after; volume +0.06% before, +2.69% after) / (0.91, 0.00, 0.42) trim 3 was left out: none of its sketch's 17 region(s) is one to cut (largest: 149.509 mm2 at [8.159542656537909,20.517853716222447]; 149.504 mm2 at [-8.158558284810157,20.51380787921976]; 43.806 mm2 at [-8.300930453457307,17.148741040137615]) / (0.91, 0.00, 0.42) trim 4 was left out: none of its sketch's 17 region(s) is one to cut (largest: 149.509 mm2 at [8.159542971225436,20.517853716526073]; 149.504 mm2 at [-8.158557969903313,20.5138078783771]; 43.806 mm2 at [-8.300930139410022,17.14874104124258]) / (0.91, 0.00, 0.42) trim 5 was tried and left out: it changes nothing / (0.91, 0.00, 0.42) trim 7 was tried and left out: it changes nothing / outline trim(s) from the (0.91, 0.00, 0.42) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.004 mm before, 0.036 mm after; volume +0.06% before, -0.16% after) / built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 81.98%
 
 ### round-end-pin
 
@@ -602,20 +611,6 @@ turned pin with hemispherical ends and a retaining groove.
 - Faces: original 3 cylinder, 2 plane, 2 sphere; rebuilt 3 cylinder, 2 plane, 2 sphere
 - Features: original 1 revolve; rebuilt Base
 - Dimensions: pin_diameter 10 → **not found**; pin_length 50 → **not found**; groove_width 2 → **not found**; groove_depth 1 → **not found**
-- Notes: the designer tree is within tolerance
-
-### open-box
-
-open-topped box with rounded vertical corners and 2 mm walls.
-
-- STL: 19190 triangles
-- Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 15388 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0075 mm (at [0.286, 4.171, 14.855]), rebuilt → original 0.0088 mm (at [0.254, 4.273, 13.747])
-- Volume 15009.49 → 15009.49 mm³ (+0.0000%), area -0.0000%, bounding box within 0.0000 mm
-- Faces: original 8 cylinder, 11 plane; rebuilt 8 cylinder, 11 plane
-- Features: original 1 extrude, 1 fillet, 1 shell; rebuilt Base, Fillet 1, Shell
-- Dimensions: box_length 60 → base_length; box_width 40 → base_width; box_height 30 → base_height; corner_radius 6 → fillet_1_radius; wall 2 → wall_thickness
-- Flex test: 5/5 ok
 - Notes: the designer tree is within tolerance
 
 ### drafted-boss
@@ -672,7 +667,7 @@ hinge leaf: a plate with a gapped knuckle along one edge and a pin hole through 
 - Features: original 2 extrude, 1 cut, 1 hole; rebuilt Base, Extrude 2, Extrude 3, Hole1
 - Dimensions: leaf_length 50 → **not found**; leaf_width 30 → **not found**; leaf_thickness 3 → hole_1_diameter; knuckle_diameter 8 → **not found**; pin_diameter 3 → hole_1_diameter; gap_width 10 → extrude_2_height
 - Flex test: 4/4 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 0.63%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 3.77%
 
 ### bearing-housing
 
@@ -772,20 +767,6 @@ wedge block with a sloped top and a hole through its base.
 - Flex test: 3/3 ok
 - Notes: the designer tree is within tolerance
 
-### rect-tube
-
-rectangular tube with rounded corners inside and out.
-
-- STL: 38926 triangles
-- Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 16349 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0094 mm (at [39.178, 2.253, 65.291]), rebuilt → original 0.0094 mm (at [39.178, 22.747, 4.709])
-- Volume 23518.14 → 23518.14 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
-- Faces: original 8 cylinder, 10 plane; rebuilt 8 cylinder, 10 plane
-- Features: original 1 extrude, 1 fillet, 1 shell; rebuilt Base, Fillet 1, Shell
-- Dimensions: tube_width 40 → base_length; tube_height 25 → base_height; tube_length 70 → base_width; wall 3 → wall_thickness; outer_radius 5 → fillet_1_radius
-- Flex test: 5/5 ok
-- Notes: the designer tree is within tolerance
-
 ### grooved-standoff
 
 turned standoff with a relief groove, chamfered ends and a tapping hole each end.
@@ -854,7 +835,7 @@ block with a large 45 degree chamfer along one top edge and a pocket in one side
 - Features: original 1 extrude, 1 chamfer, 1 pocket; rebuilt Base, Extrude 2, Extrude 3
 - Dimensions: block_length 60 → **not found**; block_width 40 → **not found**; block_height 30 → **not found**; slope 12 → **not found**; pocket_depth 6 → **not found**
 - Flex test: 3/3 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 3.02%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 5.15%
 
 ### round-top-plate
 
@@ -1078,7 +1059,7 @@ block with every edge rounded R3 and its corners set back 6 with curvature-conti
 - Features: original 1 extrude, 1 fillet; rebuilt Base, Blend round 1
 - Dimensions: block_length 40 → **not found**; block_width 30 → **not found**; block_height 20 → base_height; edge_radius 3 → blend_round_1_radius; setback 6 → blend_round_1_setback
 - Flex test: 3/3 ok
-- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 2.78%
+- Notes: built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off both ways, against the designer tree's 2.78%
 
 ### block-variable-round
 
@@ -1204,7 +1185,7 @@ hex prism 20 across flats whose top corners are turned off by a 30 degree cone, 
 - Features: original 1 extrude, 1 revolve; rebuilt Base
 - Dimensions: across_flats 20 → **not found**; prism_height 15 → base_height; chamfer_angle 30 → **not found**
 - Flex test: 1/1 ok
-- Notes: still off the STL: 0.70% of its surface (12 mm²) is beyond the tolerance, in 10 region(s); the largest: material the STL doesn't have over 2.1 mm², up to 0.447 mm off, around (10.5, 0.0, 14.7); material the STL doesn't have over 2.0 mm², up to 0.448 mm off, around (-10.5, 0.0, 14.7); material the STL doesn't have over 2.0 mm², up to 0.447 mm off, around (5.2, -9.2, 14.7) / built by the routes (turned, extrusions, sides, sections): 0.7% of the STL's surface off, against the designer tree's 100%
+- Notes: still off the STL: 0.70% of its surface (12 mm²) is beyond the tolerance, in 10 region(s); the largest: material the STL doesn't have over 2.1 mm², up to 0.447 mm off, around (10.5, 0.0, 14.7); material the STL doesn't have over 2.0 mm², up to 0.448 mm off, around (-10.5, 0.0, 14.7); material the STL doesn't have over 2.0 mm², up to 0.447 mm off, around (5.2, -9.2, 14.7) / built by the routes (turned, extrusions, sides, sections): 1.41% of the STL's surface off both ways, against the designer tree's 100%
 
 ### ridge-round
 
@@ -1304,48 +1285,6 @@ plate with a rectangular pocket whose walls are drafted 3 degrees, narrowing to 
 - Flex test: 7/7 ok
 - Notes: the designer tree is within tolerance
 
-### shelled-box
-
-box 80 x 50 x 30, vertical edges R6 and bottom edges R2, shelled 2 mm with its top open.
-
-- STL: 25026 triangles
-- Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 21850 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0050 mm (at [79.99, 44.201, 6.366]), rebuilt → original 0.0076 mm (at [79.992, 44.308, 6.406])
-- Volume 21357.55 → 21357.55 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
-- Faces: original 12 cylinder, 4 other, 11 plane; rebuilt 12 cylinder, 4 other, 11 plane
-- Features: original 1 extrude, 2 fillet, 1 shell; rebuilt Base, Fillet 1, Fillet 2, Shell
-- Dimensions: box_length 80 → base_length; box_width 50 → base_width; box_height 30 → base_height; corner_radius 6 → fillet_1_radius; bottom_radius 2 → fillet_2_radius; wall_thickness 2 → fillet_2_radius
-- Flex test: 6/6 ok
-- Notes: the designer tree is within tolerance
-
-### shelled-box-ribs
-
-C3's shelled box with two 2 mm ribs across it, 20 mm tall.
-
-- STL: 25370 triangles
-- Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 25370 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0038 mm (at [0.709, 46.82, 8.25]), rebuilt → original 0.0037 mm (at [0.676, 46.762, 8.094])
-- Volume 25037.55 → 25037.55 mm³ (-0.0000%), area +0.0000%, bounding box within 0.0000 mm
-- Faces: original 12 cylinder, 4 other, 19 plane; rebuilt 12 cylinder, 4 other, 19 plane
-- Features: original 3 extrude, 2 fillet, 1 shell; rebuilt Base, Fillet 1, Fillet 2, Shell, Boss 1
-- Dimensions: box_length 80 → base_length; box_width 50 → base_width; box_height 30 → base_height; corner_radius 6 → fillet_1_radius; bottom_radius 2 → fillet_2_radius; wall_thickness 2 → fillet_2_radius; rib_thickness 2 → fillet_2_radius; rib_height 20 → boss_1_height
-- Flex test: 9/9 ok
-- Notes: the designer tree is within tolerance
-
-### shelled-box-bosses
-
-C3's shelled box with four 8 mm screw bosses inside, 20 mm tall, each with a 3 mm hole 15 deep.
-
-- STL: 55674 triangles
-- Plugin:     beyond tolerance 0.00% of the STL's surface (0.0 of 24424 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)
-- Deviation: original → rebuilt 0.0095 mm (at [64.434, 39.811, 3.764]), rebuilt → original 0.0094 mm (at [14.43, 8.823, 3.396])
-- Volume 24954.68 → 24954.68 mm³ (+0.0000%), area +0.0000%, bounding box within 0.0000 mm
-- Faces: original 20 cylinder, 4 other, 19 plane; rebuilt 20 cylinder, 4 other, 19 plane
-- Features: original 5 extrude, 2 fillet, 1 shell, 4 hole; rebuilt Base, Fillet 1, Fillet 2, Shell, Boss 1, Boss 1 pattern, Holes 1, Holes 1 pattern
-- Dimensions: box_length 80 → base_length; box_width 50 → base_width; box_height 30 → base_height; corner_radius 6 → fillet_1_radius; bottom_radius 2 → fillet_2_radius; wall_thickness 2 → fillet_2_radius; boss_diameter 8 → boss_1_diameter; boss_height 20 → boss_1_height; hole_diameter 3 → hole_1_diameter; hole_depth 15 → hole_1_depth
-- Flex test: 12/12 ok
-- Notes: the designer tree is within tolerance
-
 ### hole-stacks
 
 plate with a row of hole stacks: M6 socket-head counterbore, M6 countersink, a drilled blind hole with a 118 degree tip, a spot face, an M6 clearance hole.
@@ -1371,7 +1310,7 @@ plate 40 x 40 x 12 with a modelled M6 tapped hole through its middle.
 - Faces: original 2 cylinder, 50 other, 6 plane; rebuilt 15 cylinder, 35 plane
 - Features: original 1 extrude, 1 tapped hole; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 - Dimensions: plate_size 40 → **not found**; plate_thickness 12 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 95.2% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 95.2% of the surface; this version needs 70%) / a partial build: 16 section extrude(s) along [0.0000, 0.0000, 1.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / still off the STL: 4.68% of its surface (253 mm²) is beyond the tolerance, in 1 region(s); the largest: a surface out of place over 252.9 mm², up to 0.628 mm off, around (20.0, 19.9, 6.1) / built by the routes (turned, extrusions, sides, sections): 4.68% of the STL's surface off, against the designer tree's 6.06%
+- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 95.2% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 95.2% of the surface; this version needs 70%) / a partial build: 16 section extrude(s) along [0.0000, 0.0000, 1.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / still off the STL: 4.68% of its surface (253 mm²) is beyond the tolerance, in 1 region(s); the largest: a surface out of place over 252.9 mm², up to 0.628 mm off, around (20.0, 19.9, 6.1) / built by the routes (turned, extrusions, sides, sections): 4.68% of the STL's surface off both ways, against the designer tree's 6.06%
 
 ### threaded-rod-m10
 
@@ -1384,7 +1323,7 @@ rod 10 mm across and 30 long with a modelled M10 thread along it.
 - Faces: original 2 cylinder, 2 other, 2 plane; rebuilt 33 cylinder, 60 plane
 - Features: original 1 extrude, 1 thread; rebuilt ?, ?, ?, ?, ?, ?, ?, ?
 - Dimensions: rod_diameter 10 → **not found**; rod_length 30 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 16.2% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.2% of the surface; this version needs 70%) / a partial build: 8 section extrude(s) along [0.0000, 0.0000, 1.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 1 was left out: its section has no region to extrude / slab 3 was left out: its section has no region to extrude / slab 5 was left out: its section has no region to extrude / slab 7 was left out: its section has no region to extrude / slab 9 was left out: its section has no region to extrude / slab 11 was left out: its section has no region to extrude / slab 13 was left out: its section has no region to extrude / slab 15 was left out: its section has no region to extrude / still off the STL: 87.10% of its surface (1332 mm²) is beyond the tolerance, in 1 region(s); the largest: material the rebuild lacks over 1332.5 mm², up to 1.898 mm off, around (0.0, -0.1, 14.7) / built by the routes (turned, extrusions, sides, sections): 87.1% of the STL's surface off, against the designer tree's 100%
+- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 0.0, 1.0], covers 16.2% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.2% of the surface; this version needs 70%) / a partial build: 8 section extrude(s) along [0.0000, 0.0000, 1.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 1 was left out: its section has no region to extrude / slab 3 was left out: its section has no region to extrude / slab 5 was left out: its section has no region to extrude / slab 7 was left out: its section has no region to extrude / slab 9 was left out: its section has no region to extrude / slab 11 was left out: its section has no region to extrude / slab 13 was left out: its section has no region to extrude / slab 15 was left out: its section has no region to extrude / still off the STL: 87.10% of its surface (1332 mm²) is beyond the tolerance, in 1 region(s); the largest: material the rebuild lacks over 1332.5 mm², up to 1.898 mm off, around (0.0, -0.1, 14.7) / built by the routes (turned, extrusions, sides, sections): 90.37% of the STL's surface off both ways, against the designer tree's 100%
 
 ### partial-bolt-circle
 
@@ -1496,49 +1435,49 @@ wedge 60 long, 40 wide, 40 tall falling to 20, with a 12 mm boss 8 tall standing
 - Features: original 2 extrude; rebuilt Base, Boss 1
 - Dimensions: wedge_length 60 → **not found**; wedge_width 40 → base_height; high_end 40 → base_height; low_end 20 → **not found**; boss_diameter 12 → boss_1_diameter; boss_height 8 → boss_1_height
 - Flex test: 3/3 ok
-- Notes: the designer tree was kept: 0% of the STL's surface off, against the routes' 0%
+- Notes: the designer tree was kept: 0% of the STL's surface off both ways, against the routes' 0%
 
 ### tower-segment-ports
 
 TS-60 tower segment 150 long with four 40 mm planting ports at 45 degrees, shelled 2.5 mm, three bayonet lugs in its socket, three L-grooves on its spigot, rims chamfered.
 
 - STL: 43552 triangles
-- Plugin:     missing   1315.77 mm2, max 4.262 mm at [30.0, 128.451782, 0.0], box [-29.999716, 125.101486, -29.996477]..[30.0, 131.823761, 29.994179]
-- Deviation: original → rebuilt 11.3123 mm (at [-0.596163, 112.47126, 47.736889]), rebuilt → original 3.5616 mm (at [-1.772431, 88.780001, 29.002518])
-- Volume 107807.11 → 93768.06 mm³ (-13.0224%), area -2.7689%, bounding box within 0.8803 mm
-- Faces: original 7 cone, 18 cylinder, 36 plane; rebuilt 310 cylinder, 333 plane
-- Features: original 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → **not found**; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; tube_length 150 → **not found**; port_diameter 40 → **not found**; port_angle 45 → **not found**; port_count 4 → **not found**; port_length 85 → **not found**; port_height 40 → **not found**; rim_chamfer 1 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 45.2% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 71.7% of the surface; this version needs 70%) / a partial build: 15 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 2 (5.300 to 9.700 mm) was left out: SolidCraft refused to join it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::api_brep::boolean: stage_failed: merging the other operand into the primary failed: the result of two solids has an edge where more than two) / slab 14 (106.353 to 115.140 mm) was left out: SolidCraft refused to join it (body `tower-segment-ports`: the operation failed: SMLib boolean: SMLib's check refuses the result: 1 failed tests:
-SmFace::Test #36 Face Near missing Seam: Face Surface Seam has suspicious Edge near s) / slab 16 (123.927 to 132.713 mm) was left out: SolidCraft refused to join it (body `tower-segment-ports`: the operation failed: SMLib boolean: SMLib's check refuses the result: 1 failed tests:
-SmFace::Test #36 Face Near missing Seam: Face Surface Seam has suspicious Edge near s) / slab 18 (141.500 to 145.500 mm) was left out: SolidCraft refused to join it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::topology_intersector::p1::certified_vertex_gaps: imprinting on a face failed: a merged vertex needs tolerance 0.00008948271844143268 to cove) / still off the STL: 49.53% of its surface (43973 mm²) is beyond the tolerance, in 42 region(s); the largest: a surface out of place over 9202.4 mm², up to 11.255 mm off, around (44.3, 81.2, -0.2); a surface out of place over 9042.0 mm², up to 11.310 mm off, around (-44.6, 81.5, 0.2); a surface out of place over 9020.7 mm², up to 11.312 mm off, around (0.1, 81.5, 44.4) / built by the routes (turned, extrusions, sides, sections): 49.53% of the STL's surface off, against the designer tree's 51.79%
+- Plugin:     missing    126.32 mm2, max 1.500 mm at [0.448288, 5.3, 27.29632], box [-11.492719, 0.0, 23.155949]..[6.714201, 5.3, 27.299528]
+- Deviation: original → rebuilt 43.5446 mm (at [-0.328, 86.671, 73.537]), rebuilt → original 17.4837 mm (at [30.0, 70.02, 0.0])
+- Volume 107807.11 → 66546.42 mm³ (-38.2727%), area -38.1024%, bounding box within 43.5391 mm
+- Faces: original 7 cone, 18 cylinder, 36 plane; rebuilt 3 cone, 10 cylinder, 26 plane
+- Features: original 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt Base, Lug 1, Lug 1 pattern, Step 1, Step 1 pattern, Step 2, Step 2 pattern, Chamfer 1
+- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_1_angle; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; tube_length 150 → **not found**; port_diameter 40 → **not found**; port_angle 45 → **not found**; port_count 4 → **not found**; port_length 85 → **not found**; port_height 40 → **not found**; rim_chamfer 1 → chamfer_1_distance
+- Flex test: 4/4 ok
+- Notes: Shell was left out: invalid input: no face at [-3.81, 87.319, 72.889] / 8 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 60.12% of the STL's surface off both ways, against the routes' 60.12%
 
 ### three-way-hub
 
 TS-60 hub 110 long with three 50 mm branches at 45 degrees and 120 apart, shelled 2.5 mm, an O-ring groove near each branch end, three bayonet lugs in its socket and three L-grooves on its spigot.
 
 - STL: 34836 triangles
-- Plugin:     missing     96.99 mm2, max 1.020 mm at [26.39609, 15.236937, 10.844503], box [-20.779589, 14.9, 1.277224]..[28.693474, 16.017546, 29.249664]
-- Deviation: original → rebuilt 6.8311 mm (at [23.752, 104.549, 41.4]), rebuilt → original 26.7654 mm (at [-0.821, 62.157, 0.204])
-- Volume 90289.59 → 149560.95 mm³ (+65.6458%), area +25.8195%, bounding box within 0.6304 mm
-- Faces: original 6 cone, 22 cylinder, 41 plane; rebuilt 315 cylinder, 493 plane
-- Features: original 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → **not found**; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; hub_length 110 → **not found**; branch_diameter 50 → **not found**; branch_angle 45 → **not found**; branch_count 3 → **not found**; branch_length 90 → **not found**; branch_height 25 → **not found**; groove_width 3 → **not found**; groove_depth 1.2 → **not found**; rim_chamfer 1 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 28.7% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 74.3% of the surface; this version needs 70%) / a partial build: 16 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 6 was left out: its section has no region to extrude / slab 17 (101.500 to 105.500 mm) was left out: SolidCraft refused to join it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p4::manifold_boolean: the union deleted face 810 and the solid it bounded merged into the outside) / still off the STL: 56.34% of its surface (43445 mm²) is beyond the tolerance, in 59 region(s); the largest: a surface out of place over 41967.3 mm², up to 6.301 mm off, around (-0.1, 64.3, -0.0); material the rebuild lacks over 595.1 mm², up to 2.037 mm off, around (0.5, 103.4, -0.2); material the rebuild lacks over 394.4 mm², up to 1.443 mm off, around (3.1, 103.0, 0.0) / built by the routes (turned, extrusions, sides, sections): 56.34% of the STL's surface off, against the designer tree's 67.85%
+- Plugin:     missing    122.28 mm2, max 1.500 mm at [-25.550781, 0.0, -9.614968], box [-26.150711, 0.0, -21.530962]..[-14.307281, 5.3, -7.837746]
+- Deviation: original → rebuilt 50.6153 mm (at [40.425, 71.669, 69.741]), rebuilt → original 22.2738 mm (at [15.18, 55.085, 25.87])
+- Volume 90289.59 → 48482.26 mm³ (-46.3036%), area -47.4662%, bounding box within 50.6101 mm
+- Faces: original 6 cone, 22 cylinder, 41 plane; rebuilt 3 cone, 10 cylinder, 26 plane
+- Features: original 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt Base, Lug 1, Lug 1 pattern, Step 1, Step 1 pattern, Step 2, Step 2 pattern, Chamfer 1
+- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_1_angle; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; hub_length 110 → **not found**; branch_diameter 50 → **not found**; branch_angle 45 → **not found**; branch_count 3 → **not found**; branch_length 90 → **not found**; branch_height 25 → **not found**; groove_width 3 → **not found**; groove_depth 1.2 → **not found**; rim_chamfer 1 → chamfer_1_distance
+- Flex test: 4/4 ok
+- Notes: Shell was left out: invalid input: no face at [30.578, 73.653, -73.135] / 7 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 69.48% of the STL's surface off both ways, against the routes' 116.93%
 
 ### funnel-spoked
 
 TS-60 socket over a 40-degree funnel cone and a spout, a drip hub held in the spout by four spokes with 45-degree sides, three overflow windows in the socket, three bayonet lugs, the rims chamfered.
 
 - STL: 26024 triangles
-- Plugin:     missing     11.81 mm2, max 1.000 mm at [10.089212, 10.0, -3.0], box [5.5, 10.0, -3.0]..[11.427732, 11.288352, -1.711648]
-- Deviation: original → rebuilt 1.2491 mm (at [-27.016, 47.833, 9.833]), rebuilt → original 3.4886 mm (at [9.617, 45.511, -28.417])
-- Volume 19599.55 → 20652.37 mm³ (+5.3717%), area +2.3981%, bounding box within 0.0000 mm
-- Faces: original 4 cone, 9 cylinder, 47 plane; rebuilt 4 cone, 9 cylinder, 36 plane
-- Features: original 3 revolve, 1 extrude, 3 pattern, 1 chamfer; rebuilt Revolve, Bridge 1, Chamfer 1, Lug, Lug pattern, (0.19, 0.00, 0.98) trim 1
-- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_angle; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; socket_length 20 → **not found**; cone_angle 40 → **not found**; spout_diameter 29 → **not found**; spout_bore 24 → **not found**; hub_diameter 12 → **not found**; hub_bore 6 → **not found**; spoke_count 4 → **not found**; spoke_width 6 → **not found**; spoke_height 2 → **not found**; window_angle 40 → **not found**; window_count 3 → **not found**; window_height 7 → **not found**; rim_chamfer 1 → chamfer_1_distance
-- Flex test: 2/2 ok
-- Notes: (0.81, 0.00, -0.58) addition 1 was left out: none of its sketch's 5 region(s) is one to add (largest: 431.487 mm2 at [1.0328145709837528,28.448672525357807]; 301.295 mm2 at [0.04120197554232702,38.83490176296434]; 54.045 mm2 at [0.16874900653870734,25.114784406604414]) / (0.81, 0.00, -0.58) addition 5 was left out: none of its sketch's 3 region(s) is one to add (largest: 412.245 mm2 at [-0.9431307169308298,49.37906460678486]; 69.396 mm2 at [5.592982498644668,44.50110051017242]; 0.015 mm2 at [8.684829234247958,59.65532667467792]) / side extrusion(s) from the (0.81, 0.00, -0.58) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.083 mm before, 0.373 mm after; volume +5.44% before, +5.83% after) / (0.81, 0.00, -0.58) trim 4 was left out: none of its sketch's 7 region(s) is one to cut (largest: 738.569 mm2 at [-1.0155404095857887,40.853983817633505]; 411.656 mm2 at [-0.004030464520120353,31.092270451327092]; 125.085 mm2 at [-15.284612015759944,27.648016644527136]) / outline trim(s) from the (0.81, 0.00, -0.58) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.083 mm before, 0.085 mm after; volume +5.44% before, +4.86% after) / (0.19, 0.00, 0.98) addition 1 was left out: none of its sketch's 18 region(s) is one to add (largest: 481.072 mm2 at [-0.01916785804911628,48.68290666473526]; 1.028 mm2 at [10.717428436826534,45.49999999799131]; 0.185 mm2 at [5.167557704084718,37.51751605833303]) / side extrusion(s) from the (0.19, 0.00, 0.98) side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.083 mm before, 0.278 mm after; volume +5.44% before, +5.66% after) / (0.19, 0.00, 0.98) trim 2 was left out: none of its sketch's 9 region(s) is one to cut (largest: 704.188 mm2 at [-0.2597961886437903,32.78212607928193]; 172.661 mm2 at [18.765875711448366,33.50864338311344]; 166.231 mm2 at [-18.52565264051522,32.724861236894675]) / 1 outline trim(s) from the (0.19, 0.00, 0.98) side / still off the STL: 0.73% of its surface (122 mm²) is beyond the tolerance, in 14 region(s); the largest: a surface out of place over 15.0 mm², up to 1.000 mm off, around (-2.4, 10.5, -8.8); a surface out of place over 14.3 mm², up to 1.000 mm off, around (2.4, 10.5, -7.9); a surface out of place over 13.8 mm², up to 1.000 mm off, around (-8.7, 10.4, -2.5) / built by the routes (turned, extrusions, sides, sections): 0.73% of the STL's surface off, against the designer tree's 6.13%
+- Plugin:     extra        2.52 mm2, max 0.500 mm at [13.870508, 10.5, 1.899735], box [12.743828, 10.5, 0.624123]..[13.986081, 10.5, 5.796107]
+- Deviation: original → rebuilt 9.0057 mm (at [2.655, 16.704, -1.379]), rebuilt → original 0.9926 mm (at [0.503, 11.007, 11.986])
+- Volume 19599.55 → 18601.64 mm³ (-5.0915%), area -5.6642%, bounding box within 0.0000 mm
+- Faces: original 4 cone, 9 cylinder, 47 plane; rebuilt 3 cone, 7 cylinder, 26 plane
+- Features: original 3 revolve, 1 extrude, 3 pattern, 1 chamfer; rebuilt Base, Lug 1, Lug 1 pattern, Slot 1, Slot 1 pattern, Chamfer 1
+- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_1_angle; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; socket_length 20 → **not found**; cone_angle 40 → slot_1_angle; spout_diameter 29 → **not found**; spout_bore 24 → **not found**; hub_diameter 12 → **not found**; hub_bore 6 → **not found**; spoke_count 4 → **not found**; spoke_width 6 → **not found**; spoke_height 2 → **not found**; window_angle 40 → slot_1_angle; window_count 3 → **not found**; window_height 7 → **not found**; rim_chamfer 1 → chamfer_1_distance
+- Flex test: 3/3 ok
+- Notes: 1 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 6.36% of the STL's surface off both ways, against the routes' 6.75%
 
 ### strainer-perforated
 
@@ -1552,7 +1491,7 @@ TS-60 strainer section 50 long: a 2 mm floor with a collar, 37 holes of 3.5 mm i
 - Features: original 4 revolve, 4 hole, 6 pattern, 1 cut, 1 chamfer; rebuilt Base, Lug 1, Lug 1 pattern, Step 1, Step 1 pattern, Slot 1, Slot 1 pattern, Step 2, Step 2 pattern, Holes 1, Chamfer 1
 - Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_1_angle; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; section_length 50 → **not found**; floor_thickness 2 → **not found**; floor_height 20 → **not found**; collar_diameter 36 → **not found**; collar_height 8 → **not found**; hole_diameter 3.5 → hole_1_diameter; ring_1_diameter 11 → **not found**; ring_1_count 6 → **not found**; ring_2_diameter 22 → **not found**; ring_2_count 12 → **not found**; ring_3_diameter 43 → **not found**; ring_3_count 18 → **not found**; window_angle 30 → lug_1_angle; window_count 4 → **not found**; window_height 10 → **not found**; rim_chamfer 1 → chamfer_1_distance
 - Flex test: 6/6 ok
-- Notes: 3 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 1.61% of the STL's surface off, against the routes' 3.62%
+- Notes: 3 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 1.95% of the STL's surface off both ways, against the routes' 11.66%
 
 ### end-cap-drain
 
@@ -1573,7 +1512,7 @@ TS-60 90-degree elbow, bend radius 60: the bend a partial revolve of the tube's 
 - Faces: original 2 cone, 10 cylinder, 2 other, 33 plane; rebuilt 79 cylinder, 386 plane
 - Features: original 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 - Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → **not found**; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; bend_radius 60 → **not found**; bend_angle 90 → **not found**; socket_length 35 → **not found**; rim_chamfer 1 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 11.9% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.8% of the surface; this version needs 70%) / a partial build: 18 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / still off the STL: 71.70% of its surface (38632 mm²) is beyond the tolerance, in 49 region(s); the largest: a surface out of place over 38328.8 mm², up to 12.190 mm off, around (39.3, 43.0, -0.1); a surface out of place over 51.5 mm², up to 0.169 mm off, around (-11.4, 10.0, 26.9); a surface out of place over 49.8 mm², up to 0.311 mm off, around (-15.6, 7.8, -22.0) / built by the routes (turned, extrusions, sides, sections): 71.7% of the STL's surface off, against the designer tree's 84.43%
+- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 11.9% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.8% of the surface; this version needs 70%) / a partial build: 18 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / still off the STL: 71.70% of its surface (38632 mm²) is beyond the tolerance, in 49 region(s); the largest: a surface out of place over 38328.8 mm², up to 12.190 mm off, around (39.3, 43.0, -0.1); a surface out of place over 51.5 mm², up to 0.169 mm off, around (-11.4, 10.0, 26.9); a surface out of place over 49.8 mm², up to 0.311 mm off, around (-15.6, 7.8, -22.0) / built by the routes (turned, extrusions, sides, sections): 98.83% of the STL's surface off both ways, against the designer tree's 203.39%
 
 ### reducer-coupler
 
@@ -1613,7 +1552,7 @@ SmFace::Test #33 Face has Coincident Edges: Face has Coincident Edges. [owner Sm
 Sm) / slab 6 (0.000 to 5.000 mm) was left out: SolidCraft refused to join it (body `bulkhead-fitting`: the operation failed: SMLib boolean: SMLib's check refuses the result: 3 failed tests:
 SmEdgeuse::Test #11 Bad UVTrimCurve: Edgeuse->UVTrimCurve has zero length (offset=2.0878) / slab 9 (9.429 to 12.857 mm) was left out: SolidCraft refused to join it (SMLib boolean: operation: SMLib's result is not a closed solid) / slab 11 (16.286 to 19.714 mm) was left out: SolidCraft refused to join it (body `bulkhead-fitting`: the operation failed: SMLib boolean: SMLib's check refuses the result: 1 failed tests:
 SmFace::Test #33 Face has Coincident Edges: Face has Coincident Edges. [owner SmFace]
-) / still off the STL: 56.68% of its surface (5067 mm²) is beyond the tolerance, in 9 region(s); the largest: material the rebuild lacks over 2451.4 mm², up to 1.765 mm off, around (-0.2, 18.0, -0.0); material the rebuild lacks over 1474.6 mm², up to 5.125 mm off, around (0.5, 1.0, 0.1); a surface out of place over 591.4 mm², up to 1.767 mm off, around (0.1, -18.7, -0.0) / built by the routes (turned, extrusions, sides, sections): 56.68% of the STL's surface off, against the designer tree's 72.87%
+) / still off the STL: 56.68% of its surface (5067 mm²) is beyond the tolerance, in 9 region(s); the largest: material the rebuild lacks over 2451.4 mm², up to 1.765 mm off, around (-0.2, 18.0, -0.0); material the rebuild lacks over 1474.6 mm², up to 5.125 mm off, around (0.5, 1.0, 0.1); a surface out of place over 591.4 mm², up to 1.767 mm off, around (0.1, -18.7, -0.0) / built by the routes (turned, extrusions, sides, sections): 59.12% of the STL's surface off both ways, against the designer tree's 74.42%
 
 ### gland-nut
 
@@ -1626,7 +1565,7 @@ gland nut for the bulkhead: 36 mm hex 12 thick, a 33 mm collar 3 high with six s
 - Faces: original 18 cone, 3 cylinder, 42 other, 33 plane; rebuilt 61 cylinder, 142 plane
 - Features: original 1 extrude, 2 revolve, 1 tapped hole, 1 cut, 1 pattern, 1 chamfer; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 - Dimensions: hex_across_flats 36 → **not found**; nut_thickness 12 → **not found**; collar_diameter 33 → **not found**; collar_height 3 → **not found**; thread_pitch 1.5 → **not found**; corner_chamfer_angle 30 → **not found**; notch_count 6 → **not found**; notch_width 3 → **not found**; notch_depth 2.5 → **not found**; collar_chamfer 1 → **not found**
-- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 64.6% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 67.9% of the surface; this version needs 70%) / a partial build: 16 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 1 was left out: its section has no region to extrude / still off the STL: 35.08% of its surface (1713 mm²) is beyond the tolerance, in 75 region(s); the largest: a surface out of place over 1631.8 mm², up to 0.923 mm off, around (0.1, 5.1, -0.0); a surface out of place over 9.0 mm², up to 0.262 mm off, around (16.6, 11.2, 9.7); material the rebuild lacks over 6.1 mm², up to 0.083 mm off, around (13.5, 14.5, 7.6) / built by the routes (turned, extrusions, sides, sections): 35.08% of the STL's surface off, against the designer tree's 100%
+- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 64.6% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 67.9% of the surface; this version needs 70%) / a partial build: 16 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / slab 1 was left out: its section has no region to extrude / still off the STL: 35.08% of its surface (1713 mm²) is beyond the tolerance, in 75 region(s); the largest: a surface out of place over 1631.8 mm², up to 0.923 mm off, around (0.1, 5.1, -0.0); a surface out of place over 9.0 mm², up to 0.262 mm off, around (16.6, 11.2, 9.7); material the rebuild lacks over 6.1 mm², up to 0.083 mm off, around (13.5, 14.5, 7.6) / built by the routes (turned, extrusions, sides, sections): 43.46% of the STL's surface off both ways, against the designer tree's 100%
 
 ### net-cup
 
@@ -1640,7 +1579,7 @@ hydroponic net cup 60 tall: a tapered 1.6 mm wall from 44 to 60 mm across, a 66 
 - Features: original 1 revolve, 1 fillet, 1 chamfer, 2 cut, 2 pattern, 1 hole; rebuilt Revolve, Fillet 1, Chamfer 1
 - Dimensions: cup_height 60 → **not found**; bottom_diameter 44 → **not found**; top_diameter 60 → **not found**; wall_thickness 1.6 → **not found**; flange_diameter 66 → **not found**; flange_thickness 2 → **not found**; wall_slot_width 4 → **not found**; wall_slot_count 12 → **not found**; wall_slot_length 42 → **not found**; floor_slot_width 3 → **not found**; floor_slot_count 6 → **not found**; floor_slot_length 12 → **not found**; centre_hole_diameter 8 → **not found**; foot_fillet 1.5 → fillet_1_radius; edge_chamfer 0.6 → chamfer_1_distance
 - Flex test: 2/2 ok
-- Notes: material inside the bore (lugs) was found, but no section through the axis at 1 of its sectors showed its profile / Z addition 5 was left out: none of its sketch's 19 region(s) is one to add (largest: 68.022 mm2 at [-25.1790470181701,29.01338849652302]; 67.946 mm2 at [25.174526999729643,28.991290814208963]; 22.093 mm2 at [29.47579434763407,56.03566472055186]) / side extrusion(s) from the Z side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 1.336 mm after; volume +24.03% before, +54.25% after) / Z trim 1 was tried in a copy and left out: it changes nothing / Z trim 2 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: stage_failed: merging the other operand into the primary failed: the vertex related to the other edge use's vertex is not an end of the primary edge, though that edge was made or related between the vertices related to the other edge's ends","feature":11,"name":"Z trim 2"}]) / Z trim 3 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: the radial sector search at a common edge found no face use of the other operand; caused by topology::edge: no radial sector lies between the faces","feature":13,"name":"Z trim 3"}]) / Z trim 5 was tried in a copy and left out: it changes nothing / outline trim(s) from the Z side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 0.214 mm after; volume +24.03% before, +23.06% after) / X addition 4 was left out: none of its sketch's 13 region(s) is one to add (largest: 120.398 mm2 at [27.4620472979085,-23.96068587332317]; 119.975 mm2 at [27.439252925160886,23.952074687321904]; 16.984 mm2 at [0.7996720229836961,0.0]) / X addition 5 was left out: none of its sketch's 11 region(s) is one to add (largest: 68.078 mm2 at [29.01813597559083,-25.16791529068657]; 67.790 mm2 at [28.96802504902126,25.15759854514289]; 39.487 mm2 at [1.8378979799127635,15.248077085952584]) / X addition 7 was tried in a copy and left out: it changes nothing / X addition 11 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: stage_failed: merging the other operand into the primary failed: the vertex related to the other edge use's vertex is not an end of the primary edge, though that edge was made or related between the vertices related to the other edge's ends","feature":27,"name":"X addition 11"}]) / side extrusion(s) from the X side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 1.027 mm after; volume +24.03% before, +40.73% after) / X trim 4 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: boolean::api_brep::boolean: stage_failed: classifying the operands into the result failed: the result of two solids keeps faces that bound no material: every region of it is void, so its volume is 0 though faces are left","feature":15,"name":"X trim 4"}]) / X trim 5 was left out: none of its sketch's 11 region(s) is one to cut (largest: 123.730 mm2 at [26.750302214905908,-23.55682682718571]; 123.727 mm2 at [26.752376481386374,23.55692434718731]; 19.214 mm2 at [0.7996845212934999,-2.65930068734458e-12]) / X trim 10 was tried in a copy and left out: it would not rebuild cleanly ([{"error":"SMLib boolean: operation: solidcore: SmApiBoolean: topology::proto_topology::p3::split_intersecting_proto_edges: two proto edges overlap along less than their definitions can split","feature":26,"name":"X trim 10"}]) / outline trim(s) from the X side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 0.198 mm after; volume +24.03% before, +18.50% after) / still off the STL: 0.00% of its surface (0 mm²) is beyond the tolerance, in 0 region(s); the worst point is 2.002 mm off / built by the routes (turned, extrusions, sides, sections): 0% of the STL's surface off, against the designer tree's 11.14%
+- Notes: material inside the bore (lugs) was found, but no section through the axis at 1 of its sectors showed its profile / Z addition 5 was left out: none of its sketch's 19 region(s) is one to add (largest: 68.022 mm2 at [-25.1790470181701,29.01338849652302]; 67.946 mm2 at [25.174526999729643,28.991290814208963]; 22.093 mm2 at [29.47579434763407,56.03566472055186]) / side extrusion(s) from the Z side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 1.336 mm after; volume +24.03% before, +54.25% after) / Z trim 1 was tried and left out: it changes nothing / Z trim 2 was tried and left out: SolidCraft refused it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: stage_failed: merging the other operand into the primary failed: the vertex related to the other edge use's vertex is not an end of the primary edge, though that edge was made or related between the vertices related to the other edge's ends) / Z trim 3 was tried and left out: SolidCraft refused it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: the radial sector search at a common edge found no face use of the other operand; caused by topology::edge: no radial sector lies between the faces) / Z trim 5 was tried and left out: it changes nothing / outline trim(s) from the Z side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 0.215 mm after; volume +24.03% before, +23.06% after) / X addition 4 was left out: none of its sketch's 13 region(s) is one to add (largest: 120.398 mm2 at [27.4620472979085,-23.96068587332317]; 119.975 mm2 at [27.439252925160886,23.952074687321904]; 16.984 mm2 at [0.7996720229836961,0.0]) / X addition 5 was left out: none of its sketch's 11 region(s) is one to add (largest: 68.078 mm2 at [29.01813597559083,-25.16791529068657]; 67.790 mm2 at [28.96802504902126,25.15759854514289]; 39.487 mm2 at [1.8378979799127635,15.248077085952584]) / X addition 7 was tried and left out: it changes nothing / X addition 11 was tried and left out: SolidCraft refused it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::merge::p2::make_faceuse: stage_failed: merging the other operand into the primary failed: the vertex related to the other edge use's vertex is not an end of the primary edge, though that edge was made or related between the vertices related to the other edge's ends) / side extrusion(s) from the X side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 1.027 mm after; volume +24.03% before, +40.73% after) / X trim 4 was tried and left out: SolidCraft refused it (SMLib boolean: operation: solidcore: SmApiBoolean: boolean::api_brep::boolean: stage_failed: classifying the operands into the result failed: the result of two solids keeps faces that bound no material: every region of it is void, so its volume is 0 though faces are left) / X trim 5 was left out: none of its sketch's 11 region(s) is one to cut (largest: 123.730 mm2 at [26.750302214905908,-23.55682682718571]; 123.727 mm2 at [26.752376481386374,23.55692434718731]; 19.214 mm2 at [0.7996845212934999,-2.65930068734458e-12]) / X trim 10 was tried and left out: SolidCraft refused it (SMLib boolean: operation: solidcore: SmApiBoolean: topology::proto_topology::p3::split_intersecting_proto_edges: two proto edges overlap along less than their definitions can split) / X trim 12 was tried and left out: it changes nothing / outline trim(s) from the X side were tried and taken out again: they made the rebuild no closer to the STL (mean deviation both ways 0.166 mm before, 0.208 mm after; volume +24.03% before, +18.53% after) / still off the STL: 0.00% of its surface (0 mm²) is beyond the tolerance, in 0 region(s); the worst point is 2.002 mm off / built by the routes (turned, extrusions, sides, sections): 11.61% of the STL's surface off both ways, against the designer tree's 20.38%
 
 ### sensor-lid
 

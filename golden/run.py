@@ -22,6 +22,7 @@ checkout of it). For each part, in golden/out/<part>:
 Writes golden/reports/results.json and golden/reports/REPORT.md.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -54,6 +55,11 @@ def load_parts():
 
 
 PARTS = load_parts()
+
+# G2's face-kind measure, beside this file (-I leaves this folder off the import path).
+_spec = importlib.util.spec_from_file_location("face_kinds", os.path.join(HERE, "face_kinds.py"))
+face_kinds = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(face_kinds)
 
 
 def load_holds():
@@ -211,8 +217,11 @@ def run_part(name, spec):
         "flex_test": reply.get("flex_test"),
         "notes": reply.get("notes", []),
         # Check v2 (WP0.3): the plugin's own view of where the rebuild is still off.
-        "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count", "beyond_area")},
+        "plugin_check": {k: reply.get("check", {}).get(k) for k in ("deviation", "regions", "region_count", "beyond_area", "both_ways")},
+        # Questions the run would ask a person (G8, decision 220).
+        "questions": 1 if (reply.get("choices") or {}).get("person_needed") else 0,
     })
+    result["face_kinds"] = face_kinds_of(result)
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
     result["metrics"] = metrics(result)
     return result
@@ -257,8 +266,37 @@ def by_extrusion(r):
     return not (set(r["original"]["features"]) & NOT_EXTRUSION)
 
 
+def face_kinds_of(r):
+    """G2's face-kind agreement (golden/face_kinds.py) for a finished part; None when it can't be
+    measured (no body, or SolidCraft can't list the faces)."""
+    if r.get("status") != "ok" or not r.get("rebuilt", {}).get("bbox"):
+        return None
+    out = os.path.join(OUT, r["part"])
+    try:
+        with open(os.path.join(out, f"{r['part']}.json"), encoding="utf-8") as f:
+            body = json.load(f)["body"]
+        with open(os.path.join(out, "original-measure.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        original_body = m["bodies"][0]["name"] if "bodies" in m else next(iter(m))
+        return face_kinds.agreement(os.path.join(out, "original.sc"), original_body, os.path.join(out, f"{r['part']}.sc"), body,
+                                    lambda args: cli(*args, timeout=300))
+    except (OSError, KeyError, ValueError, RuntimeError) as e:
+        return {"share": None, "error": str(e)[-300:]}
+
+
+def face_share(r):
+    """G2 for one result, measured now (and saved with it) when an older result lacks it."""
+    if "face_kinds" not in r and r.get("status") == "ok":
+        r["face_kinds"] = face_kinds_of(r)
+        path = os.path.join(OUT, r["part"], "result.json")
+        if os.path.exists(path):
+            with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+                json.dump(r, f, indent=1)
+    return (r.get("face_kinds") or {}).get("share")
+
+
 def gates(r):
-    """G1-G7 (DESIGN.md §7) for one part's result: each True, False, or None (not measured)."""
+    """G1-G8 (DESIGN.md §7) for one part's result: each True, False, a share, or None (not measured)."""
     if r.get("status") != "ok":
         return None
     m = metrics(r)
@@ -277,12 +315,14 @@ def gates(r):
         g4 = r.get("golden") == "match"
     return {
         "G1": g1,
-        "G2": m["tree_similarity"],
+        "G2": face_share(r),
+        "tree": m["tree_similarity"],
         "G3": made_n <= 1.5 * orig_n,
         "G4": g4,
         "G5": m["dimension_recall"],
         "G6": m["sketches"] == m["sketches_dof0"],
         "G7": m["flex"] == m["flex_ok"],
+        "G8": r.get("questions", 0),
         "gaps": len(gaps),
         "features": made_n,
         "original_features": orig_n,
@@ -296,7 +336,7 @@ def gates_summary(results):
     if not ok:
         return []
     mean = lambda xs: sum(xs) / len(xs) if xs else 0.0
-    ext = [g["G2"] for r, g in ok if by_extrusion(r)]
+    g2 = [g["G2"] for _, g in ok if g["G2"] is not None]
     rec = [g["G5"] for r, g in ok if g["G5"] is not None]
     count = lambda k: sum(1 for _, g in ok if g[k])
     failed = len(results) - len(ok)
@@ -304,12 +344,13 @@ def gates_summary(results):
         "## Gates (DESIGN.md §7)", "",
         "| Gate | Measure | Target | Result |", "|---|---|---|---|",
         f"| G1 | No retired feature kinds (slab, section, trim, addition) | None, ever | {'**holds**' if count('G1') == len(ok) else '**fails**'}: {count('G1')} of {len(ok)} parts |",
-        f"| G2 | Tree similarity (mean Jaccard of feature kinds) | 0.85 (M1a: 0.8 on the {len(ext)} built by extrusion) | {mean(ext):.3f} built by extrusion; {mean([g['G2'] for _, g in ok]):.3f} all |",
+        f"| G2 | Face-kind agreement: the original's area made by a compatible kind of feature (decision 218) | 0.85 | {mean(g2):.3f} over {len(g2)} parts; {sum(1 for x in g2 if x >= 0.85)} at 0.85 or more |",
         f"| G3 | Features at most 1.5 times the original's | Every part | {count('G3')} of {len(ok)} |",
         f"| G4 | Geometry: no gap and a match, or with gaps no extra material | Every part | {count('G4')} of {len(ok)} |",
         f"| G5 | Named key dimensions recovered | 70% | {100 * mean(rec):.1f}% |",
         f"| G6 | Sketches fully defined | All | {count('G6')} of {len(ok)} parts |",
         f"| G7 | Flex test passes | All | {count('G7')} of {len(ok)} parts |",
+        f"| G8 | Questions a run would ask (decision 220) | None | {sum(g['G8'] for _, g in ok)} |",
         "",
         f"Parts with gaps: {sum(1 for _, g in ok if g['gaps'])}; failed runs: {failed}.", "",
     ]
@@ -339,10 +380,10 @@ def tiers_summary(results):
         rec = [g["G5"] for g in ok if g["G5"] is not None]
         failed = len(rs) - len(ok)
         rows.append(f"| {t} | {lo}–{hi or last} | {what} | {len(rs)}{f' ({failed} failed)' if failed else ''} | {sum(1 for r in rs if r.get('golden') == 'match')} | "
-                    f"{sum(1 for g in ok if g['G1'])} | {mean([g['G2'] for g in ok]):.3f} | {sum(1 for g in ok if g['G4'])} | "
+                    f"{sum(1 for g in ok if g['G1'])} | {mean([g['G2'] for g in ok if g['G2'] is not None]):.3f} | {sum(1 for g in ok if g['G4'])} | "
                     f"{100 * mean(rec):.1f}% | {mean([g['original_features'] for g in ok]):.1f} → {mean([g['features'] for g in ok]):.1f} |")
     return ["## Gates by tier", "",
-            "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 tree similarity | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |",
+            "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 face kinds | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |",
             "|---|---|---|---|---|---|---|---|---|---|", *rows, ""] if rows else []
 
 
@@ -438,10 +479,10 @@ def report(results):
              *tiers_summary(results),
              *holds_section(held),
              *summary(results),
-             "Tree: the Jaccard index of feature kinds, original against rebuilt. Dof 0: sketches fully",
+             "G2: the share of the original's area made by a feature kind compatible with the rebuilt one (golden/face_kinds.py). Dof 0: sketches fully",
              "constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;",
              "Area: the share of its surface beyond tolerance, over every residual region.", "",
-             "| Part | G1 | G2 tree | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Flex | Area | Time |",
+             "| Part | G1 | G2 face kinds | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Flex | Area | Time |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         if r["status"] != "ok":
@@ -453,7 +494,7 @@ def report(results):
         gt = gates(r)
         yn = lambda v: "yes" if v else "**no**"
         lines.append(
-            f"| {r['part']} | {yn(gt['G1'])} | {m['tree_similarity']:.2f} | {yn(gt['G3'])} | {yn(gt['G4'])} | {gt['gaps']} | "
+            f"| {r['part']} | {yn(gt['G1'])} | {'-' if gt['G2'] is None else f"{gt['G2']:.2f}"} | {yn(gt['G3'])} | {yn(gt['G4'])} | {gt['gaps']} | "
             f"{'**match**' if r['golden'] == 'match' else 'differs'} | {r['plugin_verdict']} | "
             f"{g['max_deviation_mm']:.4f} mm | {g['volume_difference_percent']:+.4f}% | "
             f"{fmt_faces(o)} → {fmt_faces(b)} | {r['dimensions_found']}/{len(r['dimensions'])} | "

@@ -145,7 +145,6 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         }
         settings.keep_reference = true;
     }
-    features::set_loose(false);
     host::progress(0.0, "Reading the STL");
     let mut mesh = match source {
         Source::File => entries::load(params)?.0,
