@@ -73,7 +73,21 @@ On hold for SolidCraft fixes: none.
 
 ## Your real-world STLs
 
-Results to follow.
+Rebuilt by 0.12.0 on SolidCraft 0.59.0, 9 Dec, with the same results as on 0.58.1. "Off" is the share of the STL's surface beyond tolerance, for the designer tree and for the routes, and the nearer one is kept. It counts only the STL's side; the two-sided figures come with T1 (decision 216). The runs took longer this evening on both releases alike: that was this computer's load, not SolidCraft.
+
+| STL | Kept | Off: designer / routes | Features |
+| --- | --- | --- | --- |
+| second_box | routes | 88% / 7.4% | 73 |
+| 18 DP | routes | 12% / 6.1% | 47 |
+| 20mm | routes | 53% / 8.5% | 54 |
+| Extruder Cable Holder MK3 | routes, within tolerance | 49% / 0% | 2 |
+| Dyson V7 wall mount | routes | 98% / 1.0% | 25 |
+| perno stond | routes | no body / 3.8% | 13 |
+| HYDRO_4 | designer: revolve, two lug sets, patterned | 0% / 0% | 5 |
+| HYDRO_5 | routes, within tolerance | 52% / 0% | 6 |
+| HYDRO_6_1 | routes | 3.8% / 0.7% | 5 |
+| HYDRO_1 | designer | 36% / 48% | 6 |
+| Nut, Nut3 | routes | no body, 97% / 33%, 25% | 8, 19 |
 
 ## Upstream SolidCraft issues
 
