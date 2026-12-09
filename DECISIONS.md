@@ -278,6 +278,7 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - a chamfer on a modelled thread's rim builds.
 
       Designs saved by 0.58 rebuild once when first opened.
+    - **Rerun on it:** goldens 1–96 come out exactly as on 0.58.1 (90 of 96 match), and so do the user's twelve STLs. Their runs took longer that evening, but timing the same STLs on both releases gave the same times: the computer's load, not a SolidCraft slowdown.
     - *Else:* stay on 0.58.1 until M2 ends. The rule is always the newest release, and tier D (decision 215) is frozen from 0.59.0, whose designs open fully only in 0.59.0 and later.
 
 215. **Golden tier D: twelve hydroponic-system parts like the user's HYDRO parts, added beside tiers A–C rather than replacing them.** *(2026-12-09, at the user's request for goldens "like the hydro project models", generated in SolidCraft, exported as STLs, rebuilt and compared with the originals, and "more complex")*
