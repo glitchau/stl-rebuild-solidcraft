@@ -48,6 +48,8 @@ def main():
         print("nothing to add: every defined part is frozen")
         return
     number = max((p["number"] for p in manifest["parts"]), default=0)
+    # Parts saved by a newer SolidCraft open fully only in that release or later: record which.
+    version = cli("--version").strip().split()[-1]
     for name in new:
         spec = definitions.PARTS[name]
         number += 1
@@ -76,7 +78,8 @@ def main():
         with open(original, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
         manifest["parts"].append({"number": number, "name": name, "folder": rel, "what": spec["what"], "original_sha256": sha,
-                                  "volume_mm3": body["volume_mm3"], "bbox": body["bbox"], "faces": body.get("face_types")})
+                                  "volume_mm3": body["volume_mm3"], "bbox": body["bbox"], "faces": body.get("face_types"),
+                                  "solidcraft": version})
         dump(manifest_path, manifest)
         print(f"froze {rel}: volume {body['volume_mm3']:.2f} mm3")
     print(f"Now commit and push in {GOLDENS}, then commit the submodule here. ({CLI})")

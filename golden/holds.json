@@ -1,0 +1,4 @@
+{
+ "_about": "Golden parts on hold because SolidCraft itself fails them (decision 217): the plugin does not work around SolidCraft bugs. Each entry names the SolidCraft issue; the part stays out of the gates until a release fixes it (rerun with `python -I golden/run.py --held`), then its entry is removed.",
+ "holds": {}
+}

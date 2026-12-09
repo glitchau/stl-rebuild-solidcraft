@@ -28,6 +28,30 @@ Facts about SolidCraft that shape how STL Rebuild builds features, checked up to
   - `sketch.inspect` once returned 1.58 MB.
 - **A panic's message is lost** (#26185), and `eprintln!` output is invisible. To get debug details out, put them in the `Err` message.
 
+## SolidCraft's bugs are not worked around (decision 217)
+
+The plugin uses SolidCraft as documented. When SolidCraft refuses a valid command or builds it wrongly:
+- the bug is reproduced and posted (see "Posting SolidCraft issues" below);
+- the golden it fails goes on hold in `golden/holds.json`;
+- the hold comes out when a release fixes the bug (`python -I golden/run.py --held`).
+
+The accommodations in the code today:
+
+| Accommodation | Issue | What it is | Status |
+|---|---|---|---|
+| Risky features tried through `timeline.add`, then kept or deleted | #24815 (fixed) | The documented safe trial | Keep |
+| Hole starts moved onto a face | — | `solid.hole`'s documented rule (0.56.0) | Keep |
+| Fillets with `fit: "reduce"` | — | A documented option | Keep |
+| Expressions sent as text to `timeline.add` | — | The schema takes text for any size | Keep |
+| Replies kept under 1 MiB (`model.edges` guard); meshes under 16,384 triangles | #25866, #22706 | Staying inside documented limits | Keep; the issues ask for more room |
+| A shell tried on the timeline, deleted, then made with `solid.shell` (decision 206) | #28744 (fixed 9 Dec, not yet released) | A bug workaround | Remove; shell goldens' flex tests on hold until the release |
+| Joins and cuts tried "parked" through `inspect.parameter_variants` | #25682 | A bug workaround (a refused command ends the run) | Remove; use `timeline.add` trials |
+| Cut sides pushed 0.05 mm past a face | #2963 | A bug workaround | Remove; the parts that need it on hold |
+| Unconstrained sketches retried (`loose_sketches`) | #22139 | A bug workaround | Remove; the parts that need it on hold |
+| The check's mesh refined in steps of at most 15% | #25864 | A bug workaround | Remove; the parts that need it on hold |
+
+The removals come with the rework of decision 219. No new workaround is added meanwhile.
+
 ## Commands that fail end the run
 
 - **Any command SolidCraft refuses ends the whole plugin run** (#25682), even when the plugin would handle the error. This happens with `model.faces`, `solid.shell` and invalid parameters too.

@@ -266,3 +266,149 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
 212. **A rib or spoke spanning between walls of the part joins it, even standing on nothing.** A prism whose profile ends on the walls it meets (its top's concave runs) is a join onto those walls, sketched at its far end, when it has no face to stand on (a spoke flush with the part's bottom between two rings). HYDRO_4's spokes still aren't read: their sides slope at 45°, past the 15° a tapered extrude takes. *(2026-12-09)*
 
 213. **Known, for later:** HYDRO_5's barrel-like cylinder is fitted as a torus, because a few fillet triangles of its long tessellation strips landed in its face; its turned profile then has a corner off its faces, and the designer finds no revolve (the routes build it within tolerance). Face segmentation on sliver triangles is the fix. *(2026-12-09)*
+
+## Goldens like the HYDRO parts, and SolidCraft 0.59.0 (2026-12-09)
+
+214. **SolidCraft 0.59.0** (release, 8 Dec) is the default CLI, as the newest-release rule says. *(2026-12-09)*
+    - Downloaded from the release, its checksum checked against SHA256SUMS.txt (a848031b…), and unpacked to `C:\dev-ai\solidcraft-0.59.0\cli`. The defaults are switched in `build.sh`, `golden/run.py`, `tools/rebuild.py` and `tools/probe/run_probe.py`.
+    - `./build.sh` passes on it: the unit tests, clippy, `plugin check` and 68 of 68 plugin tests.
+    - What 0.59.0 changes for the plugin:
+      - joins and cuts of crossing cylinders that were refused now build (cross holes, branch tubes);
+      - variable rounds build in more places;
+      - a chamfer on a modelled thread's rim builds.
+
+      Designs saved by 0.58 rebuild once when first opened.
+    - *Else:* stay on 0.58.1 until M2 ends. The rule is always the newest release, and tier D (decision 215) is frozen from 0.59.0, whose designs open fully only in 0.59.0 and later.
+
+215. **Golden tier D: twelve hydroponic-system parts like the user's HYDRO parts, added beside tiers A–C rather than replacing them.** *(2026-12-09, at the user's request for goldens "like the hydro project models", generated in SolidCraft, exported as STLs, rebuilt and compared with the originals, and "more complex")*
+    - **What the HYDRO parts share** (read from their face models): a 75 mm tube with a 2.5 mm wall, joined by three-lug bayonets; 45-degree shoulders and chamfers, for printing. The family includes:
+      - a hub with three branches rising at 45 degrees;
+      - a funnel of 40-degree cones with a hub and four spokes whose sides slope 45 degrees;
+      - a ring with a perforated disc of 54 holes and windows;
+      - a cap with six holes and lugs.
+    - **Tier D is an original system in that style, not copies.** "TS-60" is a 60 mm tube with a 2.5 mm wall, three bayonet lugs in each socket, three L-grooves (an entry slot and a partial-revolve groove) on each spigot, and 45-degree shoulders. The twelve parts (97–108):
+      - a tower segment with four 45-degree planting ports, and a three-way hub with three 45-degree branches and an O-ring groove on each, both shelled;
+      - a funnel with a spoked drip hub and windows;
+      - a perforated strainer (37 holes in rings);
+      - an end cap with a hose barb, grip ribs and vents;
+      - a 90-degree elbow (a partial revolve of the tube's ring);
+      - a 60-to-40 reducer with filleted cone corners and ribs;
+      - a pump impeller with six curved vanes and a D bore;
+      - a bulkhead fitting with a modelled M24x1.5 thread, and its gland nut with a tapped hole;
+      - a net cup with wall and floor slots;
+      - a sensor lid with mirrored flats, a counterbored side port, a tapped top boss and a mounting ear.
+    - **Drawn as a designer would.** Each part starts from a turned base. Then come branches and ports (joined and patterned), shells, partial revolves for lugs, grooves and windows, extrude cuts for slots, hole rings (a hole and a circular pattern), ribs, threads, fillets and chamfers. That is 6 to 16 features a part, 116 in all; tiers A–C average about 3.5.
+    - **Checked before freezing:**
+      - each part makes one closed body;
+      - every feature's volume change was compared with a hand calculation: each lug +84.04 mm³, each entry slot −171.35, each hole of a 2 mm floor −19.24, the impeller's vanes and D bore, the bulkhead's bore (π·5²·55) and O-ring groove (π(16.5²−13.5²)), and the lid's mirrored flat;
+      - every part was rendered.
+
+      Two parts changed before freezing. The tower's ports went from 70 to 85 mm and the hub's branches from 75 to 90 mm (the hub from 100 to 110), so they stand clear of the tube. The hub's branch groove had cut 42 mm³ into the hub's wall.
+    - **Frozen from SolidCraft 0.59.0.** `golden/freeze.py` now records the release in each new manifest entry. The goldens repository's README lists tiers B–D, and the new parts are committed there (1c846a1), not pushed. `golden/run.py`'s report gains a table of the gates for each tier.
+    - *Else:*
+      - (a) Replace tiers A–C. They guard every feature kind against regressions, and frozen parts never change: a result is comparable only while its part stays the same.
+      - (b) Copies of the user's HYDRO parts. The user's STLs are never committed or uploaded, and the goldens repository is public.
+      - (c) Fewer, bigger parts. Twelve keep each kind of HYDRO feature in two parts or more, and the tier still runs in well under an hour.
+    - **First results (plugin 0.12.0, SolidCraft 0.59.0):**
+      - 1 of 12 match the original's shape (tiers A–C: 90 of 96). The impeller matches as a designer tree.
+      - The strainer keeps a designer tree at 1.6% off (its routes 3.6%).
+      - Seven parts fall back to the routes, mostly stacks of section extrudes, and three runs end on a refused command.
+      - Tree similarity is 0.237 and named sizes 9.7%, against 0.67–0.93 and 70–86% on tiers A–C.
+
+      Decision 216 lists what the tier shows.
+
+216. **Known, found by tier D, to fix next:** *(2026-12-09)*
+    - **The combined pipeline's comparison counts only the STL's side.**
+      - `off_share` is the share of the STL's surface beyond tolerance, and the check samples the STL at its vertices.
+      - A slot whose walls have every vertex on surfaces the rebuild also has is invisible to it. So a rebuild with the slots left uncut scores 0%.
+      - The net cup's routes kept a solid cup (+24% volume, up to 2 mm off the original) over the designer tree (11.1%), though the plugin's own verdict said "outside tolerance".
+      - The fix: judge both ways, counting the rebuild's surface beyond tolerance too.
+    - **Three refused commands end runs (#25682):**
+      - the end cap: a counterbored hole starting in the air (the cap's open interior read as a 49.6 mm counterbore of the 7 mm drain);
+      - the reducer: the routes' section on a plane that misses the part (`sketch.fit_curves_to_section`), though the designer tree had explained 97% of it offline;
+      - the sensor lid: a circular pattern the kernel's check refuses (B-spline cusps).
+
+      Each needs a check, or a timeline trial, before the command.
+    - **Recognition gaps** (the designer's share explained, offline):
+      - A turned base whose round faces are broken by patterned ribs, flats or a port is read as extrudes: the end cap (93%, but as 20 extrude features) and the sensor lid (20%).
+      - Branches and ports on other axes: the tower 72% and the hub 63% (M3).
+      - The elbow's bend, a ring revolved about an axis off the tube's: 19.5%.
+      - Threads: the bulkhead 44% and the gland nut 0% (M4).
+      - The funnel's spokes, whose sides slope 45 degrees: 96%, as on HYDRO_4.
+    - **What works:**
+      - The impeller matches: a designer tree with its curved vanes, balance holes and D bore.
+      - The strainer keeps a designer tree at 1.6% off: a base revolve, lugs, windows and holes, each patterned.
+      - Offline, the designer reads the tower's and the hub's turned base, shell, lugs and bayonet grooves.
+
+## A general approach, and SolidCraft's bugs left to SolidCraft (2026-12-09)
+
+217. **SolidCraft's bugs are fixed in SolidCraft, never worked around in the plugin. A golden that a SolidCraft bug fails is on hold until a release fixes it.** *(2026-12-09, the user's direction)*
+    - **A SolidCraft bug** is a command that is valid by its contract (its schema and documented rules) and makes geometric sense, but that SolidCraft refuses or builds wrongly. When the plugin meets one:
+      - it is reduced to a minimal reproduction, and posted on GitHub after a search (the post-issues rule);
+      - the part goes in `golden/holds.json` with the issue, and leaves the gates and the default run;
+      - `python -I golden/run.py --held` runs the held parts again on each new SolidCraft release, and an entry comes out once its part passes.
+    - **A command the plugin gets wrong** (invalid input, a wrong reading) is the plugin's to fix. None of tier D's three failures is SolidCraft's:
+      - the end cap's counterbore began in the air, and once moved onto the first face it would have cut into the cap's top;
+      - the reducer's section plane missed the part;
+      - the sensor lid's refused pattern is still to be classified.
+    - **Using SolidCraft as documented stays:**
+      - `timeline.add` as a trial (what #24815's fix made it);
+      - holes started on a face;
+      - fillet `fit: reduce`;
+      - expressions sent as text;
+      - replies kept under the documented 1 MiB and model.mesh caps.
+    - **Workarounds for its bugs go,** and the parts that need them go on hold:
+      - decision 206's shell made outside the timeline (#28744, fixed upstream on 9 Dec, not yet released);
+      - the parked trials of joins and cuts (#25682);
+      - the 0.05 mm push past a face for cuts (#2963);
+      - the loose-sketch retry (#22139);
+      - the stepped mesh refining (#25864).
+
+      They come out with the rework of decision 219, and no new ones are added. `docs/solidcraft-notes.md` lists each.
+    - *Else:* keep working around SolidCraft's bugs. The user said not to: SolidCraft is to be fixed instead.
+
+218. **The rebuilt tree need not be the golden's own: it must resemble how a person would design the part.** *(2026-12-09, the user's direction)*
+    - Tree similarity to the original (G2, the Jaccard index of feature-kind counts) stops being a target. It marked down trees that are as good or better: one Hole feature for equal holes, a hole drawn into a revolve.
+    - **In its place:**
+      - **Face-kind agreement.** SolidCraft names each face of an original by the feature that made it and its role (`F2:side:l4`). Each face of the original is matched with the rebuilt feature that explains it, and the two agree when their kinds are compatible (a hole and a revolved cut of a cylinder, a pocket and a cut). The measure is the share of area that agrees.
+      - **Designer-likeness checks on any part, golden or not:**
+        - designer feature kinds only;
+        - one base that is the main body;
+        - repeats as patterns or mirrors;
+        - holes as Hole features;
+        - blends as Fillet and Chamfer features at the end;
+        - every feature explaining a coherent set of faces;
+        - sketches fully defined, with key sizes named;
+        - the flex test passing.
+    - G1 and G3 to G7 stay as they are. The runner change comes with decision 219's rework.
+    - *Else:* keep G2 as a target, which rewards copying one designer's habits.
+
+219. **Proposed, awaiting the user's go-ahead: the tree is found by trial and error, as analysis by synthesis.** *(2026-12-09)*
+    - **Proposals.** Recognisers propose features, with alternatives wherever a reading is uncertain instead of one guess. Examples:
+      - a turned body whose round faces are broken by ribs: a revolve of its whole envelope;
+      - an interior: in the revolve's profile, or a hole, or a shell;
+      - a "chamfer": a blend, or a face of the shape.
+
+      Axes and directions found in the face model give branches their own axes, and torus faces give an elbow's bend axis. Any region still unexplained gets generic designer features fitted to it: one extrude along a found direction, one revolve about a found axis, or a loft. Never slabs.
+    - **Tests.** Each candidate tree is scored in the plugin's own geometry: sample points on both sides of the STL's surface and through its volume, each classified as inside or outside the STL (its winding number) and inside or outside the tree. The tree's features are solids a point is easily tested against. Two-sided by construction, this catches filled-in slots and missing bosses alike. Blends are left a tolerance band and checked by the kernel.
+    - **Search.** Beam search in a designer's order (base, joins, cuts, holes, patterns, shell, blends), scored by:
+      - fit;
+      - a designer-likeness prior (the checks of decision 218, plus conventions: a revolve for turned parts, a shell for even walls, patterns for repeats, principal planes);
+      - fewest features.
+    - **Verification in SolidCraft.** The best trees are built feature by feature through `timeline.add` trials and measured both ways with `inspect.classify_points`, then with the exact check.
+      - A feature SolidCraft refuses sends the search to its next alternative.
+      - A valid feature refused by a SolidCraft bug goes to decision 217's rule.
+    - **Clean-up.** The finished tree is cleaned up under the same test: repeats into patterns, features a designer would draw in one sketch merged, sizes named.
+    - **Why this is general:**
+      - proposals only need to include the right reading, not pick it;
+      - the STL decides between them;
+      - the same code serves goldens and real parts.
+
+      It fixes the one-sided comparison of decision 216, the end cap's wrong counterbore (it would be scored worse than the revolve), the Dyson mount's walls taken for chamfers, and the greedy base choice. It also makes the 0.8.0 routes' role (decision 208) a proposal source rather than a whole-part fallback.
+    - **Cost.** An offline test of a tree is about 10^7–10^8 point-feature operations: under a second, and thousands within the 1e13 fuel. SolidCraft is used only for verification, a few builds a part.
+    - **Not covered.** Trial and error chooses among proposals; it does not invent feature kinds. Threads (M4) and lofts (M5) still need proposal generators, and branches and elbows need the axis finder above.
+    - *Else:*
+      - (a) More hand-written rules per failure: golden-tuned, and brittle on real exports.
+      - (b) Blind trial and error over trees: the search space is far too large.
+      - (c) Every trial built in SolidCraft: about a second each, so hours a part.
+

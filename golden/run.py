@@ -49,14 +49,27 @@ def load_parts():
         folder = os.path.join(GOLDENS, *p["folder"].split("/"))
         with open(os.path.join(folder, "design.json"), encoding="utf-8") as f:
             design = json.load(f)
-        parts[p["name"]] = {**design, "original": os.path.join(folder, "original.sc"), "sha256": p["original_sha256"]}
+        parts[p["name"]] = {**design, "original": os.path.join(folder, "original.sc"), "sha256": p["original_sha256"], "number": p["number"]}
     return parts
 
 
 PARTS = load_parts()
 
+
+def load_holds():
+    """Parts on hold until SolidCraft fixes a bug that fails them (decision 217): name -> {issue,
+    since, why}. They are left out of the gates and of a default run."""
+    path = os.path.join(HERE, "holds.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f).get("holds", {})
+
+
+HOLDS = load_holds()
+
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
-    ROOT, "..", "solidcraft-0.58.1", "cli", "solidcraft-cli-0.58.1-windows-x64", "solidcraft-cli.exe"))
+    ROOT, "..", "solidcraft-0.59.0", "cli", "solidcraft-cli-0.59.0-windows-x64", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
 TOL = 0.05
 FINE = 0.01
@@ -302,6 +315,37 @@ def gates_summary(results):
     ]
 
 
+# The tiers of the golden set (golden/README.md): small parts, blends, feature types, and the
+# hydroponic system's complex parts (decision 215).
+TIERS = (("A", 1, 60, "small parts"), ("B", 61, 80, "blends"), ("C", 81, 96, "feature types"),
+         ("D", 97, None, "hydroponic system, complex parts"))
+
+
+def tier_of(name):
+    n = PARTS.get(name, {}).get("number", 0)
+    return next((t for t, lo, hi, _ in TIERS if lo <= n and (hi is None or n <= hi)), "?")
+
+
+def tiers_summary(results):
+    """The gates for each tier, as report lines."""
+    mean = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    last = max((p.get("number", 0) for p in PARTS.values()), default=0)
+    rows = []
+    for t, lo, hi, what in TIERS:
+        rs = [r for r in results if tier_of(r["part"]) == t]
+        if not rs:
+            continue
+        ok = [g for g in (gates(r) for r in rs) if g]
+        rec = [g["G5"] for g in ok if g["G5"] is not None]
+        failed = len(rs) - len(ok)
+        rows.append(f"| {t} | {lo}–{hi or last} | {what} | {len(rs)}{f' ({failed} failed)' if failed else ''} | {sum(1 for r in rs if r.get('golden') == 'match')} | "
+                    f"{sum(1 for g in ok if g['G1'])} | {mean([g['G2'] for g in ok]):.3f} | {sum(1 for g in ok if g['G4'])} | "
+                    f"{100 * mean(rec):.1f}% | {mean([g['original_features'] for g in ok]):.1f} → {mean([g['features'] for g in ok]):.1f} |")
+    return ["## Gates by tier", "",
+            "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 tree similarity | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |",
+            "|---|---|---|---|---|---|---|---|---|---|", *rows, ""] if rows else []
+
+
 def reply_of(r):
     path = os.path.join(OUT, r["part"], f"{r['part']}.json")
     if not os.path.exists(path):
@@ -368,7 +412,22 @@ def fmt_faces(f):
     return ", ".join(f"{v} {k}" for k, v in f.items()) or "-"
 
 
+def holds_section(results):
+    """The parts on hold, with the SolidCraft issue each waits on, as report lines."""
+    if not HOLDS:
+        return []
+    last = {r["part"]: r for r in results}
+    rows = [f"| {n} | {h.get('issue', '')} | {h.get('since', '')} | {h.get('why', '')} | {(last.get(n) or {}).get('golden') or (last.get(n) or {}).get('status') or 'not run'} |"
+            for n, h in HOLDS.items()]
+    return ["## On hold: waiting for SolidCraft fixes", "",
+            "These parts fail because of a SolidCraft bug, which the plugin does not work around (decision 217). They are",
+            "left out of the gates above until a release fixes the bug; `python -I golden/run.py --held` runs them again.", "",
+            "| Part | SolidCraft issue | Since | Why | Last result |", "|---|---|---|---|---|", *rows, ""]
+
+
 def report(results):
+    held = [r for r in results if r["part"] in HOLDS]
+    results = [r for r in results if r["part"] not in HOLDS]
     lines = ["# Golden parts: rebuilt against the original", "",
              f"{len(PARTS)} parts drawn in SolidCraft with named design dimensions (frozen in stl-rebuild-goldens), exported as STL at",
              "SolidCraft's standard quality, rebuilt by the plugin's file route at 0.05 mm, and compared with",
@@ -376,6 +435,8 @@ def report(results):
              "stlr-core's own nearest-point search, apart from the plugin's check. **Match** means within",
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
              *gates_summary(results),
+             *tiers_summary(results),
+             *holds_section(held),
              *summary(results),
              "Tree: the Jaccard index of feature kinds, original against rebuilt. Dof 0: sketches fully",
              "constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;",
@@ -444,18 +505,28 @@ def main():
     part's latest result each time. With no part named, every part runs; --report runs none and
     only puts the report together again. --failing runs the
     parts whose last result is not a match (or that have none). --batch N --index K runs the
-    K-th portion (from 0) of N parts of that list.
+    K-th portion (from 0) of N parts of that list. Parts on hold for a SolidCraft fix
+    (golden/holds.json, decision 217) are left out unless named or --held is given; --held runs
+    only them, to see whether a new SolidCraft release has fixed them.
     """
+    # The report's lines have arrows and dashes; a console or a redirected log may not be UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
     flag = lambda f: f in args and (args.remove(f) or True)
     value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
     failing = flag("--failing")
     only_report = flag("--report")
+    held_only = flag("--held")
     batch, index = value("--batch"), value("--index")
     unknown = [n for n in args if n not in PARTS]
     if unknown:
         sys.exit(f"no golden part named {', '.join(unknown)}")
     names = args or list(PARTS)
+    if held_only:
+        names = [n for n in names if n in HOLDS]
+    elif not args:
+        # Parts on hold wait for a SolidCraft release (decision 217): --held runs them.
+        names = [n for n in names if n not in HOLDS]
     if failing:
         names = [n for n in names if (saved(n) or {}).get("golden") != "match"]
     if batch:
@@ -496,9 +567,13 @@ def main():
     with open(os.path.join(REPORTS, "REPORT.md"), "w", encoding="utf-8", newline=chr(10)) as f:
         f.write(report(results))
     done = sum(1 for r in results if r.get("golden") == "match")
-    print(f"{done} of {len(PARTS)} match ({len(results)} with a result)")
+    print(f"{done} of {len(PARTS)} match ({len(results)} with a result; {len(HOLDS)} on hold for SolidCraft fixes)")
+    results = [r for r in results if r["part"] not in HOLDS]
     for line in gates_summary(results):
         if line.startswith("| G"):
+            print(line)
+    for line in tiers_summary(results):
+        if line.startswith("| ") and not line.startswith("| Tier"):
             print(line)
 
 
