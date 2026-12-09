@@ -383,7 +383,7 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - G1 and G3 to G7 stay as they are. The runner change comes with decision 219's rework.
     - *Else:* keep G2 as a target, which rewards copying one designer's habits.
 
-219. **Proposed, awaiting the user's go-ahead: the tree is found by trial and error, as analysis by synthesis.** *(2026-12-09)*
+219. **The tree is found by trial and error, as analysis by synthesis.** *(2026-12-09; proposed, then adopted as the design and plan when the user asked for the documents to reflect it: DESIGN.md §4 and §8, milestones T1–T6)*
     - **Proposals.** Recognisers propose features, with alternatives wherever a reading is uncertain instead of one guess. Examples:
       - a turned body whose round faces are broken by ribs: a revolve of its whole envelope;
       - an interior: in the revolve's profile, or a hole, or a shell;
@@ -411,4 +411,21 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - (a) More hand-written rules per failure: golden-tuned, and brittle on real exports.
       - (b) Blind trial and error over trees: the search space is far too large.
       - (c) Every trial built in SolidCraft: about a second each, so hours a part.
+
+220. **When the plugin can't choose between designs, it asks the person, and only then.** *(2026-12-09, the user's direction; DESIGN.md §4.9, milestone T5)*
+    - **It asks only when all of these hold:**
+      1. two or more complete trees each pass the two-sided check, or tie on it;
+      2. the designer-likeness score and the conventions (fewest features; decisions 172 and 187's ties) can't separate them;
+      3. they differ in what a person would see when editing the part: the base feature (its kind, axis or profile), which features there are, or what is a pattern, shell or mirror. Sketch planes, dimensions and names never ask: conventions settle them;
+      4. a person is running it in the app. Scripts, MCP calls and the golden runner never wait.
+    - **How it asks:**
+      - It always finishes building its best tree first, so nothing waits half-built, and one Undo goes back.
+      - It asks at most one question a run, the closest call, with two or three options. Other near-ties are listed in the reply as alternatives, not asked.
+      - **In the app,** the question is SolidCraft's documented follow-up form (`forms@0.1`, in SolidCraft since 0.50.0): a plugin may ask for a filled-in form that opens after a successful interactive run. The form says what was built and what the alternative is, in plain words, with the features that differ. Apply rebuilds with the chosen option; Cancel keeps what was built.
+      - **Over MCP or in the Assistant,** the reply's `choices` lists the question and its options and marks the one built. The agent asks the person only when the reply says a person is needed, then calls `rebuild` again with `choices`. The same STL with the same choices always gives the same tree, and `choices` can be given up front.
+    - **Kept rare.** The golden runner counts the questions a run would have asked. The target on goldens is none: their designs are known, and conventions should settle them. A question that keeps coming back across parts is a missing convention, so the convention is added instead of asking.
+    - *Else:*
+      - (a) Never ask, always pick by score. The user wants a say when the plugin is unsure.
+      - (b) Ask at every near-tie. Too many questions: the user said only when absolutely required.
+      - (c) A docked panel of choices (`ui@0.1`). More machinery than a rare question needs.
 

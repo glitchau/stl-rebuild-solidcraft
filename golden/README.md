@@ -2,7 +2,9 @@
 
 Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G7 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
 
-[reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the latest run's numbers. Until milestone M1a, they are the retired slice-based design's numbers, kept as the baseline to beat (decision 182):
+[reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the latest run's numbers: the gates for the whole set and for each tier, each part's result, and the parts on hold. A part is judged on whether its tree reads as designed, not on whether it is the original's own tree (decision 218).
+
+The retired slice-based design's numbers on tiers A–C stay as the baseline to beat (decision 182):
 - 82 of 96 match the original's shape;
 - only 36 of 96 trees have the original's mix of feature kinds;
 - the mean tree similarity is 0.675.
@@ -29,6 +31,7 @@ python -I golden/run.py                          # every part
 python -I golden/run.py cross-drilled wedge      # some parts
 python -I golden/run.py --failing                # the parts that didn't match last time
 python -I golden/run.py --batch 10 --index 2     # the third portion of 10
+python -I golden/run.py --held                   # the parts on hold for SolidCraft fixes
 ```
 
 Each run takes its own copy of the plugin's zip, so you can rebuild the plugin while one is going. A run that starts after the rebuild uses the new zip. Each part's result is kept separately, and the report is put together from the latest result for every part.
@@ -43,6 +46,14 @@ For each part, the runner:
 A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A shape match alone is not success: a stack of slab extrudes can pass it.
 
 The runner already reports how close the tree is to the original's (`tree_similarity`, the Jaccard index of feature-kind counts) and whether the slab fallback was used. M1a adds the rest of the gates and makes them the report's headline.
+
+## Parts on hold
+
+The plugin never works around a SolidCraft bug (decision 217). A part that fails because of one is listed in `holds.json` with the SolidCraft issue, the date and why. A held part is left out of the gates and of a default run, and the report lists it under "On hold".
+
+When a SolidCraft release comes out:
+1. run the held parts with `--held`;
+2. take out the entry of each part that now passes.
 
 ## Adding parts
 
