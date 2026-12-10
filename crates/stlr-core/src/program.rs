@@ -527,6 +527,10 @@ pub struct Explains {
     /// The face model's faces it makes.
     pub faces: Vec<u32>,
     pub area_mm2: f64,
+    /// For a blend: the sharp edges it rounds or cuts, as polylines (the tester leaves a band
+    /// round them; decision 223). The builder picks edges by `edges`, not by these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sharp_edges: Vec<Vec<P3>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

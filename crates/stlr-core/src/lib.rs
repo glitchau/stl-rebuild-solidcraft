@@ -5,6 +5,7 @@
 pub mod assemble;
 pub mod blends;
 pub mod deviation;
+pub mod evaluate;
 pub mod faces;
 pub mod fit;
 pub mod fit3d;

@@ -200,7 +200,8 @@ Region fits are tested like any other proposal, and are never stacks.
   - a pattern or mirror: the point mapped back through each copy;
   - a taper, and a shell by its walls' offset.
 
-  Blends get a band of the tolerance around their edges and are checked in SolidCraft (§4.7).
+  Blends get a band around their sharp edges (1.5 times the radius or distance, which each blend feature's `explains.sharp_edges` records), drafts a wedge round each drafted face, and a shell's walls a band at the thickness. There the tester answers "unknown", and SolidCraft checks them (§4.7).
+- **Checked against SolidCraft** with `golden/tester_check.py`: the same points classified by the tester and by `inspect.classify_points` on the rebuilt body.
 - **A tree's error** is the points it classifies differently from the STL, weighted by the area or volume each stands for. Uncut slots and missing bosses both count, which is what the old one-sided measure missed (decision 216).
 - **Cost.** A tree is about 10^7–10^8 point-feature tests, under a second. Thousands of trees fit within the fuel.
 
@@ -421,8 +422,8 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone ends with:
 
 **New:**
 - in `stlr-core`:
-  - `sample`: the tester's points and their inside or outside;
-  - `evaluate`: point tests of features and trees;
+  - `sample` (T1): the tester's points and their inside or outside;
+  - `evaluate` (T2): point tests of features and trees, three-valued (in, out, unknown in the bands it can't place exactly);
   - `axes`: the axis finder;
   - `regions`: region fits;
   - `search`: the beam search, in place of `assemble`'s greedy cover. `assemble`'s naming, sizing and ordering stay.

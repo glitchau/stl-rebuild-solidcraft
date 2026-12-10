@@ -477,3 +477,25 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - The sensor lid's designer pattern ("Step 3 pattern") is refused with B-spline cusp failures. It is a suspected SolidCraft bug, to reproduce from scratch before posting. The part is not held, because its designer tree explains only about 20% of it: recognition is the bigger gap (T3).
       - The sensor lid's `analyse` runs past the 30 s guest time (7.9 s natively, 189 faces from 35k triangles): speed work for T3–T4.
       - The legacy sides trims tried in place are now refused in a few places ("faces that bound no material", coincident edges), where the parked copies were not. They are reported and left out; the routes are not extended (§10).
+
+## T2: the tester (2026-12-10)
+
+223. **T2 done: the plugin tests a Program's solid at any point in its own geometry, three-valued, and agrees with SolidCraft on every matching golden (plugin 0.14.0).** *(2026-12-10)*
+    - **`stlr-core::evaluate`.** Each feature is a solid a point is tested against, combined in order (new, join, cut, intersect, trim). The answer is in, out or unknown:
+      - extrudes: the even-odd material of the sketch's loops, or the regions its points pick; every extent; taper as an offset with the height;
+      - revolves: radius and height into the profile, angle against the span;
+      - holes: bore, counterbore, countersink and drill point, at every start of their pattern;
+      - patterns and mirrors: the point mapped back through each copy;
+      - shells: a point of the body is wall when a face other than an opening lies within the thickness along one of 26 directions. An exit counts as through an opening only on its plane and going across it.
+      - Unknown: a band round each blend's sharp edges and a wedge round each drafted face; section sketches and loose curves.
+    - **Blend bands come from the blend's corner angle.** A round meets its faces r / tan(a/2) from the sharp edge.
+      - The angle a is read on a circle round the edge's middle, on the body before any blend, plus 10%.
+      - A chamfer's band is 1.5 times its larger distance.
+      - Blend features now record the sharp edges they round in `explains.sharp_edges` (polylines of at most 64 points). The builder still picks edges by `edges`. A Program without them gets a ball round each picked point.
+      - *Else:* a fixed band of 1.5r missed the star plate's 36-degree points (3.1r). A fixed 4r passed but left 25% of points unknown, up to 92% on filleted parts: too blunt for the search.
+    - **Sizes** are evaluated from the parameters, with + - * /, a leading minus, brackets and mm or deg (the drafted goldens use `-name`).
+    - **The check** (`golden/tester_check.py`, the `tester` example): the STL's test points, classified by the tester and by `inspect.classify_points` on the rebuilt body.
+      - All 84 matching goldens agree at 99.9% or better: 100.000% of 309,500 points.
+      - The tester leaves 7.9% of points unknown on average. The most is rect-tube's 51% (a 5 mm round and a 3 mm shell on a 40 mm tube).
+      - It takes at most 1.5 s a part, natively.
+    - **Next (T3):** proposals, then the search that uses this tester to score candidate trees both ways (T4).

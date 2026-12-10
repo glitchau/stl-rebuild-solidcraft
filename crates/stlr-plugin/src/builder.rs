@@ -454,7 +454,6 @@ impl Sizes {
     }
 }
 
-/// An axis as SolidCraft takes it: a world axis by name when it is one.
 /// A circular pattern tried on the timeline (SolidCraft's safe trial): a pattern its kernel check
 /// refuses (golden sensor-lid's, B-spline cusps) comes back as a reason instead of ending the run
 /// (#25682; decision 222). `Err` holds the reason, and nothing is left on the timeline.
@@ -469,6 +468,7 @@ fn circular_trial(features: Vec<Value>, axis: &Axis, count: u32, angle: Option<V
     Ok(add_feature_checked(def)?.map(|_| ()))
 }
 
+/// An axis as SolidCraft takes it: a world axis by name when it is one.
 fn axis_value(axis: &Axis) -> Value {
     match (axis.origin == [0.0; 3], axis.dir) {
         (true, [1.0, 0.0, 0.0]) => json!("X"),

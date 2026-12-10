@@ -1,6 +1,6 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-10 (plugin 0.13.1, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
+As of 2026-12-10 (plugin 0.14.0, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
@@ -19,7 +19,8 @@ As of 2026-12-10 (plugin 0.13.1, SolidCraft 0.59.0). This is a copy of the share
   - On HYDRO_4 the designer tree was incomplete (its sloped spokes and a cone face were gaps, 2% short) in a way the old measure missed; HYDRO_1's is likewise further off. Both now keep the routes' trees, HYDRO_4's being its revolve with patterned lugs.
 - **Your directions** (decisions 217–220): no SolidCraft workarounds; the tree need not be the golden's but must read as designed; trial and error (T1–T6); a question only when absolutely needed.
 - **T1, part 2** (0.13.1, decision 222): no tier-D run ends on a refused command any more. The end cap's false counterbore is checked against the material first, a section of the rebuild is read only where the plane crosses it, and circular patterns are timeline trials. The sensor lid's refused pattern is a suspected SolidCraft bug, to be reproduced before posting.
-- **Next:** T2, the tester.
+- **T2 is done** (0.14.0, decision 223). The plugin can now test whether any point is inside a Program's solid, in its own geometry. Where it can't be exact (round blends, drafts, shell walls on the thickness) it says "unknown". On all 84 matching goldens it agrees with SolidCraft at 99.9% or better (100.000% of 309,500 points), with 7.9% of points left unknown.
+- **Next:** T3, proposals.
 
 ## Milestones
 
@@ -34,7 +35,7 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 | M2, part 1 | Revolved bases, partial revolves (lugs, slots) with patterns, rings merged by joins (0.12.0) | Done 9 Dec |
 | Tier D | Twelve complex hydroponic goldens; SolidCraft 0.59.0; goldens on hold for SolidCraft bugs | Done 9 Dec |
 | T1 | Measure both ways; face-kind agreement and the question count; the user board; no SolidCraft workarounds | Done 10 Dec (0.13.0–0.13.1) |
-| T2 | The tester: point tests for every feature kind | Not started |
+| T2 | The tester: point tests for every feature kind | Done 10 Dec (0.14.0) |
 | T3 | Proposals: alternatives, the axis finder (branches, bends), region fits, the face model on other exporters' meshes | Not started |
 | T4 | Search, verification in SolidCraft, clean-up | Not started |
 | T5 | Asking you, only when needed | Not started |
@@ -43,7 +44,7 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 
 ## The gates
 
-The goldens on SolidCraft 0.59.0, 10 Dec, plugin 0.13.1. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.59.0, 10 Dec, plugin 0.14.0 (as on 0.13.1). Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
 | Gate | Target | 0.13.1, all tiers (103 parts) | 0.12.0, tiers A–C (96) |
 | --- | --- | --- | --- |

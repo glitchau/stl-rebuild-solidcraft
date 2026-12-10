@@ -1,0 +1,845 @@
+//! The tester (DESIGN.md §4.5, milestone T2): whether a point is inside the solid a Program
+//! builds, worked out in the plugin's own geometry, without SolidCraft.
+//!
+//! Each feature is a solid a point is tested against, and the features combine in order (join,
+//! cut, intersect, trim):
+//! - an extrude: the point in the sketch's regions and in the extent (a taper widens or narrows
+//!   the profile with the height);
+//! - a revolve: the point's radius and height in the profile, its angle in the span;
+//! - a hole: its bore, counterbore or countersink and drill point, at each start and copy;
+//! - a pattern or mirror: the point mapped back through each copy;
+//! - a shell: the walls within the thickness of the body's faces, the openings left open.
+//!
+//! Where the plugin can't be exact the answer is [`Tri::Unknown`]: round blends (a band round
+//! their sharp edges), draft (a wedge round each drafted face), section sketches, and the
+//! shell's walls within the band of the thickness. SolidCraft verifies those (§4.7).
+
+use std::collections::HashMap;
+
+use crate::geom::{self, V3};
+use crate::profile::{Loop, Seg, P2};
+use crate::program::{Axis, Curve, EdgeRef, ExtentDirection, Feature, Op, Operation, Pattern, Plane, Program, Size};
+
+/// In, out, or not known here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tri {
+    In,
+    Out,
+    Unknown,
+}
+
+impl Tri {
+    fn of(b: bool) -> Tri {
+        if b { Tri::In } else { Tri::Out }
+    }
+    fn or(self, o: Tri) -> Tri {
+        match (self, o) {
+            (Tri::In, _) | (_, Tri::In) => Tri::In,
+            (Tri::Out, Tri::Out) => Tri::Out,
+            _ => Tri::Unknown,
+        }
+    }
+    fn and(self, o: Tri) -> Tri {
+        match (self, o) {
+            (Tri::Out, _) | (_, Tri::Out) => Tri::Out,
+            (Tri::In, Tri::In) => Tri::In,
+            _ => Tri::Unknown,
+        }
+    }
+    fn not(self) -> Tri {
+        match self {
+            Tri::In => Tri::Out,
+            Tri::Out => Tri::In,
+            Tri::Unknown => Tri::Unknown,
+        }
+    }
+}
+
+/// A sketch plane's frame: origin, x, y and normal.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    o: V3,
+    x: V3,
+    y: V3,
+    n: V3,
+}
+
+impl Frame {
+    fn local(&self, p: V3) -> (P2, f64) {
+        let v = geom::sub(p, self.o);
+        ([geom::dot(v, self.x), geom::dot(v, self.y)], geom::dot(v, self.n))
+    }
+}
+
+/// A sketch's material: its loops by even-odd, or the regions holding its region points.
+#[derive(Clone, Debug)]
+struct Region {
+    loops: Vec<Loop>,
+    /// Each chosen region by which loops hold it; empty: every region of material.
+    picks: Vec<Vec<bool>>,
+    /// Loose curves or a section: not known here.
+    unknown: bool,
+}
+
+impl Region {
+    fn holds(&self, q: P2) -> bool {
+        let inside: Vec<bool> = self.loops.iter().map(|l| l.contains(q)).collect();
+        if self.picks.is_empty() {
+            inside.iter().filter(|b| **b).count() % 2 == 1
+        } else {
+            self.picks.contains(&inside)
+        }
+    }
+    /// How far `q` is from the region's edge.
+    fn edge(&self, q: P2) -> f64 {
+        self.loops.iter().map(|l| l.boundary_distance(q)).fold(f64::INFINITY, f64::min)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Tool {
+    Extrude { frame: Frame, region: Region, lo: f64, hi: f64, taper: f64 },
+    Revolve { region: Region, axis: Axis, a0: P2, ad: P2, pd: P2, e0: V3, span: Option<(f64, f64)> },
+    Holes { starts: Vec<(V3, V3)>, r: f64, depth: Option<f64>, tip: Option<f64>, bore: Option<(f64, f64)>, sink: Option<(f64, f64)> },
+    /// Copies of earlier features, each by its transform (the point mapped back into the seed's
+    /// place).
+    Copies { seeds: Vec<usize>, maps: Vec<Map> },
+    Shell { thickness: f64, open: Vec<(V3, V3)> },
+    /// Not known within these zones; elsewhere the body is as before.
+    Bands { edges: Vec<Vec<V3>>, reaches: Vec<f64>, balls: Vec<V3>, reach: f64 },
+    Draft { faces: Vec<(V3, V3)>, origin: V3, pull: V3, tan: f64 },
+}
+
+/// A copy's transform, applied to a point to find where it came from.
+#[derive(Clone, Copy, Debug)]
+enum Map {
+    Shift(V3),
+    Turn { o: V3, d: V3, angle: f64 },
+    Reflect { o: V3, n: V3 },
+}
+
+impl Map {
+    fn back(&self, p: V3) -> V3 {
+        match *self {
+            Map::Shift(s) => geom::sub(p, s),
+            Map::Turn { o, d, angle } => rotate(p, o, d, -angle),
+            Map::Reflect { o, n } => geom::sub(p, geom::scale(n, 2.0 * geom::dot(geom::sub(p, o), n))),
+        }
+    }
+}
+
+fn rotate(p: V3, o: V3, d: V3, angle: f64) -> V3 {
+    let v = geom::sub(p, o);
+    let (c, s) = (angle.cos(), angle.sin());
+    let along = geom::scale(d, geom::dot(v, d));
+    let perp = geom::sub(v, along);
+    geom::add(o, geom::add(along, geom::add(geom::scale(perp, c), geom::scale(geom::cross(d, perp), s))))
+}
+
+#[derive(Clone, Debug)]
+struct Step {
+    tool: Tool,
+    op: Operation,
+}
+
+/// A Program made ready to test points against.
+pub struct Tester {
+    steps: Vec<Step>,
+    /// The tolerance band: points this near a boundary the tester can't place exactly are Unknown.
+    band: f64,
+}
+
+/// The 26 directions to the neighbours of a cube's centre, each of unit length.
+fn directions() -> Vec<V3> {
+    let mut out = Vec::new();
+    for i in -1..=1 {
+        for j in -1..=1 {
+            for k in -1..=1 {
+                if (i, j, k) != (0, 0, 0) {
+                    out.extend(geom::unit([i as f64, j as f64, k as f64]));
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Tester {
+    /// Ready to test `program`'s solid, with `band` (mm) round what it can't place exactly.
+    pub fn new(program: &Program, band: f64) -> Result<Tester, String> {
+        let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+        let size = |s: &Size| -> Result<f64, String> {
+            match s {
+                Size::Number(v) => Ok(*v),
+                Size::Expr(e) => expression(e, &values),
+            }
+        };
+        let mut t = Tester { steps: Vec::new(), band };
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for f in &program.features {
+            let step = t.step(f, &size, &index)?;
+            index.insert(f.id.as_str(), t.steps.len());
+            t.steps.push(step);
+        }
+        Ok(t)
+    }
+
+    fn frame(plane: &Plane, size: &dyn Fn(&Size) -> Result<f64, String>) -> Result<Frame, String> {
+        Ok(match plane {
+            Plane::World { world, offset } => {
+                let (n, x, y) = world.axes();
+                Frame { o: geom::scale(n, size(offset)?), x, y, n }
+            }
+            Plane::Frame { origin, x_dir, y_dir } => {
+                let x = geom::unit(*x_dir).ok_or("a sketch's x direction is zero")?;
+                let y = geom::unit(*y_dir).ok_or("a sketch's y direction is zero")?;
+                Frame { o: *origin, x, y, n: geom::cross(x, y) }
+            }
+        })
+    }
+
+    fn region(sk: &crate::program::Sketch) -> Region {
+        let loops: Vec<Loop> = sk.loops.iter().map(|c| to_loop(c)).collect();
+        let unknown = sk.section || !sk.curves.is_empty();
+        let picks = sk.regions.iter().map(|q| loops.iter().map(|l| l.contains(*q)).collect()).collect();
+        Region { loops, picks, unknown }
+    }
+
+    fn step(&self, f: &Feature, size: &dyn Fn(&Size) -> Result<f64, String>, index: &HashMap<&str, usize>) -> Result<Step, String> {
+        let at = |id: &str| index.get(id).copied().ok_or_else(|| format!("{}: {id:?} is not an earlier feature", f.id));
+        Ok(match &f.op {
+            Op::Extrude { sketch, extent, operation } => {
+                let frame = Self::frame(&sketch.plane, size)?;
+                let d = match (&extent.distance, extent.to) {
+                    (Some(d), _) => size(d)?,
+                    (None, Some(to)) => geom::dot(geom::sub(to, frame.o), frame.n).abs(),
+                    (None, None) => f64::INFINITY,
+                };
+                let (mut lo, mut hi) = match extent.direction {
+                    ExtentDirection::Positive => (0.0, d),
+                    ExtentDirection::Negative => (-d, 0.0),
+                    ExtentDirection::Symmetric => (-0.5 * d, 0.5 * d),
+                };
+                if extent.through_all2 {
+                    if extent.direction == ExtentDirection::Negative { hi = f64::INFINITY } else { lo = f64::NEG_INFINITY }
+                } else if let Some(d2) = &extent.distance2 {
+                    let d2 = size(d2)?;
+                    if extent.direction == ExtentDirection::Negative { hi = d2 } else { lo = -d2 }
+                }
+                let taper = extent.taper.as_ref().map(size).transpose()?.unwrap_or(0.0).to_radians().tan();
+                Step { tool: Tool::Extrude { frame, region: Self::region(sketch), lo, hi, taper }, op: *operation }
+            }
+            Op::Revolve { sketch, axis, angle, symmetric, operation } => {
+                let frame = Self::frame(&sketch.plane, size)?;
+                let region = Self::region(sketch);
+                let d = geom::unit(axis.dir).ok_or("a revolve's axis is zero")?;
+                let (a0, _) = frame.local(axis.origin);
+                let ad = [geom::dot(d, frame.x), geom::dot(d, frame.y)];
+                let mut pd = [-ad[1], ad[0]];
+                // The profile's side of the axis.
+                if let Some(q) = region.loops.first().map(Loop::interior_point) {
+                    let side = (q[0] - a0[0]) * pd[0] + (q[1] - a0[1]) * pd[1];
+                    if side < 0.0 {
+                        pd = [-pd[0], -pd[1]];
+                    }
+                }
+                let e0 = geom::add(geom::scale(frame.x, pd[0]), geom::scale(frame.y, pd[1]));
+                let span = match angle {
+                    None => None,
+                    Some(a) => {
+                        let a = size(a)?.to_radians();
+                        Some(if *symmetric { (-0.5 * a, 0.5 * a) } else { (0.0, a) })
+                    }
+                };
+                Step { tool: Tool::Revolve { region, axis: Axis { origin: axis.origin, dir: d }, a0, ad, pd, e0, span }, op: *operation }
+            }
+            Op::Hole(h) => {
+                let d = h.direction.and_then(geom::unit).ok_or_else(|| format!("{}: a hole without a direction", f.id))?;
+                let mut starts: Vec<(V3, V3)> = h.at.iter().map(|p| (*p, d)).collect();
+                if let Some(p) = &h.pattern {
+                    let maps = pattern_maps(p, size)?;
+                    let seeds = starts.clone();
+                    for m in maps {
+                        // Forward: the copy of each start (a back-map's inverse).
+                        starts.extend(seeds.iter().map(|(s, d)| forward(&m, *s, *d)));
+                    }
+                }
+                let bore = h.counterbore.as_ref().map(|c| Ok::<_, String>((0.5 * size(&c.diameter)?, size(&c.depth)?))).transpose()?;
+                let sink = h.countersink.as_ref().map(|c| Ok::<_, String>((0.5 * size(&c.diameter)?, (0.5 * size(&c.angle)?).to_radians()))).transpose()?;
+                let tip = h.tip_angle.as_ref().map(|a| size(a).map(|a| (0.5 * a).to_radians())).transpose()?;
+                Step { tool: Tool::Holes { starts, r: 0.5 * size(&h.diameter)?, depth: h.depth.as_ref().map(size).transpose()?, tip, bore, sink }, op: Operation::Cut }
+            }
+            Op::Pattern(c) => {
+                let seeds = c.features.iter().map(|id| at(id)).collect::<Result<Vec<_>, _>>()?;
+                Step { tool: Tool::Copies { seeds, maps: pattern_maps(&c.pattern, size)? }, op: Operation::Join }
+            }
+            Op::Mirror(m) => {
+                let seeds = m.features.iter().map(|id| at(id)).collect::<Result<Vec<_>, _>>()?;
+                let fr = Self::frame(&m.plane, size)?;
+                Step { tool: Tool::Copies { seeds, maps: vec![Map::Reflect { o: fr.o, n: fr.n }] }, op: Operation::Join }
+            }
+            Op::Shell(s) => {
+                let thickness = size(&s.thickness)?;
+                let open = s.faces.iter().map(|q| (*q, self.normal_at(*q))).collect();
+                Step { tool: Tool::Shell { thickness, open }, op: Operation::Intersect }
+            }
+            Op::Fillet(fl) => {
+                let r = size(&fl.radius)?.max(fl.radius2.as_ref().map(size).transpose()?.unwrap_or(0.0));
+                // A round meets its faces r / tan(half the corner's angle) from the sharp edge (a
+                // star's 36-degree points: 3.1r); each edge's angle is read from the body so far.
+                let mut step = blend_step(f, &fl.edges, r, self.band);
+                if let Tool::Bands { edges, reaches, .. } = &mut step.tool {
+                    *reaches = edges.iter().map(|e| self.round_reach(e, r) + self.band).collect();
+                }
+                step
+            }
+            Op::Chamfer(ch) => {
+                let mut r = size(&ch.distance)?;
+                if let Some(d2) = &ch.distance2 {
+                    r = r.max(size(d2)?);
+                }
+                if let Some(a) = &ch.angle {
+                    r = r.max(r * size(a)?.to_radians().tan().abs());
+                }
+                // A chamfer is set by its distances along the faces.
+                blend_step(f, &ch.edges, 1.5 * r, self.band)
+            }
+            Op::Draft(dr) => {
+                let faces = dr.faces.iter().map(|q| (*q, self.normal_at(*q))).collect();
+                let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
+                Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
+            }
+        })
+    }
+
+    /// How far from `edge` (a sharp edge of the body so far) a round of radius `r` reaches: its
+    /// faces meet the round r / tan(a / 2) from the edge, where a is the corner's angle, in the
+    /// material or out of it, read on a small circle round the edge's middle. Ten percent is added,
+    /// and the reach is at least r (a corner the reading can't place: 4r).
+    fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
+        let k = edge.len() / 2;
+        let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
+        let Some(t) = geom::unit(geom::sub(*b, *a)) else { return 4.0 * r };
+        let m = geom::scale(geom::add(*a, *b), 0.5);
+        let (u, v) = geom::frame(t);
+        let rho = (0.5 * r).max(4.0 * self.band);
+        let (mut inside, mut known) = (0, 0);
+        for i in 0..72 {
+            let th = (i as f64 * 5.0).to_radians();
+            let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
+            match self.at_with(q, self.steps.len(), true) {
+                Tri::In => {
+                    inside += 1;
+                    known += 1;
+                }
+                Tri::Out => known += 1,
+                Tri::Unknown => {}
+            }
+        }
+        if known < 36 {
+            return 4.0 * r;
+        }
+        let phi = 360.0 * inside as f64 / known as f64;
+        let alpha = phi.min(360.0 - phi).clamp(20.0, 180.0);
+        (1.1 * r / (0.5 * alpha).to_radians().tan()).max(r)
+    }
+
+    /// The outward normal of the body so far at `q`, a point on one of its faces: the mean of the
+    /// directions that step out of the body there, and back in on the other side.
+    fn normal_at(&self, q: V3) -> V3 {
+        let e = (2.0 * self.band).max(1e-3);
+        let mut sum = [0.0; 3];
+        for d in directions() {
+            if self.at(geom::add(q, geom::scale(d, e)), self.steps.len()) == Tri::Out && self.at(geom::sub(q, geom::scale(d, e)), self.steps.len()) == Tri::In {
+                sum = geom::add(sum, d);
+            }
+        }
+        geom::unit(sum).unwrap_or([0.0, 0.0, 1.0])
+    }
+
+    /// Whether the finished solid holds `p`.
+    pub fn classify(&self, p: V3) -> Tri {
+        self.at(p, self.steps.len())
+    }
+
+    /// The body after the first `upto` steps, at `p`.
+    fn at(&self, p: V3, upto: usize) -> Tri {
+        self.at_with(p, upto, false)
+    }
+
+    /// As [`Tester::at`]; `sharp`: the blends' and drafts' bands left out (the sharp body, whose
+    /// corners a round's reach is read from).
+    fn at_with(&self, p: V3, upto: usize, sharp: bool) -> Tri {
+        let mut state = Tri::Out;
+        for k in 0..upto {
+            if sharp && matches!(self.steps[k].tool, Tool::Bands { .. } | Tool::Draft { .. }) {
+                continue;
+            }
+            state = self.apply(state, k, p);
+        }
+        state
+    }
+
+    fn apply(&self, state: Tri, k: usize, p: V3) -> Tri {
+        let step = &self.steps[k];
+        match &step.tool {
+            Tool::Copies { seeds, maps } => {
+                let mut s = state;
+                for m in maps {
+                    let q = m.back(p);
+                    for &i in seeds {
+                        s = combine(s, self.tool(i, q), self.steps[i].op, self.trim_outside(i, q));
+                    }
+                }
+                s
+            }
+            Tool::Shell { thickness, open } => {
+                if state != Tri::In {
+                    return state;
+                }
+                self.shell(p, k, *thickness, open)
+            }
+            Tool::Bands { edges, reaches, balls, reach } => {
+                let near = edges.iter().zip(reaches).any(|(e, r)| polyline_distance(p, e) <= *r) || balls.iter().any(|b| geom::norm(geom::sub(p, *b)) <= *reach);
+                if near { Tri::Unknown } else { state }
+            }
+            Tool::Draft { faces, origin, pull, tan } => {
+                let h = geom::dot(geom::sub(p, *origin), *pull).abs();
+                let near = faces.iter().any(|(q, n)| geom::dot(geom::sub(p, *q), *n).abs() <= h * tan + self.band);
+                if near { Tri::Unknown } else { state }
+            }
+            _ => combine(state, self.tool(k, p), step.op, self.trim_outside(k, p)),
+        }
+    }
+
+    /// For a trim: whether `p` is within the feature's extent and outside its regions.
+    fn trim_outside(&self, k: usize, p: V3) -> Tri {
+        let step = &self.steps[k];
+        if step.op != Operation::Trim {
+            return Tri::Out;
+        }
+        match &step.tool {
+            Tool::Extrude { frame, region, lo, hi, .. } => {
+                let (q, w) = frame.local(p);
+                if w < *lo || w > *hi { Tri::Out } else if region.unknown { Tri::Unknown } else { Tri::of(!region.holds(q)) }
+            }
+            _ => Tri::Unknown,
+        }
+    }
+
+    /// The feature's own solid (its tool) at `p`.
+    fn tool(&self, k: usize, p: V3) -> Tri {
+        let band = self.band;
+        match &self.steps[k].tool {
+            Tool::Extrude { frame, region, lo, hi, taper } => {
+                let (q, w) = frame.local(p);
+                if w < lo - band || w > hi + band {
+                    return Tri::Out;
+                }
+                if region.unknown {
+                    return Tri::Unknown;
+                }
+                // How far the wall has moved out at this height (from the sketch plane).
+                let grow = w.abs() * taper;
+                let inside = region.holds(q);
+                let edge = region.edge(q);
+                let signed = if inside { edge } else { -edge };
+                let held = signed + grow;
+                if held.abs() <= band || (w - lo).abs() <= band || (w - hi).abs() <= band {
+                    return Tri::Unknown;
+                }
+                Tri::of(held > 0.0)
+            }
+            Tool::Revolve { region, axis, a0, ad, pd, e0, span } => {
+                let v = geom::sub(p, axis.origin);
+                let h = geom::dot(v, axis.dir);
+                let radial = geom::sub(v, geom::scale(axis.dir, h));
+                let rho = geom::norm(radial);
+                if let Some((from, to)) = span {
+                    let theta = geom::dot(radial, geom::cross(axis.dir, *e0)).atan2(geom::dot(radial, *e0));
+                    let off = (rho * (theta - from).sin().abs()).min(rho * (theta - to).sin().abs());
+                    let within = theta >= *from && theta <= *to;
+                    if off <= band && rho > band {
+                        return Tri::Unknown;
+                    }
+                    if !within {
+                        return Tri::Out;
+                    }
+                }
+                if region.unknown {
+                    return Tri::Unknown;
+                }
+                let q = [a0[0] + h * ad[0] + rho * pd[0], a0[1] + h * ad[1] + rho * pd[1]];
+                if region.edge(q) <= band {
+                    return Tri::Unknown;
+                }
+                Tri::of(region.holds(q))
+            }
+            Tool::Holes { starts, r, depth, tip, bore, sink } => {
+                let mut out = Tri::Out;
+                for (s, d) in starts {
+                    let v = geom::sub(p, *s);
+                    let t = geom::dot(v, *d);
+                    let rho = geom::norm(geom::sub(v, geom::scale(*d, t)));
+                    // The radius cut at depth t: the bore, a counterbore or countersink at the mouth,
+                    // and the drill point past a blind hole's depth.
+                    let mut cut = if t < 0.0 { -1.0 } else { *r };
+                    if let Some(dp) = depth
+                        && t > *dp
+                    {
+                        // The drill point narrows to nothing over r / tan(half its angle).
+                        cut = match tip {
+                            Some(half) => r - (t - dp) * half.tan(),
+                            None => -1.0,
+                        };
+                    }
+                    if let Some((rb, db)) = bore
+                        && t >= 0.0
+                        && t <= *db
+                    {
+                        cut = cut.max(*rb);
+                    }
+                    if let Some((rs, half)) = sink
+                        && t >= 0.0
+                    {
+                        cut = cut.max(rs - t * half.tan());
+                    }
+                    let near_wall = (rho - cut).abs() <= band || (t.abs() <= band && rho <= cut + band);
+                    let here = if near_wall { Tri::Unknown } else { Tri::of(rho < cut) };
+                    out = out.or(here);
+                }
+                out
+            }
+            // Copies, shells, bands and drafts act on the body, not as a tool.
+            _ => Tri::Unknown,
+        }
+    }
+
+    /// A shell's walls: inside the body before step `k`, a point is wall when a face other than an
+    /// opening lies within `thickness` of it, along one of the 26 directions.
+    fn shell(&self, p: V3, k: usize, thickness: f64, open: &[(V3, V3)]) -> Tri {
+        let band = self.band.max(0.05 * thickness);
+        let mut nearest = f64::INFINITY;
+        let mut unsure = false;
+        for d in directions() {
+            // March out to the first point outside, then halve the step to its boundary.
+            let steps = 8;
+            let reach = thickness + 2.0 * band;
+            let mut inside_at = 0.0;
+            let mut exit = None;
+            for i in 1..=steps {
+                let s = reach * i as f64 / steps as f64;
+                match self.at(geom::add(p, geom::scale(d, s)), k) {
+                    Tri::In => inside_at = s,
+                    Tri::Out => {
+                        exit = Some((inside_at, s));
+                        break;
+                    }
+                    Tri::Unknown => {
+                        unsure = true;
+                        break;
+                    }
+                }
+            }
+            let Some((mut a, mut b)) = exit else { continue };
+            for _ in 0..12 {
+                let m = 0.5 * (a + b);
+                if self.at(geom::add(p, geom::scale(d, m)), k) == Tri::In { a = m } else { b = m }
+            }
+            let e = geom::add(p, geom::scale(d, 0.5 * (a + b)));
+            // An exit through an opening doesn't make a wall: on its plane, going across it (a
+            // point just under the opening inside a side wall exits sideways, through the wall).
+            if open.iter().any(|(q, n)| geom::dot(geom::sub(e, *q), *n).abs() <= band && geom::dot(d, *n) > 0.3) {
+                continue;
+            }
+            nearest = nearest.min(0.5 * (a + b));
+        }
+        if (nearest - thickness).abs() <= band || unsure && nearest > thickness {
+            Tri::Unknown
+        } else {
+            Tri::of(nearest < thickness)
+        }
+    }
+}
+
+/// The value of a size expression: numbers (with an optional mm or deg), parameter names,
+/// + - * /, a leading minus and brackets.
+pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {
+    fn tokens(t: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut word = String::new();
+        for c in t.chars() {
+            if c.is_alphanumeric() || c == '_' || c == '.' {
+                word.push(c);
+            } else {
+                if !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+                if !c.is_whitespace() {
+                    out.push(c.to_string());
+                }
+            }
+        }
+        if !word.is_empty() {
+            out.push(word);
+        }
+        // Units after a number or name are dropped: sizes are in mm and degrees already.
+        out.into_iter().filter(|w| w != "mm" && w != "deg").collect()
+    }
+    struct P<'a> {
+        t: Vec<String>,
+        i: usize,
+        v: &'a HashMap<&'a str, f64>,
+    }
+    impl P<'_> {
+        fn peek(&self) -> Option<&str> {
+            self.t.get(self.i).map(String::as_str)
+        }
+        fn sum(&mut self) -> Result<f64, String> {
+            let mut x = self.product()?;
+            while let Some(op) = self.peek().filter(|o| *o == "+" || *o == "-").map(str::to_string) {
+                self.i += 1;
+                let y = self.product()?;
+                x = if op == "+" { x + y } else { x - y };
+            }
+            Ok(x)
+        }
+        fn product(&mut self) -> Result<f64, String> {
+            let mut x = self.unary()?;
+            while let Some(op) = self.peek().filter(|o| *o == "*" || *o == "/").map(str::to_string) {
+                self.i += 1;
+                let y = self.unary()?;
+                x = if op == "*" { x * y } else { x / y };
+            }
+            Ok(x)
+        }
+        fn unary(&mut self) -> Result<f64, String> {
+            match self.peek() {
+                Some("-") => {
+                    self.i += 1;
+                    Ok(-self.unary()?)
+                }
+                Some("+") => {
+                    self.i += 1;
+                    self.unary()
+                }
+                Some("(") => {
+                    self.i += 1;
+                    let x = self.sum()?;
+                    if self.peek() != Some(")") {
+                        return Err("a bracket is not closed".into());
+                    }
+                    self.i += 1;
+                    Ok(x)
+                }
+                Some(w) => {
+                    let w = w.to_string();
+                    self.i += 1;
+                    w.parse::<f64>().ok().or_else(|| self.v.get(w.as_str()).copied()).ok_or_else(|| format!("`{w}` is not a parameter or a number"))
+                }
+                None => Err("the expression ends early".into()),
+            }
+        }
+    }
+    let mut p = P { t: tokens(text), i: 0, v: values };
+    let x = p.sum()?;
+    if p.i != p.t.len() {
+        return Err(format!("`{text}` has more after its value"));
+    }
+    Ok(x)
+}
+
+/// The body `state` with a tool combined by `op`; `trim`: for a trim, where it cuts.
+fn combine(state: Tri, tool: Tri, op: Operation, trim: Tri) -> Tri {
+    match op {
+        Operation::New | Operation::Join => state.or(tool),
+        Operation::Cut => state.and(tool.not()),
+        Operation::Intersect => state.and(tool),
+        Operation::Trim => state.and(trim.not()),
+    }
+}
+
+fn blend_step(f: &Feature, edges: &[EdgeRef], reach: f64, band: f64) -> Step {
+    let mut lines: Vec<Vec<V3>> = f.explains.as_ref().map(|e| e.sharp_edges.clone()).unwrap_or_default();
+    let mut balls = Vec::new();
+    if lines.is_empty() {
+        for e in edges {
+            match e {
+                EdgeRef::SharpEdge([a, b]) => lines.push(vec![*a, *b]),
+                // Only a point of the edge is known: a ball round it (its chain is not followed).
+                EdgeRef::Point(p) => balls.push(*p),
+            }
+        }
+    }
+    let reaches = vec![reach + band; lines.len()];
+    Step { tool: Tool::Bands { edges: lines, reaches, balls, reach: reach + band }, op: Operation::Intersect }
+}
+
+fn polyline_distance(p: V3, line: &[V3]) -> f64 {
+    match line {
+        [] => f64::INFINITY,
+        [a] => geom::norm(geom::sub(p, *a)),
+        _ => line
+            .windows(2)
+            .map(|w| {
+                let (a, b) = (w[0], w[1]);
+                let ab = geom::sub(b, a);
+                let l2 = geom::dot(ab, ab);
+                let t = if l2 > 0.0 { (geom::dot(geom::sub(p, a), ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                geom::norm(geom::sub(p, geom::add(a, geom::scale(ab, t))))
+            })
+            .fold(f64::INFINITY, f64::min),
+    }
+}
+
+/// The transforms of a pattern's copies (the seed itself left out).
+fn pattern_maps(p: &Pattern, size: &dyn Fn(&Size) -> Result<f64, String>) -> Result<Vec<Map>, String> {
+    Ok(match p {
+        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => {
+            let d1 = geom::unit(*dir1).ok_or("a pattern direction is zero")?;
+            let s1 = size(spacing1)?;
+            let (d2, n2, s2) = match (dir2, count2, spacing2) {
+                (Some(d), Some(n), Some(s)) => (geom::unit(*d).ok_or("a pattern direction is zero")?, *n, size(s)?),
+                _ => ([0.0; 3], 1, 0.0),
+            };
+            let mut out = Vec::new();
+            for i in 0..*count1 {
+                for j in 0..n2 {
+                    if (i, j) != (0, 0) {
+                        out.push(Map::Shift(geom::add(geom::scale(d1, s1 * i as f64), geom::scale(d2, s2 * j as f64))));
+                    }
+                }
+            }
+            out
+        }
+        Pattern::Circular { axis, count, angle } => {
+            let d = geom::unit(axis.dir).ok_or("a pattern axis is zero")?;
+            let total = angle.as_ref().map(size).transpose()?.unwrap_or(360.0);
+            // A full turn shares it out; a part turn runs from the first copy to the last.
+            let step = if (total - 360.0).abs() < 1e-9 || *count < 2 { total / (*count).max(1) as f64 } else { total / (*count - 1) as f64 };
+            (1..*count).map(|k| Map::Turn { o: axis.origin, d, angle: (step * k as f64).to_radians() }).collect()
+        }
+    })
+}
+
+/// A start and direction carried forward by a copy's transform.
+fn forward(m: &Map, s: V3, d: V3) -> (V3, V3) {
+    match *m {
+        Map::Shift(v) => (geom::add(s, v), d),
+        Map::Turn { o, d: axis, angle } => (rotate(s, o, axis, angle), geom::sub(rotate(geom::add(o, d), o, axis, angle), o)),
+        Map::Reflect { n, .. } => (m.back(s), geom::sub(d, geom::scale(n, 2.0 * geom::dot(d, n)))),
+    }
+}
+
+fn to_loop(curves: &[Curve]) -> Loop {
+    Loop {
+        segs: curves
+            .iter()
+            .map(|c| match c {
+                Curve::Line([a, b]) => Seg::Line { a: *a, b: *b },
+                Curve::Arc { center, radius, start, end, ccw } => Seg::Arc { c: *center, r: *radius, a: *start, b: *end, ccw: *ccw },
+                Curve::Circle { center, radius } => Seg::Circle { c: *center, r: *radius },
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::{Copies, Extent, Hole, Sketch, WorldPlane};
+
+    fn rect(w: f64, h: f64) -> Vec<Curve> {
+        let p = [[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0], [w / 2.0, h / 2.0], [-w / 2.0, h / 2.0]];
+        (0..4).map(|i| Curve::Line([p[i], p[(i + 1) % 4]])).collect()
+    }
+
+    fn feat(id: &str, op: Op) -> Feature {
+        Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 }
+    }
+
+    fn plate() -> Program {
+        let mut p = Program::new("Plate");
+        let sk = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 0.0.into() }, vec![rect(40.0, 20.0)]);
+        p.features.push(feat("Base", Op::Extrude { sketch: sk, extent: Extent { distance: Some(5.0.into()), ..Default::default() }, operation: Operation::New }));
+        p
+    }
+
+    #[test]
+    fn expressions_take_names_signs_and_units() {
+        let v: HashMap<&str, f64> = [("w", 10.0), ("a", 3.0)].into_iter().collect();
+        assert_eq!(expression("-a", &v), Ok(-3.0));
+        assert_eq!(expression("w / 5 + 1 mm", &v), Ok(3.0));
+        assert_eq!(expression("(w - a) * 2", &v), Ok(14.0));
+        assert_eq!(expression("30 deg", &v), Ok(30.0));
+        assert!(expression("q", &v).is_err());
+    }
+
+    #[test]
+    fn an_extrude_holds_what_it_should() {
+        let t = Tester::new(&plate(), 0.01).unwrap();
+        assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::In);
+        assert_eq!(t.classify([19.0, 9.0, 4.0]), Tri::In);
+        assert_eq!(t.classify([21.0, 0.0, 2.5]), Tri::Out);
+        assert_eq!(t.classify([0.0, 0.0, 5.5]), Tri::Out);
+        assert_eq!(t.classify([20.0, 0.0, 2.5]), Tri::Unknown, "on the wall");
+    }
+
+    #[test]
+    fn holes_and_their_pattern_cut() {
+        let mut p = plate();
+        let hole = Hole {
+            at: vec![[-15.0, 0.0, 5.0]],
+            direction: Some([0.0, 0.0, -1.0]),
+            diameter: 4.0.into(),
+            depth: None,
+            counterbore: None,
+            countersink: None,
+            tip_angle: None,
+            pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 15.0.into(), dir2: None, count2: None, spacing2: None }),
+            plane: None,
+            face: None,
+        };
+        p.features.push(feat("Holes", Op::Hole(hole)));
+        let t = Tester::new(&p, 0.01).unwrap();
+        for x in [-15.0, 0.0, 15.0] {
+            assert_eq!(t.classify([x, 0.0, 2.5]), Tri::Out, "hole at {x}");
+            assert_eq!(t.classify([x + 3.0, 0.0, 2.5]), Tri::In);
+        }
+    }
+
+    #[test]
+    fn a_revolve_and_a_circular_pattern_of_a_boss() {
+        let mut p = Program::new("Disc");
+        // A disc of radius 20 and height 4, revolved about Z from a sketch on XZ.
+        let sk = Sketch::new(Plane::Frame { origin: [0.0; 3], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.0, 1.0] }, vec![vec![
+            Curve::Line([[0.0, 0.0], [20.0, 0.0]]),
+            Curve::Line([[20.0, 0.0], [20.0, 4.0]]),
+            Curve::Line([[20.0, 4.0], [0.0, 4.0]]),
+            Curve::Line([[0.0, 4.0], [0.0, 0.0]]),
+        ]]);
+        p.features.push(feat("Base", Op::Revolve { sketch: sk, axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, angle: None, symmetric: false, operation: Operation::New }));
+        // A boss at x = 15 on top, patterned four times round Z.
+        let boss = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 4.0.into() }, vec![vec![Curve::Circle { center: [15.0, 0.0], radius: 2.0 }]]);
+        p.features.push(feat("Boss", Op::Extrude { sketch: boss, extent: Extent { distance: Some(3.0.into()), ..Default::default() }, operation: Operation::Join }));
+        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 4, angle: None } })));
+        let t = Tester::new(&p, 0.01).unwrap();
+        assert_eq!(t.classify([10.0, 10.0, 2.0]), Tri::In);
+        assert_eq!(t.classify([25.0, 0.0, 2.0]), Tri::Out);
+        for q in [[15.0, 0.0, 5.0], [0.0, 15.0, 5.0], [-15.0, 0.0, 5.0], [0.0, -15.0, 5.0]] {
+            assert_eq!(t.classify(q), Tri::In, "boss at {q:?}");
+        }
+        assert_eq!(t.classify([10.6, 10.6, 5.0]), Tri::Out, "between bosses");
+    }
+
+    #[test]
+    fn a_shell_hollows_and_keeps_its_walls() {
+        let mut p = plate();
+        p.features.push(feat("Shell", Op::Shell(crate::program::Shelled { faces: vec![[0.0, 0.0, 5.0]], thickness: 1.0.into() })));
+        let t = Tester::new(&p, 0.01).unwrap();
+        assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::Out, "hollow");
+        assert_eq!(t.classify([0.0, 0.0, 0.5]), Tri::In, "floor");
+        assert_eq!(t.classify([19.5, 0.0, 2.5]), Tri::In, "side wall");
+        assert_eq!(t.classify([0.0, 0.0, 4.5]), Tri::Out, "under the opening");
+    }
+}

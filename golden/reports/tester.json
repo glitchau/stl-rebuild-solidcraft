@@ -1,0 +1,842 @@
+[
+ {
+  "part": "alternating-top-edges",
+  "route": "designer",
+  "points": 4116,
+  "known": 3648,
+  "agree": 3648,
+  "unknown_share": 0.11370262390670549,
+  "ms": 92,
+  "wrong": []
+ },
+ {
+  "part": "angle-chamfer",
+  "route": "designer",
+  "points": 3922,
+  "known": 3641,
+  "agree": 3641,
+  "unknown_share": 0.07164711881693009,
+  "ms": 4,
+  "wrong": []
+ },
+ {
+  "part": "bearing-housing",
+  "route": "designer",
+  "points": 3945,
+  "known": 3941,
+  "agree": 3941,
+  "unknown_share": 0.0010139416983523386,
+  "ms": 216,
+  "wrong": []
+ },
+ {
+  "part": "bent-bracket",
+  "route": "designer",
+  "points": 3960,
+  "known": 3489,
+  "agree": 3489,
+  "unknown_share": 0.1189393939393939,
+  "ms": 81,
+  "wrong": []
+ },
+ {
+  "part": "block-all-chamfer",
+  "route": "designer",
+  "points": 3978,
+  "known": 2897,
+  "agree": 2897,
+  "unknown_share": 0.2717445952740071,
+  "ms": 10,
+  "wrong": []
+ },
+ {
+  "part": "block-all-round",
+  "route": "designer",
+  "points": 3980,
+  "known": 2772,
+  "agree": 2772,
+  "unknown_share": 0.3035175879396985,
+  "ms": 638,
+  "wrong": []
+ },
+ {
+  "part": "block-chamfer-then-round",
+  "route": "designer",
+  "points": 4114,
+  "known": 3455,
+  "agree": 3455,
+  "unknown_share": 0.16018473505104525,
+  "ms": 123,
+  "wrong": []
+ },
+ {
+  "part": "block-round-then-chamfer",
+  "route": "designer",
+  "points": 4115,
+  "known": 3459,
+  "agree": 3459,
+  "unknown_share": 0.1594167679222357,
+  "ms": 140,
+  "wrong": []
+ },
+ {
+  "part": "block-three-blends",
+  "route": "designer",
+  "points": 4121,
+  "known": 3106,
+  "agree": 3106,
+  "unknown_share": 0.2462994418830381,
+  "ms": 265,
+  "wrong": []
+ },
+ {
+  "part": "block-variable-round",
+  "route": "designer",
+  "points": 4112,
+  "known": 3808,
+  "agree": 3808,
+  "unknown_share": 0.07392996108949412,
+  "ms": 62,
+  "wrong": []
+ },
+ {
+  "part": "bore-keyway-chamfered",
+  "route": "designer",
+  "points": 3998,
+  "known": 3896,
+  "agree": 3896,
+  "unknown_share": 0.02551275637818906,
+  "ms": 290,
+  "wrong": []
+ },
+ {
+  "part": "boss-fillet-chamfer",
+  "route": "designer",
+  "points": 3889,
+  "known": 3690,
+  "agree": 3690,
+  "unknown_share": 0.051169966572383596,
+  "ms": 76,
+  "wrong": []
+ },
+ {
+  "part": "cable-clip",
+  "route": "designer",
+  "points": 3908,
+  "known": 3894,
+  "agree": 3894,
+  "unknown_share": 0.003582395087000978,
+  "ms": 231,
+  "wrong": []
+ },
+ {
+  "part": "chamfer-top-block",
+  "route": "designer",
+  "points": 4112,
+  "known": 3756,
+  "agree": 3756,
+  "unknown_share": 0.08657587548638135,
+  "ms": 7,
+  "wrong": []
+ },
+ {
+  "part": "chamfered-cube",
+  "route": "designer",
+  "points": 3999,
+  "known": 2954,
+  "agree": 2954,
+  "unknown_share": 0.2613153288322081,
+  "ms": 9,
+  "wrong": []
+ },
+ {
+  "part": "chamfered-holes",
+  "route": "designer",
+  "points": 4032,
+  "known": 3907,
+  "agree": 3907,
+  "unknown_share": 0.031001984126984072,
+  "ms": 239,
+  "wrong": []
+ },
+ {
+  "part": "clamp-block",
+  "route": "designer",
+  "points": 4022,
+  "known": 3950,
+  "agree": 3950,
+  "unknown_share": 0.017901541521631037,
+  "ms": 401,
+  "wrong": []
+ },
+ {
+  "part": "corner-bracket",
+  "route": "designer",
+  "points": 3985,
+  "known": 3984,
+  "agree": 3984,
+  "unknown_share": 0.00025094102885825365,
+  "ms": 100,
+  "wrong": []
+ },
+ {
+  "part": "countersunk-strip",
+  "route": "designer",
+  "points": 4084,
+  "known": 4079,
+  "agree": 4079,
+  "unknown_share": 0.0012242899118510842,
+  "ms": 118,
+  "wrong": []
+ },
+ {
+  "part": "cover-block",
+  "route": "designer",
+  "points": 4136,
+  "known": 3582,
+  "agree": 3582,
+  "unknown_share": 0.13394584139264987,
+  "ms": 638,
+  "wrong": []
+ },
+ {
+  "part": "cross-drilled",
+  "route": "designer",
+  "points": 3960,
+  "known": 3949,
+  "agree": 3949,
+  "unknown_share": 0.002777777777777768,
+  "ms": 431,
+  "wrong": []
+ },
+ {
+  "part": "cross-plate",
+  "route": "designer",
+  "points": 4133,
+  "known": 3736,
+  "agree": 3736,
+  "unknown_share": 0.09605613355915799,
+  "ms": 145,
+  "wrong": []
+ },
+ {
+  "part": "domed-knob",
+  "route": "designer",
+  "points": 4074,
+  "known": 4067,
+  "agree": 4067,
+  "unknown_share": 0.0017182130584192379,
+  "ms": 357,
+  "wrong": []
+ },
+ {
+  "part": "dovetail-slide",
+  "route": "designer",
+  "points": 4126,
+  "known": 4120,
+  "agree": 4120,
+  "unknown_share": 0.0014541929229278105,
+  "ms": 105,
+  "wrong": []
+ },
+ {
+  "part": "drafted-block-foot-fillet",
+  "route": "designer",
+  "points": 3945,
+  "known": 3810,
+  "agree": 3810,
+  "unknown_share": 0.034220532319391594,
+  "ms": 122,
+  "wrong": []
+ },
+ {
+  "part": "drafted-boss",
+  "route": "designer",
+  "points": 3961,
+  "known": 3950,
+  "agree": 3950,
+  "unknown_share": 0.002777076495834363,
+  "ms": 137,
+  "wrong": []
+ },
+ {
+  "part": "drafted-pocket",
+  "route": "designer",
+  "points": 3868,
+  "known": 3858,
+  "agree": 3858,
+  "unknown_share": 0.002585315408479838,
+  "ms": 4,
+  "wrong": []
+ },
+ {
+  "part": "enclosure-lid",
+  "route": "designer",
+  "points": 4027,
+  "known": 2809,
+  "agree": 2809,
+  "unknown_share": 0.3024584057611125,
+  "ms": 461,
+  "wrong": []
+ },
+ {
+  "part": "filleted-boss",
+  "route": "designer",
+  "points": 3967,
+  "known": 3763,
+  "agree": 3763,
+  "unknown_share": 0.05142425006301987,
+  "ms": 145,
+  "wrong": []
+ },
+ {
+  "part": "filleted-cube",
+  "route": "designer",
+  "points": 4000,
+  "known": 2858,
+  "agree": 2858,
+  "unknown_share": 0.2855,
+  "ms": 636,
+  "wrong": []
+ },
+ {
+  "part": "filleted-pocket",
+  "route": "designer",
+  "points": 4005,
+  "known": 3574,
+  "agree": 3574,
+  "unknown_share": 0.10761548064918847,
+  "ms": 191,
+  "wrong": []
+ },
+ {
+  "part": "flange-oring-groove",
+  "route": "designer",
+  "points": 4054,
+  "known": 4048,
+  "agree": 4048,
+  "unknown_share": 0.0014800197335964604,
+  "ms": 381,
+  "wrong": []
+ },
+ {
+  "part": "flanged-bushing",
+  "route": "designer",
+  "points": 3986,
+  "known": 3903,
+  "agree": 3903,
+  "unknown_share": 0.020822880080280992,
+  "ms": 336,
+  "wrong": []
+ },
+ {
+  "part": "flanged-pipe",
+  "route": "designer",
+  "points": 3982,
+  "known": 3977,
+  "agree": 3977,
+  "unknown_share": 0.0012556504269211066,
+  "ms": 530,
+  "wrong": []
+ },
+ {
+  "part": "flatted-spacer",
+  "route": "designer",
+  "points": 3995,
+  "known": 3985,
+  "agree": 3985,
+  "unknown_share": 0.0025031289111389077,
+  "ms": 349,
+  "wrong": []
+ },
+ {
+  "part": "grooved-standoff",
+  "route": "designer",
+  "points": 3856,
+  "known": 3556,
+  "agree": 3556,
+  "unknown_share": 0.07780082987551862,
+  "ms": 320,
+  "wrong": []
+ },
+ {
+  "part": "heat-sink",
+  "route": "designer",
+  "points": 4046,
+  "known": 4030,
+  "agree": 4030,
+  "unknown_share": 0.003954522985664899,
+  "ms": 36,
+  "wrong": []
+ },
+ {
+  "part": "hex-bolt-blank",
+  "route": "designer",
+  "points": 3871,
+  "known": 3737,
+  "agree": 3737,
+  "unknown_share": 0.034616378196848374,
+  "ms": 136,
+  "wrong": []
+ },
+ {
+  "part": "hex-standoff",
+  "route": "designer",
+  "points": 4054,
+  "known": 3978,
+  "agree": 3978,
+  "unknown_share": 0.018746916625555055,
+  "ms": 214,
+  "wrong": []
+ },
+ {
+  "part": "hole-stacks",
+  "route": "designer",
+  "points": 4026,
+  "known": 4024,
+  "agree": 4024,
+  "unknown_share": 0.0004967709885742577,
+  "ms": 294,
+  "wrong": []
+ },
+ {
+  "part": "keyed-shaft",
+  "route": "designer",
+  "points": 3847,
+  "known": 3612,
+  "agree": 3612,
+  "unknown_share": 0.0610865609565896,
+  "ms": 192,
+  "wrong": []
+ },
+ {
+  "part": "keyhole-plate",
+  "route": "designer",
+  "points": 3866,
+  "known": 3708,
+  "agree": 3708,
+  "unknown_share": 0.040869115364718045,
+  "ms": 153,
+  "wrong": []
+ },
+ {
+  "part": "l-bracket",
+  "route": "designer",
+  "points": 3972,
+  "known": 3798,
+  "agree": 3798,
+  "unknown_share": 0.04380664652567978,
+  "ms": 177,
+  "wrong": []
+ },
+ {
+  "part": "l-bracket-blends",
+  "route": "designer",
+  "points": 3945,
+  "known": 3578,
+  "agree": 3578,
+  "unknown_share": 0.09302915082382768,
+  "ms": 133,
+  "wrong": []
+ },
+ {
+  "part": "lattice-plate",
+  "route": "designer",
+  "points": 3701,
+  "known": 3695,
+  "agree": 3695,
+  "unknown_share": 0.0016211834639286993,
+  "ms": 13,
+  "wrong": []
+ },
+ {
+  "part": "mirrored-bracket",
+  "route": "designer",
+  "points": 3991,
+  "known": 3988,
+  "agree": 3988,
+  "unknown_share": 0.0007516913054372854,
+  "ms": 56,
+  "wrong": []
+ },
+ {
+  "part": "mount-plate",
+  "route": "designer",
+  "points": 4048,
+  "known": 3877,
+  "agree": 3877,
+  "unknown_share": 0.04224308300395252,
+  "ms": 161,
+  "wrong": []
+ },
+ {
+  "part": "open-box",
+  "route": "designer",
+  "points": 3969,
+  "known": 2621,
+  "agree": 2621,
+  "unknown_share": 0.33963214915595863,
+  "ms": 577,
+  "wrong": []
+ },
+ {
+  "part": "partial-bolt-circle",
+  "route": "designer",
+  "points": 3961,
+  "known": 3960,
+  "agree": 3960,
+  "unknown_share": 0.0002524614996213259,
+  "ms": 188,
+  "wrong": []
+ },
+ {
+  "part": "patterned-filleted-bosses",
+  "route": "designer",
+  "points": 3888,
+  "known": 3812,
+  "agree": 3812,
+  "unknown_share": 0.019547325102880708,
+  "ms": 202,
+  "wrong": []
+ },
+ {
+  "part": "pillow-block",
+  "route": "designer",
+  "points": 4008,
+  "known": 4002,
+  "agree": 4002,
+  "unknown_share": 0.0014970059880239361,
+  "ms": 242,
+  "wrong": []
+ },
+ {
+  "part": "pocket-floor-and-rim",
+  "route": "designer",
+  "points": 4113,
+  "known": 3711,
+  "agree": 3711,
+  "unknown_share": 0.09773887673231219,
+  "ms": 146,
+  "wrong": []
+ },
+ {
+  "part": "pocket-island",
+  "route": "designer",
+  "points": 4003,
+  "known": 3996,
+  "agree": 3996,
+  "unknown_share": 0.0017486884836372951,
+  "ms": 47,
+  "wrong": []
+ },
+ {
+  "part": "pump-impeller",
+  "route": "designer",
+  "points": 4122,
+  "known": 4083,
+  "agree": 4083,
+  "unknown_share": 0.009461426491994218,
+  "ms": 488,
+  "wrong": []
+ },
+ {
+  "part": "rect-tube",
+  "route": "designer",
+  "points": 4016,
+  "known": 1967,
+  "agree": 1967,
+  "unknown_share": 0.5102091633466135,
+  "ms": 912,
+  "wrong": []
+ },
+ {
+  "part": "ridge-round",
+  "route": "designer",
+  "points": 3910,
+  "known": 3811,
+  "agree": 3811,
+  "unknown_share": 0.025319693094629114,
+  "ms": 48,
+  "wrong": []
+ },
+ {
+  "part": "round-and-chamfer",
+  "route": "designer",
+  "points": 4030,
+  "known": 3655,
+  "agree": 3655,
+  "unknown_share": 0.09305210918114148,
+  "ms": 73,
+  "wrong": []
+ },
+ {
+  "part": "round-end-pin",
+  "route": "designer",
+  "points": 4024,
+  "known": 4007,
+  "agree": 4007,
+  "unknown_share": 0.004224652087475134,
+  "ms": 336,
+  "wrong": []
+ },
+ {
+  "part": "round-puck",
+  "route": "designer",
+  "points": 3980,
+  "known": 3063,
+  "agree": 3063,
+  "unknown_share": 0.2304020100502513,
+  "ms": 273,
+  "wrong": []
+ },
+ {
+  "part": "round-top-plate",
+  "route": "designer",
+  "points": 4196,
+  "known": 3595,
+  "agree": 3595,
+  "unknown_share": 0.14323164918970444,
+  "ms": 293,
+  "wrong": []
+ },
+ {
+  "part": "rounded-slot",
+  "route": "designer",
+  "points": 4036,
+  "known": 3912,
+  "agree": 3912,
+  "unknown_share": 0.030723488602576787,
+  "ms": 201,
+  "wrong": []
+ },
+ {
+  "part": "shaft-circlip-groove",
+  "route": "designer",
+  "points": 4010,
+  "known": 3785,
+  "agree": 3785,
+  "unknown_share": 0.05610972568578554,
+  "ms": 236,
+  "wrong": []
+ },
+ {
+  "part": "shelled-box",
+  "route": "designer",
+  "points": 3954,
+  "known": 2685,
+  "agree": 2685,
+  "unknown_share": 0.3209408194233687,
+  "ms": 1039,
+  "wrong": []
+ },
+ {
+  "part": "shelled-box-bosses",
+  "route": "designer",
+  "points": 3943,
+  "known": 2728,
+  "agree": 2728,
+  "unknown_share": 0.308141009383718,
+  "ms": 1498,
+  "wrong": []
+ },
+ {
+  "part": "shelled-box-ribs",
+  "route": "designer",
+  "points": 3955,
+  "known": 2812,
+  "agree": 2812,
+  "unknown_share": 0.28900126422250316,
+  "ms": 1063,
+  "wrong": []
+ },
+ {
+  "part": "side-step",
+  "route": "designer",
+  "points": 3965,
+  "known": 3958,
+  "agree": 3958,
+  "unknown_share": 0.0017654476670869723,
+  "ms": 72,
+  "wrong": []
+ },
+ {
+  "part": "slot-round-and-chamfer",
+  "route": "designer",
+  "points": 4032,
+  "known": 3908,
+  "agree": 3908,
+  "unknown_share": 0.030753968253968256,
+  "ms": 177,
+  "wrong": []
+ },
+ {
+  "part": "slot-row",
+  "route": "designer",
+  "points": 3842,
+  "known": 3838,
+  "agree": 3838,
+  "unknown_share": 0.0010411244143675447,
+  "ms": 513,
+  "wrong": []
+ },
+ {
+  "part": "slotted-disc",
+  "route": "designer",
+  "points": 4221,
+  "known": 4217,
+  "agree": 4217,
+  "unknown_share": 0.0009476427386875264,
+  "ms": 658,
+  "wrong": []
+ },
+ {
+  "part": "slotted-link",
+  "route": "designer",
+  "points": 4148,
+  "known": 4140,
+  "agree": 4140,
+  "unknown_share": 0.0019286403085824189,
+  "ms": 223,
+  "wrong": []
+ },
+ {
+  "part": "snap-hook",
+  "route": "designer",
+  "points": 3917,
+  "known": 3904,
+  "agree": 3904,
+  "unknown_share": 0.003318866479448568,
+  "ms": 5,
+  "wrong": []
+ },
+ {
+  "part": "star-plate",
+  "route": "designer",
+  "points": 4074,
+  "known": 4063,
+  "agree": 4063,
+  "unknown_share": 0.0027000490918016595,
+  "ms": 34,
+  "wrong": []
+ },
+ {
+  "part": "star-plate-blends",
+  "route": "designer",
+  "points": 4021,
+  "known": 3364,
+  "agree": 3364,
+  "unknown_share": 0.16339219099726432,
+  "ms": 309,
+  "wrong": []
+ },
+ {
+  "part": "stepped-block",
+  "route": "designer",
+  "points": 4007,
+  "known": 4002,
+  "agree": 4002,
+  "unknown_share": 0.001247816321437445,
+  "ms": 5,
+  "wrong": []
+ },
+ {
+  "part": "stepped-shaft",
+  "route": "designer",
+  "points": 3999,
+  "known": 3774,
+  "agree": 3774,
+  "unknown_share": 0.05626406601650413,
+  "ms": 284,
+  "wrong": []
+ },
+ {
+  "part": "t-slot-block",
+  "route": "designer",
+  "points": 4052,
+  "known": 4050,
+  "agree": 4050,
+  "unknown_share": 0.000493583415597243,
+  "ms": 101,
+  "wrong": []
+ },
+ {
+  "part": "t-slot-inside-rounds",
+  "route": "designer",
+  "points": 3962,
+  "known": 3872,
+  "agree": 3872,
+  "unknown_share": 0.022715800100959083,
+  "ms": 186,
+  "wrong": []
+ },
+ {
+  "part": "turned-pin-blends",
+  "route": "designer",
+  "points": 3960,
+  "known": 3496,
+  "agree": 3496,
+  "unknown_share": 0.11717171717171715,
+  "ms": 339,
+  "wrong": []
+ },
+ {
+  "part": "two-distance-chamfer",
+  "route": "designer",
+  "points": 3928,
+  "known": 3473,
+  "agree": 3473,
+  "unknown_share": 0.11583503054989819,
+  "ms": 4,
+  "wrong": []
+ },
+ {
+  "part": "u-channel",
+  "route": "designer",
+  "points": 4106,
+  "known": 3995,
+  "agree": 3995,
+  "unknown_share": 0.027033609352167587,
+  "ms": 347,
+  "wrong": []
+ },
+ {
+  "part": "u-handle",
+  "route": "designer",
+  "points": 4000,
+  "known": 3702,
+  "agree": 3702,
+  "unknown_share": 0.07450000000000001,
+  "ms": 105,
+  "wrong": []
+ },
+ {
+  "part": "v-pulley",
+  "route": "designer",
+  "points": 3984,
+  "known": 3982,
+  "agree": 3982,
+  "unknown_share": 0.0005020080321285203,
+  "ms": 270,
+  "wrong": []
+ },
+ {
+  "part": "washer",
+  "route": "designer",
+  "points": 3940,
+  "known": 3662,
+  "agree": 3662,
+  "unknown_share": 0.07055837563451772,
+  "ms": 64,
+  "wrong": []
+ },
+ {
+  "part": "wedge",
+  "route": "designer",
+  "points": 4006,
+  "known": 3999,
+  "agree": 3999,
+  "unknown_share": 0.0017473789316025945,
+  "ms": 52,
+  "wrong": []
+ }
+]

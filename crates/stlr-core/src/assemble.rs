@@ -682,7 +682,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
         faces.sort_unstable();
         faces.dedup();
         let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
-        Explains { faces, area_mm2: (area * 100.0).round() / 100.0 }
+        Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }
     };
 
     // Holes alike are one feature (patterned where they are in a row, grid or circle).
@@ -863,7 +863,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                         name: Some(plabel.clone()),
                         after: Vec::new(),
                         op: Op::Pattern(program::Copies { features: vec![label.clone()], pattern }),
-                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 }),
+                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                         confidence: 1.0,
                     });
                     kinds.push((plabel, "pattern"));
@@ -925,7 +925,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                         name: Some(plabel.clone()),
                         after: Vec::new(),
                         op: Op::Pattern(program::Copies { features: vec![label.clone()], pattern: pattern.clone() }),
-                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 }),
+                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                         confidence: 1.0,
                     });
                     kinds.push((plabel, "pattern"));
@@ -989,7 +989,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
                         plane: None,
                         face: h0.mouth_face.and_then(|g| crate::recognise::extrude::inside_point(part, g)).map(|q| q.map(round6)),
                     }),
-                    explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 }),
+                    explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                     confidence: 1.0,
                 });
                 kinds.push((label.clone(), "hole"));
@@ -1062,7 +1062,20 @@ fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: 
             }
         }
         let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
-        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0 });
+        // The sharp edges themselves, thinned to at most 64 points each, for the tester's bands.
+        let sharp_edges: Vec<Vec<V3>> = members
+            .iter()
+            .map(|&b| {
+                let e = &blends[b].sharp_edge;
+                let step = e.len().div_ceil(64).max(1);
+                let mut pts: Vec<V3> = e.iter().step_by(step).map(|p| p.map(round6)).collect();
+                if let Some(last) = e.last().filter(|_| !(e.len() - 1).is_multiple_of(step)) {
+                    pts.push(last.map(round6));
+                }
+                pts
+            })
+            .collect();
+        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges });
         let first = &blends[members[0]];
         match (kind, &first.kind) {
             (0, BlendKind::Fillet { r }) => {
