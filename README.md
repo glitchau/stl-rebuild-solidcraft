@@ -65,6 +65,9 @@ By default, `build.sh` uses the CLI at `../solidcraft-0.57.0/cli/`. Set `SOLIDCR
 | `golden/` | The golden set: the runner, the part definitions and the reports. The frozen original designs are in [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens), a submodule at `golden/originals`. |
 | `tools/` | Command-line rebuilds, test fixtures, and the probe's runner. |
 | `schemas/` | The Program's JSON schema. |
+| `CONTRIBUTING.md`, `AGENTS.md` | How a change gets in: large issues, small pull requests, and only maintainers merge. Coding agents start at AGENTS.md. |
+| `.claude/skills/` | The contributor skills: issues, pull requests, watching them, and work taken end to end. |
+| `.github/` | The issue and pull request templates, and the PR checks (`tools/pr_check.py`). |
 
 Clone with `--recurse-submodules` to get the golden originals too.
 

@@ -403,7 +403,7 @@ The order of part kinds is the user's (decision 174): prismatic, turned, multi-a
 | T6 | **Vocabulary as proposers.** The rest of M2 (windows, stepped lugs, sloped spokes, cross holes, flats, named turned sizes); threads (old M4); lofts and sweeps (old M5) | HYDRO_4–6, Nut and Nut3, and tier D's elbow, bulkhead and gland nut keep designer trees |
 | — | **Retire the legacy routes** | When the search wins on the user board; the user's call |
 
-Old M3, multi-axis parts, is the axis finder in T3. Each milestone ends with:
+Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, and it lands as a series of small pull requests ([CONTRIBUTING.md](CONTRIBUTING.md)). The last of them ends the milestone with:
 - unit tests;
 - `./build.sh` passing;
 - all tiers of goldens, and the held parts;
@@ -467,7 +467,8 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone ends with:
 ## 12. Working rules
 
 - **Read first:** this document, DECISIONS.md, docs/solidcraft-notes.md and STATUS.md.
-- **Log decisions.** Work autonomously (decision 179). Every choice that would otherwise be a question for the user goes into DECISIONS.md: the choice, the alternatives and why.
+- **Log decisions.** Work autonomously (decision 179). Every choice that would otherwise be a question for the user goes into DECISIONS.md, in the pull request that makes it: the choice, the alternatives and why.
+- **Issues and pull requests** ([CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md)). Work starts from an issue, which may be large, and lands as small pull requests with detailed descriptions. Agents push their own branches and open issues and pull requests. Only maintainers merge into `master`.
 - **No SolidCraft workarounds** (decision 217). A SolidCraft bug is reproduced, posted (search first, generic wording, no plugin named), and its golden put on hold.
 - **One build or test at a time.**
   - `./build.sh` runs the tests, clippy, the WASM build, `plugin check` and the plugin tests.
@@ -476,5 +477,5 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone ends with:
 - **The golden originals never change.** Only `golden/freeze.py` adds parts, and it records the SolidCraft release that saved them.
 - **The user's STLs are never committed or uploaded.** Their results may be summarised.
 - **Clean room.** No GPL code and no code from other CAD tools. Algorithms come from published papers or first principles.
-- **Commits** use the repository's noreply author email. Push only when the user asks.
+- **Commits** use the repository's noreply author email.
 - **The newest SolidCraft release is always used** (docs/solidcraft-notes.md).

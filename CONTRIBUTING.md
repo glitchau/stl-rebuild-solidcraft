@@ -1,0 +1,64 @@
+# Contributing to STL Rebuild
+
+STL Rebuild is a SolidCraft plugin that rebuilds an STL exported from CAD as the feature tree a person would have drawn. [DESIGN.md](DESIGN.md) says what it does and the rules every change follows. This page says how a change gets in. Coding agents start at [AGENTS.md](AGENTS.md), which routes to the skills in [.claude/skills/](.claude/skills/README.md).
+
+## How work is organised
+
+- **Issues can be large.** An issue holds a whole piece of work: a milestone from DESIGN.md §8, a feature, a bug or a clean-up. It carries the goal, the context, how success is measured, and the plan.
+- **The plan is a list of parts.** Each part is one pull request. The issue lists the parts in the order they land, and links each part's pull request.
+- **Pull requests are small.** A pull request does one thing: about 300 changed lines of code and tests, and 500 at most. Files a tool writes don't count (`golden/reports/`, `Cargo.lock`). Its description is detailed, so a reviewer understands the change before reading the diff.
+- **Only maintainers merge into `master`.** The maintainers are the repository's owner and the people the owner gives write access. Contributors and coding agents never merge, even on a maintainer's account.
+
+## Opening an issue
+
+Search the open and closed issues first. Then pick a template:
+- **Work item:** the goal, the background, what "done" means, the parts, what is out of scope, and the risks.
+- **Bug:** what happened, the part, how it was run, and the versions. Never attach a private STL: name a golden part, or attach an STL you made and may share.
+
+A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tangency-labs/solidcraft/issues). Open an issue here only to track what it holds back, such as goldens on hold.
+
+## Sending a pull request
+
+1. Take a part from an issue's plan that has no pull request yet.
+2. Branch from the latest `master`. Name the branch `<issue>-p<part>-<words>`, such as `41-p2-axis-finder`. A part that needs an unmerged part branches from that part's branch, and its pull request targets that branch.
+3. Make the change, following DESIGN.md §2.
+4. Run `./build.sh`. When the change alters what the plugin builds, run the goldens on every tier too (`golden/README.md`), before and after.
+5. Fill in the template's description:
+   - the issue line: `Part of #N (part k of n: <name>)`, or `Fixes #N` on the last part. Only a change too small for an issue, such as a typo, says `No issue: <why>`;
+   - **What this is**, **Change**, **Validation**, **Decisions** and **Next**;
+   - `Changes a default: no`, or `yes — <what>`;
+   - `Test change: <reason>` when an existing test, plugin test case, gate target or `golden/holds.json` changes;
+   - `Large because: <reason>`, only when a pull request over 500 lines can't be split.
+6. Check it with `python -I tools/pr_check.py --body <file>`. GitHub runs the same checks on every pull request that is not a draft.
+
+Write the title as `Area: what the plugin now does, in plain words`, such as `Tester: holes in a pattern are tested at every copy`. It becomes the commit on `master`. Write the description in plain English: one idea per sentence, active voice, and one word for one thing.
+
+## Review and merging
+
+- A maintainer reviews each pull request: its description, its numbers and its diff.
+- Each review comment gets a fix or a reason. The author replies in the thread.
+- The maintainer merges with **Squash and merge**. The title becomes the commit on `master`, and the description becomes its message.
+- Don't push only to catch up with `master`. Merge `master` in, or rebase your own branch, when the pull request conflicts.
+
+## How `master` is protected
+
+A branch rule on `master`:
+- requires a pull request for every change, so nobody pushes to `master` directly;
+- requires every review conversation to be resolved before the merge;
+- allows squash merges only;
+- refuses force pushes and deletion.
+
+GitHub can't tell a coding agent from the account it runs on, so the agent's side is enforced too. The skills forbid merging, and `.claude/settings.json` denies `gh pr merge` and `git push origin master` to Claude Code in this repository.
+
+## Labels
+
+| Label | Means |
+|---|---|
+| `bug`, `enhancement`, `documentation` | The kind of issue |
+| `in progress` | Someone works on it. Its open pull requests are the claim. |
+| `needs decision` | It waits for a maintainer's choice. The last comment asks the question. |
+| `blocked by SolidCraft` | It waits for a SolidCraft release that fixes a bug. |
+
+## Licence
+
+Contributions are licensed under the repository's terms: either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT licence](LICENSE-MIT), at your option.
