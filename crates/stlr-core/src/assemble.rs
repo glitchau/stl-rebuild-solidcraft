@@ -280,7 +280,7 @@ type Score = (i64, u8, usize, i64, usize);
 type BlendKey = (usize, u8, i64, i64);
 
 /// The best tree of `all` candidates: the indices chosen, base first.
-fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
+fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
@@ -294,7 +294,7 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
     let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
     let step = 0.002 * ctx.total;
     bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
-    let mut best: Option<(Vec<usize>, Score)> = None;
+    let mut ranked: Vec<(Vec<usize>, Score)> = Vec::new();
     let bucket = 0.002 * ctx.total;
     // The area a tree's sketches draw, past its base.
     let drawn = |chosen: &[usize]| -> f64 {
@@ -321,12 +321,20 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<usize> {
         // A shell that explains as much is how the part was made: it wins (decision 197).
         let no_shell = u8::from(!chosen.iter().any(|&i| all[i].kind == Kind::Shell));
         let score = ((left / bucket.max(1e-12)).round() as i64, no_shell, chosen.len(), (100.0 * drawn(&chosen) / base_area).round() as i64, usize::MAX - cuts);
-        if best.as_ref().is_none_or(|(_, s)| score < *s) {
-            best = Some((chosen, score));
+        if !ranked.iter().any(|(c, _)| *c == chosen) {
+            ranked.push((chosen, score));
         }
     }
-    best.map(|(c, _)| c).unwrap_or_default()
+    // Best first by the cover; the search tries the first few with the tester (decision 224).
+    ranked.sort_by_key(|a| a.1);
+    ranked.into_iter().map(|(c, _)| c).collect()
 }
+
+/// Trees from the starting bases tried, at most this many, are built and tested both ways.
+const TESTED_STARTS: usize = 4;
+
+/// A tree's fit within this share of the STL is a fit: the first such tree is kept untested.
+const FITS: f64 = 1e-3;
 
 /// Rounds a level or size the way a designer types it, within `tol`.
 fn snap(v: f64, tol: f64) -> f64 {
@@ -483,12 +491,41 @@ fn profile_sizes(lp: &Loop, up: bool) -> Vec<(String, DimensionKind, usize, Opti
 }
 
 /// Builds the Program of the tree for `part` from `all` candidates.
+/// The tree: the starting bases' trees, best covers first, are built and tested both ways in the
+/// plugin's own geometry (`evaluate::score`), and the one nearest the STL is kept; on a near tie,
+/// the better cover (decision 224). A cover can explain every face and still fill the space
+/// between ribs (golden ribbed-tray's base drawn from an end rib's outline): the test sees it.
 pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
-    let chosen = choose(&mut ctx, all);
+    let ranked = choose(&mut ctx, all);
+    let mut best: Option<(Tree, f64)> = None;
+    // The STL's test points, sampled once for every tree tried (the winding numbers are most of
+    // the cost).
+    let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
+    for chosen in ranked.into_iter().take(TESTED_STARTS) {
+        let tree = build(part, all, body_name, chosen);
+        let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
+        let off = crate::evaluate::score_at(&tree.program, pts, *volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let better = best.as_ref().is_none_or(|(_, b)| off < b - FITS);
+        if better {
+            best = Some((tree, off));
+        }
+        if best.as_ref().is_some_and(|(_, b)| *b <= FITS) {
+            break;
+        }
+    }
+    best.map(|(t, _)| t).unwrap_or_else(|| build(part, all, body_name, Vec::new()))
+}
+
+/// The tree of the candidates `chosen` (the base first): ordered, named and sized.
+fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) -> Tree {
+    let n = part.model.faces.len();
+    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
     let cover = cover_of(&mut ctx, all, &chosen);
     let snap_tol = (0.2 * part.tol).min(0.01);
 

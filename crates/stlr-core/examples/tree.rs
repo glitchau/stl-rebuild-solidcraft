@@ -51,10 +51,18 @@ fn main() {
     }
     if args.iter().any(|a| a == "--json") {
         let gaps: Vec<serde_json::Value> = tree.gaps.iter().map(|g| serde_json::json!({"area": g.area, "kinds": g.kinds, "faces": g.faces.len(), "centre": g.centre})).collect();
-        println!("{}", serde_json::json!({"kinds": kinds, "features": tree.program.features.len(), "explained": tree.explained, "gaps": gaps, "candidates": ncand, "faces": model.faces.len(), "ms": ms, "program": serde_json::from_str::<serde_json::Value>(&tree.program.to_json()).ok(), "check": tree.program.check().err()}));
+        // The tree's fit both ways, by the tester (T3's offline measure).
+        let score = match stlr_core::evaluate::score(&tree.program, &mesh, tol) {
+            Ok((c, unknown)) => serde_json::json!({"surface_off": c.surface_share, "volume_off": c.volume_share, "missing_mm2": c.surface_missing, "extra_mm2": c.surface_extra, "unknown": unknown}),
+            Err(e) => serde_json::json!({"error": e}),
+        };
+        println!("{}", serde_json::json!({"kinds": kinds, "features": tree.program.features.len(), "explained": tree.explained, "gaps": gaps, "candidates": ncand, "faces": model.faces.len(), "ms": ms, "score": score, "program": serde_json::from_str::<serde_json::Value>(&tree.program.to_json()).ok(), "check": tree.program.check().err()}));
         return;
     }
     println!("{} faces, {} candidates, {:.1} ms; explained {:.1}%", model.faces.len(), ncand, ms, 100.0 * tree.explained);
+    if let Ok((c, unknown)) = stlr_core::evaluate::score(&tree.program, &mesh, tol) {
+        println!("fit both ways: {:.2}% of the surface off ({:.0} mm2 missing, {:.0} extra), {:.2}% of the volume; {:.1}% of points unknown", 100.0 * c.surface_share, c.surface_missing, c.surface_extra, 100.0 * c.volume_share, 100.0 * unknown);
+    }
     for f in &tree.program.features {
         let ex = f.explains.as_ref().map(|e| format!("{} faces, {:.1} mm2", e.faces.len(), e.area_mm2)).unwrap_or_default();
         let what = match &f.op {

@@ -562,6 +562,30 @@ impl Tester {
     }
 }
 
+/// How a Program's solid compares with an STL, both ways, in the plugin's own geometry: the STL's
+/// test points (`sample`) classified by the tester, those it leaves unknown left out. With the
+/// share of points left unknown. The search's fit (DESIGN.md §4.5–4.6), and T3's offline measure.
+pub fn score(program: &Program, mesh: &crate::mesh::Mesh, tolerance: f64) -> Result<(crate::sample::Comparison, f64), String> {
+    let points = crate::sample::points(mesh, tolerance, 1500, 1000, 1.5e8);
+    score_at(program, &points, mesh.stats().volume.abs(), tolerance)
+}
+
+/// [`score`] at points already sampled (the STL's points, sampled once for every tree tried).
+pub fn score_at(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64) -> Result<(crate::sample::Comparison, f64), String> {
+    use crate::sample::{self, Held};
+    let tester = Tester::new(program, 0.5 * tolerance)?;
+    let held: Vec<Option<Held>> = points
+        .iter()
+        .map(|p| match tester.classify(p.p) {
+            Tri::In => Some(Held::Inside),
+            Tri::Out => Some(Held::Outside),
+            Tri::Unknown => None,
+        })
+        .collect();
+    let unknown = held.iter().filter(|h| h.is_none()).count() as f64 / points.len().max(1) as f64;
+    Ok((sample::compare(points, &held, stl_volume), unknown))
+}
+
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
 /// + - * /, a leading minus and brackets.
 pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {

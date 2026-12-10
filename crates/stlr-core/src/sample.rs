@@ -115,18 +115,53 @@ fn volume_points(mesh: &Mesh, count: usize) -> Vec<Point> {
     let cells = n[0] * n[1] * n[2];
     let weight = box_volume / cells as f64;
     let mut out = Vec::with_capacity(cells);
+    // A closed mesh: each column's points share one (x, y), and one ray up the column finds every
+    // crossing, each +1 or -1 by its facet's facing; the sum above a point is its winding number
+    // (a pass over the facets per column, not per point: golden arch-rack's 79k facets took 10 s
+    // point by point). Overlapping shells count as inside, as by winding number; parity would
+    // not (the user's HYDRO_6_1). An open mesh keeps the solid-angle winding number.
+    let closed = { let st = mesh.stats(); st.open_edges == 0 && st.nonmanifold_edges == 0 };
+    let tris: Vec<[V3; 3]> = if closed { (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect() } else { Vec::new() };
     let mut k = 0usize;
     for i in 0..n[0] {
         for j in 0..n[1] {
+            let (a, b) = r2(k);
+            k += 1;
+            let x = lo[0] + (i as f64 + 0.2 + 0.6 * a) / n[0] as f64 * size[0];
+            let y = lo[1] + (j as f64 + 0.2 + 0.6 * b) / n[1] as f64 * size[1];
+            let crossings = if closed { Some(column_crossings(&tris, x, y)) } else { None };
             for l in 0..n[2] {
-                let (a, b) = r2(k);
-                let c = (0.5 + 0.618_033_988_749_895 * k as f64).fract();
-                k += 1;
-                let f = [(i as f64 + 0.2 + 0.6 * a) / n[0] as f64, (j as f64 + 0.2 + 0.6 * b) / n[1] as f64, (l as f64 + 0.2 + 0.6 * c) / n[2] as f64];
-                let p = [lo[0] + f[0] * size[0], lo[1] + f[1] * size[1], lo[2] + f[2] * size[2]];
-                out.push(Point { p, inside: mesh.contains(p), band: Band::Volume, weight });
+                let c = (0.5 + 0.618_033_988_749_895 * (k * 31 + l) as f64).fract();
+                let z = lo[2] + (l as f64 + 0.2 + 0.6 * c) / n[2] as f64 * size[2];
+                let p = [x, y, z];
+                let inside = match &crossings {
+                    Some(zs) => zs.iter().filter(|h| h.0 > z).map(|h| h.1).sum::<i32>() > 0,
+                    None => mesh.contains(p),
+                };
+                out.push(Point { p, inside, band: Band::Volume, weight });
             }
         }
+    }
+    out
+}
+
+/// The heights where the vertical line through (x, y) crosses the facets, each with +1 where the
+/// facet faces up (the line leaves the solid going up) and -1 where it faces down.
+fn column_crossings(tris: &[[V3; 3]], x: f64, y: f64) -> Vec<(f64, i32)> {
+    let mut out = Vec::new();
+    for t in tris {
+        let [a, b, c] = *t;
+        // Barycentric coordinates of (x, y) in the facet's projection.
+        let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if det.abs() < 1e-14 {
+            continue;
+        }
+        let u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+        let v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+        if u < 0.0 || v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        out.push((a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]), if det > 0.0 { 1 } else { -1 }));
     }
     out
 }

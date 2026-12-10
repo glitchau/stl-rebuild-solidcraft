@@ -499,3 +499,24 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - The tester leaves 7.9% of points unknown on average. The most is rect-tube's 51% (a 5 mm round and a 3 mm shell on a 40 mm tube).
       - It takes at most 1.5 s a part, natively.
     - **Next (T3):** proposals, then the search that uses this tester to score candidate trees both ways (T4).
+
+## T3: proposals (from 2026-12-10)
+
+224. **T3, part 1: the designer's trees are measured offline both ways, and the best few starting bases are built and the nearest kept (plugin 0.15.0).** *(2026-12-10)*
+    - **An offline measure.** `evaluate::score` classifies the STL's test points with the tester (T2) and compares them both ways, with no SolidCraft. The `tree` example prints it, and `golden/offline_score.py` runs it on every golden (golden/reports/offline.json), or with `--user` on the user's STLs (kept outside the repository).
+      - Faces explained is not fit: ribbed-tray and rail-frame "explained" every face and were 69% and 51% off. A base drawn from an end rib's outline fills the space between the ribs.
+      - The baseline: 88 of 108 goldens fit offline (under 0.1% both ways).
+    - **The base: the best few tested, not the first.** `choose` ranks every starting base by its cover, as before. `assemble` builds the first four and keeps the one the tester finds nearest the STL (the larger of the surface and volume shares). It keeps the earlier one unless a later one is 0.1% nearer, and stops at the first that fits. It is the first piece of T4's search, taken now because the proposals were already there.
+      - Offline: 89 fit, and hinge-leaf now fits. Rail-frame goes from 51% to 4.8% off, ribbed-tray from 69% to 22%, the end cap from 47% to 35%.
+      - *Else:* score every start (up to 8 bases, each with each shell): up to twice the time for the few parts where the fifth or later wins.
+    - **The STL's test points are sampled once per part,** and on a closed mesh the volume points are classified a column at a time: one ray up each column, its crossings signed by the facets' facing. The sum above a point is its winding number, so overlapping shells count as inside, as they did. Golden arch-rack (79k facets): 11 s to 1.5 s natively.
+      - *Else:* parity of the crossings. It would read a region covered by two shells as outside.
+    - **In SolidCraft:**
+      - No golden changed its match (91 of 108).
+      - hinge-leaf now keeps a designer tree within tolerance.
+      - Rail-frame's designer tree is 4.8% off there too, matching the offline score, but the routes are nearer (0.45%).
+      - Tier D keeps 3 designer trees, not 5. Funnel-spoked's tree did not change, but its volume share moved with the volume points' new positions (0.8% to 2.5% offline; 9.3% against the routes' 5.9% in the plugin).
+      - The user board keeps the same tree on every STL. 18 DP's designer tree went from 26% to 16% off.
+    - **Known:**
+      - About 1,000 volume points make the volume share noisy on parts that fill little of their box, enough to flip a close designer-or-routes choice. More points, or points only near the part, are for T4.
+      - The user board's run times roughly doubled on every STL, including ones whose trees did not change. That points at the machine's load, not this change.
