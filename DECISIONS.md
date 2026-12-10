@@ -461,3 +461,19 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       On the goldens only the shell's removal showed: open-box, rect-tube, shelled-box, shelled-box-ribs and shelled-box-bosses still match, but each fails one flex test. #28744's fix was merged after 0.59.0, the newest build, so the five are on hold (golden/holds.json).
     - **Kept: the check's mesh refined in steps of at most 15% (#25864).** It only keeps `model.mesh` under its documented 16,384-triangle cap, like the reply-size guards, and changes no feature. One coarse mesh was tried: the rebuilt-to-STL side then read 0.11–0.21 mm on curved faces, and five plugin tests that match failed. The table in docs/solidcraft-notes.md says so.
     - **Still open in T1:** the three tier-D runs ended by a refused command (end cap, reducer, sensor lid; decision 216) need checks before the command, or a hold if SolidCraft's. Tier D's 0.46 face-kind agreement is T3's work.
+
+222. **T1, part 2: no tier-D run ends on a refused command any more (plugin 0.13.1).** *(2026-12-10)* Each of decision 216's three was the plugin's own input or a command sent without a trial:
+    - **End cap: a counterbore checked against the material before `solid.hole`.** The cap's open interior was read as a 49.6 mm counterbore, 20 mm deep, of the 7 mm drain. The barb wasn't built, so the body was solid for exactly 20 mm along the axis. The counterbore would have consumed the whole hole, which `solid.hole`'s documented rule refuses.
+      - The builder now samples down the counterbore and just past its floor. It also checks the documented rule: wider than the hole, and shallower than a blind hole.
+      - A reading that fails is left out, and its faces become a gap.
+      - *Else:* drop counterbores much wider than their hole in the recogniser (a guess at a ratio, not general).
+    - **Reducer: a rebuild's section is read only where the plane crosses the rebuild.** The sides route reads the rebuilt body's section to compare it with the STL's. The rebuild was shorter than the STL, so the plane, inside the STL's extent, missed it.
+      - The guard now also checks the body's own box along the plane's normal.
+    - **Sensor lid: circular patterns are timeline trials.** `solid.pattern.circular` refused by SMLib's check ended the run (#25682). Patterns are now added as timeline features (names accepted), so a refusal comes back as a reason.
+      - The pattern's copies, or a patterned hole with its seed, become a gap.
+      - Its sides route also drew an arc whose centre was not a number (sent as null, refused). `draw_mapped` now returns an error the route falls back from.
+    - **Results:** all 12 tier-D parts run to the end. G2 on tier D is 0.512, from 0.463; the other tiers are as on 0.13.0, and no part changed its match.
+    - **Open:**
+      - The sensor lid's designer pattern ("Step 3 pattern") is refused with B-spline cusp failures. It is a suspected SolidCraft bug, to reproduce from scratch before posting. The part is not held, because its designer tree explains only about 20% of it: recognition is the bigger gap (T3).
+      - The sensor lid's `analyse` runs past the 30 s guest time (7.9 s natively, 189 faces from 35k triangles): speed work for T3–T4.
+      - The legacy sides trims tried in place are now refused in a few places ("faces that bound no material", coincident edges), where the parked copies were not. They are reported and left out; the routes are not extended (§10).

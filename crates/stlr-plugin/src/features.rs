@@ -78,6 +78,21 @@ pub fn section(ctx: &Context, origin: V3, x: V3, y: V3, name: &str, body: &str) 
     if plane_misses(ctx.mesh, origin, x, y, 0.5 * ctx.settings.tolerance) {
         return Ok(None);
     }
+    // A section of the rebuild (to compare with the STL's) can miss it where the STL is there:
+    // a rebuild shorter than the STL (golden reducer-coupler, decision 222). Its box's corners
+    // bound its extent along the plane's normal.
+    if body != ctx.reference && let Some(n) = geom::unit(geom::cross(x, y)) {
+        let measured = step("inspect.measure", json!({"bodies": [body]}))?;
+        let bbox = &measured["bodies"][0]["bbox"];
+        let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
+        let (Some(lo), Some(hi)) = (v3(&bbox["min"]), v3(&bbox["max"])) else { return Ok(None) };
+        let along: Vec<f64> = (0..8).map(|k| geom::dot([if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }], n)).collect();
+        let (a, b) = along.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+        let (h, margin) = (geom::dot(origin, n), 0.5 * ctx.settings.tolerance);
+        if !(h > a + margin && h < b - margin) {
+            return Ok(None);
+        }
+    }
     step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": x, "y_dir": y}, "name": name}))?;
     step("sketch.fit_curves_to_section", json!({"body": body}))?;
     let inspected = step("sketch.inspect", json!({}))?;
@@ -310,6 +325,18 @@ impl Sketch {
     /// Draw a loop whose points `to_world` places in the world.
     pub fn draw_mapped(&self, lp: &Loop, to_world: &dyn Fn(P2) -> V3) -> Result<(), String> {
         let at = |p: P2| self.at(to_world(p));
+        // A point that is not a number goes to SolidCraft as null, which it refuses, ending the
+        // run (golden sensor-lid's sides route, an arc with no centre; decision 222): an error
+        // here is one the route falls back from.
+        let finite = |p: P2| at(p).iter().all(|x| x.is_finite());
+        let points_ok = lp.segs.iter().all(|s| match s {
+            Seg::Line { a, b } => finite(*a) && finite(*b),
+            Seg::Arc { c, a, b, r, .. } => finite(*c) && finite(*a) && finite(*b) && r.is_finite(),
+            Seg::Circle { c, r } => finite(*c) && r.is_finite(),
+        });
+        if !points_ok {
+            return Err("a curve to draw has a point that is not a number".to_string());
+        }
         if let Some((c, r)) = lp.circle() {
             step("sketch.circle.center", json!({"center": at(c), "radius": round9(r)}))?;
             return Ok(());

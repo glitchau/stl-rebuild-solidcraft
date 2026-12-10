@@ -1,6 +1,6 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-10 (plugin 0.13.0, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
+As of 2026-12-10 (plugin 0.13.1, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
@@ -18,7 +18,8 @@ As of 2026-12-10 (plugin 0.13.0, SolidCraft 0.59.0). This is a copy of the share
   - The net cup's solid cup now scores 11.6% off, not 0%. The designer tree scores 20.4% both ways, so the cup is still kept.
   - On HYDRO_4 the designer tree was incomplete (its sloped spokes and a cone face were gaps, 2% short) in a way the old measure missed; HYDRO_1's is likewise further off. Both now keep the routes' trees, HYDRO_4's being its revolve with patterned lugs.
 - **Your directions** (decisions 217–220): no SolidCraft workarounds; the tree need not be the golden's but must read as designed; trial and error (T1–T6); a question only when absolutely needed.
-- **Next:** the rest of T1 (the three tier-D runs a refused command ends), then T2, the tester.
+- **T1, part 2** (0.13.1, decision 222): no tier-D run ends on a refused command any more. The end cap's false counterbore is checked against the material first, a section of the rebuild is read only where the plane crosses it, and circular patterns are timeline trials. The sensor lid's refused pattern is a suspected SolidCraft bug, to be reproduced before posting.
+- **Next:** T2, the tester.
 
 ## Milestones
 
@@ -32,7 +33,7 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 | Combined | Designer tree, else the 0.8.0 routes, the nearer solid kept (0.11.0) | Done 8 Dec |
 | M2, part 1 | Revolved bases, partial revolves (lugs, slots) with patterns, rings merged by joins (0.12.0) | Done 9 Dec |
 | Tier D | Twelve complex hydroponic goldens; SolidCraft 0.59.0; goldens on hold for SolidCraft bugs | Done 9 Dec |
-| T1 | Measure both ways; face-kind agreement and the question count; the user board; no SolidCraft workarounds | Partly done 10 Dec (0.13.0); the three refused-command runs remain |
+| T1 | Measure both ways; face-kind agreement and the question count; the user board; no SolidCraft workarounds | Done 10 Dec (0.13.0–0.13.1) |
 | T2 | The tester: point tests for every feature kind | Not started |
 | T3 | Proposals: alternatives, the axis finder (branches, bends), region fits, the face model on other exporters' meshes | Not started |
 | T4 | Search, verification in SolidCraft, clean-up | Not started |
@@ -42,17 +43,17 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 
 ## The gates
 
-The goldens on SolidCraft 0.59.0, 10 Dec, plugin 0.13.0. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.59.0, 10 Dec, plugin 0.13.1. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
-| Gate | Target | 0.13.0, all tiers (100 parts) | 0.12.0, tiers A–C (96) |
+| Gate | Target | 0.13.1, all tiers (103 parts) | 0.12.0, tiers A–C (96) |
 | --- | --- | --- | --- |
-| G1 no slab, section, trim or addition features | None | 84 of 100 | 84 of 96 |
-| G2 face-kind agreement (new) | 0.85 | **0.905**; 84 parts at 0.85 or more | (tree similarity 0.795) |
-| G3 at most 1.5× the original's features | Every part | 95 of 100 | 94 of 96 |
-| G4 geometry | Every part | 90 of 100 | 90 of 96 |
-| G5 named key dimensions | 70% | 66.6% | 73.3% |
+| G1 no slab, section, trim or addition features | None | 84 of 103 | 84 of 96 |
+| G2 face-kind agreement (new) | 0.85 | **0.898**; 86 parts at 0.85 or more | (tree similarity 0.795) |
+| G3 at most 1.5× the original's features | Every part | 98 of 103 | 94 of 96 |
+| G4 geometry | Every part | 90 of 103 | 90 of 96 |
+| G5 named key dimensions | 70% | 65.2% | 73.3% |
 | G6 sketches fully defined | All | All | All |
-| G7 flex test | All | 96 of 100 | 93 of 96 |
+| G7 flex test | All | 98 of 103 | 93 of 96 |
 | G8 questions | None | 0 | |
 | Shape match (0.05 mm, 0.1% volume) | one column | 91 of 108 (86 of 103 not held) | 90 of 96 |
 
@@ -63,7 +64,7 @@ By tier:
 | A, small parts | 1–60 | 58 | 56 | 50 | 0.947 | 56 | 69.1% | 3.7 → 2.9 |
 | B, blends | 61–80 | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 |
 | C, feature types | 81–96 | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 |
-| D, hydroponic system | 97–108 | 12 (3 failed) | 1 | 5 | 0.463 | 5 | 13.2% | 9.2 → 9.8 |
+| D, hydroponic system | 97–108 | 12 | 1 | 5 | 0.512 | 5 | 14.8% | 9.7 → 9.4 |
 
 **On hold for SolidCraft fixes:** open-box, rect-tube, shelled-box, shelled-box-ribs and shelled-box-bosses. Each still matches, but one flex test fails until a release has #28744's fix.
 

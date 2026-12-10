@@ -231,12 +231,11 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             }
             match &c.pattern {
                 Pattern::Circular { axis, count, angle } => {
-                    let mut args = json!({"features": copied, "axis": axis_value(axis), "count": count, "name": name});
-                    if let Some(a) = angle {
-                        args["angle"] = sizes.get(params, a)?;
+                    let angle = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
+                    match circular_trial(copied, axis, *count, angle, &name)? {
+                        Ok(()) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }),
+                        Err(why) => Outcome::Refused(format!("SolidCraft refused the pattern ({why})")),
                     }
-                    let made = step("solid.pattern.circular", args)?;
-                    Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
                 }
                 Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => {
                     let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?, "name": name});
@@ -456,6 +455,20 @@ impl Sizes {
 }
 
 /// An axis as SolidCraft takes it: a world axis by name when it is one.
+/// A circular pattern tried on the timeline (SolidCraft's safe trial): a pattern its kernel check
+/// refuses (golden sensor-lid's, B-spline cusps) comes back as a reason instead of ending the run
+/// (#25682; decision 222). `Err` holds the reason, and nothing is left on the timeline.
+fn circular_trial(features: Vec<Value>, axis: &Axis, count: u32, angle: Option<Value>, name: &str) -> Result<Result<(), String>, String> {
+    let angle = match angle {
+        None => json!("360 deg"),
+        Some(Value::Number(n)) => json!(format!("{n} deg")),
+        Some(other) => other,
+    };
+    let def = json!({"type": "pattern", "name": name, "features": features,
+                     "pattern": {"type": "circular", "axis": axis.dir, "origin": round3(axis.origin), "count": format!("{count}"), "angle": angle}});
+    Ok(add_feature_checked(def)?.map(|_| ()))
+}
+
 fn axis_value(axis: &Axis) -> Value {
     match (axis.origin == [0.0; 3], axis.dir) {
         (true, [1.0, 0.0, 0.0]) => json!("X"),
@@ -927,6 +940,31 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
         return Ok(Outcome::NoFace(starts[0]));
     }
+    // A counterbore is drilled into material for its whole depth, wider than the hole and, for a
+    // blind hole, shallower than it (`solid.hole`'s documented rule; a refused command ends the
+    // run). A reading that breaks it is not a counterbore (the end cap's open interior read as one
+    // of its 7 mm drain, decision 222): the hole is left out, and its faces become a gap.
+    if let Some(cb) = &h.counterbore {
+        let dia = sizes.value(params, &h.diameter).unwrap_or(f64::NAN);
+        let (cb_dia, cb_depth) = (sizes.value(params, &cb.diameter).unwrap_or(f64::NAN), sizes.value(params, &cb.depth).unwrap_or(f64::NAN));
+        let depth = h.depth.as_ref().and_then(|d| sizes.value(params, d));
+        // Points down the counterbore and just past its floor, where the narrow hole goes on: a
+        // through hole whose counterbore reaches the far side is no counterbore (the end cap's
+        // body was 20 mm deep there, and so was its "counterbore").
+        let past = (2.0 * params.1.tolerance).max(0.05);
+        let along: Vec<V3> = starts
+            .iter()
+            .flat_map(|p| {
+                let n = (cb_depth / 0.25).ceil().clamp(4.0, 200.0) as usize;
+                (1..=n).map(move |k| geom::add(*p, geom::scale(into, cb_depth * k as f64 / n as f64 + if k == n { past } else { 0.0 })))
+            })
+            .collect();
+        let solid = cb_depth.is_finite() && classify(body, &along)?.iter().all(|c| c == "inside");
+        if !(cb_dia > dia && cb_depth > 0.0 && depth.is_none_or(|d| cb_depth < d) && solid) {
+            let why = if !solid { "its counterbore would run out of the material it is drilled into" } else { "its counterbore is not wider and shallower than the hole" };
+            return Ok(Outcome::Refused(format!("{why} (counterbore {} mm wide, {} mm deep; hole {} mm)", round_len(cb_dia), round_len(cb_depth), round_len(dia))));
+        }
+    }
     let mut cmd = json!({"diameter": sizes.get(params, &h.diameter)?, "targets": [body]});
     let depth = h.depth.as_ref().map(|d| sizes.get(params, d)).transpose()?;
     if let Some(cs) = &h.countersink {
@@ -997,14 +1035,14 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             features.push(step("solid.pattern.rectangular", args)?["name"].clone());
         }
         Some(Pattern::Circular { axis, count, angle }) => {
-            let mut args = json!({"features": [made["name"]], "axis": {"origin": round3(axis.origin), "dir": axis.dir}, "count": count});
-            if params.1.name_holes {
-                args["name"] = json!(format!("{label} pattern"));
+            let angle = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
+            let name = format!("{label} pattern");
+            if let Err(why) = circular_trial(vec![made["name"].clone()], axis, *count, angle, &name)? {
+                // The hole alone is no use where its copies are refused: its faces become a gap.
+                step("timeline.delete", json!({"feature": made["name"]}))?;
+                return Ok(Outcome::Refused(format!("SolidCraft refused its pattern ({why})")));
             }
-            if let Some(a) = angle {
-                args["angle"] = sizes.get(params, a)?;
-            }
-            features.push(step("solid.pattern.circular", args)?["name"].clone());
+            features.push(json!(name));
         }
         None => {}
     }
