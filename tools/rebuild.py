@@ -66,6 +66,7 @@ def main():
     ap.add_argument("--program", help="a Program JSON file (stl-rebuild.program/1) to build with the build entry")
     ap.add_argument("--legacy", action="store_true", help="the retired slice-based routes (legacy_routes: true)")
     ap.add_argument("--open", action="store_true", help="open the STL in SolidCraft and run rebuild-mesh on it, as the ribbon button does")
+    ap.add_argument("--plugins", help="the scratch plugins folder (default: <out>/plugins); runs side by side each need their own")
     a = ap.parse_args()
     recipe = json.load(open(a.recipe, encoding="utf-8")) if a.recipe else None
     program = json.load(open(a.program, encoding="utf-8")) if a.program else None
@@ -77,7 +78,7 @@ def main():
     if not os.path.exists(zip_path):
         sys.exit(f"{zip_path} is missing: run ./build.sh --zip first")
     os.makedirs(a.out, exist_ok=True)
-    plugins = os.path.join(a.out, "plugins")
+    plugins = a.plugins or os.path.join(a.out, "plugins")
     failed = 0
     for f in a.files:
         f = os.path.abspath(f)

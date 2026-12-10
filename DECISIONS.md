@@ -520,3 +520,21 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Known:**
       - About 1,000 volume points make the volume share noisy on parts that fill little of their box, enough to flip a close designer-or-routes choice. More points, or points only near the part, are for T4.
       - The user board's run times roughly doubled on every STL, including ones whose trees did not change. That points at the machine's load, not this change.
+
+225. **T3, part 2: a clean-up drops features that make the tree worse, turned profiles close across broken corners, and the runs go in parallel (plugin 0.16.0–0.17.0).** *(2026-12-10)*
+    - **Clean-up** (DESIGN.md §4.8, brought forward). After the base is chosen, each feature other than a blend is tried out of the tree, with the patterns and mirrors that copy it. The removal is kept when the tester finds the tree at least 0.1% nearer the STL. The removed feature's faces become a gap. At most 30 trees are tried.
+      - A removal must not make the surface share worse, nor leave more points unknown. Without that guard the user's Extruder Cable Holder traded surface for volume (76% to 85% off). 18 DP's unknown points rose from 2% to 46%: a dropped feature left a blend's corner unreadable, its band widened, and fewer known points looked like a better fit.
+      - Offline: the end cap went from 35% to 3.2% off (a "step" cut through its top plate dropped), the reducer from 25% to 4.9%, ribbed-tray from 22% to 11%.
+      - In SolidCraft (0.16.0) the end cap and the reducer keep designer trees: 3.6% and 4.2% off, against the routes' 7.4% and 4.6%. Tier D keeps 5 designer trees, from 3. The user board is unchanged.
+    - **Broken corners in a turned profile.** A corner's chamfer or round that flats or a port cut doesn't turn all the way round, so the side and the top it joined never met. The profile couldn't close, and no revolve was proposed (the sensor lid: "no piece of the profile is left").
+      - Two straight groups (radius, height or slant) with an end that meets nothing now meet where their lines cross. It must be past both ends, within 5% of the profile's extent.
+      - Unit tests cover a bridged chamfer and two ends too far apart.
+      - Offline: the sensor lid went from 95% to 19.5% off, with 77% of its faces explained (from 8%), on a revolved base. In SolidCraft (0.17.0) it keeps a designer tree at 20.5% off, against the routes' 87%, and its flex failure is gone.
+      - No other golden or user STL changed.
+    - **Results, 0.17.0:**
+      - 91 of 108 match, as before.
+      - G1 86 of 103 (from 83 on 0.15.0); G2 0.905; G7 99 of 103.
+      - Tier D keeps 6 designer trees, and its face-kind agreement is 0.574.
+    - **Runs in parallel** (the user's request). `golden/run.py`, `golden/tester_check.py`, `golden/offline_score.py` and `tools/user_runs.py` take `--jobs N`. Each part or STL runs in its own folder and SolidCraft process, and `tools/rebuild.py` gained `--plugins` for that.
+      - With 14 jobs on this 16-core machine, all goldens take about 12.5 minutes (sequential, about 45) and the user board about 12 (sequential, about 70).
+      - Each part's own time is about 50% longer from sharing the CPU, so one job is for when timings matter.

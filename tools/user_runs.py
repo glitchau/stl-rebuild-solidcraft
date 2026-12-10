@@ -1,6 +1,6 @@
 """Rebuild a list of STLs and append one row per run to a CSV outside the repository (WP0.4).
 
-    python -I tools/user_runs.py FILE.stl [FILE.stl ...] [--csv PATH] [--label TEXT]
+    python -I tools/user_runs.py FILE.stl [FILE.stl ...] [--csv PATH] [--label TEXT] [--jobs N]
 
 The STLs are the user's own and are never committed: by default the CSV and each run's reply,
 script and design go to ../stlr-user-runs/ next to the repository. Each row records the
@@ -9,6 +9,7 @@ ways: max, p95, share of samples beyond tolerance), the residual regions, the fe
 the time. --label tags the rows (say "0.54.0 sides fillets") to compare runs later.
 """
 import argparse
+import concurrent.futures
 import csv
 import datetime
 import json
@@ -43,6 +44,7 @@ def main():
     ap.add_argument("--csv", default=os.path.join(OUT, "runs.csv"))
     ap.add_argument("--label", default="")
     ap.add_argument("--tolerance", default=None)
+    ap.add_argument("--jobs", type=int, default=1, help="STLs rebuilt side by side (their times are then noisier)")
     ap.add_argument("--runs", default=os.path.join(OUT, "runs"), help="the folder for each run's reply, script and design (another one lets two sets run at once)")
     a = ap.parse_args()
     runs = a.runs
@@ -64,12 +66,13 @@ def main():
         w = csv.DictWriter(out, fieldnames=FIELDS)
         if new:
             w.writeheader()
-        for f in a.files:
+        def one(f):
             name = os.path.splitext(os.path.basename(f))[0]
             row = {k: "" for k in FIELDS}
             row.update(when=datetime.datetime.now().isoformat(timespec="seconds"), label=a.label, file=os.path.basename(f),
                        cli=cli_path, plugin=version)
-            cmd = [sys.executable, "-I", os.path.join(HERE, "rebuild.py"), f, "--out", runs]
+            # Each STL installs the plugin into its own folder, so several can run side by side.
+            cmd = [sys.executable, "-I", os.path.join(HERE, "rebuild.py"), f, "--out", runs, "--plugins", os.path.join(runs, f"plugins-{name}")]
             if a.tolerance:
                 cmd += ["--tolerance", a.tolerance]
             start = time.time()
@@ -78,7 +81,8 @@ def main():
             reply_path = os.path.join(runs, f"{name}.json")
             if done.returncode != 0 or not os.path.exists(reply_path):
                 row.update(status="failed", error=(done.stdout.strip() or done.stderr.strip()).splitlines()[-1][:300] if (done.stdout or done.stderr) else "")
-            else:
+                return row
+            if True:
                 r = json.load(open(reply_path, encoding="utf-8"))
                 check = r.get("check") or {}
                 dev = check.get("deviation", {})
@@ -117,6 +121,12 @@ def main():
                            gap_area_mm2=round(sum(g.get("area_mm2", 0) for g in gaps), 1),
                            kinds="; ".join(f"{v} {k}" for k, v in kinds.items()),
                            questions=1 if (r.get("choices") or {}).get("person_needed") else 0)
+            return row
+
+        # Rows are written as each STL finishes (in the order given), so a long run keeps its
+        # progress.
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs))
+        for row in pool.map(one, a.files):
             w.writerow(row)
             out.flush()
             print(f"{row['file']}: {row['status']} {row['route'] or row['mode']} {row['verdict']} "
@@ -125,6 +135,7 @@ def main():
                   + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
                   + (f", {100 * row['both_surface_off_share']:.2f}% off by test points" if row["both_surface_off_share"] != "" else "")
                   + f", {row['seconds']} s {row['error']}")
+        pool.shutdown()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Milestone T2's gate: the plugin's tester against SolidCraft's solid, on the goldens.
 
-    python -I golden/tester_check.py [part ...]
+    python -I golden/tester_check.py [part ...] [--jobs N]
 
 For each golden whose last rebuild matched (golden/out/<part>/result.json), the rebuilt Program
 (the reply's `program`) is tested at the STL's test points by the tester (the `tester` example:
@@ -9,6 +9,7 @@ SolidCraft against the rebuilt body (`inspect.classify_points`). Points the test
 (blend bands, draft wedges, walls on the shell's thickness) are left out. Prints each part's
 agreement and the share left unknown, and the overall agreement; the target is 99.9%.
 """
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -65,16 +66,25 @@ def check(part):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    parts = sys.argv[1:] or sorted(os.listdir(OUT))
+    args = sys.argv[1:]
+    jobs = 1
+    if "--jobs" in args:
+        k = args.index("--jobs")
+        jobs = max(1, int(args[k + 1]))
+        del args[k:k + 2]
+    parts = args or sorted(os.listdir(OUT))
     total_known = total_agree = 0
     rows = []
-    for part in parts:
-        if not os.path.exists(os.path.join(OUT, part, "result.json")):
-            continue
+    def safe(part):
         try:
-            r = check(part)
+            return check(part)
         except (RuntimeError, OSError, KeyError, ValueError) as e:
-            r = {"part": part, "error": str(e)[:200]}
+            return {"part": part, "error": str(e)[:200]}
+
+    parts = [p for p in parts if os.path.exists(os.path.join(OUT, p, "result.json"))]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(safe, parts))
+    for part, r in zip(parts, results):
         if r is None:
             continue
         rows.append(r)

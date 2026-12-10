@@ -501,6 +501,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
     let ranked = choose(&mut ctx, all);
+    let total = ctx.total;
     let mut best: Option<(Tree, f64)> = None;
     // The STL's test points, sampled once for every tree tried (the winding numbers are most of
     // the cost).
@@ -517,7 +518,82 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             break;
         }
     }
-    best.map(|(t, _)| t).unwrap_or_else(|| build(part, all, body_name, Vec::new()))
+    match (best, points) {
+        (Some((tree, off)), Some((pts, volume))) if off > FITS => clean_up(part, tree, off, &pts, volume, total),
+        (Some((tree, _)), _) => tree,
+        (None, _) => build(part, all, body_name, Vec::new()),
+    }
+}
+
+/// The most trees the clean-up tests.
+const CLEAN_UP_TRIES: usize = 30;
+
+/// The clean-up (DESIGN.md §4.8, decision 225): a feature whose removal brings the tree nearer
+/// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
+/// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
+/// "step" cuts through the top plate). Blends are left: their bands are unknown to the tester.
+fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64) -> Tree {
+    let mut tries = 0;
+    // The current tree's surface share and unknown points: a removal must not make the surface
+    // worse, nor leave more points unknown (a blend's corner the tester can no longer read widens
+    // its band, and fewer known points can look like a better fit: the user's 18 DP).
+    let Ok((now, mut unknown)) = crate::evaluate::score_at(&tree.program, pts, volume, part.tol) else { return tree };
+    let mut surface = now.surface_share;
+    'again: while tries < CLEAN_UP_TRIES {
+        let features = &tree.program.features;
+        for idx in (1..features.len()).rev() {
+            if matches!(features[idx].op, Op::Fillet(_) | Op::Chamfer(_)) {
+                continue;
+            }
+            // The feature and whatever copies it, and their copies in turn.
+            let mut drop: Vec<String> = vec![features[idx].id.clone()];
+            loop {
+                let more: Vec<String> = features
+                    .iter()
+                    .filter(|f| !drop.contains(&f.id))
+                    .filter(|f| match &f.op {
+                        Op::Pattern(c) => c.features.iter().any(|x| drop.contains(x)),
+                        Op::Mirror(m) => m.features.iter().any(|x| drop.contains(x)),
+                        _ => false,
+                    })
+                    .map(|f| f.id.clone())
+                    .collect();
+                if more.is_empty() {
+                    break;
+                }
+                drop.extend(more);
+            }
+            let mut without = tree.program.clone();
+            without.features.retain(|f| !drop.contains(&f.id));
+            if without.check().is_err() {
+                continue;
+            }
+            tries += 1;
+            let Ok((c, u)) = crate::evaluate::score_at(&without, pts, volume, part.tol) else { continue };
+            let o = c.surface_share.max(c.volume_share);
+            if o < off - FITS && c.surface_share <= surface + FITS && u <= unknown + 0.01 {
+                surface = c.surface_share;
+                unknown = u;
+                let faces: Vec<u32> = tree.program.features.iter().filter(|f| drop.contains(&f.id)).flat_map(|f| f.explains.iter().flat_map(|e| e.faces.iter().copied())).collect();
+                let mut faces = faces;
+                faces.sort_unstable();
+                faces.dedup();
+                let area: f64 = faces.iter().map(|&f| part.area(f)).sum();
+                tree.explained = (tree.explained - area / total).max(0.0);
+                tree.gaps.extend(regions(part, &faces));
+                tree.gaps.sort_by(|a, b| b.area.total_cmp(&a.area));
+                tree.kinds.retain(|(id, _)| !drop.contains(id));
+                tree.program = without;
+                off = o;
+                continue 'again;
+            }
+            if tries >= CLEAN_UP_TRIES {
+                break;
+            }
+        }
+        break;
+    }
+    tree
 }
 
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.

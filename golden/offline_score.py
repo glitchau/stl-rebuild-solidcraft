@@ -1,6 +1,6 @@
 """T3's offline measure: the designer tree's fit both ways, in the plugin's own geometry.
 
-    python -I golden/offline_score.py [--user] [part ...]
+    python -I golden/offline_score.py [--user] [--jobs N] [part ...]
 
 Runs the `tree` example (cargo build --release -p stlr-core --example tree) on each golden's STL
 (golden/out/<part>/<part>.stl), or with --user on the user's STLs (never committed: their numbers
@@ -8,6 +8,7 @@ go to ../stlr-user-runs/offline.json). For each it prints the share of faces the
 its fit by the tester: the share of the STL's surface whose test points it holds on the wrong
 side, and of the volume, and the points it leaves unknown. Goldens go to golden/reports/offline.json.
 """
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -38,6 +39,11 @@ def main():
     args = sys.argv[1:]
     user = "--user" in args
     args = [a for a in args if a != "--user"]
+    jobs = 1
+    if "--jobs" in args:
+        k = args.index("--jobs")
+        jobs = max(1, int(args[k + 1]))
+        del args[k:k + 2]
     if user:
         items = [(os.path.splitext(os.path.basename(p))[0], p) for p in USER_STLS if os.path.exists(p)]
         report = os.path.join(USER_RUNS, "offline.json")
@@ -46,8 +52,10 @@ def main():
         items = [(n, os.path.join(OUT, n, f"{n}.stl")) for n in names]
         report = os.path.join(HERE, "reports", "offline.json")
     rows = []
-    for name, path in items:
-        r = {"part": name, **score(path)}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        scored = list(pool.map(lambda it: {"part": it[0], **score(it[1])}, items))
+    for r in scored:
+        name = r["part"]
         rows.append(r)
         if "error" in r:
             print(f"{name}: error {r['error']}", flush=True)

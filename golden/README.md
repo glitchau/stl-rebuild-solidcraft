@@ -32,7 +32,12 @@ python -I golden/run.py cross-drilled wedge      # some parts
 python -I golden/run.py --failing                # the parts that didn't match last time
 python -I golden/run.py --batch 10 --index 2     # the third portion of 10
 python -I golden/run.py --held                   # the parts on hold for SolidCraft fixes
+python -I golden/run.py --jobs 6                 # six parts at a time
+python -I golden/tester_check.py --jobs 6        # the tester against SolidCraft (T2)
+python -I golden/offline_score.py [--user]       # the designer's trees scored offline (T3)
 ```
+
+`--jobs N` runs N parts side by side, each in its own folder and SolidCraft process (`tools/user_runs.py` takes it too). The results are the same, but each part's time is noisier, so use one job when the timings matter.
 
 Each run takes its own copy of the plugin's zip, so you can rebuild the plugin while one is going. A run that starts after the rebuild uses the new zip. Each part's result is kept separately, and the report is put together from the latest result for every part.
 

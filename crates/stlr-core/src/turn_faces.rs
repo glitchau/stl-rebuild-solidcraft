@@ -294,10 +294,11 @@ const COVERED: f64 = 0.2;
 /// (a face model that doesn't close into a profile is left to the section reader).
 pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<Vec<Loop>, String> {
     let close = tol.max(1e-3);
-    let (full, meet) = groups(mesh, model, origin, d, close);
+    let (full, mut meet) = groups(mesh, model, origin, d, close);
     if full.is_empty() {
         return Err("no face turns all the way round the axis".into());
     }
+    bridge_broken_corners(&full, &mut meet, close);
     // The corners: where two groups meet, on both their curves.
     let mut nodes: Vec<P2> = Vec::new();
     let mut on: Vec<Vec<usize>> = vec![Vec::new(); full.len()];
@@ -442,6 +443,67 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
     Ok(loops)
 }
 
+/// Corners whose blend doesn't turn all the way round (a chamfer broken by flats or a port: golden
+/// sensor-lid's head, decision 225): two straight groups with an end that meets nothing, whose
+/// lines cross a little past both ends, meet at that crossing, the sharp corner. "A little" is
+/// 5% of the profile's size, as wide as a chamfer or round a designer puts on such a corner.
+fn bridge_broken_corners(full: &[Turn], meet: &mut Meets, close: f64) {
+    let line = |c: &Curve| -> Option<(P2, P2)> {
+        match *c {
+            Curve::Height(h) => Some(([0.0, h], [1.0, 0.0])),
+            Curve::Radius(r) => Some(([r, 0.0], [0.0, 1.0])),
+            Curve::Slant { h, u } => Some(([0.0, h], u)),
+            Curve::Round { .. } => None,
+        }
+    };
+    let dist = |a: P2, b: P2| (a[0] - b[0]).hypot(a[1] - b[1]);
+    // The profile's extent: the box round every group's ends.
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for t in full {
+        for p in [t.lo, t.hi] {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+    }
+    let size = dist(lo, hi);
+    let reach = 0.05 * size;
+    // Each group's ends that meet no other group.
+    let met: Vec<P2> = meet.values().flatten().copied().collect();
+    let hanging = |t: &Turn| -> Vec<P2> { [t.lo, t.hi].into_iter().filter(|e| !met.iter().any(|m| dist(*m, *e) <= 2.0 * close)).collect() };
+    let mut add: Vec<((usize, usize), P2)> = Vec::new();
+    for a in 0..full.len() {
+        for b in a + 1..full.len() {
+            if meet.contains_key(&(a, b)) || meet.contains_key(&(b, a)) {
+                continue;
+            }
+            let (Some((pa, ua)), Some((pb, ub))) = (line(&full[a].curve), line(&full[b].curve)) else { continue };
+            let det = ua[0] * ub[1] - ua[1] * ub[0];
+            if det.abs() < 1e-6 {
+                continue;
+            }
+            let t = ((pb[0] - pa[0]) * ub[1] - (pb[1] - pa[1]) * ub[0]) / det;
+            let x = [pa[0] + t * ua[0], pa[1] + t * ua[1]];
+            if x[0] < -close {
+                continue;
+            }
+            let (ea, eb) = (hanging(&full[a]), hanging(&full[b]));
+            let near = |ends: &[P2]| ends.iter().any(|e| dist(*e, x) <= reach && dist(*e, x) > close);
+            // Past the end, not inside the group's own extent.
+            let outside = |g: &Turn| {
+                let (lo, hi) = (g.curve.param(g.lo, g.mid), g.curve.param(g.hi, g.mid));
+                let px = g.curve.param(x, g.mid);
+                px <= lo.min(hi) + close || px >= lo.max(hi) - close
+            };
+            if near(&ea) && near(&eb) && outside(&full[a]) && outside(&full[b]) {
+                add.push(((a, b), x));
+            }
+        }
+    }
+    for (k, x) in add {
+        meet.entry(k).or_default().push(x);
+    }
+}
+
 /// The area a segment sweeps turning once about the axis (Pappus: 2π times the integral of the
 /// radius along it).
 fn turned_area(seg: &Seg) -> f64 {
@@ -527,5 +589,34 @@ mod tests {
             let p = s.start();
             assert!([3.0, 5.0].iter().any(|r| (p[0] - r).abs() < 1e-6) && [0.0, 12.0].iter().any(|h| (p[1] - h).abs() < 1e-6), "{p:?}");
         }
+    }
+
+    fn turn(curve: Curve, lo: P2, hi: P2) -> Turn {
+        Turn { curve, faces: Vec::new(), points: vec![lo, hi], middles: Vec::new(), mid: [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])], lo, hi }
+    }
+
+    #[test]
+    fn a_corner_whose_chamfer_is_broken_is_bridged() {
+        // A head: its side at radius 32 up to 38.5, its top at height 40 out to 30.5; the 1.5 mm
+        // chamfer between them doesn't turn all the way round, so they never meet.
+        let side = turn(Curve::Radius(32.0), [32.0, 14.0], [32.0, 38.5]);
+        let top = turn(Curve::Height(40.0), [12.0, 40.0], [30.5, 40.0]);
+        let base = turn(Curve::Height(14.0), [27.3, 14.0], [32.0, 14.0]);
+        let mut meet: Meets = HashMap::new();
+        meet.insert((0, 2), vec![[32.0, 14.0]]);
+        bridge_broken_corners(&[side, top, base], &mut meet, 0.01);
+        let at = meet.get(&(0, 1)).expect("the side and the top meet");
+        assert!((at[0][0] - 32.0).abs() < 1e-9 && (at[0][1] - 40.0).abs() < 1e-9, "{at:?}");
+        // The side and the base already meet: nothing more is added between them.
+        assert_eq!(meet.get(&(0, 2)).map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn far_apart_ends_are_not_bridged() {
+        let side = turn(Curve::Radius(32.0), [32.0, 14.0], [32.0, 30.0]);
+        let top = turn(Curve::Height(40.0), [12.0, 40.0], [20.0, 40.0]);
+        let mut meet: Meets = HashMap::new();
+        bridge_broken_corners(&[side, top], &mut meet, 0.01);
+        assert!(meet.is_empty());
     }
 }

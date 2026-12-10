@@ -21,6 +21,7 @@ checkout of it). For each part, in golden/out/<part>:
 
 Writes golden/reports/results.json and golden/reports/REPORT.md.
 """
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -539,7 +540,7 @@ def saved(name):
 
 
 def main():
-    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K]`
+    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K] [--jobs N]`
 
     Each part's result is kept in golden/out/<part>/result.json, so parts can be run in small
     portions and only the ones with problems run again; the report is put together from every
@@ -548,7 +549,9 @@ def main():
     parts whose last result is not a match (or that have none). --batch N --index K runs the
     K-th portion (from 0) of N parts of that list. Parts on hold for a SolidCraft fix
     (golden/holds.json, decision 217) are left out unless named or --held is given; --held runs
-    only them, to see whether a new SolidCraft release has fixed them.
+    only them, to see whether a new SolidCraft release has fixed them. --jobs N runs N parts at
+    once (each in its own folder and SolidCraft process); the parts' times are then noisier, so
+    leave it at 1 when the timings matter.
     """
     # The report's lines have arrows and dashes; a console or a redirected log may not be UTF-8.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -559,6 +562,7 @@ def main():
     only_report = flag("--report")
     held_only = flag("--held")
     batch, index = value("--batch"), value("--index")
+    jobs = max(1, value("--jobs") or 1)
     unknown = [n for n in args if n not in PARTS]
     if unknown:
         sys.exit(f"no golden part named {', '.join(unknown)}")
@@ -586,19 +590,29 @@ def main():
         os.makedirs(os.path.dirname(snapshot), exist_ok=True)
         shutil.copyfile(zip_path, snapshot)
         os.environ["STLR_ZIP"] = snapshot
+    def one(n):
+        try:
+            r = run_part(n, PARTS[n])
+        except Exception as e:  # one part's trouble is reported, the rest still run
+            r = {"part": n, "what": PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
+                 "stl_triangles": 0, "plugin_summary": ""}
+        r["plugin_zip_time"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(zip_path)))
+        os.makedirs(os.path.join(OUT, n), exist_ok=True)
+        with open(os.path.join(OUT, n, "result.json"), "w", encoding="utf-8", newline=chr(10)) as f:
+            json.dump(r, f, indent=1)
+        return r
+
     try:
-        for n in names:
-            print(f"{n} ...", flush=True)
-            try:
-                r = run_part(n, PARTS[n])
-            except Exception as e:  # one part's trouble is reported, the rest still run
-                r = {"part": n, "what": PARTS[n]["what"], "status": "failed", "error": str(e), "seconds": 0,
-                     "stl_triangles": 0, "plugin_summary": ""}
-            r["plugin_zip_time"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(zip_path)))
-            os.makedirs(os.path.join(OUT, n), exist_ok=True)
-            with open(os.path.join(OUT, n, "result.json"), "w", encoding="utf-8", newline=chr(10)) as f:
-                json.dump(r, f, indent=1)
-            print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
+        if jobs == 1:
+            for n in names:
+                print(f"{n} ...", flush=True)
+                r = one(n)
+                print(f"  {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
+        else:
+            # Each part has its own folder and SolidCraft processes, so parts run side by side.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+                for r in pool.map(one, names):
+                    print(f"{r['part']}: {r.get('golden', r['status'])}: {r.get('plugin_summary') or r.get('error')}", flush=True)
     finally:
         if os.path.exists(snapshot):
             os.remove(snapshot)
