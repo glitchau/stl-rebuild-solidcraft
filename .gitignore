@@ -6,3 +6,5 @@
 golden/out/
 __pycache__/
 tools/probe/package/*.wasm
+/.claude/settings.local.json
+/.claude/worktrees/
