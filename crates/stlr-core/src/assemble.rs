@@ -373,8 +373,10 @@ fn plane(normal: V3, x: V3, y: V3, level: f64) -> Plane {
     Plane::Frame { origin: o.map(round6), x_dir: x, y_dir: y }
 }
 
+/// The loop's curves for the Program. Points keep nine places, as the builder sends them:
+/// SolidCraft measures an arc's radius from its ends, and ends on six places made 6 mm 5.999999.
 fn curves(lp: &Loop) -> Vec<Curve> {
-    let p = |q: [f64; 2]| [round6(q[0]), round6(q[1])];
+    let p = |q: [f64; 2]| q.map(|v| (v * 1e9).round() / 1e9 + 0.0);
     lp.segs
         .iter()
         .map(|s| match s {

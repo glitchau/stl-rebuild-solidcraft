@@ -542,6 +542,7 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
 226. **A sketch is drawn with the numbers a person types: two decimal places in mm (issue #15; plugin 0.17.1).** *(2026-12-12)*
     - **What is rounded** in the designer tree: where a profile's lines along the axes lie, its arcs' centres and radii, a circle's centre and diameter, the levels a prism runs between, and the points of holes in no pattern. SolidCraft's auto-constrain measures the sizes that have no name off the drawn points, so rounding only the named sizes would leave most of them long.
       - *Else:* round every corner. A hexagon's corners are not round numbers, and its sides would come out unequal.
+    - **Points keep nine places, not six.** SolidCraft measures an arc's radius from its end points, and ends on six places made a 6 mm radius 5.999999.
     - **A half step goes away from zero:** 3.175 is drawn as 3.18. A circle types its diameter, so a 6.35 mm circle stays 6.35.
       - *Else:* allow a third place where the value ends in 5. The user asked for two.
     - **An outline keeps its fitted numbers** when rounding would move a joint more than half the tolerance, slant a line that runs along an axis, or undo parallel, square or equal slanted lines.
