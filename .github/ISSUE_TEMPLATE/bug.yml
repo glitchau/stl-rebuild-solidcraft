@@ -1,0 +1,39 @@
+name: Bug
+description: The plugin builds the wrong thing, refuses a part, crashes or reports wrong numbers.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A bug in SolidCraft itself belongs on SolidCraft's own tracker. Open one here only to track what it holds back, such as goldens on hold.
+        Never attach a private STL. Name a golden part, or attach an STL you made and may share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what the plugin did instead. Include the reply's numbers (deviation both ways, features made, gaps).
+    validations:
+      required: true
+  - type: textarea
+    id: part
+    attributes:
+      label: The part
+      description: A golden part's name, or a zipped STL you may share. Describe a private part instead of attaching it.
+    validations:
+      required: true
+  - type: textarea
+    id: run
+    attributes:
+      label: How it was run
+      description: The entry or command, its tolerance and its options.
+      placeholder: python -I tools/rebuild.py part.stl --tolerance 0.05 --out out/runs
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The plugin's, SolidCraft's and the operating system's.
+      placeholder: STL Rebuild 0.15.0, SolidCraft 0.59.0, Windows 11
+    validations:
+      required: true

@@ -1,0 +1,45 @@
+name: Work item
+description: A milestone, feature or change, with its plan broken into parts. Each part becomes one small pull request.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An issue can be large: it carries the context, so each pull request can stay small. Never attach a private STL; name a golden part, or describe the part.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What the plugin does once this is done, in two or three sentences for a reader new to the project.
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: Background
+      description: Why now. What fails today, with numbers, and the decisions and DESIGN.md sections this rests on.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checks a reviewer can run, such as gates and their targets, named goldens, or the user board.
+    validations:
+      required: true
+  - type: textarea
+    id: parts
+    attributes:
+      label: Parts
+      description: The plan, in the order the parts land. Each part is one pull request that does one thing, about 300 changed lines of code and tests.
+      value: |
+        - [ ] **Part 1: <what it delivers>.** <The change, and how it is checked.>
+        - [ ] **Part 2: <what it delivers>.** <The change, and how it is checked.> Needs part 1.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and open questions
