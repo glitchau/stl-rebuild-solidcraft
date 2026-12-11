@@ -538,3 +538,24 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Runs in parallel** (the user's request). `golden/run.py`, `golden/tester_check.py`, `golden/offline_score.py` and `tools/user_runs.py` take `--jobs N`. Each part or STL runs in its own folder and SolidCraft process, and `tools/rebuild.py` gained `--plugins` for that.
       - With 14 jobs on this 16-core machine, all goldens take about 12.5 minutes (sequential, about 45) and the user board about 12 (sequential, about 70).
       - Each part's own time is about 50% longer from sharing the CPU, so one job is for when timings matter.
+
+226. **T3, part 4: a prism on another axis than the base's is a branch, joined to the part, and trees with branches are tested beside those without (plugin 0.18.0).** *(2026-12-12)*
+    - **Before,** `grow` took a second solid prism only as another base: "another solid prism is a second body". A port or a branch stands on the part on its own axis, so it was never joined. The tower segment's four ports were left out (44,800 mm² of its surface), though their prisms were among the candidates and its shell already opened at their ends.
+    - **The rule:** an additive prism whose direction is more than about 25° from the base's (cosine under 0.9) may join as a branch (`Branch 1`, `branch_1_height`). The axis finder (part 3) shows these are the ports and branches: four at 45° on the tower segment, three on the three-way hub.
+    - **Both kinds of tree are tested.** `choose` runs twice: grown as before, and grown with branches.
+      - The four best plain trees are tested, exactly as before, then the two best trees with branches.
+      - The nearest plain tree and the nearest branch tree are each cleaned up (decision 225) before the last choice. A branch tree wins only by being at least 0.1% nearer.
+      - *Else:*
+        - Every start grown both ways in one ranking: master's own tree fell out of the four tested (golden hinge-leaf lost its fit, 0% to 3.7%).
+        - Only the nearest tree cleaned up: the end cap's plain tree is 35% off before its clean-up and 3.2% after, the branch tree 4.8% either way, so the branch tree won.
+        - Every tested tree cleaned up: total time up about 7 times.
+        - Only prisms with one end face as branches: it lost gusset-angle and ribbed-tray, and the hub fell back.
+    - **Offline (108 goldens):** the mean surface off goes from 6.33% to 5.02%; 89 fit, as before. No golden got worse. The tower segment went from 53.5% to 3.2% off, the three-way hub from 71.7% to 12.1%, ribbed-tray from 11.0% to 2.0%, the reducer from 4.9% to 0.9%, arch-rack from 22.0% to 8.9%, the sensor lid from 19.5% to 14.2%. The user's tilted-branch part went from 59% to 11% off, and their cable holder from 76% to 60%.
+    - **Time:** the analysis of all goldens took about 10% longer in total. The tower segment, which builds and cleans a 13-feature tree, takes 5.3 s natively against 2.0 s.
+    - **In SolidCraft (all goldens, held parts, the user board):**
+      - No golden changed its match (91 of 108).
+      - G2 0.905 to 0.909, tier D's 0.574 to 0.609; G5 65.1% to 65.6%. The sensor lid's designer tree went from 20.5% to 15.3% off.
+      - The tower segment still keeps the routes. SolidCraft refuses the shell after its branches ("the offset is refused at face 8"). Its base revolve is read as already hollow, and each branch prism starts 50.7 mm out along its axis, inside the tube's bore. The tester approximates the shell and doesn't see the clash.
+      - The original is a solid revolve, a port joined and patterned, then a shell with six openings. Proposing that reading is a later part of #6, not a SolidCraft bug.
+      - The user board keeps the same tree on every STL.
+    - **Not yet:** equal branches round an axis are separate features, not one and a circular pattern (the tower's four ports, the hub's three branches). Revolved branches, where a port's own end faces close a turned profile, are not proposed either.
