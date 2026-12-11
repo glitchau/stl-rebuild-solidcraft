@@ -1,0 +1,7 @@
+# Blank issues stay on: agents open issues with `gh issue create --body-file`, using the headings
+# of these templates (.claude/skills/stlr-file-issue/SKILL.md).
+blank_issues_enabled: true
+contact_links:
+  - name: A bug in SolidCraft itself
+    url: https://github.com/tangency-labs/solidcraft/issues
+    about: SolidCraft's own bugs go on its tracker. Open an issue here only to track what one holds back.
