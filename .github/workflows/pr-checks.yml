@@ -1,0 +1,43 @@
+# The pull request checks of CONTRIBUTING.md ("Sending a pull request"): the issue line, the
+# description's sections, the "Changes a default:" line, the size budget and the "Test change:" line.
+# The logic is in tools/pr_check.py, tested by tools/tests/test_pr_check.py. Not a required check:
+# a maintainer reads a failure and decides.
+name: PR checks
+
+on:
+  # pull_request, never pull_request_target: the job only reads the description and the diff, and
+  # a fork's pull request gets a read-only token.
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: PR checks
+    # A draft is a claim, not yet a pull request to review.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR's own head, not GitHub's merge commit, which doesn't exist while the PR conflicts.
+          ref: ${{ github.event.pull_request.head.sha }}
+          # The whole history, so the base and the head are both there for the diff.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the checks
+        run: python3 -I tools/tests/test_pr_check.py
+      - name: Check the pull request
+        # The description reaches the script through the environment, never through the shell's text.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/pr_check.py --base "$BASE_SHA" --head "$HEAD_SHA" --body-env PR_BODY --summary "$GITHUB_STEP_SUMMARY"
