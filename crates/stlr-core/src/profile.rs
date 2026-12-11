@@ -717,6 +717,77 @@ pub fn snap_steps(v: f64, tol: f64, steps: &[f64]) -> f64 {
     v
 }
 
+/// The finest step a person types for a length in a sketch, in mm.
+const TYPED: f64 = 0.01;
+
+/// A length in mm as a person types it in a sketch: [`snap`]ped, and to two decimal places at
+/// most. A tolerance too fine for that (the move is up to half of 0.01 mm) keeps the snapped
+/// value. The STL's noise comes off first, so readings either side of a half step (3.1749999 and
+/// 3.1750001) round the same way; no more than that, or 17.0345 would go to 17.04 by way of 17.035.
+pub fn typed(v: f64, tol: f64) -> f64 {
+    if tol < 0.5 * TYPED {
+        return snap(v, tol);
+    }
+    let s = snap(v, 1e-4);
+    let steps = (s.abs() / TYPED + 1e-6).round();
+    // Divided, not multiplied: 1235 / 100 is 12.35 exactly as typed.
+    (steps / (1.0 / TYPED).round()).copysign(s) + 0.0
+}
+
+/// The loop with the values a person types for it rounded ([`typed`]): where its lines along the
+/// axes lie, its arcs' centres and radii, a circle's centre and diameter. Corners between slanted
+/// lines stay as they are, as rounding them would turn a hexagon into six unequal sides; tangent
+/// points and corners on arcs follow. The loop unchanged when rounding would move a joint more
+/// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
+/// another line: parallel, square to it, or equally long.
+pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
+    if let Some((c, r)) = lp.circle() {
+        return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
+    }
+    // Each value to round, with what it becomes: a line's two ends go to one number.
+    let mut to: Vec<(f64, f64)> = Vec::new();
+    for s in &lp.segs {
+        match s {
+            Seg::Line { a, b } => {
+                if let Some((axis, k)) = axis_line(*a, *b) {
+                    let k2 = typed(k, tol);
+                    to.extend([(a[axis], k2), (b[axis], k2), (k, k2)]);
+                }
+            }
+            Seg::Arc { c, r, .. } => to.extend([c[0], c[1], *r].map(|v| (v, typed(v, tol)))),
+            Seg::Circle { .. } => {}
+        }
+    }
+    let value = |v: f64| to.iter().find(|(from, _)| (from - v).abs() <= 1e-9).map_or(v, |(_, t)| *t);
+    match snap_loop_with(lp, &value, move_tol, true) {
+        Some(out) if keeps_relations(lp, &out) => out,
+        _ => lp.clone(),
+    }
+}
+
+/// Whether `new` (the same segments as `old`, moved a little) keeps what a designer sees in the
+/// lines of `old`: those along an axis still are, and a slanted one that was parallel, square or
+/// equal in length to another line still is.
+fn keeps_relations(old: &Loop, new: &Loop) -> bool {
+    let line = |s: &Seg| if let Seg::Line { a, b } = s { Some((*a, *b)) } else { None };
+    let pairs: Vec<((P2, P2), (P2, P2))> = old.segs.iter().zip(&new.segs).filter_map(|(s, t)| Some((line(s)?, line(t)?))).collect();
+    let along = |(a, b): (P2, P2)| (a[0] - b[0]).abs() <= 1e-9 || (a[1] - b[1]).abs() <= 1e-9;
+    if pairs.iter().any(|(o, n)| axis_line(o.0, o.1).is_some() && !along(*n)) {
+        return false;
+    }
+    let slanted = |o: (P2, P2)| axis_line(o.0, o.1).is_none();
+    // Two lines' cross and dot products of directions, and the difference of their lengths.
+    let between = |p: (P2, P2), q: (P2, P2)| -> Option<[f64; 3]> {
+        let (u, v) = (unit(sub(p.1, p.0))?, unit(sub(q.1, q.0))?);
+        Some([u[0] * v[1] - u[1] * v[0], dot(u, v), dist(p.0, p.1) - dist(q.0, q.1)])
+    };
+    pairs.iter().enumerate().all(|(i, (o1, n1))| {
+        pairs.iter().skip(i + 1).filter(|(o2, _)| slanted(*o1) || slanted(*o2)).all(|(o2, n2)| {
+            let (Some(o), Some(n)) = (between(*o1, *o2), between(*n1, *n2)) else { return false };
+            o.iter().zip(&n).all(|(x, y)| x.abs() > 1e-5 || y.abs() <= 1e-5)
+        })
+    })
+}
 
 /// How a line's end is held: at a corner point, or tangent to a circle.
 #[derive(Clone, Copy)]
@@ -1171,6 +1242,60 @@ mod tests {
         assert_eq!(snap(25.4002, 0.001), 25.4);
         assert_eq!(snap(3.175, 0.005), 3.175);
         assert_eq!(snap(3.17499999, 0.005), 3.175);
+    }
+
+    #[test]
+    fn typed_values_have_two_places() {
+        assert_eq!(typed(12.3479, 0.005), 12.35);
+        assert_eq!(typed(12.347912, 0.01), 12.35);
+        assert_eq!(typed(-28.9452890653, 0.005), -28.95);
+        assert_eq!(typed(5.99993, 0.005), 6.0);
+        assert!(typed(-0.00001, 0.005).is_sign_positive());
+        // Readings either side of a half step become one number, the same size either side of 0.
+        for v in [3.1749999, 3.175, 3.1750001] {
+            assert_eq!((typed(v, 0.005), typed(-v, 0.005)), (3.18, -3.18));
+        }
+        // A tolerance finer than the rounding keeps the value.
+        assert_eq!(typed(12.3479, 0.001), snap(12.3479, 0.001));
+    }
+
+    fn polygon(pts: &[P2]) -> Loop {
+        Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }
+    }
+
+    #[test]
+    fn a_typed_loop_rounds_sides_centres_and_diameters() {
+        let lp = typed_loop(&polygon(&[[0.0, 0.0], [39.99674, 0.0], [39.99671, 17.0345], [0.0, 17.0345]]), 0.01, 0.025);
+        assert!(lp.same(&polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 17.03], [0.0, 17.03]]), 1e-12), "{lp:?}");
+        // A circle's diameter is typed, not its radius: 6.35 stays 6.35.
+        let c = typed_loop(&Loop { segs: vec![Seg::Circle { c: [12.3479, -4.0], r: 3.175 }] }, 0.01, 0.025);
+        assert_eq!(c.circle(), Some(([12.35, -4.0], 3.175)));
+    }
+
+    #[test]
+    fn a_typed_loop_keeps_tangency() {
+        // A slot 5.9349 wide: round ends tangent to both sides.
+        let r = 2.96745;
+        let slot = Loop {
+            segs: vec![
+                Seg::Line { a: [0.0, -r], b: [17.0345, -r] },
+                Seg::Arc { c: [17.0345, 0.0], r, a: [17.0345, -r], b: [17.0345, r], ccw: true },
+                Seg::Line { a: [17.0345, r], b: [0.0, r] },
+                Seg::Arc { c: [0.0, 0.0], r, a: [0.0, r], b: [0.0, -r], ccw: true },
+            ],
+        };
+        let out = typed_loop(&slot, 0.01, 0.025);
+        let Seg::Arc { c, r, a, b, .. } = out.segs[1] else { panic!("an arc") };
+        assert!((r - 2.97).abs() < 1e-12 && (c[0] - 17.03).abs() < 1e-12, "{out:?}");
+        assert!(dist(a, [17.03, -2.97]) < 1e-9 && dist(b, [17.03, 2.97]) < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn a_typed_loop_keeps_a_hexagon_regular() {
+        let hexagon = |r: f64| polygon(&(0..6).map(|k| (k as f64 * std::f64::consts::PI / 3.0).sin_cos()).map(|(y, x)| [r * x, r * y]).collect::<Vec<_>>());
+        // Its flats at y = ±8.6646 would go to 8.66 and leave the slanted sides where they are.
+        let lp = hexagon(10.005);
+        assert!(typed_loop(&lp, 0.01, 0.025).same(&lp, 1e-12));
     }
 
     #[test]
