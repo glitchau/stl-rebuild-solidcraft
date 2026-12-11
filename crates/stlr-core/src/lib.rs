@@ -3,6 +3,7 @@
 //! written from first principles or from papers; no code from other CAD tools is used.
 
 pub mod assemble;
+pub mod axes;
 pub mod blends;
 pub mod deviation;
 pub mod evaluate;

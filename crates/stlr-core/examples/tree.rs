@@ -22,6 +22,16 @@ fn main() {
     }
     // STLR_TURN=1: the face groups turning about the Y axis through the origin.
     let explain_turn = std::env::var("STLR_TURN").is_ok();
+    // STLR_AXES=1: the axes and directions the axis finder gathers (T3 part 3).
+    if std::env::var("STLR_AXES").is_ok() {
+        let model = stlr_core::faces::faces_within(&mesh, u64::MAX);
+        for a in stlr_core::axes::axes(&model, tol).iter().take(8) {
+            println!("axis {:?} through {:?}: {} faces, {:.0} mm2 ({:.0} of tori)", a.dir, a.origin.map(|v| (v * 1e3).round() / 1e3), a.faces.len(), a.area, a.torus_area);
+        }
+        for d in stlr_core::axes::directions(&model).iter().take(6) {
+            println!("direction {:?}: {} faces, {:.0} mm2", d.dir.map(|v| (v * 1e4).round() / 1e4), d.faces.len(), d.area);
+        }
+    }
     let budget = std::env::var("STLR_WORK").ok().and_then(|w| w.parse().ok()).unwrap_or(u64::MAX);
     let t0 = std::time::Instant::now();
     let (tree, model, ncand) = assemble::tree(&mesh, tol, budget, "Part");
