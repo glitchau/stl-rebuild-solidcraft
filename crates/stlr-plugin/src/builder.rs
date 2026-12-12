@@ -667,13 +667,20 @@ pub fn region_points(inspected: &Value, picked: &[Value]) -> Option<Vec<[f64; 2]
     picked.iter().map(|c| all.iter().find(|r| r.0 == *c).and_then(|(_, outer, holes)| outer.region_point(holes))).collect()
 }
 
-/// The sketch's regions holding `points`, as `{"type": "curves", "loops": ...}` picks; `None`
-/// when a point is in none.
-fn regions_at(sketch: &Value, points: &[[f64; 2]]) -> Result<Option<Value>, String> {
+/// The sketch's regions holding `points` (in the world), as `{"type": "curves", "loops": ...}`
+/// picks; `None` when a point is in none. The points go into the sketch's own frame: a sketch on a
+/// face has the face's origin and axes, not the Program plane's (the user's 18 DP lost five
+/// pockets to that).
+fn regions_at(sketch: &Value, points: &[V3]) -> Result<Option<Value>, String> {
     let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
+    let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
+    let pl = &inspected["plane"];
+    let (Some(origin), Some(x), Some(y)) = (v3(&pl["origin"]), v3(&pl["x_dir"]), v3(&pl["y_dir"])) else { return Ok(None) };
     let all = regions(&inspected);
     let mut loops = Vec::new();
-    for p in points {
+    for w in points {
+        let v = geom::sub(*w, origin);
+        let p = &[geom::dot(v, x), geom::dot(v, y)];
         let holding = all.iter().filter(|(_, outer, holes)| outer.contains(*p) && !holes.iter().any(|h| h.contains(*p))).min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
         match holding {
             Some((curves, _, _)) => loops.push(curves.clone()),
@@ -746,7 +753,8 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     // A join on several bodies merges them: made outright, with every region of its sketch.
     let merge = operation == Operation::Join && targets.len() > 1;
     let name = f.name.clone().unwrap_or_else(|| f.id.clone());
-    let (_, x, y) = frame(params, sizes, &sk.plane)?;
+    let (o, x, y) = frame(params, sizes, &sk.plane)?;
+    let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     let face = sk.face.filter(|p| face_there(body, *p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
@@ -762,7 +770,16 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
-            picked = regions_at(&id, &sk.regions)?;
+            picked = regions_at(&id, &points)?;
+            // The face's outline splits what was drawn: on the plane instead, as for a join below.
+            if picked.is_none() && on_face {
+                step("timeline.delete", json!({"feature": id}))?;
+                on_face = false;
+                (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None)?;
+                if profiles > 0 {
+                    picked = regions_at(&id, &points)?;
+                }
+            }
             profiles = u64::from(picked.is_some());
         }
     }

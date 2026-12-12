@@ -548,3 +548,8 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **An outline keeps its fitted numbers** when rounding would move a joint more than half the tolerance, slant a line that runs along an axis, or undo parallel, square or equal slanted lines.
     - **A tolerance under 0.025 mm keeps the finer steps,** as half of 0.01 mm would be too large a share of it.
     - **Not rounded:** the sizes of Hole, Shell, Fillet and Chamfer features, pattern spacings, and corners between slanted lines.
+
+227. **A cut's regions are found in the sketch's own frame (issue #15; plugin 0.17.2).** *(2026-12-12)*
+    - A sketch on a face has the face's origin and axes. The points that name a cut's regions were read as if the sketch had the Program plane's. Typed levels (decision 226) put more sketches exactly on their face, and the user's 18 DP lost five pockets.
+    - **When the face's outline splits what was drawn,** the sketch goes on the plane instead, as a join's does.
+      - *Else:* leave the cut out, as before. Its material would stay in the solid.
