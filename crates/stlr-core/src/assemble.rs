@@ -341,6 +341,23 @@ fn snap(v: f64, tol: f64) -> f64 {
     profile::snap(v, tol)
 }
 
+/// A prism as a person sketches it: its outlines and the levels it runs between typed to two
+/// decimal places (decision 226).
+fn typed_prism(p: &crate::recognise::Prism, tol: f64, move_tol: f64) -> crate::recognise::Prism {
+    let mut p = p.clone();
+    p.outer = profile::typed_loop(&p.outer, tol, move_tol);
+    p.islands = p.islands.iter().map(|l| profile::typed_loop(l, tol, move_tol)).collect();
+    p.sketch = profile::typed(p.sketch, tol);
+    p.to = p.to.map(|t| profile::typed(t, tol));
+    p
+}
+
+/// Points sketched square to `into`, a world axis: their two coordinates in the sketch typed.
+fn typed_points(points: Vec<V3>, into: V3, tol: f64) -> Vec<V3> {
+    let Some(k) = (0..3).find(|&k| into[k].abs() > 1.0 - 1e-9) else { return points };
+    points.into_iter().map(|q| std::array::from_fn(|i| if i == k { q[i] } else { profile::typed(q[i], tol) })).collect()
+}
+
 fn round6(v: f64) -> f64 {
     (v * 1e6).round() / 1e6 + 0.0
 }
@@ -356,8 +373,10 @@ fn plane(normal: V3, x: V3, y: V3, level: f64) -> Plane {
     Plane::Frame { origin: o.map(round6), x_dir: x, y_dir: y }
 }
 
+/// The loop's curves for the Program. Points keep nine places, as the builder sends them:
+/// SolidCraft measures an arc's radius from its ends, and ends on six places made 6 mm 5.999999.
 fn curves(lp: &Loop) -> Vec<Curve> {
-    let p = |q: [f64; 2]| [round6(q[0]), round6(q[1])];
+    let p = |q: [f64; 2]| q.map(|v| (v * 1e9).round() / 1e9 + 0.0);
     lp.segs
         .iter()
         .map(|s| match s {
@@ -604,6 +623,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
     let cover = cover_of(&mut ctx, all, &chosen);
     let snap_tol = (0.2 * part.tol).min(0.01);
+    let move_tol = 0.5 * part.tol;
 
     // Designer order: base, bosses (each after the feature that makes its face), cuts, holes.
     // The shell straight after the base: what stands on its outside comes after it too, or the
@@ -838,6 +858,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         let pair = pairs.iter().find(|&&(a, _)| a == i).map(|&(_, b)| b);
         match &c.shape {
             Shape::Prism(p) => {
+                let p = &typed_prism(p, snap_tol, move_tol);
                 let role = match c.kind {
                     Kind::Prism => "base",
                     Kind::Boss => "boss",
@@ -850,11 +871,11 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 *k += 1;
                 let label = if first { "Base".to_string() } else { format!("{}{} {}", role[..1].to_uppercase(), &role[1..], k) };
                 let key = if first { "base".to_string() } else { format!("{role}_{k}") };
-                let sketch_level = snap(p.sketch, snap_tol);
+                let sketch_level = p.sketch;
                 let mut loops = vec![curves(&p.outer)];
                 loops.extend(p.islands.iter().map(curves));
-                let twin = pair.and_then(|b| if let Shape::Prism(q) = &all[b].shape { Some(q) } else { None });
-                if let Some(q) = twin {
+                let twin = pair.and_then(|b| if let Shape::Prism(q) = &all[b].shape { Some(typed_prism(q, snap_tol, move_tol)) } else { None });
+                if let Some(q) = &twin {
                     loops.push(curves(&q.outer));
                 }
                 let mut sk = program::Sketch::new(plane(p.frame.normal, p.frame.x, p.frame.y, sketch_level), loops);
@@ -873,15 +894,15 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     if let Some(q) = p.outer.region_point(&p.islands) {
                         sk.regions = vec![[round6(q[0]), round6(q[1])]];
                     }
-                    if let Some(q) = twin.and_then(|q| q.outer.region_point(&[])) {
+                    if let Some(q) = twin.as_ref().and_then(|q| q.outer.region_point(&[])) {
                         sk.regions.push([round6(q[0]), round6(q[1])]);
                     }
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 if let Some((w, h)) = rectangle(&p.outer) {
                     let (wn, hn) = if first { ("base_length".to_string(), "base_width".to_string()) } else { (format!("{key}_length"), format!("{key}_width")) };
-                    let wn = add_param(&mut params, wn, snap(w, snap_tol), "profile.length", Unit::Mm);
-                    let hn = add_param(&mut params, hn, snap(h, snap_tol), "profile.width", Unit::Mm);
+                    let wn = add_param(&mut params, wn, profile::typed(w, snap_tol), "profile.length", Unit::Mm);
+                    let hn = add_param(&mut params, hn, profile::typed(h, snap_tol), "profile.width", Unit::Mm);
                     // The first side along x and the first along y.
                     let xi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-6)).unwrap_or(0);
                     let yi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-6)).unwrap_or(1);
@@ -898,21 +919,20 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                         }
                     }
                 } else if let Some((_, r)) = p.outer.circle() {
-                    let dn = add_param(&mut params, if first { "base_diameter".to_string() } else { format!("{key}_diameter") }, snap(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
+                    let dn = add_param(&mut params, if first { "base_diameter".to_string() } else { format!("{key}_diameter") }, profile::typed(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
                     sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None });
                 } else {
                     let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
                     for (name, kind, curve, to, value) in profile_sizes(&p.outer, up) {
-                        let n = add_param(&mut params, format!("{key}_{name}"), snap(value, snap_tol), "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
+                        let n = add_param(&mut params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
                         sk.dimensions.push(Dimension { name: n, kind, curve, to });
                     }
                 }
                 let mut extent = match p.to {
                     Some(t) => {
-                        let t = snap(t, snap_tol);
                         let dist = (t - sketch_level).abs();
                         let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
-                        let name = add_param(&mut params, what, snap(dist, snap_tol), "extent.distance", Unit::Mm);
+                        let name = add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm);
                         Extent { distance: Some(Size::Expr(name)), direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() }
                     }
                     None => Extent { distance: None, direction: if p.towards > 0.0 { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
@@ -997,12 +1017,13 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 *k += 1;
                 let label = if first { "Base".to_string() } else { format!("{}{} {k}", role[..1].to_uppercase(), &role[1..]) };
                 let key = if first { "base".to_string() } else { format!("{role}_{k}") };
-                let mut sk = program::Sketch::new(rv.plane.clone(), rv.loops.iter().map(curves).collect());
+                let loops: Vec<Loop> = rv.loops.iter().map(|l| profile::typed_loop(l, snap_tol, move_tol)).collect();
+                let mut sk = program::Sketch::new(rv.plane.clone(), loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
                 // Its lengths along and across the axis, where the profile is square.
-                if let Some(lp) = rv.loops.first() {
+                if let Some(lp) = loops.first() {
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
-                        let n = add_param(&mut params, format!("{key}_{name}"), snap(value, snap_tol), "profile.size", Unit::Mm);
+                        let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
                         sk.dimensions.push(Dimension { name: n, kind, curve, to });
                     }
                 }
@@ -1082,6 +1103,8 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 let tip_angle = h0.tip_angle.map(|a| Size::Number(profile::snap_steps(a, 0.5, &[1.0])));
                 let points: Vec<V3> = holes.iter().map(|h| h.at.map(round6)).collect();
                 let (at, pattern) = pattern_of(&points, h0.into, snap_tol, true, &mut |name, v| if name == "angle" { add_param(&mut params, format!("{key}_{name}"), v, "pattern.angle", Unit::Deg) } else { add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm) });
+                // Several in no pattern are points in one sketch.
+                let at = if pattern.is_none() && at.len() > 1 { typed_points(at, h0.into, snap_tol) } else { at };
                 let mut faces: Vec<u32> = grp.iter().flat_map(|&j| all[j].faces.iter().copied()).collect();
                 faces.sort_unstable();
                 faces.dedup();
