@@ -1,6 +1,6 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-10 (plugin 0.17.0, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
+As of 2026-12-12 (plugin 0.17.4, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
@@ -26,7 +26,14 @@ As of 2026-12-10 (plugin 0.17.0, SolidCraft 0.59.0). This is a copy of the share
   - A turned profile now closes across a corner whose chamfer the flats or a port broke; the sensor lid keeps a designer tree (20.5% off, from no revolve at all).
   - Tier D keeps 6 designer trees, up from 3.
   - The golden, tester and user runs take `--jobs N`: all goldens in about 12.5 minutes with 14 jobs.
-- **Next:** T3, part 3: the axis finder, for branches and bends (the tower, the hub, the elbow, HYDRO_1).
+- **Sketches use numbers a person types** (0.17.1–0.17.4, decisions 226–230, issue #15): two decimal places in mm.
+  - Outlines, levels and hole points are drawn on round numbers, in the designer tree and the routes. What is round is dimensioned first.
+  - In the routes' trees, a dimension with no round choice keeps its long value. Rounding those too made three of your STLs fit worse, and you chose the fit.
+  - Dimensions with more than 2 places: 179 of 1,305 on the goldens, and 3,688 of 7,934 on your STLs (46%). The new gate G9 counts them, and a golden run names each part that gets worse.
+  - A pocket cut on a face is no longer left out (decision 227).
+  - The cost: the Dyson mount is 2.6% off, from 1.7%, and 18 DP's designer tree, which isn't the one kept, is further off. Golden arch-rack's share of surface beyond tolerance went from 0.5% to 2.0%. The goldens take about a third longer to run than on 0.17.3.
+- **T3, part 3:** the axis finder gathers every axis and direction a part is built about (PR #14).
+- **Next:** T3, part 4: branches and ports on their own axis (the tower, the hub, the elbow, HYDRO_1). It is in review (PR #18).
 
 ## Milestones
 
@@ -50,49 +57,50 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 
 ## The gates
 
-The goldens on SolidCraft 0.59.0, 10 Dec, plugin 0.17.0. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.59.0, 12 Dec, plugin 0.17.4. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
-| Gate | Target | 0.17.0, all tiers (103 parts) | 0.12.0, tiers A–C (96) |
+| Gate | Target | 0.17.4, all tiers (103 parts) | 0.17.0 (103 parts) |
 | --- | --- | --- | --- |
-| G1 no slab, section, trim or addition features | None | 86 of 103 | 84 of 96 |
-| G2 face-kind agreement (new) | 0.85 | **0.905**; 86 parts at 0.85 or more | (tree similarity 0.795) |
-| G3 at most 1.5× the original's features | Every part | 97 of 103 | 94 of 96 |
-| G4 geometry | Every part | 90 of 103 | 90 of 96 |
-| G5 named key dimensions | 70% | 65.1% | 73.3% |
+| G1 no slab, section, trim or addition features | None | 88 of 103 | 86 of 103 |
+| G2 face-kind agreement | 0.85 | **0.907**; 86 parts at 0.85 or more | 0.905; 86 parts |
+| G3 at most 1.5× the original's features | Every part | 97 of 103 | 97 of 103 |
+| G4 geometry | Every part | 91 of 103 | 90 of 103 |
+| G5 named key dimensions | 70% | 66.3% | 65.1% |
 | G6 sketches fully defined | All | All | All |
-| G7 flex test | All | 99 of 103 | 93 of 96 |
-| G8 questions | None | 0 | |
-| Shape match (0.05 mm, 0.1% volume) | one column | 91 of 108 (86 of 103 not held) | 90 of 96 |
+| G7 flex test | All | 100 of 103 | 99 of 103 |
+| G8 questions | None | 0 | 0 |
+| G9 sketch dimensions with more than 2 decimal places (new) | None | 179 of 1,305, in 17 parts | not counted |
+| Shape match (0.05 mm, 0.1% volume) | one column | 91 of 108 (86 of 103 not held) | 91 of 108 (86 of 103) |
 
 By tier:
 
-| Tier | Parts | Run | Shape match | Designer tree (G1) | G2 face kinds | G4 | G5 | Features, original → rebuilt |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A, small parts | 1–60 | 58 | 56 | 51 | 0.947 | 56 | 69.4% | 3.7 → 3.0 |
-| B, blends | 61–80 | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 |
-| C, feature types | 81–96 | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 |
-| D, hydroponic system | 97–108 | 12 | 1 | 6 | 0.574 | 5 | 12.5% | 9.7 → 10.8 |
+| Tier | Parts | Run | Shape match | Designer tree (G1) | G2 face kinds | G4 | G5 | Features, original → rebuilt | G9 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A, small parts | 1–60 | 58 | 56 | 52 | 0.950 | 56 | 71.1% | 3.7 → 3.0 | 39 of 693 |
+| B, blends | 61–80 | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 | 18 of 101 |
+| C, feature types | 81–96 | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 | 0 of 62 |
+| D, hydroponic system | 97–108 | 12 | 1 | 7 | 0.577 | 6 | 14.2% | 9.7 → 11.1 | 122 of 449 |
 
 **On hold for SolidCraft fixes:** open-box, rect-tube, shelled-box, shelled-box-ribs and shelled-box-bosses. Each still matches, but one flex test fails until a release has #28744's fix.
 
 ## Your real-world STLs
 
-Rebuilt by 0.17.0 on SolidCraft 0.59.0, 10 Dec (results as on 0.15.0). "Off" is measured both ways now: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, and the volume the two don't share. It is given for the designer tree and the routes, and the nearer one is kept.
+Rebuilt by 0.17.4 on SolidCraft 0.59.0, 12 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, and the volume the two don't share. It is given for the designer tree and the routes, and the nearer one is kept. "Long" counts the sketch dimensions with more than 2 decimal places.
 
-| STL | Kept | Off: designer / routes | Features | Change since 0.12.0 |
-| --- | --- | --- | --- | --- |
-| second_box (and its copy) | routes | 100% / 7.4% | 73 | same |
-| 18 DP | routes | 16% / 6.1% | 47 | designer tree nearer (26% on 0.13.0) |
-| 20mm | routes | 59% / 8.5% | 54 | same |
-| Extruder Cable Holder MK3 | routes, within tolerance | 100% / 0% | 2 | same |
-| Dyson V7 wall mount | routes | 100% / 1.7% | 25 | same |
-| perno stond | routes | no body / 4.0% | 13 | same |
-| HYDRO_4 | routes: revolve with patterned lugs | 5.8% / 1.6% | 6 | was the designer tree, whose spokes and cone face were gaps (2% short) |
-| HYDRO_5 | routes, within tolerance | 76% / 0% | 6 | same |
-| HYDRO_6_1 | routes | 9.8% / 4.2% | 5 | same |
-| HYDRO_1 | routes | 86% / 48% | 17 | was the designer tree, which is further off measured both ways |
-| Nut, Nut3 | routes | no body / 83%; 100% / 32% | 8, 19 | same |
-| 3-Way Planting Module (new) | designer, mostly gaps | 100% / no solid | 1 | first run |
+| STL | Kept | Off: designer / routes | Features | Long | Change since 0.17.0 |
+| --- | --- | --- | --- | --- | --- |
+| second_box (and its copy) | routes | 100% / 7.3% | 81 | 1,363 of 3,289 | 8 more features; 10 of 12 flex tests pass, from 11 |
+| 18 DP | routes | 24% / 6.1% | 46 | 736 of 1,631 | designer tree further off (16%) |
+| 20mm | routes | 56% / 7.8% | 55 | 1,004 of 1,586 | nearer (8.5%) |
+| Extruder Cable Holder MK3 | routes, within tolerance | 100% / 0% | 2 | 5 of 49 | same |
+| Dyson V7 wall mount | routes | 100% / 2.6% | 26 | 448 of 777 | further off (1.7%) |
+| perno stond | routes | 100% / 3.9% | 13 | 71 of 152 | nearer (4.0%) |
+| HYDRO_4 | routes: revolve with patterned lugs | 5.8% / 1.6% | 6 | 29 of 86 | same |
+| HYDRO_5 | routes, within tolerance | 76% / 0% | 6 | 1 of 16 | same |
+| HYDRO_6_1 | routes | 9.8% / 4.2% | 3 | 31 of 345 | same fit, 2 fewer features |
+| HYDRO_1 | routes | 86% / 48% | 17 | 0 | same |
+| Nut, Nut3 | routes | 100% / 83%; 100% / 32% | 8, 19 | 0 | same |
+| 3-Way Planting Module | designer, mostly gaps | 100% / no solid | 1 | 0 of 3 | same |
 
 ## Upstream SolidCraft issues
 
