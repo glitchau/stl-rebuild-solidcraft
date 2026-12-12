@@ -163,8 +163,10 @@ fn read_slab(s: &SlabSection, o: Options, anchors: &[f64]) -> Vec<Read> {
                 // As read, rounded corners and all: its curves are known to join. Still onto the
                 // numbers of the slabs before it where that keeps it whole.
                 let lp = profile::anchor_loop(raw, anchors, o.same, o.moves).unwrap_or_else(|| raw.clone());
-                return Some(Read { lp, fillets: Vec::new(), outer });
+                return Some(Read { lp: profile::typed_loop(&lp, o.snap, o.moves), fillets: Vec::new(), outer });
             };
+            // Then as a person types it. The slabs after this one are read onto these numbers.
+            let lp = profile::typed_loop(&lp, o.snap, o.moves);
             // Corners from the snapped loop (the nearest joint), radii snapped.
             let joints: Vec<P2> = lp.segs.iter().map(profile::Seg::end).collect();
             let fillets = fillets
