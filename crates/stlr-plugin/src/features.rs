@@ -375,18 +375,12 @@ impl Sketch {
         flush(&mut run)
     }
 
-    /// Constrain from the origin, close the sketch; the degrees of freedom left.
-    pub fn finish(self) -> Result<(Value, i64), String> {
-        let (id, dof, _) = self.finish_counted()?;
-        Ok((id, dof))
-    }
-
-    /// As [`Sketch::finish`], also saying how many closed profiles the sketch has: a feature
-    /// on a sketch with none is refused, and a refused command ends the run.
-    pub fn finish_counted(self) -> Result<(Value, i64, u64), String> {
-        let dof = step("sketch.auto_constrain_from_datum", json!({}))?["dof"].as_i64().unwrap_or(-1);
-        let finished = step("sketch.finish", json!({}))?;
-        Ok((self.id, dof, finished["profiles"].as_u64().unwrap_or(0)))
+    /// Constrain from the origin and close the sketch ([`crate::dimensions::finish`], at the STL's
+    /// `tolerance`, its points kept `still` or not): its id, the degrees of freedom left, and how many closed profiles it has. A
+    /// feature on a sketch with none is refused, and a refused command ends the run.
+    pub fn finish_counted(self, tolerance: f64, still: bool) -> Result<(Value, i64, u64), String> {
+        let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
+        Ok((self.id, dof, profiles))
     }
 }
 
