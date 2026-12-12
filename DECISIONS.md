@@ -578,3 +578,10 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* set the target at today's count. A target that follows the result would hide what is left.
     - **What stops them creeping back** is the comparison with the last commit: a golden run ends by naming each part that has more long dimensions than the committed results.
     - **The user board counts them too,** in two new columns of `tools/user_runs.py`.
+
+231. **Equal holes are split into rings before they are left as points (issue #16; plugin 0.17.5).** *(2026-12-13)*
+    - A group of equal holes was tested as one row, grid or circle. Three rings round one centre are none of these, so every hole became a sketch point with two dimensions: 54 points on the user's HYDRO_6_1.
+    - **Now each ring of three or more evenly spaced holes is one hole and one circular pattern,** in the designer tree and in the routes. The holes in no ring stay as points. A group that makes one pattern is drawn as before.
+    - **The rings must take in at least two thirds of the group.** Four holes of an uneven field can be evenly round its middle by chance, and one pattern among many loose points reads worse than points alone.
+      - *Else:* pattern any ring found. A 4 × 4 grid that lacks a hole would become one ring of four and eleven points.
+    - **Rows are not split out.** No part is known that needs it.

@@ -20,6 +20,7 @@ pub mod recipe;
 pub mod recognise;
 pub mod residual;
 pub mod revolve;
+pub mod rings;
 pub mod sample;
 pub mod segment;
 pub mod sharp;
