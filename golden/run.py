@@ -1,5 +1,5 @@
 """Run the golden parts through the plugin and compare each rebuild's tree and shape with the part it
-came from. The report's headline is gates G1-G7 (DESIGN.md §7); the shape match is one column.
+came from. The report's headline is gates G1-G9 (DESIGN.md §7); the shape match is one column.
 
     python -I golden/run.py [part ...]      (default: every part in the goldens' manifest)
 
@@ -17,7 +17,8 @@ checkout of it). For each part, in golden/out/<part>:
      the fine exports), volume, area and bounding box;
    - faces: plane, cylinder, cone and torus counts;
    - features: the kinds the part was made from against the kinds the plugin made;
-   - dimensions: which of the design's dimensions come back as a parameter value.
+   - dimensions: which of the design's dimensions come back as a parameter value;
+   - long dimensions: the sketch dimensions with more than 2 decimal places in mm.
 
 Writes golden/reports/results.json and golden/reports/REPORT.md.
 """
@@ -30,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -57,10 +59,17 @@ def load_parts():
 
 PARTS = load_parts()
 
-# G2's face-kind measure, beside this file (-I leaves this folder off the import path).
-_spec = importlib.util.spec_from_file_location("face_kinds", os.path.join(HERE, "face_kinds.py"))
-face_kinds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(face_kinds)
+
+def load_module(name, folder):
+    """A module of this repository (-I leaves its folders off the import path)."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(folder, f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+face_kinds = load_module("face_kinds", HERE)  # G2's measure
+long_dims = load_module("long_dims", os.path.join(ROOT, "tools"))  # G9's measure
 
 
 def load_holds():
@@ -223,6 +232,7 @@ def run_part(name, spec):
         "questions": 1 if (reply.get("choices") or {}).get("person_needed") else 0,
     })
     result["face_kinds"] = face_kinds_of(result)
+    result["sketch_dims"] = sketch_dims_of(result)
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
     result["metrics"] = metrics(result)
     return result
@@ -289,15 +299,55 @@ def face_share(r):
     """G2 for one result, measured now (and saved with it) when an older result lacks it."""
     if "face_kinds" not in r and r.get("status") == "ok":
         r["face_kinds"] = face_kinds_of(r)
-        path = os.path.join(OUT, r["part"], "result.json")
-        if os.path.exists(path):
-            with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
-                json.dump(r, f, indent=1)
+        save_again(r)
     return (r.get("face_kinds") or {}).get("share")
 
 
+def save_again(r):
+    """Keep a measure added to an older result."""
+    path = os.path.join(OUT, r["part"], "result.json")
+    if os.path.exists(path):
+        with open(path, "w", encoding="utf-8", newline=chr(10)) as f:
+            json.dump(r, f, indent=1)
+
+
+def sketch_dims_of(r):
+    """G9's count (tools/long_dims.py) for a finished part; None when it has no saved design."""
+    try:
+        return long_dims.count(os.path.join(OUT, r["part"], f"{r['part']}.sc"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def sketch_dims(r):
+    """G9 for one result, counted now (and saved with it) when an older result lacks it."""
+    if "sketch_dims" not in r and r.get("status") == "ok":
+        r["sketch_dims"] = sketch_dims_of(r)
+        save_again(r)
+    return r.get("sketch_dims")
+
+
+def long_count(r):
+    """How many long dimensions a result has; None when they weren't counted."""
+    dims = r.get("sketch_dims")
+    return None if dims is None else len(dims["long"])
+
+
+def more_long_dims(results, before):
+    """The parts with more long dimensions than in the `before` results, as (part, then, now)."""
+    old = {r["part"]: long_count(r) for r in before}
+    rows = [(r["part"], old.get(r["part"]), long_count(r)) for r in results]
+    return [(n, a, b) for n, a, b in rows if a is not None and b is not None and b > a]
+
+
+def committed_results():
+    """The results of the last commit, or none when git can't give them."""
+    done = subprocess.run(["git", "-C", ROOT, "show", "HEAD:golden/reports/results.json"], capture_output=True)
+    return json.loads(done.stdout.decode("utf-8")) if done.returncode == 0 else []
+
+
 def gates(r):
-    """G1-G8 (DESIGN.md §7) for one part's result: each True, False, a share, or None (not measured)."""
+    """G1-G9 (DESIGN.md §7) for one part's result: each True, False, a share, or None (not measured)."""
     if r.get("status") != "ok":
         return None
     m = metrics(r)
@@ -324,10 +374,16 @@ def gates(r):
         "G6": m["sketches"] == m["sketches_dof0"],
         "G7": m["flex"] == m["flex_ok"],
         "G8": r.get("questions", 0),
+        "G9": sketch_dims(r),
         "gaps": len(gaps),
         "features": made_n,
         "original_features": orig_n,
     }
+
+
+def long_of(dims):
+    """The long dimensions of some parts, out of all of theirs, in words."""
+    return f"{sum(len(d['long']) for d in dims)} of {sum(d['total'] for d in dims)}"
 
 
 def gates_summary(results):
@@ -340,6 +396,7 @@ def gates_summary(results):
     g2 = [g["G2"] for _, g in ok if g["G2"] is not None]
     rec = [g["G5"] for r, g in ok if g["G5"] is not None]
     count = lambda k: sum(1 for _, g in ok if g[k])
+    dims = [g["G9"] for _, g in ok if g["G9"] is not None]
     failed = len(results) - len(ok)
     return [
         "## Gates (DESIGN.md §7)", "",
@@ -352,6 +409,7 @@ def gates_summary(results):
         f"| G6 | Sketches fully defined | All | {count('G6')} of {len(ok)} parts |",
         f"| G7 | Flex test passes | All | {count('G7')} of {len(ok)} parts |",
         f"| G8 | Questions a run would ask (decision 220) | None | {sum(g['G8'] for _, g in ok)} |",
+        f"| G9 | Sketch dimensions with more than 2 decimal places in mm (decision 230) | None | {long_of(dims)}, in {sum(1 for d in dims if d['long'])} of {len(dims)} parts |",
         "",
         f"Parts with gaps: {sum(1 for _, g in ok if g['gaps'])}; failed runs: {failed}.", "",
     ]
@@ -382,10 +440,11 @@ def tiers_summary(results):
         failed = len(rs) - len(ok)
         rows.append(f"| {t} | {lo}–{hi or last} | {what} | {len(rs)}{f' ({failed} failed)' if failed else ''} | {sum(1 for r in rs if r.get('golden') == 'match')} | "
                     f"{sum(1 for g in ok if g['G1'])} | {mean([g['G2'] for g in ok if g['G2'] is not None]):.3f} | {sum(1 for g in ok if g['G4'])} | "
-                    f"{100 * mean(rec):.1f}% | {mean([g['original_features'] for g in ok]):.1f} → {mean([g['features'] for g in ok]):.1f} |")
+                    f"{100 * mean(rec):.1f}% | {mean([g['original_features'] for g in ok]):.1f} → {mean([g['features'] for g in ok]):.1f} | "
+                    f"{long_of([g['G9'] for g in ok if g['G9'] is not None])} |")
     return ["## Gates by tier", "",
-            "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 face kinds | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) |",
-            "|---|---|---|---|---|---|---|---|---|---|", *rows, ""] if rows else []
+            "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 face kinds | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) | G9 long dimensions |",
+            "|---|---|---|---|---|---|---|---|---|---|---|", *rows, ""] if rows else []
 
 
 def reply_of(r):
@@ -468,6 +527,8 @@ def holds_section(results):
 
 
 def report(results):
+    for r in results:  # the parts on hold too, which the gates leave out
+        sketch_dims(r)
     held = [r for r in results if r["part"] in HOLDS]
     results = [r for r in results if r["part"] not in HOLDS]
     lines = ["# Golden parts: rebuilt against the original", "",
@@ -482,12 +543,13 @@ def report(results):
              *summary(results),
              "G2: the share of the original's area made by a feature kind compatible with the rebuilt one (golden/face_kinds.py). Dof 0: sketches fully",
              "constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;",
-             "Area: the share of its surface beyond tolerance, over every residual region.", "",
-             "| Part | G1 | G2 face kinds | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Flex | Area | Time |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "Area: the share of its surface beyond tolerance, over every residual region. Long dimensions: the sketch",
+             "dimensions with more than 2 decimal places in mm, of all of them (tools/long_dims.py).", "",
+             "| Part | G1 | G2 face kinds | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Long dimensions | Flex | Area | Time |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         if r["status"] != "ok":
-            lines.append(f"| {r['part']} | | | | | | **failed** | {r['error'][:120]} | | | | | | | | {r['seconds']} s |")
+            lines.append(f"| {r['part']} | | | | | | **failed** | {r['error'][:120]} | | | | | | | | | {r['seconds']} s |")
             continue
         g = r["geometry"]
         m = metrics(r)
@@ -500,6 +562,7 @@ def report(results):
             f"{g['max_deviation_mm']:.4f} mm | {g['volume_difference_percent']:+.4f}% | "
             f"{fmt_faces(o)} → {fmt_faces(b)} | {r['dimensions_found']}/{len(r['dimensions'])} | "
             f"{m['sketches_dof0']}/{m['sketches']} | "
+            f"{'-' if gt['G9'] is None else f"{len(gt['G9']['long'])}/{gt['G9']['total']}"} | "
             f"{m['flex_ok']}/{m['flex']} | "
             f"{'-' if m.get('beyond_area_share') is None else f'{100 * m['beyond_area_share']:.2f}%'} | {r['seconds']} s |")
     lines += ["", "## Each part", ""]
@@ -519,6 +582,9 @@ def report(results):
             "- Dimensions: " + "; ".join(
                 f"{k} {v['value']} → {v['parameter'] or '**not found**'}" for k, v in r["dimensions"].items()),
         ]
+        long = (r.get("sketch_dims") or {}).get("long")
+        if long:
+            lines.append(f"- Long dimensions: {long_dims.listed(long)}")
         flex = r.get("flex_test") or {}
         bad = [x["name"] for x in flex.get("results", []) if not x.get("ok")]
         if flex:
@@ -617,10 +683,12 @@ def main():
         if os.path.exists(snapshot):
             os.remove(snapshot)
     results = [r for r in (saved(n) for n in PARTS) if r]
+    # The report first: it adds a measure that an older result lacks, and the results keep it.
+    text = report(results)
     with open(os.path.join(REPORTS, "results.json"), "w", encoding="utf-8", newline=chr(10)) as f:
         json.dump(results, f, indent=1)
     with open(os.path.join(REPORTS, "REPORT.md"), "w", encoding="utf-8", newline=chr(10)) as f:
-        f.write(report(results))
+        f.write(text)
     done = sum(1 for r in results if r.get("golden") == "match")
     print(f"{done} of {len(PARTS)} match ({len(results)} with a result; {len(HOLDS)} on hold for SolidCraft fixes)")
     results = [r for r in results if r["part"] not in HOLDS]
@@ -630,6 +698,9 @@ def main():
     for line in tiers_summary(results):
         if line.startswith("| ") and not line.startswith("| Tier"):
             print(line)
+    more = more_long_dims(results, committed_results())
+    if more:
+        print("more long dimensions than in the committed results: " + ", ".join(f"{n} {a} → {b}" for n, a, b in more))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.59.0/cli/solidcraft-cli-0.59.0-windows-x6
 # The plugin asks for more fuel than SolidCraft allows by default (tools/plugin-limits.json).
 CLI_LIMITS=(--plugin-limits tools/plugin-limits.json)
 
+python -I tools/tests/test_long_dims.py
 cargo test -p stlr-core --quiet
 cargo test -p stlr-plugin --quiet
 cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
