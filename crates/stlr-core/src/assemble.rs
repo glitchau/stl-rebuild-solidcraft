@@ -848,6 +848,8 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
             None => hole_groups.push(vec![i]),
         }
     }
+    // Holes in no one pattern are a feature for each ring they make, and one for the rest.
+    let hole_groups: Vec<Vec<usize>> = hole_groups.into_iter().flat_map(|grp| by_ring(all, grp, snap_tol)).collect();
 
     for &i in &order {
         let c = &all[i];
@@ -1441,6 +1443,21 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         }
     }
     (points.to_vec(), None)
+}
+
+/// A group of equal holes that makes no one pattern, as a group for each ring in it and one for
+/// the rest (issue #16); any other group as it is.
+fn by_ring(all: &[Candidate], grp: Vec<usize>, tol: f64) -> Vec<Vec<usize>> {
+    let holes: Vec<(V3, V3)> = grp.iter().filter_map(|&i| if let Shape::Hole(h) = &all[i].shape { Some((h.at.map(round6), h.into)) } else { None }).collect();
+    let points: Vec<V3> = holes.iter().map(|h| h.0).collect();
+    let Some(&(_, into)) = holes.first() else { return vec![grp] };
+    if pattern_of(&points, into, tol, true, &mut |n, _| n.to_string()).1.is_some() {
+        return vec![grp];
+    }
+    let frame = crate::recognise::Frame::along(into);
+    let flat: Vec<[f64; 2]> = points.iter().map(|p| frame.to2(*p)).collect();
+    let Some(split) = crate::rings::split(&flat, 1e-3) else { return vec![grp] };
+    split.rings.iter().chain(Some(&split.rest).filter(|r| !r.is_empty())).map(|g| g.iter().map(|&k| grp[k]).collect()).collect()
 }
 
 /// The circle through `pts` (a least-squares fit), when there are three or more.

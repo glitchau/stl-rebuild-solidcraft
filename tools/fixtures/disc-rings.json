@@ -1,0 +1,8 @@
+{"commands": [
+  {"command": "solid.cylinder", "params": {"diameter": 50, "height": 6, "base": [0, 0, 0], "body_name": "Disc"}},
+  {"command": "solid.hole", "params": {"position": [10, 0, 6], "diameter": 3, "extent": "through_all", "name": "Inner hole"}},
+  {"command": "solid.pattern.circular", "params": {"features": ["Inner hole"], "axis": "Z", "count": 5}},
+  {"command": "solid.hole", "params": {"position": [18, 0, 6], "diameter": 3, "extent": "through_all", "name": "Outer hole"}},
+  {"command": "solid.pattern.circular", "params": {"features": ["Outer hole"], "axis": "Z", "count": 9}},
+  {"command": "solid.hole", "params": {"position": [14, 2, 6], "diameter": 3, "extent": "through_all", "name": "Stray hole"}}
+]}

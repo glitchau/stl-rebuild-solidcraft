@@ -386,7 +386,19 @@ pub fn build(slabs: &[SlabSection], o: Options) -> Recipe {
         g.centers.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
         g.pattern = find_pattern(&g.centers, o);
     }
+    recipe.holes = recipe.holes.into_iter().flat_map(|g| by_ring(g, o)).collect();
     recipe
+}
+
+/// A group in no one pattern, as a group for each ring its holes make (each a circular pattern)
+/// and one for the rest; any other group as it is.
+fn by_ring(g: HoleGroup, o: Options) -> Vec<HoleGroup> {
+    let Some(split) = (g.pattern == Pattern::Points).then(|| crate::rings::split(&g.centers, o.same)).flatten() else { return vec![g] };
+    let part = |of: &Vec<usize>| {
+        let centers: Vec<P2> = of.iter().map(|&i| g.centers[i]).collect();
+        HoleGroup { pattern: find_pattern(&centers, o), centers, ..g.clone() }
+    };
+    split.rings.iter().chain(Some(&split.rest).filter(|r| !r.is_empty())).map(part).collect()
 }
 
 /// Adds each rounded corner to the group of its radius: radii within `tol` (the distance a value
