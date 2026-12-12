@@ -1,6 +1,6 @@
 # The golden set
 
-Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G7 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
 
 [reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the latest run's numbers: the gates for the whole set and for each tier, each part's result, and the parts on hold. A part is judged on whether its tree reads as designed, not on whether it is the original's own tree (decision 218).
 
@@ -51,6 +51,8 @@ For each part, the runner:
 A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A shape match alone is not success: a stack of slab extrudes can pass it.
 
 The runner already reports how close the tree is to the original's (`tree_similarity`, the Jaccard index of feature-kind counts) and whether the slab fallback was used. M1a adds the rest of the gates and makes them the report's headline.
+
+**Long dimensions** (G9) are the sketch dimensions with more than 2 decimal places in mm, which a person would not type. The report counts them for the set, for each tier and for each part, and lists them by feature. When a part has more than in the last commit's `results.json`, the run ends by naming the part. `python -I tools/long_dims.py DESIGN.sc` lists them for any saved design.
 
 ## Parts on hold
 

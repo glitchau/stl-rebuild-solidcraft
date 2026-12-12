@@ -339,6 +339,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | G6 | Sketches fully defined | All |
 | G7 | Flex test | Passes |
 | G8 | Questions a run would ask (decision 220) | None |
+| G9 | Sketch dimensions with more than 2 decimal places in mm (decision 230). Angles and driven dimensions are left out. `tools/long_dims.py` counts them in the saved design | None |
 
 - **On hold** (decision 217). A part that a SolidCraft bug fails is listed in `golden/holds.json` with the issue. It is left out of the gates and the default run, and `python -I golden/run.py --held` runs it again on each SolidCraft release.
 - **The report** gives the gates for each tier, since tier D is far harder than A–C.
