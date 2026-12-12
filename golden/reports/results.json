@@ -425,7 +425,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "l-bracket",
@@ -838,7 +842,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "flanged-bushing",
@@ -1207,7 +1215,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "v-pulley",
@@ -1408,7 +1420,17 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 8.513503688
+    }
+   ]
+  }
  },
  {
   "part": "stepped-shaft",
@@ -1834,7 +1856,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "pillow-block",
@@ -2128,7 +2154,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "clamp-block",
@@ -2521,7 +2551,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "hex-standoff",
@@ -2807,7 +2841,22 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 5.773502956
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 5.773502969
+    }
+   ]
+  }
  },
  {
   "part": "slotted-link",
@@ -3166,7 +3215,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "enclosure-lid",
@@ -3607,7 +3660,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "u-channel",
@@ -4148,7 +4205,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 16,
+   "long": []
+  }
  },
  {
   "part": "ribbed-tray",
@@ -4598,7 +4659,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 29,
+   "long": []
+  }
  },
  {
   "part": "rail-frame",
@@ -4981,7 +5046,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 55,
+   "long": []
+  }
  },
  {
   "part": "arch-rack",
@@ -5693,7 +5762,147 @@
    "beyond_share": 0.08404440081552518,
    "beyond_area_share": 0.020164031370905743
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 172,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 17.034502236
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 39.996749805
+    },
+    {
+     "feature": "Base sketch",
+     "type": "radius",
+     "value": 2.967498008
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 24.065003985
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 39.996749805
+    },
+    {
+     "feature": "Base sketch",
+     "type": "radius",
+     "value": 2.967498008
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 24.065003985
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 39.996749805
+    },
+    {
+     "feature": "Base sketch",
+     "type": "radius",
+     "value": 2.967498008
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 17.034613376
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 39.996694235
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "radius",
+     "value": 2.966942306
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 24.066115388
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 39.996694235
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "radius",
+     "value": 2.966942306
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 24.066115481
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "length",
+     "value": 39.996694189
+    },
+    {
+     "feature": "Extrude 3 sketch",
+     "type": "radius",
+     "value": 2.966941841
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 17.065
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 5.873888723
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 24.126111276
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 5.873888724
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 24.126111277
+    },
+    {
+     "feature": "Extrude 5 sketch",
+     "type": "length",
+     "value": 5.873887794
+    },
+    {
+     "feature": "Z addition 2 sketch",
+     "type": "length",
+     "value": 0.027932364
+    },
+    {
+     "feature": "Z addition 2 sketch",
+     "type": "length",
+     "value": 0.027934532
+    },
+    {
+     "feature": "Z addition 2 sketch",
+     "type": "length",
+     "value": 0.027933448
+    }
+   ]
+  }
  },
  {
   "part": "star-plate",
@@ -5946,7 +6155,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 24,
+   "long": []
+  }
  },
  {
   "part": "keyhole-plate",
@@ -6258,7 +6471,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "countersunk-strip",
@@ -6620,7 +6837,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "pocket-island",
@@ -6987,7 +7208,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 9,
+   "long": []
+  }
  },
  {
   "part": "stepped-block",
@@ -7351,7 +7576,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "t-slot-block",
@@ -7907,7 +8136,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 14,
+   "long": []
+  }
  },
  {
   "part": "dovetail-slide",
@@ -8164,7 +8397,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": []
+  }
  },
  {
   "part": "gusset-angle",
@@ -8438,7 +8675,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": []
+  }
  },
  {
   "part": "cross-plate",
@@ -8869,7 +9110,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "washer",
@@ -9219,7 +9464,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 1,
+   "long": []
+  }
  },
  {
   "part": "flatted-spacer",
@@ -9544,7 +9793,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 4,
+   "long": []
+  }
  },
  {
   "part": "domed-knob",
@@ -9765,7 +10018,17 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 11.998756555
+    }
+   ]
+  }
  },
  {
   "part": "keyed-pulley",
@@ -9971,7 +10234,22 @@
    "beyond_share": 0.016870144284128745,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 19,
+   "long": [
+    {
+     "feature": "X trim 1 sketch",
+     "type": "length",
+     "value": 11.028929348
+    },
+    {
+     "feature": "X trim 1 sketch",
+     "type": "length",
+     "value": 4.033746676
+    }
+   ]
+  }
  },
  {
   "part": "keyed-shaft",
@@ -10345,7 +10623,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 4,
+   "long": []
+  }
  },
  {
   "part": "hex-bolt-blank",
@@ -10659,7 +10941,27 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 11,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 9.814954849
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 9.814954838
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 9.81495487
+    }
+   ]
+  }
  },
  {
   "part": "flanged-pipe",
@@ -11031,7 +11333,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "funnel",
@@ -11235,7 +11541,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "round-end-pin",
@@ -11428,7 +11738,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "open-box",
@@ -11765,7 +12079,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "drafted-boss",
@@ -12149,7 +12467,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 3,
+   "long": []
+  }
  },
  {
   "part": "chamfered-cube",
@@ -12458,7 +12780,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "filleted-cube",
@@ -12771,7 +13097,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "hinge-leaf",
@@ -13212,7 +13542,22 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 14,
+   "long": [
+    {
+     "feature": "Boss 1 sketch",
+     "type": "length",
+     "value": 1.127016654
+    },
+    {
+     "feature": "Boss 2 sketch",
+     "type": "length",
+     "value": 1.127016654
+    }
+   ]
+  }
  },
  {
   "part": "bearing-housing",
@@ -13502,7 +13847,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "lattice-plate",
@@ -13876,7 +14225,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "slotted-disc",
@@ -14211,7 +14564,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 5,
+   "long": []
+  }
  },
  {
   "part": "cable-clip",
@@ -14522,7 +14879,17 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 2.125628237
+    }
+   ]
+  }
  },
  {
   "part": "corner-bracket",
@@ -14977,7 +15344,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "cross-drilled",
@@ -15275,7 +15646,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 1,
+   "long": []
+  }
  },
  {
   "part": "wedge",
@@ -15556,7 +15931,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 3,
+   "long": []
+  }
  },
  {
   "part": "rect-tube",
@@ -15887,7 +16266,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "grooved-standoff",
@@ -16346,7 +16729,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "u-handle",
@@ -16832,7 +17219,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 14,
+   "long": []
+  }
  },
  {
   "part": "snap-hook",
@@ -17060,7 +17451,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 9,
+   "long": []
+  }
  },
  {
   "part": "heat-sink",
@@ -17589,7 +17984,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 34,
+   "long": []
+  }
  },
  {
   "part": "sloped-block",
@@ -17967,7 +18366,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "round-top-plate",
@@ -18303,7 +18706,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "chamfer-top-block",
@@ -18614,7 +19021,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "filleted-boss",
@@ -18999,7 +19410,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 3,
+   "long": []
+  }
  },
  {
   "part": "chamfered-holes",
@@ -19390,7 +19805,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "two-distance-chamfer",
@@ -19717,7 +20136,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "filleted-pocket",
@@ -20128,7 +20551,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "round-and-chamfer",
@@ -20466,7 +20893,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "bent-bracket",
@@ -20844,7 +21275,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 4,
+   "long": []
+  }
  },
  {
   "part": "rounded-slot",
@@ -21206,7 +21641,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "round-puck",
@@ -21514,7 +21953,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 1,
+   "long": []
+  }
  },
  {
   "part": "block-round-then-chamfer",
@@ -21870,7 +22313,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-chamfer-then-round",
@@ -22224,7 +22671,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-all-round",
@@ -22539,7 +22990,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-all-chamfer",
@@ -22850,7 +23305,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-three-blends",
@@ -23242,7 +23701,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-setback-corners",
@@ -23598,7 +24061,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "block-variable-round",
@@ -23937,7 +24404,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "pocket-floor-and-rim",
@@ -24397,7 +24868,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "boss-fillet-chamfer",
@@ -24786,7 +25261,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 3,
+   "long": []
+  }
  },
  {
   "part": "turned-pin-blends",
@@ -25270,7 +25749,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "l-bracket-blends",
@@ -25716,7 +26199,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "slot-round-and-chamfer",
@@ -26112,7 +26599,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "star-plate-blends",
@@ -26396,7 +26887,82 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 20,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921965205
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921965734
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921964953
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921965598
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921965019
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 19.921965894
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 17.633558281
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_y",
+     "value": 24.270509749
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 14.265847747
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 28.531695406
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 8.816779082
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 8.816779037
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 28.531695415
+    },
+    {
+     "feature": "Base sketch",
+     "type": "distance_x",
+     "value": 14.265847758
+    }
+   ]
+  }
  },
  {
   "part": "angle-chamfer",
@@ -26723,7 +27289,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "hex-cone-chamfer",
@@ -27291,7 +27861,32 @@
    "beyond_share": 0.02939166097060834,
    "beyond_area_share": 0.006986306406783067
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 11.54850433
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 11.547
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 11.54850433
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 11.547
+    }
+   ]
+  }
  },
  {
   "part": "ridge-round",
@@ -27548,7 +28143,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 5,
+   "long": []
+  }
  },
  {
   "part": "t-slot-inside-rounds",
@@ -28086,7 +28685,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": []
+  }
  },
  {
   "part": "patterned-filleted-bosses",
@@ -28505,7 +29108,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 5,
+   "long": []
+  }
  },
  {
   "part": "alternating-top-edges",
@@ -28849,7 +29456,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "cover-block",
@@ -29341,7 +29952,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "drafted-block-foot-fillet",
@@ -29756,7 +30371,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "drafted-pocket",
@@ -30140,7 +30759,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "shelled-box",
@@ -30508,7 +31131,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "shelled-box-ribs",
@@ -30957,7 +31584,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 10,
+   "long": []
+  }
  },
  {
   "part": "shelled-box-bosses",
@@ -31520,7 +32151,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 5,
+   "long": []
+  }
  },
  {
   "part": "hole-stacks",
@@ -32043,7 +32678,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 2,
+   "long": []
+  }
  },
  {
   "part": "tapped-hole-m6",
@@ -32348,7 +32987,11 @@
    "beyond_share": 0.6172254335260116,
    "beyond_area_share": 0.0467809984771775
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "threaded-rod-m10",
@@ -32664,7 +33307,11 @@
    "beyond_share": 0.9134463276836158,
    "beyond_area_share": 0.8709933510641171
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "partial-bolt-circle",
@@ -32976,7 +33623,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 1,
+   "long": []
+  }
  },
  {
   "part": "slot-row",
@@ -33340,7 +33991,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "mirrored-bracket",
@@ -33722,7 +34377,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "flange-oring-groove",
@@ -34128,7 +34787,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 8,
+   "long": []
+  }
  },
  {
   "part": "shaft-circlip-groove",
@@ -34493,7 +35156,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "bore-keyway-chamfered",
@@ -34784,7 +35451,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 5,
+   "long": []
+  }
  },
  {
   "part": "side-step",
@@ -35165,7 +35836,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 4,
+   "long": []
+  }
  },
  {
   "part": "boss-on-slope",
@@ -35448,7 +36123,11 @@
    "beyond_share": 0.024678215426304075,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 6,
+   "long": []
+  }
  },
  {
   "part": "tower-segment-ports",
@@ -36093,7 +36772,11 @@
    "beyond_share": 0.566611539875046,
    "beyond_area_share": 0.49525982348894365
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "three-way-hub",
@@ -36720,7 +37403,17 @@
    "beyond_share": 0.6298529749597979,
    "beyond_area_share": 0.6785163472445597
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 26,
+   "long": [
+    {
+     "feature": "Step 1 sketch",
+     "type": "length",
+     "value": 1.345716823
+    }
+   ]
+  }
  },
  {
   "part": "funnel-spoked",
@@ -37430,7 +38123,412 @@
    "beyond_share": 0.04711156220925315,
    "beyond_area_share": 0.007251216729405353
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 115,
+   "long": [
+    {
+     "feature": "Profile",
+     "type": "length",
+     "value": 24.113580904
+    },
+    {
+     "feature": "Profile",
+     "type": "length",
+     "value": 10.618
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.263753187
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.911552835
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.145381583
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 10.001331138
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.435516218
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.947531106
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.209402652
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 11.334726556
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.564429406
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.657562559
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.732966678
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.786765818
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.485760687
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.490015038
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.500432743
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 7.531882076
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.010749361
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.537950817
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.952418034
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.757836108
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.840329353
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "radius",
+     "value": 27.117227912
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "radius",
+     "value": 26.294981082
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.665675246
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 18.468522663
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.455583564
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.578114814
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.796418454
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.546580075
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.203052155
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.475487465
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.38829286
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.525610816
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 6.637997805
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.460084486
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.509496163
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.921610494
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.84245153
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.543261497
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.068125945
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.388203873
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.23025139
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.412730067
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.279251541
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.68811309
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 1.156059647
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 2.362880174
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "length",
+     "value": 0.727796366
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 9.618479506
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_y",
+     "value": 38.61305019
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.789406418
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 9.430320147
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 7.559205438
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 9.144603315
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.786810318
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.759723716
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.782986064
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.794955871
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.765661426
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.790892179
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 0.438049642
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 8.302486265
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_y",
+     "value": 38.131825855
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.790000451
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 10.756486262
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 8.013275592
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 8.496094613
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 8.013275589
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 6.168986363
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 5.349802784
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 3.834492768
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 2.776628069
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 1.393842452
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 0.164261757
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 1.248096198
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 2.52325347
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 4.194636418
+    },
+    {
+     "feature": "(0.19, 0.00, 0.98) trim 1 sketch",
+     "type": "distance_x",
+     "value": 5.328258035
+    }
+   ]
+  }
  },
  {
   "part": "strainer-perforated",
@@ -38009,7 +39107,17 @@
    "beyond_share": 0.05430051813471502,
    "beyond_area_share": 0.016222399421867498
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 110,
+   "long": [
+    {
+     "feature": "Step 1 sketch",
+     "type": "length",
+     "value": 1.345716827
+    }
+   ]
+  }
  },
  {
   "part": "end-cap-drain",
@@ -38878,7 +39986,177 @@
    "beyond_share": 0.03375136772998906,
    "beyond_area_share": 0.028678599330424877
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 88,
+   "long": [
+    {
+     "feature": "Boss 1 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 1 sketch",
+     "type": "length",
+     "value": 1.515155128
+    },
+    {
+     "feature": "Boss 1 sketch",
+     "type": "distance_x",
+     "value": 28.065713702
+    },
+    {
+     "feature": "Boss 1 sketch",
+     "type": "distance_x",
+     "value": 29.065713741
+    },
+    {
+     "feature": "Boss 2 sketch",
+     "type": "length",
+     "value": 1.515155128
+    },
+    {
+     "feature": "Boss 2 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 2 sketch",
+     "type": "distance_x",
+     "value": 15.626397049
+    },
+    {
+     "feature": "Boss 2 sketch",
+     "type": "distance_x",
+     "value": 17.358447927
+    },
+    {
+     "feature": "Boss 3 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 3 sketch",
+     "type": "length",
+     "value": 1.515155128
+    },
+    {
+     "feature": "Boss 3 sketch",
+     "type": "distance_x",
+     "value": 17.358447928
+    },
+    {
+     "feature": "Boss 3 sketch",
+     "type": "distance_x",
+     "value": 15.626397048
+    },
+    {
+     "feature": "Boss 4 sketch",
+     "type": "length",
+     "value": 1.515155127
+    },
+    {
+     "feature": "Boss 4 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 4 sketch",
+     "type": "distance_x",
+     "value": 29.065713742
+    },
+    {
+     "feature": "Boss 4 sketch",
+     "type": "distance_x",
+     "value": 28.065713701
+    },
+    {
+     "feature": "Boss 5 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 5 sketch",
+     "type": "length",
+     "value": 1.515155127
+    },
+    {
+     "feature": "Boss 5 sketch",
+     "type": "distance_x",
+     "value": 28.065713702
+    },
+    {
+     "feature": "Boss 5 sketch",
+     "type": "distance_x",
+     "value": 29.065713741
+    },
+    {
+     "feature": "Boss 6 sketch",
+     "type": "length",
+     "value": 1.515155127
+    },
+    {
+     "feature": "Boss 6 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 6 sketch",
+     "type": "distance_x",
+     "value": 15.62639705
+    },
+    {
+     "feature": "Boss 6 sketch",
+     "type": "distance_x",
+     "value": 17.358447926
+    },
+    {
+     "feature": "Boss 7 sketch",
+     "type": "length",
+     "value": 1.515154607
+    },
+    {
+     "feature": "Boss 7 sketch",
+     "type": "length",
+     "value": 1.515155127
+    },
+    {
+     "feature": "Boss 7 sketch",
+     "type": "distance_x",
+     "value": 17.358447925
+    },
+    {
+     "feature": "Boss 7 sketch",
+     "type": "distance_x",
+     "value": 15.62639705
+    },
+    {
+     "feature": "Boss 8 sketch",
+     "type": "length",
+     "value": 1.515155128
+    },
+    {
+     "feature": "Boss 8 sketch",
+     "type": "length",
+     "value": 1.515154608
+    },
+    {
+     "feature": "Boss 8 sketch",
+     "type": "distance_x",
+     "value": 29.06571374
+    },
+    {
+     "feature": "Boss 8 sketch",
+     "type": "distance_x",
+     "value": 28.065713702
+    },
+    {
+     "feature": "Step 1 sketch",
+     "type": "length",
+     "value": 1.345718481
+    }
+   ]
+  }
  },
  {
   "part": "elbow-90-bayonet",
@@ -39495,7 +40773,11 @@
    "beyond_share": 0.731437491516221,
    "beyond_area_share": 0.7169726785551193
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "reducer-coupler",
@@ -40346,7 +41628,22 @@
    "beyond_share": 0.02584226646248086,
    "beyond_area_share": 0.030177622425023774
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 43,
+   "long": [
+    {
+     "feature": "Step 3 sketch",
+     "type": "distance_x",
+     "value": 24.395183945
+    },
+    {
+     "feature": "Step 3 sketch",
+     "type": "distance_x",
+     "value": 21.566757202
+    }
+   ]
+  }
  },
  {
   "part": "pump-impeller",
@@ -40821,7 +42118,11 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 12,
+   "long": []
+  }
  },
  {
   "part": "bulkhead-fitting",
@@ -41400,7 +42701,11 @@
    "beyond_share": 0.663167666381034,
    "beyond_area_share": 0.5668043875832696
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "gland-nut",
@@ -42007,7 +43312,11 @@
    "beyond_share": 0.5494085103878524,
    "beyond_area_share": 0.35076118419103003
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 0,
+   "long": []
+  }
  },
  {
   "part": "net-cup",
@@ -42440,7 +43749,32 @@
    "beyond_share": 0.20266072393300918,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 22,
+   "long": [
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 10.094676674
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 42.397643081
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 8.075741364
+    },
+    {
+     "feature": "Base sketch",
+     "type": "length",
+     "value": 42.397641985
+    }
+   ]
+  }
  },
  {
   "part": "sensor-lid",
@@ -43203,6 +44537,16 @@
    "beyond_share": 0.41116838487972507,
    "beyond_area_share": 0.15378906028241915
   },
-  "plugin_zip_time": "2026-12-12 17:41:02"
+  "plugin_zip_time": "2026-12-12 17:41:02",
+  "sketch_dims": {
+   "total": 33,
+   "long": [
+    {
+     "feature": "Step 1 sketch",
+     "type": "length",
+     "value": 1.345718475
+    }
+   ]
+  }
  }
 ]
