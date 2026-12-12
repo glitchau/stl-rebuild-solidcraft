@@ -347,6 +347,84 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     ranked.into_iter().map(|(c, _)| c).collect()
 }
 
+/// A shelled tree's solid-base reading (DESIGN.md §4.4, decision 227): where the base is a
+/// revolved tube, its bore running from one end cap to the other, and the tree has a shell, the
+/// base is drawn solid to the axis and its two end caps become openings of the shell. That is how
+/// a person makes a shelled tube with ports (golden tower-segment-ports: a solid revolve, the
+/// ports, then a shell open at both ends and at every port). Read as a hollow tube instead, the
+/// branches block its bore, and SolidCraft won't shell it. `None` where it doesn't apply.
+fn solid_base(tree: &Tree) -> Option<Tree> {
+    let mut out = tree.clone();
+    let shell_at = out.program.features.iter().position(|f| matches!(f.op, Op::Shell(_)))?;
+    let base = out.program.features.first_mut()?;
+    let Op::Revolve { sketch, axis, angle: None, .. } = &mut base.op else { return None };
+    let [lp] = sketch.loops.as_slice() else { return None };
+    // The sketch's frame: the axis must be its y axis (x is the radius, y the height).
+    let (o, x, y) = match &sketch.plane {
+        Plane::World { world, offset: Size::Number(off) } => {
+            let (n, x, y) = world.axes();
+            (geom::scale(n, *off), x, y)
+        }
+        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
+        _ => return None,
+    };
+    let to2 = |p: V3| [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)];
+    let a0 = to2(axis.origin);
+    let ad = [geom::dot(axis.dir, x), geom::dot(axis.dir, y)];
+    if a0[0].abs() > 1e-6 || ad[0].abs() > 1e-6 || ad[1].abs() < 1.0 - 1e-6 {
+        return None;
+    }
+    let pts: Vec<[f64; 2]> = lp.iter().map(Curve::start).collect();
+    let eps = 1e-6;
+    if pts.iter().any(|p| p[0] <= eps) || lp.iter().any(|c| !matches!(c, Curve::Line(_) | Curve::Arc { .. })) {
+        return None;
+    }
+    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+    // The end caps: a straight curve at the lowest and at the highest height.
+    let cap = |h: f64| lp.iter().position(|c| matches!(c, Curve::Line([a, b]) if (a[1] - h).abs() <= eps && (b[1] - h).abs() <= eps));
+    let (bottom, top) = (cap(lo)?, cap(hi)?);
+    let n = lp.len();
+    // The two chains between the caps; the inner one (nearer the axis) is the bore.
+    let chain = |from: usize, to: usize| -> Vec<usize> { (1..n).map(|k| (from + k) % n).take_while(|&i| i != to).collect() };
+    let (c1, c2) = (chain(bottom, top), chain(top, bottom));
+    let mean_x = |c: &[usize]| c.iter().map(|&i| 0.5 * (lp[i].start()[0] + lp[i].end()[0])).sum::<f64>() / c.len().max(1) as f64;
+    if c1.is_empty() || c2.is_empty() {
+        return None;
+    }
+    let (outer, outer_first) = if mean_x(&c1) >= mean_x(&c2) { (c1, true) } else { (c2, false) };
+    // Walk the outer chain from the bottom cap's outer end to the top cap's outer end.
+    let mut curves: Vec<Curve> = outer.iter().map(|&i| lp[i].clone()).collect();
+    if !outer_first {
+        curves = curves.into_iter().rev().map(|c| reverse(&c)).collect();
+    }
+    let (start, end) = (curves.first()?.start(), curves.last()?.end());
+    let cap_mid = |i: usize| match &lp[i] {
+        Curve::Line([a, b]) => [0.5 * (a[0] + b[0]), a[1]],
+        _ => [0.0, 0.0],
+    };
+    let (mb, mt) = (cap_mid(bottom), cap_mid(top));
+    curves.push(Curve::Line([end, [0.0, hi]]));
+    curves.push(Curve::Line([[0.0, hi], [0.0, lo]]));
+    curves.push(Curve::Line([[0.0, lo], start]));
+    sketch.loops = vec![curves];
+    sketch.dimensions.clear();
+    sketch.constraints.clear();
+    // The end caps become openings, by a point on each in the world.
+    let to3 = |q: [f64; 2]| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+    let Op::Shell(sh) = &mut out.program.features[shell_at].op else { return None };
+    sh.faces.extend([to3(mb), to3(mt)].map(|p| p.map(round6)));
+    Some(out)
+}
+
+/// A curve run the other way.
+fn reverse(c: &Curve) -> Curve {
+    match c {
+        Curve::Line([a, b]) => Curve::Line([*b, *a]),
+        Curve::Arc { center, radius, start, end, ccw } => Curve::Arc { center: *center, radius: *radius, start: *end, end: *start, ccw: !*ccw },
+        Curve::Circle { .. } => c.clone(),
+    }
+}
+
 /// Trees grown with branches, at most this many, are built and tested too.
 const TESTED_BRANCHED: usize = 2;
 
@@ -531,12 +609,24 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     // the cost).
     let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
     let mut tested: Vec<(Tree, f64, bool)> = Vec::new();
-    for (chosen, with_branches) in ranked {
+    // Each tree, and its solid-base reading where it has one (decision 227).
+    let trees = ranked.into_iter().flat_map(|(chosen, with_branches)| {
         let tree = build(part, all, body_name, chosen);
+        let solid = solid_base(&tree);
+        std::iter::once((tree, with_branches)).chain(solid.map(|t| (t, with_branches)))
+    });
+    for (tree, with_branches) in trees {
         // Two starts can grow the same tree, its sketches drawn a little differently: it is tested
         // once.
         let same = |a: &Tree, b: &Tree| {
-            let key = |t: &Tree| (t.program.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>(), t.program.parameters.iter().map(|p| (p.value * 1e3).round() as i64).collect::<Vec<_>>());
+            // Names, sizes, and the shape of each sketch and shell (a solid-base reading keeps the
+            // names and sizes of the tree it comes from).
+            let shape = |f: &Feature| match &f.op {
+                Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.loops.iter().map(Vec::len).sum::<usize>(),
+                Op::Shell(sh) => sh.faces.len(),
+                _ => 0,
+            };
+            let key = |t: &Tree| (t.program.features.iter().map(|f| (f.id.clone(), shape(f))).collect::<Vec<_>>(), t.program.parameters.iter().map(|p| (p.value * 1e3).round() as i64).collect::<Vec<_>>());
             key(a) == key(b)
         };
         if tested.iter().any(|(t, _, _)| same(t, &tree)) {
@@ -1552,6 +1642,39 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),
+    /// with a shell open at one point when `shelled`.
+    fn tube_tree(shelled: bool) -> Tree {
+        let pts = [[27.5, 0.0], [30.0, 0.0], [30.0, 150.0], [27.5, 150.0]];
+        let curves: Vec<Curve> = (0..4).map(|i| Curve::Line([pts[i], pts[(i + 1) % 4]])).collect();
+        let sketch = program::Sketch::new(Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves]);
+        let mut prog = Program::new("Tube");
+        let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        prog.features.push(feat("Base", Op::Revolve { sketch, axis: program::Axis { origin: [0.0; 3], dir: [0.0, 1.0, 0.0] }, angle: None, symmetric: false, operation: Operation::New }));
+        if shelled {
+            prog.features.push(feat("Shell", Op::Shell(program::Shelled { faces: vec![[40.0, 75.0, 0.0]], thickness: Size::Number(2.5) })));
+        }
+        Tree { program: prog, gaps: Vec::new(), explained: 1.0, kinds: Vec::new() }
+    }
+
+    #[test]
+    fn a_shelled_tube_is_also_read_with_a_solid_base_open_at_both_ends() {
+        let solid = solid_base(&tube_tree(true)).expect("a solid-base reading");
+        let Op::Revolve { sketch, .. } = &solid.program.features[0].op else { panic!() };
+        let pts: Vec<[f64; 2]> = sketch.loops[0].iter().map(Curve::start).collect();
+        // The outer wall, then the top cap and the axis, then the bottom cap: no bore.
+        assert!(pts.contains(&[0.0, 150.0]) && pts.contains(&[0.0, 0.0]), "{pts:?}");
+        assert!(!pts.iter().any(|p| (p[0] - 27.5).abs() < 1e-9), "{pts:?}");
+        let Op::Shell(sh) = &solid.program.features[1].op else { panic!() };
+        assert_eq!(sh.faces.len(), 3);
+        assert!(sh.faces.contains(&[28.75, 0.0, 0.0]) && sh.faces.contains(&[28.75, 150.0, 0.0]), "{:?}", sh.faces);
+    }
+
+    #[test]
+    fn an_unshelled_tube_has_no_solid_base_reading() {
+        assert!(solid_base(&tube_tree(false)).is_none());
+    }
 
     fn poly(pts: &[[f64; 2]]) -> Loop {
         Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }

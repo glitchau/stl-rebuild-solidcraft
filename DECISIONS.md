@@ -559,3 +559,20 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - The original is a solid revolve, a port joined and patterned, then a shell with six openings. Proposing that reading is a later part of #6, not a SolidCraft bug.
       - The user board keeps the same tree on every STL.
     - **Not yet:** equal branches round an axis are separate features, not one and a circular pattern (the tower's four ports, the hub's three branches). Revolved branches, where a port's own end faces close a turned profile, are not proposed either.
+
+227. **T3, part 4b: a shelled tube with branches is also read the way the original was made: a solid revolve, the branches, then a shell open at every end (plugin 0.19.0).** *(2026-12-12)*
+    - **Why:** decision 226 joined the tower segment's ports, but SolidCraft refused the shell after them. The base revolve was read as a hollow tube, its bore running from end to end, and each port's prism started inside that bore, so the ports blocked it. The original is a solid revolve, a port joined and patterned, and a shell open at both tube ends and every port.
+    - **The reading** (`solid_base` in `assemble.rs`): where a tree has a shell, and its base is a full revolve whose single profile has a straight end cap at its lowest and at its highest height, a variant tree is built and tested beside it.
+      - The profile's inner chain between the two caps (the bore) is replaced by the axis, so the base is solid.
+      - The two end caps become openings of the shell, by a point on each.
+      - Everything else stays.
+      - The tester chooses, as for every other alternative (decision 219).
+      - *Else:* read every shelled revolve as solid. A turned part made hollow in its revolve, with no shell, would lose its reading. Testing both costs one tree more.
+    - **Offline:** only the tower segment changes. Its surface off goes from 3.2% to 3.8% and its volume off from 12% to 0%, with the original's tree. The other 107 goldens and the user's STLs are unchanged.
+    - Two unit tests: a shelled tube is read solid and open at both ends; a tube with no shell has no such reading.
+    - **In SolidCraft (all goldens and the held parts):**
+      - The tower segment keeps its designer tree at 0.6% off, against the routes' 58%: a solid revolve, four branches, a shell open at six faces, the lugs, the L-grooves and a chamfer.
+      - No golden changed its match (91 of 108).
+      - G1 86 to 87 of 103; G2 0.909 to 0.917 (tier D 0.609 to 0.676); G4 90 to 91; G5 65.6% to 65.9%.
+      - Tier D keeps 7 designer trees, from 6.
+    - **G7 loses the tower segment** (99 to 98 of 103). Its shell's face picks stay fixed points when a branch's height moves 10%: SolidCraft #28744, fixed upstream after 0.59.0, which holds the five shelled goldens (decision 221). The tower is not put on hold: it doesn't match the original anyway, and a hold would hide this gain from the gates. When a release has the fix, its flex test should pass.
