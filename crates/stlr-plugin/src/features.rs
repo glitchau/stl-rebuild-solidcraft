@@ -444,7 +444,7 @@ pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
 /// (`up`) or against it, with the STL's face there (if it has one) to sketch on.
 fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::Sketch {
     let pr = ctx.prism;
-    let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
+    let tol = (0.2 * ctx.settings.tolerance).max(1e-4);
     let face = prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol);
     // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
     // and their arcs turn the other way.
@@ -980,7 +980,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
             Pattern::Points if g.centers.len() == 1 => (vec![world(ctx, g.centers[0], g.level)], None, None),
             Pattern::Points => {
-                let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
+                let tol = (0.2 * ctx.settings.tolerance).max(1e-4);
                 (g.centers.iter().map(|c| world(ctx, *c, g.level)).collect(), None, prism::cap_point(ctx.mesh, d, g.level, g.down, tol))
             }
         };

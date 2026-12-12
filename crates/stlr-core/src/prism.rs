@@ -370,10 +370,11 @@ pub fn slabs(mesh: &Mesh, direction: Direction, merge: f64) -> Prism {
     }
     // Along a world axis, levels snap to round values as sketch values do (an STL's float32
     // heights read 9.99998 for 10): faces built from different sides then meet exactly, where
-    // microns apart they make booleans fail.
+    // microns apart they make booleans fail. Typed, as the sketches are: a side's
+    // outline is drawn over the main side's levels, and has to land on the same numbers.
     if world_axis(d).is_some() {
         let tol = merge.max(1e-4);
-        levels = levels.into_iter().map(|h| crate::profile::snap(h, tol)).collect();
+        levels = levels.into_iter().map(|h| crate::profile::typed(h, tol)).collect();
         levels.dedup();
     }
     let slabs = levels.windows(2).map(|w| Slab { from: w[0], to: w[1] }).collect();
@@ -438,7 +439,8 @@ pub fn fit_with_rounds(mesh: &Mesh, prism: &Prism) -> f64 {
     let sums = &shared(mesh).sums;
     let members = patches.members();
     let neighbours = mesh.neighbours();
-    let eps = 1e-4 * (1.0 + prism.levels.iter().fold(0.0f64, |m, l| m.max(l.abs())));
+    // A level is typed, so the STL's own cap can be half a typed step from it.
+    let eps = 0.5 * crate::profile::TYPED + 1e-4 * (1.0 + prism.levels.iter().fold(0.0f64, |m, l| m.max(l.abs())));
     let in_band = |tris: &[u32]| -> bool {
         let heights = tris.iter().filter_map(|&t| mesh.corners(t as usize)).flatten().map(|v| geom::dot(v, d));
         let (lo, hi) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));

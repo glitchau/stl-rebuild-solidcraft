@@ -553,3 +553,10 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - A sketch on a face has the face's origin and axes. The points that name a cut's regions were read as if the sketch had the Program plane's. Typed levels (decision 226) put more sketches exactly on their face, and the user's 18 DP lost five pockets.
     - **When the face's outline splits what was drawn,** the sketch goes on the plane instead, as a join's does.
       - *Else:* leave the cut out, as before. Its material would stay in the solid.
+
+228. **The routes' sketches are typed too (issue #15; plugin 0.17.3).** *(2026-12-12)*
+    - **Typed:** the slabs' outlines, the turned profile, its bridges and lugs, the side trims' outlines, and the levels between slabs.
+    - **Levels and outlines go together.** With only the outlines typed, a side's edges lay microns off the faces they meet, and SolidCraft refused more trims.
+      - *Else:* leave the levels as read, and type only the outlines.
+    - **A trim's region is tested by a point inside it** where its outline chains, not by its centroid: a bent region's centroid can lie outside it.
+    - **No region is cut that is larger than the whole difference of the two outlines.** Where that difference can't be worked out exactly, it is sampled on a grid. Without this, 18 DP's first Z trim cut an L-shaped wall (2,200 mm³ instead of 300).

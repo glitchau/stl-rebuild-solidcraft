@@ -718,7 +718,7 @@ pub fn snap_steps(v: f64, tol: f64, steps: &[f64]) -> f64 {
 }
 
 /// The finest step a person types for a length in a sketch, in mm.
-const TYPED: f64 = 0.01;
+pub const TYPED: f64 = 0.01;
 
 /// A length in mm as a person types it in a sketch: [`snap`]ped, and to two decimal places at
 /// most. A tolerance too fine for that (the move is up to half of 0.01 mm) keeps the snapped

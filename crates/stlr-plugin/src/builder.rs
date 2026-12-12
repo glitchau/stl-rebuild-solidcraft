@@ -641,7 +641,7 @@ fn seg_of(c: &Value) -> Option<Seg> {
 
 /// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
 /// outer loop and its holes. A profile whose curves don't chain into loops is left out.
-fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
+pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
     let by_id: Vec<(&str, Seg)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, seg_of(c)?))).collect();
     let chained = |ids: &Value| -> Option<Loop> {
         let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).collect();
