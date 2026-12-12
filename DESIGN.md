@@ -328,6 +328,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | B | 61–80 | Blends |
 | C | 81–96 | Feature types: draft, shell, hole stacks, threads, patterns, mirror, grooves |
 | D | 97–108 | A hydroponic system in the style of the user's HYDRO parts (decision 215): complex parts of 6–16 features on a 60 mm bayonet tube, with branches, a funnel, a strainer, an elbow, threads |
+| E | 109–110 | Repeated features that make several patterns, not one (issue #16): rings of equal holes in a disc and in a turned dish |
 
 | Gate | Measure | Target |
 |---|---|---|
