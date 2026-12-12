@@ -570,3 +570,11 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
         - *Else:* round them there too. Long dimensions on the user board would fall to 22%, not 46%.
       - No point may move more than 0.2 of the tolerance (0.01 mm), and no round coordinate may move off its number. Without the second rule, the gusset's slanted edge at 42.43 put a corner at 40.005, and the dome of golden domed-knob left its axis.
       - Each group of up to 16 is tried in a copy of the design first (`inspect.parameter_variants`). About one sketch in ten has a group that conflicts with its constraints, and a refused `parameters.change` would end the run. A group that fails is halved; at most 30 groups are tried in a sketch.
+
+230. **Long dimensions are a gate, G9 (issue #15).** *(2026-12-12)*
+    - **What is counted:** sketch dimensions in mm that are not a whole number of hundredths. Angles and driven dimensions are left out. Only the solver's last-digit noise, under 0.000000001 mm, is let through, as in the plugin's own rounding.
+      - *Else:* let through 0.00001 mm. That hid 161 dimensions on the user board, such as a 1 mm radius measured as 0.999993.
+    - **The target is none,** as issue #15 asks, though the routes' trees keep theirs (decision 229). So G9 fails today, as G1 does, and shows how far off the set is.
+      - *Else:* set the target at today's count. A target that follows the result would hide what is left.
+    - **What stops them creeping back** is the comparison with the last commit: a golden run ends by naming each part that has more long dimensions than the committed results.
+    - **The user board counts them too,** in two new columns of `tools/user_runs.py`.
