@@ -21,6 +21,11 @@
       "result": {
         "verdict": "within tolerance",
         "mode": "designer",
+        "parameters": [
+          { "name": "base_diameter" },
+          { "name": "base_height" },
+          { "name": "hole_1_diameter" }
+        ],
         "features": [
           {
             "feature": "Base",

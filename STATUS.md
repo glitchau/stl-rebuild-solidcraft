@@ -1,6 +1,6 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-12 (plugin 0.17.4, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
+As of 2026-12-13 (plugin 0.17.6, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
@@ -32,6 +32,10 @@ As of 2026-12-12 (plugin 0.17.4, SolidCraft 0.59.0). This is a copy of the share
   - Dimensions with more than 2 places: 179 of 1,305 on the goldens, and 3,688 of 7,934 on your STLs (46%). The new gate G9 counts them, and a golden run names each part that gets worse.
   - A pocket cut on a face is no longer left out (decision 227).
   - The cost: the Dyson mount is 2.6% off, from 1.7%, and 18 DP's designer tree, which isn't the one kept, is further off. Golden arch-rack's share of surface beyond tolerance went from 0.5% to 2.0%. The goldens take about a third longer to run than on 0.17.3.
+- **Rings of holes are patterns** (0.17.5–0.17.6, decisions 231–232, issue #16).
+  - Equal holes in several rings round one centre are one hole and one circular pattern for each ring, and the rings share one diameter. Before, every hole was a loose sketch point with two dimensions.
+  - HYDRO_6_1's 54 loose points are now three holes with patterns of 14, 18 and 22. Its sketch dimensions went from 345 to 237. The strainer golden's went from 110 to 38.
+  - Two new goldens (109–110, tier E) cover it. No other golden and no other STL of yours changed.
 - **T3, part 3:** the axis finder gathers every axis and direction a part is built about (PR #14).
 - **Next:** T3, part 4: branches and ports on their own axis (the tower, the hub, the elbow, HYDRO_1). It is in review (PR #18).
 
@@ -57,20 +61,20 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 
 ## The gates
 
-The goldens on SolidCraft 0.59.0, 12 Dec, plugin 0.17.4. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.59.0, 13 Dec, plugin 0.17.6. Parts 109 and 110 are new, so the set has two more parts than on 0.17.4. Five shelled parts are on hold (below) and left out. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
-| Gate | Target | 0.17.4, all tiers (103 parts) | 0.17.0 (103 parts) |
+| Gate | Target | 0.17.6, all tiers (105 parts) | 0.17.4 (103 parts) |
 | --- | --- | --- | --- |
-| G1 no slab, section, trim or addition features | None | 88 of 103 | 86 of 103 |
-| G2 face-kind agreement | 0.85 | **0.907**; 86 parts at 0.85 or more | 0.905; 86 parts |
-| G3 at most 1.5× the original's features | Every part | 97 of 103 | 97 of 103 |
-| G4 geometry | Every part | 91 of 103 | 90 of 103 |
-| G5 named key dimensions | 70% | 66.3% | 65.1% |
+| G1 no slab, section, trim or addition features | None | 90 of 105 | 88 of 103 |
+| G2 face-kind agreement | 0.85 | **0.909**; 88 parts at 0.85 or more | 0.907; 86 parts |
+| G3 at most 1.5× the original's features | Every part | 99 of 105 | 97 of 103 |
+| G4 geometry | Every part | 93 of 105 | 91 of 103 |
+| G5 named key dimensions | 70% | 65.9% | 66.3% |
 | G6 sketches fully defined | All | All | All |
-| G7 flex test | All | 100 of 103 | 99 of 103 |
+| G7 flex test | All | 102 of 105 | 100 of 103 |
 | G8 questions | None | 0 | 0 |
-| G9 sketch dimensions with more than 2 decimal places (new) | None | 179 of 1,305, in 17 parts | not counted |
-| Shape match (0.05 mm, 0.1% volume) | one column | 91 of 108 (86 of 103 not held) | 91 of 108 (86 of 103) |
+| G9 sketch dimensions with more than 2 decimal places | None | 179 of 1,240, in 17 parts | 179 of 1,305, in 17 parts |
+| Shape match (0.05 mm, 0.1% volume) | one column | 93 of 110 (88 of 105 not held) | 91 of 108 (86 of 103) |
 
 By tier:
 
@@ -79,13 +83,14 @@ By tier:
 | A, small parts | 1–60 | 58 | 56 | 52 | 0.950 | 56 | 71.1% | 3.7 → 3.0 | 39 of 693 |
 | B, blends | 61–80 | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 | 18 of 101 |
 | C, feature types | 81–96 | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 | 0 of 62 |
-| D, hydroponic system | 97–108 | 12 | 1 | 7 | 0.577 | 6 | 14.2% | 9.7 → 11.1 | 122 of 449 |
+| D, hydroponic system | 97–108 | 12 | 1 | 7 | 0.577 | 6 | 14.2% | 9.7 → 11.5 | 122 of 377 |
+| E, several patterns | 109–110 | 2 | 2 | 2 | 0.998 | 2 | 47.2% | 8.0 → 7.5 | 0 of 7 |
 
 **On hold for SolidCraft fixes:** open-box, rect-tube, shelled-box, shelled-box-ribs and shelled-box-bosses. Each still matches, but one flex test fails until a release has #28744's fix.
 
 ## Your real-world STLs
 
-Rebuilt by 0.17.4 on SolidCraft 0.59.0, 12 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, and the volume the two don't share. It is given for the designer tree and the routes, and the nearer one is kept. "Long" counts the sketch dimensions with more than 2 decimal places.
+Rebuilt by 0.17.6 on SolidCraft 0.59.0, 13 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, and the volume the two don't share. It is given for the designer tree and the routes, and the nearer one is kept. "Long" counts the sketch dimensions with more than 2 decimal places.
 
 | STL | Kept | Off: designer / routes | Features | Long | Change since 0.17.0 |
 | --- | --- | --- | --- | --- | --- |
@@ -97,7 +102,7 @@ Rebuilt by 0.17.4 on SolidCraft 0.59.0, 12 Dec. "Off" is measured both ways: the
 | perno stond | routes | 100% / 3.9% | 13 | 71 of 152 | nearer (4.0%) |
 | HYDRO_4 | routes: revolve with patterned lugs | 5.8% / 1.6% | 6 | 29 of 86 | same |
 | HYDRO_5 | routes, within tolerance | 76% / 0% | 6 | 1 of 16 | same |
-| HYDRO_6_1 | routes | 9.8% / 4.2% | 3 | 31 of 345 | same fit, 2 fewer features |
+| HYDRO_6_1 | routes | 9.8% / 4.9% | 8 | 31 of 237 | its 54 holes are three patterned rings; the same solid (4.2%: one sample point more reads as off, issue #10) |
 | HYDRO_1 | routes | 86% / 48% | 17 | 0 | same |
 | Nut, Nut3 | routes | 100% / 83%; 100% / 32% | 8, 19 | 0 | same |
 | 3-Way Planting Module | designer, mostly gaps | 100% / no solid | 1 | 0 of 3 | same |

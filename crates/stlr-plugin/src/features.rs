@@ -923,8 +923,14 @@ fn countersink(ctx: &Context, c: P2, level: f64, down: bool, r: f64) -> Option<f
     (depth > tol && sloped >= 0.8 * cone).then_some(crate::rebuild::round_len(profile::snap(2.0 * top, 1e-3)))
 }
 
-/// Hole features for each group, with their patterns.
+/// A hole group's radius, counterbore, depth and countersink.
+type HoleSizes = (f64, Option<(f64, f64)>, Option<f64>, Option<f64>);
+
+/// Hole features for each group, with their patterns. Groups of equal holes share their sizes.
 pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
+    // The sizes of each group made, and its parameters as SolidCraft names them: an equal group
+    // after it (another ring of the same holes) uses the same ones.
+    let mut sized: Vec<(HoleSizes, Vec<(String, String)>)> = Vec::new();
     for (k, g) in groups.iter().enumerate() {
         let n = k + 1;
         // A degenerate circle (a sliver cut through a corner) is no hole; SolidCraft would refuse it.
@@ -951,7 +957,15 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         if let Some((cb_r, cb_depth)) = g.cb {
             declared.extend([p("cb_diameter", 2.0 * cb_r, "hole.counterbore_diameter"), p("cb_depth", cb_depth, "hole.counterbore_depth")]);
         }
-        let named = |what: &str| Size::Expr(param_name(&format!("hole_{n}_{what}")));
+        let sizes: HoleSizes = (g.r, g.cb, g.depth, cs);
+        let shared = sized.iter().find(|(s, _)| *s == sizes).map(|(_, names)| names.clone());
+        if shared.is_some() {
+            declared.clear();
+        }
+        let named = |what: &str| {
+            let of = shared.iter().flatten().find(|(w, _)| w == what).map(|(_, name)| name.clone());
+            Size::Expr(of.unwrap_or_else(|| param_name(&format!("hole_{n}_{what}"))))
+        };
         // Where the holes start: the pattern's seed, or each hole; the face they start on faces
         // against the drill, and holes in no pattern are sketched on it.
         let (at, pattern, face) = match &g.pattern {
@@ -991,9 +1005,15 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             face,
         };
         let id = format!("Hole {n}");
+        let named_before = params.1.names.len();
         let made = builder::run(params, body, Feature { name: None, ..feature(&id, Op::Hole(hole)) }, declared)?;
         match made {
             Outcome::Made(done) => {
+                if shared.is_none() {
+                    let prefix = format!("hole_{n}_");
+                    let own = &params.1.names[named_before..];
+                    sized.push((sizes, own.iter().filter_map(|(from, to)| Some((from.strip_prefix(&prefix)?.to_string(), to.clone()))).collect()));
+                }
                 features.push(json!({"feature": done.features[0], "kind": if g.cb.is_some() { "counterbored hole" } else if cs.is_some() { "countersunk hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
                 if let Some(copies) = done.features.get(1) {
                     let kind = if matches!(g.pattern, Pattern::Circular { .. }) { "circular pattern" } else { "rectangular pattern" };
