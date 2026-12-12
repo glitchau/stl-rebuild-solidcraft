@@ -336,7 +336,8 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
-    sketch.finish_counted()
+    // It meets faces that are there already: 0.01 mm off them, SolidCraft refuses the feature.
+    sketch.finish_counted(params.1.tolerance, true)
 }
 
 /// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
@@ -503,7 +504,9 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
-    let (id, dof, profiles) = sketch.finish_counted()?;
+    // The routes stack many outlines that touch: 0.01 mm apart, they made the user's 18 DP and
+    // perno stond worse. Only the designer tree's points may move.
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.name_holes)?;
     Ok((id, dof, profiles, same_way))
 }
 
@@ -1023,7 +1026,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
-        let (sketch_id, _) = sketch.finish()?;
+        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.name_holes)?;
         cmd["sketch"] = sketch_id;
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?

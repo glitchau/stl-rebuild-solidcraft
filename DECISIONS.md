@@ -560,3 +560,13 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* leave the levels as read, and type only the outlines.
     - **A trim's region is tested by a point inside it** where its outline chains, not by its centroid: a bent region's centroid can lie outside it.
     - **No region is cut that is larger than the whole difference of the two outlines.** Where that difference can't be worked out exactly, it is sampled on a grid. Without this, 18 DP's first Z trim cut an L-shaped wall (2,200 mm³ instead of 300).
+
+229. **Dimensions that follow from others are round too, where the sketch takes it (issue #15; plugin 0.17.4).** *(2026-12-12)*
+    - Auto-constrain picks what to dimension. Some of what it picks is long though the points are round: the length of a slanted line, or of a line that ends on an arc.
+    - **What is round is dimensioned first,** in a sketch where auto-constrain alone leaves something long: radii, centres, the run and rise of slanted lines, then corners. Auto-constrain does the rest. The choice with fewer long dimensions stays.
+      - *Else:* always dimension this way. Sketches that were fine would lose the plain lengths a person gives them.
+    - **A dimension that is still long takes its value at two decimal places,** and SolidCraft solves the sketch again with its constraints kept.
+      - **Only in the designer tree.** In the routes' trees no point moves, and a dimension that is still long stays. Their slabs and trims touch each other, and moved by up to 0.01 mm they made three of the user's STLs fit worse: 18 DP went from 6.1% to 7.4% off, second_box from 7.3% to 8.5%, perno stond from 3.9% to 4.4%.
+        - *Else:* round them there too. Long dimensions on the user board would fall to 22%, not 46%.
+      - No point may move more than 0.2 of the tolerance (0.01 mm), and no round coordinate may move off its number. Without the second rule, the gusset's slanted edge at 42.43 put a corner at 40.005, and the dome of golden domed-knob left its axis.
+      - Each group of up to 16 is tried in a copy of the design first (`inspect.parameter_variants`). About one sketch in ten has a group that conflicts with its constraints, and a refused `parameters.change` would end the run. A group that fails is halved; at most 30 groups are tried in a sketch.
