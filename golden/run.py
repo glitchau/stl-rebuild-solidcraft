@@ -415,10 +415,11 @@ def gates_summary(results):
     ]
 
 
-# The tiers of the golden set (golden/README.md): small parts, blends, feature types, and the
-# hydroponic system's complex parts (decision 215).
+# The tiers of the golden set (golden/README.md): small parts, blends, feature types, the hydroponic
+# system's complex parts (decision 215), and repeated features in several patterns (issue #16).
 TIERS = (("A", 1, 60, "small parts"), ("B", 61, 80, "blends"), ("C", 81, 96, "feature types"),
-         ("D", 97, None, "hydroponic system, complex parts"))
+         ("D", 97, 108, "hydroponic system, complex parts"),
+         ("E", 109, None, "repeated features in several patterns"))
 
 
 def tier_of(name):
