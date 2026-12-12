@@ -849,7 +849,9 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
     }
     // Holes in no one pattern are a feature for each ring they make, and one for the rest.
-    let hole_groups: Vec<Vec<usize>> = hole_groups.into_iter().flat_map(|grp| by_ring(all, grp, snap_tol)).collect();
+    // The rings of one group (its place in `hole_groups`) are the same size, and share it.
+    let hole_groups: Vec<(usize, Vec<usize>)> = hole_groups.into_iter().enumerate().flat_map(|(k, grp)| by_ring(all, grp, snap_tol).into_iter().map(move |g| (k, g))).collect();
+    let mut hole_sizes: HashMap<usize, HoleSizes> = HashMap::new();
 
     for &i in &order {
         let c = &all[i];
@@ -1085,23 +1087,26 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
             }
             Shape::Hole(_) => {
                 // Each group once, at its first hole.
-                let Some(grp) = hole_groups.iter().find(|g| g[0] == i) else { continue };
+                let Some((same, grp)) = hole_groups.iter().find(|(_, g)| g[0] == i) else { continue };
                 let holes: Vec<&crate::recognise::HoleShape> = grp.iter().filter_map(|&j| if let Shape::Hole(h) = &all[j].shape { Some(h) } else { None }).collect();
                 let h0 = holes[0];
                 let k = counts.entry("hole").or_default();
                 *k += 1;
                 let label = if grp.len() > 1 { format!("Holes {k}") } else { format!("Hole {k}") };
                 let key = format!("hole_{k}");
-                let dia = add_param(&mut params, format!("{key}_diameter"), snap(h0.diameter, snap_tol), "hole.diameter", Unit::Mm);
-                let depth = h0.depth.map(|d| Size::Expr(add_param(&mut params, format!("{key}_depth"), snap(d, snap_tol), "hole.depth", Unit::Mm)));
-                let counterbore = h0.counterbore.map(|(d, t)| program::Counterbore {
-                    diameter: Size::Expr(add_param(&mut params, format!("{key}_counterbore_diameter"), snap(d, snap_tol), "hole.counterbore", Unit::Mm)),
-                    depth: Size::Expr(add_param(&mut params, format!("{key}_counterbore_depth"), snap(t, snap_tol), "hole.counterbore", Unit::Mm)),
-                });
-                let countersink = h0.countersink.map(|(d, a)| program::Countersink {
-                    diameter: Size::Expr(add_param(&mut params, format!("{key}_countersink_diameter"), snap(d, snap_tol), "hole.countersink", Unit::Mm)),
-                    angle: Size::Number(profile::snap_steps(a, 0.5, &[1.0])),
-                });
+                let (dia, depth, counterbore, countersink) = hole_sizes.entry(*same).or_insert_with(|| {
+                    let dia = add_param(&mut params, format!("{key}_diameter"), snap(h0.diameter, snap_tol), "hole.diameter", Unit::Mm);
+                    let depth = h0.depth.map(|d| Size::Expr(add_param(&mut params, format!("{key}_depth"), snap(d, snap_tol), "hole.depth", Unit::Mm)));
+                    let counterbore = h0.counterbore.map(|(d, t)| program::Counterbore {
+                        diameter: Size::Expr(add_param(&mut params, format!("{key}_counterbore_diameter"), snap(d, snap_tol), "hole.counterbore", Unit::Mm)),
+                        depth: Size::Expr(add_param(&mut params, format!("{key}_counterbore_depth"), snap(t, snap_tol), "hole.counterbore", Unit::Mm)),
+                    });
+                    let countersink = h0.countersink.map(|(d, a)| program::Countersink {
+                        diameter: Size::Expr(add_param(&mut params, format!("{key}_countersink_diameter"), snap(d, snap_tol), "hole.countersink", Unit::Mm)),
+                        angle: Size::Number(profile::snap_steps(a, 0.5, &[1.0])),
+                    });
+                    (dia, depth, counterbore, countersink)
+                }).clone();
                 let tip_angle = h0.tip_angle.map(|a| Size::Number(profile::snap_steps(a, 0.5, &[1.0])));
                 let points: Vec<V3> = holes.iter().map(|h| h.at.map(round6)).collect();
                 let (at, pattern) = pattern_of(&points, h0.into, snap_tol, true, &mut |name, v| if name == "angle" { add_param(&mut params, format!("{key}_{name}"), v, "pattern.angle", Unit::Deg) } else { add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm) });
@@ -1444,6 +1449,9 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
     }
     (points.to_vec(), None)
 }
+
+/// A hole feature's diameter (its parameter), depth, counterbore and countersink.
+type HoleSizes = (String, Option<Size>, Option<program::Counterbore>, Option<program::Countersink>);
 
 /// A group of equal holes that makes no one pattern, as a group for each ring in it and one for
 /// the rest (issue #16); any other group as it is.

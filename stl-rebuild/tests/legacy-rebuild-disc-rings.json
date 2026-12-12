@@ -28,6 +28,10 @@
           }
         },
         "sketches": "constrained",
+        "parameters": [
+          { "name": "base_height" },
+          { "name": "hole_1_diameter" }
+        ],
         "features": [
           {
             "feature": "Base",

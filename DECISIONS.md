@@ -585,3 +585,10 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **The rings must take in at least two thirds of the group.** Four holes of an uneven field can be evenly round its middle by chance, and one pattern among many loose points reads worse than points alone.
       - *Else:* pattern any ring found. A 4 × 4 grid that lacks a hole would become one ring of four and eleven points.
     - **Rows are not split out.** No part is known that needs it.
+
+232. **Rings of one size share their sizes (issue #16; plugin 0.17.6).** *(2026-12-13)*
+    - Each ring split from one group had a diameter parameter of its own, so a person had to change three numbers to resize HYDRO_6_1's holes. Its rings now use one diameter, with one depth, counterbore and countersink where they have them.
+    - **In the designer tree and for `build`, a parameter that several features use is added once.** The builder used to copy it as `_2`, `_3`, for every later feature. This also covers a Fillet or Chamfer made edge by edge, whose edges now share one radius.
+    - **The routes share only between equal groups of one side.** They use a name again for another size, such as each side's `hole_1_diameter`.
+      - *Else:* share by name there too. A side's holes would take another side's diameter.
+    - **Holes that only happen to be equal keep their own sizes,** such as a blind hole and a through hole of one diameter. Nothing says they should change together.

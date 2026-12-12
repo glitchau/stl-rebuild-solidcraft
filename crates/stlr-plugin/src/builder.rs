@@ -46,13 +46,17 @@ pub struct Log {
     pub tolerance: f64,
     /// The STL's body in the design, whose sections a section sketch fits.
     pub reference: String,
-    /// Holes take their Program names (the designer pipeline; the old routes rename their own).
-    pub name_holes: bool,
+    /// The features are all of one Program (the designer pipeline): holes take their Program
+    /// names, and a parameter several features use is added once. The old routes rename their
+    /// own, and use a name again for another size (each side's `hole_1_diameter`).
+    pub one_program: bool,
+    /// The parameters of the features made: each one's name in the Program, and in SolidCraft.
+    pub names: Vec<(String, String)>,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), name_holes: false }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, names: Vec::new() }
     }
 }
 
@@ -66,6 +70,7 @@ pub struct Mark {
     features: usize,
     declared: usize,
     made: usize,
+    names: usize,
 }
 
 impl Params {
@@ -101,7 +106,7 @@ impl Params {
     }
 
     pub fn mark(&self) -> Mark {
-        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len() }
+        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len(), names: self.1.names.len() }
     }
 
     /// Back to `mark`, once the design itself has gone back (`edit.restore_checkpoint`): the
@@ -111,6 +116,7 @@ impl Params {
         self.1.program.features.truncate(mark.features);
         self.1.program.parameters.truncate(mark.declared);
         self.1.made.truncate(mark.made);
+        self.1.names.truncate(mark.names);
     }
 }
 
@@ -295,9 +301,11 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
 /// id of its own), and which SolidCraft features (`made`) and parameters (its own, and `extra`
 /// the builder added for it) came from it.
 fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Value>, extra: Vec<String>) {
+    params.1.names.extend(sizes.added.iter().cloned());
+    let names = if params.1.one_program { &params.1.names } else { &sizes.added };
     for size in feature.sizes_mut() {
         if let Size::Expr(e) = size {
-            for (from, to) in sizes.added.iter().filter(|(f, t)| f != t) {
+            for (from, to) in names.iter().filter(|(f, t)| f != t) {
                 *e = program::rename(e, from, to);
             }
         }
@@ -424,7 +432,9 @@ impl Sizes {
         };
         let mut out = e.clone();
         for w in program::words(e) {
-            let to = match self.added.iter().find(|(f, _)| f == w) {
+            // Added by this feature, or by an earlier one of the same Program.
+            let earlier = if params.1.one_program { &params.1.names[..] } else { &[] };
+            let to = match self.added.iter().chain(earlier).find(|(f, _)| f == w) {
                 Some((_, t)) => t.clone(),
                 None => match self.declared.iter().find(|p| p.name == w) {
                     Some(p) => {
@@ -506,7 +516,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     }
     // The routes stack many outlines that touch: 0.01 mm apart, they made the user's 18 DP and
     // perno stond worse. Only the designer tree's points may move.
-    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.name_holes)?;
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
     Ok((id, dof, profiles, same_way))
 }
 
@@ -1026,7 +1036,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
-        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.name_holes)?;
+        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
         cmd["sketch"] = sketch_id;
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?
@@ -1034,7 +1044,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     // Named as the Program names it (`solid.hole` takes no name).
     let label = f.name.clone().unwrap_or_else(|| f.id.clone());
     let made = match made["name"].as_str() {
-        Some(old) if old != label && params.1.name_holes => {
+        Some(old) if old != label && params.1.one_program => {
             step("timeline.rename", json!({"feature": old, "name": label}))?;
             json!({"name": label})
         }
@@ -1044,7 +1054,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     match &h.pattern {
         Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 }) => {
             let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?});
-            if params.1.name_holes {
+            if params.1.one_program {
                 args["name"] = json!(format!("{label} pattern"));
             }
             if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
@@ -1104,6 +1114,22 @@ mod tests {
         // A spacing with no value to read: the seeds alone.
         let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
+    }
+
+    #[test]
+    fn a_parameter_of_an_earlier_feature_is_used_again_in_one_program() {
+        let mut params = Params::new("Part", 0.01);
+        params.1.one_program = true;
+        params.1.names.push(("hole_1_diameter".into(), "hole_1_diameter_2".into()));
+        let declared = vec![Parameter { name: "hole_1_diameter".into(), value: 3.0, role: String::new(), comment: String::new(), unit: Unit::Mm }];
+        let mut sizes = Sizes { declared, added: Vec::new() };
+        // Nothing is added: the host (there is none in a test) isn't asked.
+        assert_eq!(sizes.get(&mut params, &"hole_1_diameter / 2".into()), Ok(json!("hole_1_diameter_2 / 2")));
+        assert!(sizes.added.is_empty() && params.0.is_empty(), "so a refused feature takes nothing away from the first");
+        // Going back to before the first feature forgets it.
+        let mark = Params::new("Part", 0.01).mark();
+        params.restore(mark);
+        assert!(params.1.names.is_empty());
     }
 
     #[test]
