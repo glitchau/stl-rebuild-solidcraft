@@ -630,3 +630,13 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - G1 86 to 87 of 103; G2 0.909 to 0.917 (tier D 0.609 to 0.676); G4 90 to 91; G5 65.6% to 65.9%.
       - Tier D keeps 7 designer trees, from 6.
     - **G7 loses the tower segment** (99 to 98 of 103). Its shell's face picks stay fixed points when a branch's height moves 10%: SolidCraft #28744, fixed upstream after 0.59.0, which holds the five shelled goldens (decision 221). The tower is not put on hold: it doesn't match the original anyway, and a hold would hide this gain from the gates. When a release has the fix, its flex test should pass.
+
+235. **T3, part 4c: equal branches evenly round an axis are one branch and a circular pattern (plugin 0.20.0).** *(2026-12-16)*
+    - **Before,** each branch was a feature of its own: the tower segment's four ports were `Branch 1` to `Branch 4`, each with its own height, and a person had to change four numbers to change one port.
+    - **The rule** (`branch_ring` in `assemble.rs`): a branch, and every other branch that is it turned about one axis, become one branch and a circular pattern when they lie evenly round a full turn. "Turned" means the same kind, taper, profile and levels, ends and centres within 0.2 of the tolerance (at least 0.001 mm).
+    - **The axes tried, in order:** the base revolve's axis, then the axis finder's (part 3), largest area first. A prism within about 25° of the axis is along it, not round it.
+    - **Two branches round an axis make a pattern too,** half a turn apart. Two parallel prisms share one sketch (decision 189), but two branches have no plane in common.
+      - *Else:* leave two branches as two features. A person sizes both at once.
+    - **Only a full turn.** Branches over part of a turn stay separate: no golden or user STL has them.
+      - *Else:* pattern over an angle, as holes do (decision 198).
+    - **No new proposal:** the tree and its fit are the same; only its features change. The tester is not run again.

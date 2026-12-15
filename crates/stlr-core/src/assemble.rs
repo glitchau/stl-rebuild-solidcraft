@@ -859,6 +859,28 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
         patterns.push((members[k], members.clone(), named_pattern(pattern, &spacing)));
     }
+    // Equal branches turned about an axis (the base's, then the axis finder's, largest first): the
+    // first and a circular pattern of it (decision 235).
+    let branch = |j: usize| -> Option<&crate::recognise::Prism> {
+        match &all[j].shape {
+            Shape::Prism(p) if all[j].kind == Kind::Prism && p.adds && order.first() != Some(&j) => Some(p),
+            _ => None,
+        }
+    };
+    let free = |j: usize, patterns: &[(usize, Vec<usize>, Pattern)]| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
+    if order.iter().filter(|&&j| branch(j).is_some()).count() >= 2 {
+        let base_line = order.first().and_then(|&b| if let Shape::Revolve(r) = &all[b].shape { Some((r.origin, r.dir)) } else { None });
+        let lines: Vec<(V3, V3)> = base_line.into_iter().chain(crate::axes::axes(part.model, part.tol).into_iter().map(|a| (a.origin, a.dir))).collect();
+        let eps = (0.2 * part.tol).max(1e-3);
+        for &i in &order {
+            let Some(p) = branch(i).filter(|_| free(i, &patterns)) else { continue };
+            let others: Vec<(usize, &crate::recognise::Prism)> = order.iter().filter(|&&j| j != i && free(j, &patterns)).filter_map(|&j| branch(j).map(|q| (j, q))).collect();
+            if let Some((members, axis)) = branch_ring((i, p), &others, &lines, eps) {
+                let count = members.len() as u32;
+                patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
+            }
+        }
+    }
 
     // Blends whose supports are both explained, as Fillet and Chamfer features: one per kind and
     // size at each level (a blend on another blend's face comes after it).
@@ -1438,6 +1460,79 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
         }
 }
 
+/// The turn (radians) about the line through `o` along unit `d` that makes prism `p` into `q`,
+/// where one does: the same kind, profile and levels, turned. Ends, centres and levels within `eps`.
+fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3, d: V3, eps: f64) -> Option<f64> {
+    let close = |x: f64, y: f64| (x - y).abs() <= eps;
+    if p.adds != q.adds
+        || (p.taper - q.taper).abs() > 1e-6
+        || (p.towards - q.towards).abs() > 1e-9
+        || !p.islands.is_empty()
+        || !q.islands.is_empty()
+        || p.outer.segs.len() != q.outer.segs.len()
+    {
+        return None;
+    }
+    // The normals' parts across the axis, and the turn from one to the other.
+    let across = |n: V3| geom::sub(n, geom::scale(d, geom::dot(n, d)));
+    let (a, b) = (across(p.frame.normal), across(q.frame.normal));
+    if geom::norm(a) < 0.1 || !close(geom::dot(p.frame.normal, d), geom::dot(q.frame.normal, d)) {
+        return None;
+    }
+    let angle = geom::dot(geom::cross(a, b), d).atan2(geom::dot(a, b));
+    let turn = |x: V3| crate::evaluate::rotate(x, o, d, angle);
+    if geom::dot(crate::evaluate::rotate(p.frame.normal, [0.0; 3], d, angle), q.frame.normal) < 1.0 - 1e-6 {
+        return None;
+    }
+    // Its levels, turned, along the other's normal.
+    let level = |h: f64| geom::dot(turn(p.frame.to3([0.0, 0.0], h)), q.frame.normal);
+    let levels = close(level(p.sketch), q.sketch)
+        && match (p.to, q.to) {
+            (Some(x), Some(y)) => close(level(x), y),
+            (None, None) => true,
+            _ => false,
+        };
+    if !levels {
+        return None;
+    }
+    let m = |v: [f64; 2]| q.frame.to2(turn(p.frame.to3(v, p.sketch)));
+    let turned = Loop {
+        segs: p
+            .outer
+            .segs
+            .iter()
+            .map(|s| match s {
+                Seg::Line { a, b } => Seg::Line { a: m(*a), b: m(*b) },
+                Seg::Arc { c, r, a, b, ccw } => Seg::Arc { c: m(*c), r: *r, a: m(*a), b: m(*b), ccw: *ccw },
+                Seg::Circle { c, r } => Seg::Circle { c: m(*c), r: *r },
+            })
+            .collect(),
+    };
+    same_loop_within(&turned, &q.outer, eps).then_some(angle)
+}
+
+/// Equal branches evenly round a full turn of one of `lines` (a point and a unit direction), tried
+/// in order: the members, `seed` first, and the axis (decision 235). `None` when no line has two.
+fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate::recognise::Prism)], lines: &[(V3, V3)], eps: f64) -> Option<(Vec<usize>, program::Axis)> {
+    for &(o, d) in lines {
+        // A prism along the line is no branch round it.
+        if geom::dot(seed.1.frame.normal, d).abs() > BRANCH_COS {
+            continue;
+        }
+        let mut ring: Vec<(f64, usize)> = vec![(0.0, seed.0)];
+        ring.extend(others.iter().filter_map(|&(j, q)| turn_between(seed.1, q, o, d, eps).map(|a| (a.rem_euclid(std::f64::consts::TAU), j))));
+        if ring.len() < 2 {
+            continue;
+        }
+        ring.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let step = std::f64::consts::TAU / ring.len() as f64;
+        if ring.iter().enumerate().all(|(k, (a, _))| (a - step * k as f64).abs() < 1e-3) {
+            return Some((ring.into_iter().map(|(_, j)| j).collect(), program::Axis { origin: o.map(round6), dir: d.map(round6) }));
+        }
+    }
+    None
+}
+
 /// A prism's reference point in the world: its profile's mean corner (or centre) at its sketch.
 fn reference(p: &crate::recognise::Prism) -> V3 {
     let pts: Vec<[f64; 2]> = p.outer.segs.iter().map(|s| match s {
@@ -1704,6 +1799,49 @@ mod tests {
             prog.features.push(feat("Shell", Op::Shell(program::Shelled { faces: vec![[40.0, 75.0, 0.0]], thickness: Size::Number(2.5) })));
         }
         Tree { program: prog, gaps: Vec::new(), explained: 1.0, kinds: Vec::new() }
+    }
+
+    /// A round port of radius `r` on a tube about Y, rising at 45° and turned `deg` about Y, its
+    /// sketch 50 mm out along its own axis and its end at 113.
+    fn port(deg: f64, r: f64) -> crate::recognise::Prism {
+        let normal = crate::evaluate::rotate([0.0, 0.5f64.sqrt(), 0.5f64.sqrt()], [0.0; 3], [0.0, 1.0, 0.0], deg.to_radians());
+        crate::recognise::Prism {
+            frame: crate::recognise::Frame::along(normal),
+            outer: Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r }] },
+            islands: Vec::new(),
+            sketch: 50.0,
+            to: Some(113.0),
+            towards: 1.0,
+            adds: true,
+            face_point: None,
+            taper: 0.0,
+        }
+    }
+
+    const Y_AXIS: [(V3, V3); 1] = [([0.0; 3], [0.0, 1.0, 0.0])];
+
+    #[test]
+    fn equal_branches_evenly_round_an_axis_are_one_ring() {
+        let ports: Vec<_> = [0.0, 90.0, 180.0, 270.0].iter().map(|&a| port(a, 20.0)).collect();
+        let others: Vec<_> = (1..4).map(|k| (k, &ports[k])).collect();
+        let (members, axis) = branch_ring((0, &ports[0]), &others, &Y_AXIS, 1e-3).expect("a ring");
+        assert_eq!(members.len(), 4);
+        assert_eq!(members[0], 0);
+        assert_eq!(axis.dir, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn uneven_or_unequal_branches_are_no_ring() {
+        // Four turned unevenly, then three of one size and one wider.
+        let uneven: Vec<_> = [0.0, 90.0, 150.0, 270.0].iter().map(|&a| port(a, 20.0)).collect();
+        let others: Vec<_> = (1..4).map(|k| (k, &uneven[k])).collect();
+        assert!(branch_ring((0, &uneven[0]), &others, &Y_AXIS, 1e-3).is_none());
+        let sizes: Vec<_> = [(0.0, 20.0), (90.0, 20.0), (180.0, 20.0), (270.0, 25.0)].iter().map(|&(a, r)| port(a, r)).collect();
+        let others: Vec<_> = (1..4).map(|k| (k, &sizes[k])).collect();
+        assert!(branch_ring((0, &sizes[0]), &others, &Y_AXIS, 1e-3).is_none());
+        // A port along the axis is no branch round it.
+        let along = crate::recognise::Prism { frame: crate::recognise::Frame::along([0.0, 1.0, 0.0]), ..port(0.0, 20.0) };
+        assert!(branch_ring((0, &along), &[], &Y_AXIS, 1e-3).is_none());
     }
 
     #[test]
