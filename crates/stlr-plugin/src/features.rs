@@ -375,18 +375,12 @@ impl Sketch {
         flush(&mut run)
     }
 
-    /// Constrain from the origin, close the sketch; the degrees of freedom left.
-    pub fn finish(self) -> Result<(Value, i64), String> {
-        let (id, dof, _) = self.finish_counted()?;
-        Ok((id, dof))
-    }
-
-    /// As [`Sketch::finish`], also saying how many closed profiles the sketch has: a feature
-    /// on a sketch with none is refused, and a refused command ends the run.
-    pub fn finish_counted(self) -> Result<(Value, i64, u64), String> {
-        let dof = step("sketch.auto_constrain_from_datum", json!({}))?["dof"].as_i64().unwrap_or(-1);
-        let finished = step("sketch.finish", json!({}))?;
-        Ok((self.id, dof, finished["profiles"].as_u64().unwrap_or(0)))
+    /// Constrain from the origin and close the sketch ([`crate::dimensions::finish`], at the STL's
+    /// `tolerance`, its points kept `still` or not): its id, the degrees of freedom left, and how many closed profiles it has. A
+    /// feature on a sketch with none is refused, and a refused command ends the run.
+    pub fn finish_counted(self, tolerance: f64, still: bool) -> Result<(Value, i64, u64), String> {
+        let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
+        Ok((self.id, dof, profiles))
     }
 }
 
@@ -444,7 +438,7 @@ pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
 /// (`up`) or against it, with the STL's face there (if it has one) to sketch on.
 fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::Sketch {
     let pr = ctx.prism;
-    let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
+    let tol = (0.2 * ctx.settings.tolerance).max(1e-4);
     let face = prism::cap_point(ctx.mesh, pr.direction.d, level, up, tol);
     // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
     // and their arcs turn the other way.
@@ -929,8 +923,14 @@ fn countersink(ctx: &Context, c: P2, level: f64, down: bool, r: f64) -> Option<f
     (depth > tol && sloped >= 0.8 * cone).then_some(crate::rebuild::round_len(profile::snap(2.0 * top, 1e-3)))
 }
 
-/// Hole features for each group, with their patterns.
+/// A hole group's radius, counterbore, depth and countersink.
+type HoleSizes = (f64, Option<(f64, f64)>, Option<f64>, Option<f64>);
+
+/// Hole features for each group, with their patterns. Groups of equal holes share their sizes.
 pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Params, body: &str, features: &mut Vec<Value>) -> Result<(), String> {
+    // The sizes of each group made, and its parameters as SolidCraft names them: an equal group
+    // after it (another ring of the same holes) uses the same ones.
+    let mut sized: Vec<(HoleSizes, Vec<(String, String)>)> = Vec::new();
     for (k, g) in groups.iter().enumerate() {
         let n = k + 1;
         // A degenerate circle (a sliver cut through a corner) is no hole; SolidCraft would refuse it.
@@ -957,7 +957,15 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
         if let Some((cb_r, cb_depth)) = g.cb {
             declared.extend([p("cb_diameter", 2.0 * cb_r, "hole.counterbore_diameter"), p("cb_depth", cb_depth, "hole.counterbore_depth")]);
         }
-        let named = |what: &str| Size::Expr(param_name(&format!("hole_{n}_{what}")));
+        let sizes: HoleSizes = (g.r, g.cb, g.depth, cs);
+        let shared = sized.iter().find(|(s, _)| *s == sizes).map(|(_, names)| names.clone());
+        if shared.is_some() {
+            declared.clear();
+        }
+        let named = |what: &str| {
+            let of = shared.iter().flatten().find(|(w, _)| w == what).map(|(_, name)| name.clone());
+            Size::Expr(of.unwrap_or_else(|| param_name(&format!("hole_{n}_{what}"))))
+        };
         // Where the holes start: the pattern's seed, or each hole; the face they start on faces
         // against the drill, and holes in no pattern are sketched on it.
         let (at, pattern, face) = match &g.pattern {
@@ -980,7 +988,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
             Pattern::Points if g.centers.len() == 1 => (vec![world(ctx, g.centers[0], g.level)], None, None),
             Pattern::Points => {
-                let tol = (0.1 * ctx.settings.tolerance).max(1e-4);
+                let tol = (0.2 * ctx.settings.tolerance).max(1e-4);
                 (g.centers.iter().map(|c| world(ctx, *c, g.level)).collect(), None, prism::cap_point(ctx.mesh, d, g.level, g.down, tol))
             }
         };
@@ -997,9 +1005,15 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             face,
         };
         let id = format!("Hole {n}");
+        let named_before = params.1.names.len();
         let made = builder::run(params, body, Feature { name: None, ..feature(&id, Op::Hole(hole)) }, declared)?;
         match made {
             Outcome::Made(done) => {
+                if shared.is_none() {
+                    let prefix = format!("hole_{n}_");
+                    let own = &params.1.names[named_before..];
+                    sized.push((sizes, own.iter().filter_map(|(from, to)| Some((from.strip_prefix(&prefix)?.to_string(), to.clone()))).collect()));
+                }
                 features.push(json!({"feature": done.features[0], "kind": if g.cb.is_some() { "counterbored hole" } else if cs.is_some() { "countersunk hole" } else { "hole" }, "diameter_mm": round_len(2.0 * g.r), "depth_mm": g.depth.map(round_len), "count": g.centers.len()}));
                 if let Some(copies) = done.features.get(1) {
                     let kind = if matches!(g.pattern, Pattern::Circular { .. }) { "circular pattern" } else { "rectangular pattern" };

@@ -287,9 +287,10 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
         let moves = options.moves.max(band);
         let Some(snapped) = profile::snap_loop(&sharp, options.snap, moves, positions).or_else(|| profile::snap_loop(&sharp, 0.0, moves, positions)) else {
             // Keep the loop as read, rounded corners and all.
-            loops.push(lp.clone());
+            loops.push(profile::typed_loop(lp, options.snap, moves));
             continue;
         };
+        let snapped = profile::typed_loop(&snapped, options.snap, moves);
         let joints: Vec<P2> = snapped.segs.iter().map(profile::Seg::end).collect();
         for f in found {
             let corner = joints
@@ -408,8 +409,10 @@ fn bridge(ctx: &Context, sections: &[recipe::SlabSection], half: &[Loop], f: &Fr
             continue;
         }
         let name = format!("Bridge {}", made.len() + 1);
+        // Typed as the profile is, so its walls lie on the revolve's.
+        let loops: Vec<Loop> = sec.loops.iter().map(|l| profile::typed_loop(l, f.options.snap, f.options.moves)).collect();
         let op = program::Op::Extrude {
-            sketch: features::plan_sketch_on(ctx, &sec.loops, 0.5 * (sec.from + sec.to)),
+            sketch: features::plan_sketch_on(ctx, &loops, 0.5 * (sec.from + sec.to)),
             extent: program::Extent { distance: Some(crate::rebuild::round_len(sec.to - sec.from).into()), direction: program::ExtentDirection::Symmetric, ..Default::default() },
             operation: program::Operation::Join,
         };
@@ -532,6 +535,7 @@ fn build_lugs(
                     let (blo, bhi) = hs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, z), h| (a.min(h), z.max(h)));
                     at_height |= bhi >= lo - band && blo <= hi + band;
                     if let Some(b) = profile::snap_loop(&b, options.snap, options.moves.max(band), true).or_else(|| profile::snap_loop(&b, 0.0, options.moves.max(band), false)) {
+                        let b = profile::typed_loop(&b, options.snap, options.moves.max(band));
                         let seen = chosen.iter().flat_map(|(_, bs)| bs.iter()).any(|x| x.same(&b, band.max(options.same)));
                         if !seen {
                             bumps.push(b);

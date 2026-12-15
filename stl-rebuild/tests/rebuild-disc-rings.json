@@ -1,0 +1,64 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "disc-rings.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "parameters": [
+          { "name": "base_diameter" },
+          { "name": "base_height" },
+          { "name": "hole_1_diameter" }
+        ],
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Holes 1",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 1 pattern",
+            "kind": "pattern"
+          },
+          {
+            "feature": "Holes 2",
+            "kind": "hole"
+          },
+          {
+            "feature": "Holes 2 pattern",
+            "kind": "pattern"
+          },
+          {
+            "feature": "Hole 3",
+            "kind": "hole"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 11144.7999
+          }
+        }
+      }
+    },
+    "tolerance": 0.05
+  }
+}

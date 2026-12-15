@@ -12,6 +12,7 @@ import argparse
 import concurrent.futures
 import csv
 import datetime
+import importlib.util
 import json
 import os
 import subprocess
@@ -35,7 +36,13 @@ FIELDS = [
     # and any question it would ask.
     "route", "designer_off_percent", "routes_off_percent", "both_surface_off_share", "both_volume_off_share",
     "explained_share", "gaps", "gap_area_mm2", "kinds", "questions",
+    # The sketch dimensions, and those with more than 2 decimal places (tools/long_dims.py).
+    "sketch_dims", "long_dims",
 ]
+
+_spec = importlib.util.spec_from_file_location("long_dims", os.path.join(HERE, "long_dims.py"))
+long_dims = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(long_dims)
 
 
 def main():
@@ -121,6 +128,10 @@ def main():
                            gap_area_mm2=round(sum(g.get("area_mm2", 0) for g in gaps), 1),
                            kinds="; ".join(f"{v} {k}" for k, v in kinds.items()),
                            questions=1 if (r.get("choices") or {}).get("person_needed") else 0)
+                design = os.path.join(runs, f"{name}.sc")
+                if os.path.exists(design):
+                    dims = long_dims.count(design)
+                    row.update(sketch_dims=dims["total"], long_dims=len(dims["long"]))
             return row
 
         # Rows are written as each STL finishes (in the order given), so a long run keeps its
@@ -134,6 +145,7 @@ def main():
                   f"{row['regions']} regions"
                   + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
                   + (f", {100 * row['both_surface_off_share']:.2f}% off by test points" if row["both_surface_off_share"] != "" else "")
+                  + (f", {row['long_dims']} of {row['sketch_dims']} dimensions long" if row["sketch_dims"] != "" else "")
                   + f", {row['seconds']} s {row['error']}")
         pool.shutdown()
 

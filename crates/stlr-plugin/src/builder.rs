@@ -46,13 +46,17 @@ pub struct Log {
     pub tolerance: f64,
     /// The STL's body in the design, whose sections a section sketch fits.
     pub reference: String,
-    /// Holes take their Program names (the designer pipeline; the old routes rename their own).
-    pub name_holes: bool,
+    /// The features are all of one Program (the designer pipeline): holes take their Program
+    /// names, and a parameter several features use is added once. The old routes rename their
+    /// own, and use a name again for another size (each side's `hole_1_diameter`).
+    pub one_program: bool,
+    /// The parameters of the features made: each one's name in the Program, and in SolidCraft.
+    pub names: Vec<(String, String)>,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), name_holes: false }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, names: Vec::new() }
     }
 }
 
@@ -66,6 +70,7 @@ pub struct Mark {
     features: usize,
     declared: usize,
     made: usize,
+    names: usize,
 }
 
 impl Params {
@@ -101,7 +106,7 @@ impl Params {
     }
 
     pub fn mark(&self) -> Mark {
-        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len() }
+        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len(), names: self.1.names.len() }
     }
 
     /// Back to `mark`, once the design itself has gone back (`edit.restore_checkpoint`): the
@@ -111,6 +116,7 @@ impl Params {
         self.1.program.features.truncate(mark.features);
         self.1.program.parameters.truncate(mark.declared);
         self.1.made.truncate(mark.made);
+        self.1.names.truncate(mark.names);
     }
 }
 
@@ -295,9 +301,11 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
 /// id of its own), and which SolidCraft features (`made`) and parameters (its own, and `extra`
 /// the builder added for it) came from it.
 fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Value>, extra: Vec<String>) {
+    params.1.names.extend(sizes.added.iter().cloned());
+    let names = if params.1.one_program { &params.1.names } else { &sizes.added };
     for size in feature.sizes_mut() {
         if let Size::Expr(e) = size {
-            for (from, to) in sizes.added.iter().filter(|(f, t)| f != t) {
+            for (from, to) in names.iter().filter(|(f, t)| f != t) {
                 *e = program::rename(e, from, to);
             }
         }
@@ -336,7 +344,8 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
-    sketch.finish_counted()
+    // It meets faces that are there already: 0.01 mm off them, SolidCraft refuses the feature.
+    sketch.finish_counted(params.1.tolerance, true)
 }
 
 /// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
@@ -423,7 +432,9 @@ impl Sizes {
         };
         let mut out = e.clone();
         for w in program::words(e) {
-            let to = match self.added.iter().find(|(f, _)| f == w) {
+            // Added by this feature, or by an earlier one of the same Program.
+            let earlier = if params.1.one_program { &params.1.names[..] } else { &[] };
+            let to = match self.added.iter().chain(earlier).find(|(f, _)| f == w) {
                 Some((_, t)) => t.clone(),
                 None => match self.declared.iter().find(|p| p.name == w) {
                     Some(p) => {
@@ -503,7 +514,9 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
-    let (id, dof, profiles) = sketch.finish_counted()?;
+    // The routes stack many outlines that touch: 0.01 mm apart, they made the user's 18 DP and
+    // perno stond worse. Only the designer tree's points may move.
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
     Ok((id, dof, profiles, same_way))
 }
 
@@ -641,7 +654,7 @@ fn seg_of(c: &Value) -> Option<Seg> {
 
 /// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
 /// outer loop and its holes. A profile whose curves don't chain into loops is left out.
-fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
+pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
     let by_id: Vec<(&str, Seg)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, seg_of(c)?))).collect();
     let chained = |ids: &Value| -> Option<Loop> {
         let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).collect();
@@ -667,13 +680,20 @@ pub fn region_points(inspected: &Value, picked: &[Value]) -> Option<Vec<[f64; 2]
     picked.iter().map(|c| all.iter().find(|r| r.0 == *c).and_then(|(_, outer, holes)| outer.region_point(holes))).collect()
 }
 
-/// The sketch's regions holding `points`, as `{"type": "curves", "loops": ...}` picks; `None`
-/// when a point is in none.
-fn regions_at(sketch: &Value, points: &[[f64; 2]]) -> Result<Option<Value>, String> {
+/// The sketch's regions holding `points` (in the world), as `{"type": "curves", "loops": ...}`
+/// picks; `None` when a point is in none. The points go into the sketch's own frame: a sketch on a
+/// face has the face's origin and axes, not the Program plane's (the user's 18 DP lost five
+/// pockets to that).
+fn regions_at(sketch: &Value, points: &[V3]) -> Result<Option<Value>, String> {
     let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
+    let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
+    let pl = &inspected["plane"];
+    let (Some(origin), Some(x), Some(y)) = (v3(&pl["origin"]), v3(&pl["x_dir"]), v3(&pl["y_dir"])) else { return Ok(None) };
     let all = regions(&inspected);
     let mut loops = Vec::new();
-    for p in points {
+    for w in points {
+        let v = geom::sub(*w, origin);
+        let p = &[geom::dot(v, x), geom::dot(v, y)];
         let holding = all.iter().filter(|(_, outer, holes)| outer.contains(*p) && !holes.iter().any(|h| h.contains(*p))).min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
         match holding {
             Some((curves, _, _)) => loops.push(curves.clone()),
@@ -746,7 +766,8 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     // A join on several bodies merges them: made outright, with every region of its sketch.
     let merge = operation == Operation::Join && targets.len() > 1;
     let name = f.name.clone().unwrap_or_else(|| f.id.clone());
-    let (_, x, y) = frame(params, sizes, &sk.plane)?;
+    let (o, x, y) = frame(params, sizes, &sk.plane)?;
+    let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     let face = sk.face.filter(|p| face_there(body, *p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
@@ -762,7 +783,16 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
-            picked = regions_at(&id, &sk.regions)?;
+            picked = regions_at(&id, &points)?;
+            // The face's outline splits what was drawn: on the plane instead, as for a join below.
+            if picked.is_none() && on_face {
+                step("timeline.delete", json!({"feature": id}))?;
+                on_face = false;
+                (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None)?;
+                if profiles > 0 {
+                    picked = regions_at(&id, &points)?;
+                }
+            }
             profiles = u64::from(picked.is_some());
         }
     }
@@ -1006,7 +1036,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
-        let (sketch_id, _) = sketch.finish()?;
+        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
         cmd["sketch"] = sketch_id;
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?
@@ -1014,7 +1044,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     // Named as the Program names it (`solid.hole` takes no name).
     let label = f.name.clone().unwrap_or_else(|| f.id.clone());
     let made = match made["name"].as_str() {
-        Some(old) if old != label && params.1.name_holes => {
+        Some(old) if old != label && params.1.one_program => {
             step("timeline.rename", json!({"feature": old, "name": label}))?;
             json!({"name": label})
         }
@@ -1024,7 +1054,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     match &h.pattern {
         Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 }) => {
             let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?});
-            if params.1.name_holes {
+            if params.1.one_program {
                 args["name"] = json!(format!("{label} pattern"));
             }
             if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
@@ -1084,6 +1114,22 @@ mod tests {
         // A spacing with no value to read: the seeds alone.
         let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
+    }
+
+    #[test]
+    fn a_parameter_of_an_earlier_feature_is_used_again_in_one_program() {
+        let mut params = Params::new("Part", 0.01);
+        params.1.one_program = true;
+        params.1.names.push(("hole_1_diameter".into(), "hole_1_diameter_2".into()));
+        let declared = vec![Parameter { name: "hole_1_diameter".into(), value: 3.0, role: String::new(), comment: String::new(), unit: Unit::Mm }];
+        let mut sizes = Sizes { declared, added: Vec::new() };
+        // Nothing is added: the host (there is none in a test) isn't asked.
+        assert_eq!(sizes.get(&mut params, &"hole_1_diameter / 2".into()), Ok(json!("hole_1_diameter_2 / 2")));
+        assert!(sizes.added.is_empty() && params.0.is_empty(), "so a refused feature takes nothing away from the first");
+        // Going back to before the first feature forgets it.
+        let mark = Params::new("Part", 0.01).mark();
+        params.restore(mark);
+        assert!(params.1.names.is_empty());
     }
 
     #[test]

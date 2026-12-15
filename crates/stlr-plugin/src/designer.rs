@@ -193,7 +193,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     host::progress(0.2, "Building the feature tree");
     let mut built = Params::new(&settings.body_name, tolerance);
     built.1.reference = reference.clone();
-    built.1.name_holes = true;
+    built.1.one_program = true;
     let mut body: Option<String> = None;
     // Every body the first feature made: a turned profile of rings apart revolves into several,
     // which joins (the spokes, the bridges) merge into one.

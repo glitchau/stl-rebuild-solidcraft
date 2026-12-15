@@ -266,6 +266,7 @@ import batch5  # noqa: E402
 import batch6  # noqa: E402
 import batch7  # noqa: E402
 import batch8  # noqa: E402
+import batch9  # noqa: E402
 
 batch2.add(part)
 batch3.add(part)
@@ -274,6 +275,7 @@ batch5.add(part)
 batch6.add(part)
 batch7.add(part)
 batch8.add(part)
+batch9.add(part)
 
 
 def main():

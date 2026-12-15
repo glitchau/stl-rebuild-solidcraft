@@ -1,6 +1,6 @@
 # The golden set
 
-Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G7 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do; tier E (109–110) are small parts whose equal holes make several patterns. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
 
 [reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the latest run's numbers: the gates for the whole set and for each tier, each part's result, and the parts on hold. A part is judged on whether its tree reads as designed, not on whether it is the original's own tree (decision 218).
 
@@ -14,7 +14,7 @@ The retired slice-based design's numbers on tiers A–C stay as the baseline to 
 | Path | What's there |
 |---|---|
 | `originals/` | The frozen parts: a submodule of [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens). Each part's `original.sc`, the script it was built from, its design dimensions and its measurement, listed with a SHA-256 in `manifest.json`. These never change. |
-| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch8.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). Only used to add new parts. |
+| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch9.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16). Only used to add new parts. |
 | `reports/` | `REPORT.md` and `results.json`, which the runner rewrites. |
 | `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
 | `freeze.py` | Adds newly defined parts to the frozen set. |
@@ -51,6 +51,8 @@ For each part, the runner:
 A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A shape match alone is not success: a stack of slab extrudes can pass it.
 
 The runner already reports how close the tree is to the original's (`tree_similarity`, the Jaccard index of feature-kind counts) and whether the slab fallback was used. M1a adds the rest of the gates and makes them the report's headline.
+
+**Long dimensions** (G9) are the sketch dimensions with more than 2 decimal places in mm, which a person would not type. The report counts them for the set, for each tier and for each part, and lists them by feature. When a part has more than in the last commit's `results.json`, the run ends by naming the part. `python -I tools/long_dims.py DESIGN.sc` lists them for any saved design.
 
 ## Parts on hold
 

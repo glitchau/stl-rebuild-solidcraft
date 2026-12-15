@@ -539,7 +539,61 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - With 14 jobs on this 16-core machine, all goldens take about 12.5 minutes (sequential, about 45) and the user board about 12 (sequential, about 70).
       - Each part's own time is about 50% longer from sharing the CPU, so one job is for when timings matter.
 
-226. **T3, part 4: a prism on another axis than the base's is a branch, joined to the part, and trees with branches are tested beside those without (plugin 0.18.0).** *(2026-12-12)*
+226. **A sketch is drawn with the numbers a person types: two decimal places in mm (issue #15; plugin 0.17.1).** *(2026-12-12)*
+    - **What is rounded** in the designer tree: where a profile's lines along the axes lie, its arcs' centres and radii, a circle's centre and diameter, the levels a prism runs between, and the points of holes in no pattern. SolidCraft's auto-constrain measures the sizes that have no name off the drawn points, so rounding only the named sizes would leave most of them long.
+      - *Else:* round every corner. A hexagon's corners are not round numbers, and its sides would come out unequal.
+    - **Points keep nine places, not six.** SolidCraft measures an arc's radius from its end points, and ends on six places made a 6 mm radius 5.999999.
+    - **A half step goes away from zero:** 3.175 is drawn as 3.18. A circle types its diameter, so a 6.35 mm circle stays 6.35.
+      - *Else:* allow a third place where the value ends in 5. The user asked for two.
+    - **An outline keeps its fitted numbers** when rounding would move a joint more than half the tolerance, slant a line that runs along an axis, or undo parallel, square or equal slanted lines.
+    - **A tolerance under 0.025 mm keeps the finer steps,** as half of 0.01 mm would be too large a share of it.
+    - **Not rounded:** the sizes of Hole, Shell, Fillet and Chamfer features, pattern spacings, and corners between slanted lines.
+
+227. **A cut's regions are found in the sketch's own frame (issue #15; plugin 0.17.2).** *(2026-12-12)*
+    - A sketch on a face has the face's origin and axes. The points that name a cut's regions were read as if the sketch had the Program plane's. Typed levels (decision 226) put more sketches exactly on their face, and the user's 18 DP lost five pockets.
+    - **When the face's outline splits what was drawn,** the sketch goes on the plane instead, as a join's does.
+      - *Else:* leave the cut out, as before. Its material would stay in the solid.
+
+228. **The routes' sketches are typed too (issue #15; plugin 0.17.3).** *(2026-12-12)*
+    - **Typed:** the slabs' outlines, the turned profile, its bridges and lugs, the side trims' outlines, and the levels between slabs.
+    - **Levels and outlines go together.** With only the outlines typed, a side's edges lay microns off the faces they meet, and SolidCraft refused more trims.
+      - *Else:* leave the levels as read, and type only the outlines.
+    - **A trim's region is tested by a point inside it** where its outline chains, not by its centroid: a bent region's centroid can lie outside it.
+    - **No region is cut that is larger than the whole difference of the two outlines.** Where that difference can't be worked out exactly, it is sampled on a grid. Without this, 18 DP's first Z trim cut an L-shaped wall (2,200 mm³ instead of 300).
+
+229. **Dimensions that follow from others are round too, where the sketch takes it (issue #15; plugin 0.17.4).** *(2026-12-12)*
+    - Auto-constrain picks what to dimension. Some of what it picks is long though the points are round: the length of a slanted line, or of a line that ends on an arc.
+    - **What is round is dimensioned first,** in a sketch where auto-constrain alone leaves something long: radii, centres, the run and rise of slanted lines, then corners. Auto-constrain does the rest. The choice with fewer long dimensions stays.
+      - *Else:* always dimension this way. Sketches that were fine would lose the plain lengths a person gives them.
+    - **A dimension that is still long takes its value at two decimal places,** and SolidCraft solves the sketch again with its constraints kept.
+      - **Only in the designer tree.** In the routes' trees no point moves, and a dimension that is still long stays. Their slabs and trims touch each other, and moved by up to 0.01 mm they made three of the user's STLs fit worse: 18 DP went from 6.1% to 7.4% off, second_box from 7.3% to 8.5%, perno stond from 3.9% to 4.4%.
+        - *Else:* round them there too. Long dimensions on the user board would fall to 22%, not 46%.
+      - No point may move more than 0.2 of the tolerance (0.01 mm), and no round coordinate may move off its number. Without the second rule, the gusset's slanted edge at 42.43 put a corner at 40.005, and the dome of golden domed-knob left its axis.
+      - Each group of up to 16 is tried in a copy of the design first (`inspect.parameter_variants`). About one sketch in ten has a group that conflicts with its constraints, and a refused `parameters.change` would end the run. A group that fails is halved; at most 30 groups are tried in a sketch.
+
+230. **Long dimensions are a gate, G9 (issue #15).** *(2026-12-12)*
+    - **What is counted:** sketch dimensions in mm that are not a whole number of hundredths. Angles and driven dimensions are left out. Only the solver's last-digit noise, under 0.000000001 mm, is let through, as in the plugin's own rounding.
+      - *Else:* let through 0.00001 mm. That hid 161 dimensions on the user board, such as a 1 mm radius measured as 0.999993.
+    - **The target is none,** as issue #15 asks, though the routes' trees keep theirs (decision 229). So G9 fails today, as G1 does, and shows how far off the set is.
+      - *Else:* set the target at today's count. A target that follows the result would hide what is left.
+    - **What stops them creeping back** is the comparison with the last commit: a golden run ends by naming each part that has more long dimensions than the committed results.
+    - **The user board counts them too,** in two new columns of `tools/user_runs.py`.
+
+231. **Equal holes are split into rings before they are left as points (issue #16; plugin 0.17.5).** *(2026-12-13)*
+    - A group of equal holes was tested as one row, grid or circle. Three rings round one centre are none of these, so every hole became a sketch point with two dimensions: 54 points on the user's HYDRO_6_1.
+    - **Now each ring of three or more evenly spaced holes is one hole and one circular pattern,** in the designer tree and in the routes. The holes in no ring stay as points. A group that makes one pattern is drawn as before.
+    - **The rings must take in at least two thirds of the group.** Four holes of an uneven field can be evenly round its middle by chance, and one pattern among many loose points reads worse than points alone.
+      - *Else:* pattern any ring found. A 4 × 4 grid that lacks a hole would become one ring of four and eleven points.
+    - **Rows are not split out.** No part is known that needs it.
+
+232. **Rings of one size share their sizes (issue #16; plugin 0.17.6).** *(2026-12-13)*
+    - Each ring split from one group had a diameter parameter of its own, so a person had to change three numbers to resize HYDRO_6_1's holes. Its rings now use one diameter, with one depth, counterbore and countersink where they have them.
+    - **In the designer tree and for `build`, a parameter that several features use is added once.** The builder used to copy it as `_2`, `_3`, for every later feature. This also covers a Fillet or Chamfer made edge by edge, whose edges now share one radius.
+    - **The routes share only between equal groups of one side.** They use a name again for another size, such as each side's `hole_1_diameter`.
+      - *Else:* share by name there too. A side's holes would take another side's diameter.
+    - **Holes that only happen to be equal keep their own sizes,** such as a blind hole and a through hole of one diameter. Nothing says they should change together.
+
+233. **T3, part 4: a prism on another axis than the base's is a branch, joined to the part, and trees with branches are tested beside those without (plugin 0.18.0).** *(2026-12-12)*
     - **Before,** `grow` took a second solid prism only as another base: "another solid prism is a second body". A port or a branch stands on the part on its own axis, so it was never joined. The tower segment's four ports were left out (44,800 mm² of its surface), though their prisms were among the candidates and its shell already opened at their ends.
     - **The rule:** an additive prism whose direction is more than about 25° from the base's (cosine under 0.9) may join as a branch (`Branch 1`, `branch_1_height`). The axis finder (part 3) shows these are the ports and branches: four at 45° on the tower segment, three on the three-way hub.
     - **Both kinds of tree are tested.** `choose` runs twice: grown as before, and grown with branches.
@@ -560,8 +614,8 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - The user board keeps the same tree on every STL.
     - **Not yet:** equal branches round an axis are separate features, not one and a circular pattern (the tower's four ports, the hub's three branches). Revolved branches, where a port's own end faces close a turned profile, are not proposed either.
 
-227. **T3, part 4b: a shelled tube with branches is also read the way the original was made: a solid revolve, the branches, then a shell open at every end (plugin 0.19.0).** *(2026-12-12)*
-    - **Why:** decision 226 joined the tower segment's ports, but SolidCraft refused the shell after them. The base revolve was read as a hollow tube, its bore running from end to end, and each port's prism started inside that bore, so the ports blocked it. The original is a solid revolve, a port joined and patterned, and a shell open at both tube ends and every port.
+234. **T3, part 4b: a shelled tube with branches is also read the way the original was made: a solid revolve, the branches, then a shell open at every end (plugin 0.19.0).** *(2026-12-12)*
+    - **Why:** decision 233 joined the tower segment's ports, but SolidCraft refused the shell after them. The base revolve was read as a hollow tube, its bore running from end to end, and each port's prism started inside that bore, so the ports blocked it. The original is a solid revolve, a port joined and patterned, and a shell open at both tube ends and every port.
     - **The reading** (`solid_base` in `assemble.rs`): where a tree has a shell, and its base is a full revolve whose single profile has a straight end cap at its lowest and at its highest height, a variant tree is built and tested beside it.
       - The profile's inner chain between the two caps (the bore) is replaced by the axis, so the base is solid.
       - The two end caps become openings of the shell, by a point on each.

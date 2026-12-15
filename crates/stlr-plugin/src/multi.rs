@@ -202,6 +202,22 @@ impl Poly {
     }
 }
 
+/// The area inside `a` and outside `b`, from a grid of points over `a`'s box.
+fn sampled_difference(a: &[Poly], b: &[Poly]) -> f64 {
+    const N: usize = 160;
+    let lo = a.iter().fold([f64::INFINITY; 2], |m, p| [m[0].min(p.lo[0]), m[1].min(p.lo[1])]);
+    let hi = a.iter().fold([f64::NEG_INFINITY; 2], |m, p| [m[0].max(p.hi[0]), m[1].max(p.hi[1])]);
+    let step = [(hi[0] - lo[0]) / N as f64, (hi[1] - lo[1]) / N as f64];
+    if !(step[0] > 0.0 && step[1] > 0.0 && step[0].is_finite() && step[1].is_finite()) {
+        return 0.0;
+    }
+    let hit = (0..N * N).filter(|k| {
+        let p = [lo[0] + ((k % N) as f64 + 0.5) * step[0], lo[1] + ((k / N) as f64 + 0.5) * step[1]];
+        a.iter().any(|q| q.contains(p)) && !b.iter().any(|q| q.contains(p))
+    });
+    hit.count() as f64 * step[0] * step[1]
+}
+
 /// Where a side's outline differs from the rebuild's, cut away what the rebuild has outside the
 /// STL's outline over those slabs: one sketch of both outlines, cut through the run of slabs
 /// with the regions inside the rebuild's outline and outside the STL's. This is how an edge
@@ -217,6 +233,12 @@ impl Poly {
 #[allow(clippy::too_many_arguments)]
 fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same: f64, body: &str, add: bool, params: &mut Params, out: (&mut Vec<Value>, &mut Vec<String>)) -> Result<usize, String> {
     let (features_out, notes) = out;
+    // Both outlines as a person types them: where they share an edge they share its numbers.
+    let o = stlr_core::recipe::Options::for_tolerance(ctx.settings.tolerance, true);
+    let typed = |s: &[SlabSection]| -> Vec<SlabSection> {
+        s.iter().map(|s| SlabSection { loops: s.loops.iter().map(|l| stlr_core::profile::typed_loop(l, o.snap, o.moves)).collect(), ..s.clone() }).collect()
+    };
+    let (stl, rebuilt) = (&typed(stl)[..], &typed(rebuilt)[..]);
     let stats = ctx.mesh.stats();
     let far = 10.0 * geom::norm(geom::sub(stats.bbox_max, stats.bbox_min)) + 1000.0;
     let alike = |a: &[&Loop], b: &[&Loop]| -> bool { a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same(y, same))) };
@@ -370,18 +392,31 @@ fn build_trims(ctx: &Context, stl: &[SlabSection], rebuilt: &[SlabSection], same
                 let (inside, outside) = if add { (own(&keep), own(&have)) } else { (own(&have), own(&keep)) };
                 stlr_core::union::difference(&inside, &outside, 1e-7)
             };
+            // Where its pieces don't chain (edges a few microns apart), about how large it is in
+            // all: no region to cut is larger.
+            let most = if change.is_none() {
+                let (inside, outside) = if add { (&keep, &have) } else { (&have, &keep) };
+                sampled_difference(&polys(inside), &polys(outside))
+            } else {
+                f64::INFINITY
+            };
+            let regions = builder::regions(&inspected);
             let cut: Vec<Value> = inspected["profiles"]
                 .as_array()
                 .map(|ps| {
                     ps.iter()
                         .filter(|p| {
-                            let c = [p["centroid_sketch"][0].as_f64().unwrap_or(f64::NAN), p["centroid_sketch"][1].as_f64().unwrap_or(f64::NAN)];
+                            // A point inside the region. Its centroid is only the fallback: a bent
+                            // region's can lie outside it, and once chose the part's whole outline
+                            // to cut (18 DP, decision 228).
+                            let centroid = [p["centroid_sketch"][0].as_f64().unwrap_or(f64::NAN), p["centroid_sketch"][1].as_f64().unwrap_or(f64::NAN)];
+                            let c = regions.iter().find(|r| r.0 == p["curves"]).and_then(|(_, outer, holes)| outer.region_point(holes)).unwrap_or(centroid);
                             // A bent region's centroid can lie outside it (18 DP: the STL's own
                             // L-shaped wall, its centroid in the corner the rebuild fills and the STL
                             // doesn't, was cut away). So the piece of the change round the centroid
                             // must be about the region's size, not a small part of it (decision 155).
                             let area = p["area_mm2"].as_f64().unwrap_or(0.0);
-                            let fits = change.as_ref().is_none_or(|loops| loops.iter().find(|l| l.contains(c)).is_none_or(|l| area <= 1.5 * l.area() + 10.0 * tol * tol));
+                            let fits = area <= 1.5 * most + 10.0 * tol * tol && change.as_ref().is_none_or(|loops| loops.iter().find(|l| l.contains(c)).is_none_or(|l| area <= 1.5 * l.area() + 10.0 * tol * tol));
                             // No slivers: two readings a few microns apart make regions the kernel
                             // can't cut (18 DP: an edge 0.4 µm long), and its refusal ends the run.
                             let big = p["area_mm2"].as_f64().is_some_and(|a| a > 10.0 * tol * tol) && !thin(&inspected, p, tol);
@@ -573,10 +608,10 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
         }
         let mut levels = side.levels.clone();
         if levels.first().is_none_or(|f| *f > lo + 10.0 * merge) {
-            levels.insert(0, lo);
+            levels.insert(0, stlr_core::profile::typed(lo, merge));
         }
         if levels.last().is_none_or(|l| *l < hi - 10.0 * merge) {
-            levels.push(hi);
+            levels.push(stlr_core::profile::typed(hi, merge));
         }
         if levels.len() != side.levels.len() {
             side.slabs = levels.windows(2).map(|w| prism::Slab { from: w[0], to: w[1] }).collect();
@@ -709,4 +744,23 @@ pub fn add_sides(ctx: &Context, built: &mut Built, others: &[Direction]) -> Resu
     }
     *built = Built { body, features: features_out, parameters: params.0, notes, log: params.1 };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Poly {
+        let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        Poly::of(&Loop { segs: (0..4).map(|k| Seg::Line { a: p[k], b: p[(k + 1) % 4] }).collect() })
+    }
+
+    #[test]
+    fn the_sampled_difference_is_the_area_one_outline_has_beyond_the_other() {
+        // A 40 × 20 plate against the same plate less a strip 4 wide: 80 mm².
+        let d = sampled_difference(&[rect(0.0, 0.0, 40.0, 20.0)], &[rect(0.0, 0.0, 36.0, 20.0)]);
+        assert!((d - 80.0).abs() < 2.0, "{d}");
+        assert_eq!(sampled_difference(&[rect(0.0, 0.0, 40.0, 20.0)], &[rect(-1.0, -1.0, 41.0, 21.0)]), 0.0);
+        assert_eq!(sampled_difference(&[], &[]), 0.0);
+    }
 }

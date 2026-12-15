@@ -328,6 +328,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | B | 61–80 | Blends |
 | C | 81–96 | Feature types: draft, shell, hole stacks, threads, patterns, mirror, grooves |
 | D | 97–108 | A hydroponic system in the style of the user's HYDRO parts (decision 215): complex parts of 6–16 features on a 60 mm bayonet tube, with branches, a funnel, a strainer, an elbow, threads |
+| E | 109–110 | Repeated features that make several patterns, not one (issue #16): rings of equal holes in a disc and in a turned dish |
 
 | Gate | Measure | Target |
 |---|---|---|
@@ -339,6 +340,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | G6 | Sketches fully defined | All |
 | G7 | Flex test | Passes |
 | G8 | Questions a run would ask (decision 220) | None |
+| G9 | Sketch dimensions with more than 2 decimal places in mm (decision 230). Angles and driven dimensions are left out. `tools/long_dims.py` counts them in the saved design | None |
 
 - **On hold** (decision 217). A part that a SolidCraft bug fails is listed in `golden/holds.json` with the issue. It is left out of the gates and the default run, and `python -I golden/run.py --held` runs it again on each SolidCraft release.
 - **The report** gives the gates for each tier, since tier D is far harder than A–C.

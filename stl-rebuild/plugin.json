@@ -32,6 +32,7 @@
       "sketch.cancel",
       "sketch.circle.center",
       "sketch.create",
+      "sketch.delete",
       "sketch.constraint.symmetry",
       "sketch.dimension",
       "sketch.finish",
