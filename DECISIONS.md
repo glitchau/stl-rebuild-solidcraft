@@ -663,3 +663,9 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **For every revolve,** bases too, not only branches: a base's line on its axis is held the same way. It moves nothing in a sketch that rebuilds as it is.
     - **A line counts as on the axis within 0.0001 mm.** A slanted axis's plane is drawn through rounded directions, which put the ends of the hub's second branch's axis line 0.000016 mm off it. With 0.000001 mm, only the first branch was held.
     - **The hub's rim chamfer is now four features, one per edge.** SolidCraft refuses the three branch rims chamfered together ("the largest distance that fits is 0.811 mm") but takes 1 mm on each rim alone. Three plain tubes on a plate don't show it, so it is not posted on SolidCraft's tracker until a plain repro shows it.
+
+238. **T3, part 4f: equal revolved branches round an axis are one branch and a circular pattern (plugin 0.23.0).** *(2026-12-16)*
+    - **As decision 235 does for branch prisms:** a revolved branch, and every other that is it turned about one axis, evenly round a full turn, become one branch and a circular pattern. The axes tried are the base revolve's, then the axis finder's.
+    - **Compared through the world.** Each branch's sketch is on its own frame plane, from the point of its axis nearest the world origin, with its own radial direction. So the first branch's profile is placed in the world, turned, and read as radius and height about the other's axis.
+      - *Else:* compare the sketches' own coordinates. The hub's three branches' sketches start at different points along their axes, so equal branches would not compare equal.
+    - **The tree and its fit are the same;** only its features change. The golden three-way hub's three branches become `Branch 1` and `Branch 1 pattern` of 3, as the original was made.
