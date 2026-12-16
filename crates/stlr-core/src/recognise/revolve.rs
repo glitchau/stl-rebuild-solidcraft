@@ -35,6 +35,10 @@ pub struct RevolveShape {
     pub adds: bool,
     /// Where the sketch lies round the axis: the radial direction of its x.
     pub radial: V3,
+    /// A revolved branch, closed at its root (decision 236): it joins a tree, never starts one.
+    pub branch: bool,
+    /// A solid branch's end cap, by a point on it: the shell opens it, so the bore comes back.
+    pub opening: Option<V3>,
 }
 
 /// The axes things turn about: (a point on the axis nearest the world origin, its direction),
@@ -91,6 +95,8 @@ fn sketch_plane(o: V3, d: V3) -> (Plane, V3, V3, V3) {
 pub fn revolves(part: &Part) -> Vec<Candidate> {
     let total: f64 = (0..part.model.faces.len() as u32).map(|f| part.area(f)).sum();
     let mut out = Vec::new();
+    // The axes a whole revolve turns about: a branch stands on one of them.
+    let mut bases: Vec<(V3, V3)> = Vec::new();
     for (o, d, area) in axes(part).into_iter().take(3) {
         if area < 0.1 * total {
             continue;
@@ -107,83 +113,15 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
                 continue;
             }
         };
-        // Sharp: corner rounds and square chamfers out, for Fillet and Chamfer features, but only
-        // where the round or chamfer is a blend (one the blend finder doesn't take is a face of
-        // the shape, which a Fillet or Chamfer feature would not bring back: it stays drawn).
-        let rh0 = |p: V3| {
-            let w = geom::sub(p, o);
-            let h = geom::dot(w, d);
-            [geom::norm(geom::sub(w, geom::scale(d, h))), h]
-        };
-        let shaped: Vec<Vec<[f64; 2]>> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol)
-            .into_iter()
-            .filter(|&f| part.sharp.kept(f) && matches!(part.surface(f), Some(Surface::Cone { .. } | Surface::Torus { .. } | Surface::Sphere { .. })))
-            .map(|f| part.verts[f as usize].iter().map(|p| rh0(*p)).collect())
-            .collect();
-        let is_shape = |corner: [f64; 2], size: f64| shaped.iter().any(|vs| vs.iter().all(|q| dist2(*q, corner).sqrt() <= 1.5 * size + 1e-3));
-        let sharp: Vec<Loop> = half
-            .iter()
-            .map(|lp| {
-                if lp.circle().is_some() {
-                    return lp.clone();
-                }
-                let (_, rounds) = profile::remove_fillets(lp);
-                let keep: Vec<[f64; 2]> = rounds.iter().filter(|x| is_shape(x.corner, x.r)).map(|x| x.corner).collect();
-                let (no_rounds, _) = profile::remove_fillets_keeping(lp, &keep);
-                let (_, cuts) = profile::remove_chamfers_keeping(&no_rounds, &[], 1e-3);
-                let keep: Vec<[f64; 2]> = cuts.iter().filter(|x| is_shape(x.corner, x.d)).map(|x| x.corner).collect();
-                profile::remove_chamfers_keeping(&no_rounds, &keep, 1e-3).0
-            })
-            .collect();
-        // A plain disc or tube is an extrude's.
-        if sharp.iter().all(|lp| lp.segs.len() <= 4) {
-            continue;
-        }
-        // The faces it makes: those that turn all the way round and lie on the sharp profile (a
-        // group whose piece the profile left out at a junction is not made by it).
-        let tol = part.tol.max(1e-3);
-        let rh = |p: V3| {
-            let w = geom::sub(p, o);
-            let h = geom::dot(w, d);
-            [geom::norm(geom::sub(w, geom::scale(d, h))), h]
-        };
-        let on_profile = |f: u32| part.verts[f as usize].iter().all(|p| sharp.iter().any(|lp| lp.segs.iter().any(|sg| seg_distance(sg, rh(*p)) <= 2.0 * tol)));
-        let faces: Vec<u32> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol).into_iter().filter(|&f| part.sharp.kept(f) && on_profile(f)).collect();
-        if std::env::var("STLR_DEBUG").is_ok() {
-            for f in crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol) {
-                if part.sharp.kept(f) && !on_profile(f) {
-                    let worst = part.verts[f as usize].iter().map(|p| (rh(*p), sharp.iter().flat_map(|lp| lp.segs.iter()).map(|sg| seg_distance(sg, rh(*p))).fold(f64::INFINITY, f64::min))).max_by(|a, b| a.1.total_cmp(&b.1));
-                    eprintln!("revolve: face {f} off the profile, worst {worst:?}");
-                }
-            }
-        }
-        if faces.is_empty() {
-            continue;
-        }
-        let (plane, x, y, ex) = sketch_plane(o, d);
-        let world = matches!(plane, Plane::World { .. });
-        let frame = Frame { normal: geom::cross(x, y), x, y };
-        // (radius, height) to the plane's coordinates.
-        let map = |q: [f64; 2]| -> [f64; 2] {
-            let p = geom::add(o, geom::add(geom::scale(ex, q[0]), geom::scale(d, q[1])));
-            if world { frame.to2(p) } else { [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)] }
-        };
-        let loops: Vec<Loop> = sharp.iter().map(|lp| mapped(lp, &map)).collect();
-        let up = geom::dot(y, d).abs() > 0.9;
-        out.push(Candidate {
-            kind: Kind::Revolve,
-            shape: Shape::Revolve(RevolveShape { plane, x, y, loops, origin: o, dir: d, up, angle: None, adds: true, radial: ex }),
-            faces: faces.clone(),
-            walls: Vec::new(),
-            needs: Vec::new(),
-            short: Vec::new(),
-            confidence: 0.9,
-        });
+        let Some(c) = revolve_of(part, o, d, &half) else { continue };
+        out.push(c);
+        bases.push((o, d));
         // Partial faces are those that don't turn all the way round, whether or not the profile
         // makes the full ones.
         let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
         out.extend(partials(part, o, d, &turning));
     }
+    out.extend(branch_revolves(part, &bases));
     out.extend(bends(part));
     out
 }
@@ -192,8 +130,8 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
 type Ring = (f64, f64);
 
 /// Bends (T3 part 5, decision 239): about each axis whose faces are mostly tori that don't turn
-/// all the way round, and that is no near-parallel of an axis that turns mostly cylinders and cones, the tori of one centre and one major radius are a ring revolved part of a
-/// turn: each minor radius is a circle of the ring's sketch (a tube's outside and bore), and the
+/// all the way round, and that is no near-parallel of an axis that turns mostly cylinders and
+/// cones, the tori of one centre and one major radius are a ring revolved part of a turn: each minor radius is a circle of the ring's sketch (a tube's outside and bore), and the
 /// span is the angle the tori cover. The sketch is at the middle of the span, the revolve split
 /// evenly either side of it, as partial revolves are here.
 fn bends(part: &Part) -> Vec<Candidate> {
@@ -286,6 +224,8 @@ fn bends(part: &Part) -> Vec<Candidate> {
                     angle: Some(span_deg),
                     adds: true,
                     radial: mid,
+                    branch: false,
+                    opening: None,
                 }),
                 faces,
                 walls: Vec::new(),
@@ -296,6 +236,181 @@ fn bends(part: &Part) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Axes more than about 25 degrees from the base's are a branch's, not along it (as in assembly).
+const BRANCH_COS: f64 = 0.9;
+
+/// Revolved branches (T3 part 4d, decision 236). About each axis more than about 25 degrees from
+/// a base's (an axis a whole revolve turns about, `bases`), the branch's profile is closed at the
+/// root: where the axis passes nearest the base's axis, as a designer starts a branch from the
+/// middle of the part. It is proposed as it is (a tube where it has a bore), and solid, its bore
+/// left to a shell open at its end (as decision 234 reads the base).
+fn branch_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for (o, d, _) in axes(part).into_iter().take(8) {
+        let Some(&(o0, d0)) = bases.iter().find(|(_, d0)| geom::dot(d, *d0).abs() < BRANCH_COS) else { continue };
+        let b = geom::dot(d, d0);
+        // The height along this axis nearest the base's axis.
+        let w = geom::sub(o, o0);
+        let root = (b * geom::dot(w, d0) - geom::dot(w, d)) / (1.0 - b * b);
+        let half = match crate::turn_faces::branch_profile(part.mesh, part.model, o, d, part.tol, root) {
+            Ok(h) => h,
+            Err(e) => {
+                if std::env::var("STLR_DEBUG").is_ok() {
+                    eprintln!("branch revolve about {o:?} {d:?} from {root:.3}: {e}");
+                }
+                continue;
+            }
+        };
+        let solid = solid_branch(&half, root);
+        // Where the solid reading's end cap is, in the world: the shell opens it.
+        let (ex, _) = geom::frame(d);
+        let opening = solid.as_ref().map(|(_, q)| geom::add(o, geom::add(geom::scale(ex, q[0]), geom::scale(d, q[1]))));
+        if std::env::var("STLR_DEBUG").is_ok() {
+            eprintln!("branch revolve about {o:?} {d:?} from {root:.3}: {} pieces, solid reading {}", half.iter().map(|l| l.segs.len()).sum::<usize>(), solid.is_some());
+        }
+        let tube = revolve_of(part, o, d, &half).map(|c| (c, None));
+        let solid = solid.and_then(|(lp, _)| revolve_of(part, o, d, &[lp])).map(|c| (c, opening));
+        for (mut c, opening) in tube.into_iter().chain(solid) {
+            if let Shape::Revolve(r) = &mut c.shape {
+                r.branch = true;
+                r.opening = opening;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A tube branch's profile made solid: its bore (a wall at the smaller radius at the root) taken
+/// out, and the end cap the bore meets carried on to the axis; with the middle of the cap as it
+/// was, in (radius, height), where the shell opens it. `None` unless the profile is one loop with
+/// a straight bore ending in a straight cap.
+fn solid_branch(half: &[Loop], root: f64) -> Option<(Loop, [f64; 2])> {
+    let [lp] = half else { return None };
+    // The profile's corners are fitted: a few microns apart.
+    const EPS: f64 = 1e-3;
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) <= EPS;
+    let at_root = |p: [f64; 2]| (p[1] - root).abs() <= EPS && p[0] > EPS;
+    // The line across the root, from the bore's foot to the outer wall's.
+    let (inner, outer) = lp.segs.iter().find_map(|s| match s {
+        Seg::Line { a, b } if at_root(*a) && at_root(*b) => Some(if a[0] < b[0] { (*a, *b) } else { (*b, *a) }),
+        _ => None,
+    })?;
+    // Walk from the outer wall's foot, away from the root.
+    let n = lp.segs.len();
+    let (lp, k) = match (0..n).find(|&k| near(lp.segs[k].start(), outer) && !near(lp.segs[k].end(), inner)) {
+        Some(k) => (lp.clone(), k),
+        None => {
+            let r = lp.reversed();
+            let k = (0..n).find(|&k| near(r.segs[k].start(), outer) && !near(r.segs[k].end(), inner))?;
+            (r, k)
+        }
+    };
+    let mut segs = Vec::new();
+    for j in 0..n {
+        let s = &lp.segs[(k + j) % n];
+        // The bore: straight down to its foot at the root.
+        if near(s.end(), inner) {
+            let top = s.start();
+            let Seg::Line { a, .. } = s else { return None };
+            if (a[0] - inner[0]).abs() > EPS {
+                return None;
+            }
+            // The cap before it, carried on to the axis.
+            let Some(Seg::Line { a: cap, b }) = segs.pop() else { return None };
+            if !near(b, top) || (cap[1] - top[1]).abs() > EPS {
+                return None;
+            }
+            segs.push(Seg::Line { a: cap, b: [0.0, top[1]] });
+            segs.push(Seg::Line { a: [0.0, top[1]], b: [0.0, root] });
+            segs.push(Seg::Line { a: [0.0, root], b: outer });
+            let solid = Loop { segs };
+            let mid = [0.5 * (cap[0] + top[0]), top[1]];
+            return Some((if solid.signed_area() < 0.0 { solid.reversed() } else { solid }, mid));
+        }
+        segs.push(s.clone());
+    }
+    None
+}
+
+/// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
+/// `d`), with its corner rounds and square chamfers left to Fillet and Chamfer features, and the
+/// faces it makes. `None` for a plain disc or tube, or where it makes no face.
+fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
+    // Sharp: corner rounds and square chamfers out, for Fillet and Chamfer features, but only
+    // where the round or chamfer is a blend (one the blend finder doesn't take is a face of
+    // the shape, which a Fillet or Chamfer feature would not bring back: it stays drawn).
+    let rh0 = |p: V3| {
+        let w = geom::sub(p, o);
+        let h = geom::dot(w, d);
+        [geom::norm(geom::sub(w, geom::scale(d, h))), h]
+    };
+    let shaped: Vec<Vec<[f64; 2]>> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol)
+        .into_iter()
+        .filter(|&f| part.sharp.kept(f) && matches!(part.surface(f), Some(Surface::Cone { .. } | Surface::Torus { .. } | Surface::Sphere { .. })))
+        .map(|f| part.verts[f as usize].iter().map(|p| rh0(*p)).collect())
+        .collect();
+    let is_shape = |corner: [f64; 2], size: f64| shaped.iter().any(|vs| vs.iter().all(|q| dist2(*q, corner).sqrt() <= 1.5 * size + 1e-3));
+    let sharp: Vec<Loop> = half
+        .iter()
+        .map(|lp| {
+            if lp.circle().is_some() {
+                return lp.clone();
+            }
+            let (_, rounds) = profile::remove_fillets(lp);
+            let keep: Vec<[f64; 2]> = rounds.iter().filter(|x| is_shape(x.corner, x.r)).map(|x| x.corner).collect();
+            let (no_rounds, _) = profile::remove_fillets_keeping(lp, &keep);
+            let (_, cuts) = profile::remove_chamfers_keeping(&no_rounds, &[], 1e-3);
+            let keep: Vec<[f64; 2]> = cuts.iter().filter(|x| is_shape(x.corner, x.d)).map(|x| x.corner).collect();
+            profile::remove_chamfers_keeping(&no_rounds, &keep, 1e-3).0
+        })
+        .collect();
+    // A plain disc or tube is an extrude's.
+    if sharp.iter().all(|lp| lp.segs.len() <= 4) {
+        return None;
+    }
+    // The faces it makes: those that turn all the way round and lie on the sharp profile (a
+    // group whose piece the profile left out at a junction is not made by it).
+    let tol = part.tol.max(1e-3);
+    let rh = |p: V3| {
+        let w = geom::sub(p, o);
+        let h = geom::dot(w, d);
+        [geom::norm(geom::sub(w, geom::scale(d, h))), h]
+    };
+    let on_profile = |f: u32| part.verts[f as usize].iter().all(|p| sharp.iter().any(|lp| lp.segs.iter().any(|sg| seg_distance(sg, rh(*p)) <= 2.0 * tol)));
+    let faces: Vec<u32> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol).into_iter().filter(|&f| part.sharp.kept(f) && on_profile(f)).collect();
+    if std::env::var("STLR_DEBUG").is_ok() {
+        for f in crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol) {
+            if part.sharp.kept(f) && !on_profile(f) {
+                let worst = part.verts[f as usize].iter().map(|p| (rh(*p), sharp.iter().flat_map(|lp| lp.segs.iter()).map(|sg| seg_distance(sg, rh(*p))).fold(f64::INFINITY, f64::min))).max_by(|a, b| a.1.total_cmp(&b.1));
+                eprintln!("revolve: face {f} off the profile, worst {worst:?}");
+            }
+        }
+    }
+    if faces.is_empty() {
+        return None;
+    }
+    let (plane, x, y, ex) = sketch_plane(o, d);
+    let world = matches!(plane, Plane::World { .. });
+    let frame = Frame { normal: geom::cross(x, y), x, y };
+    // (radius, height) to the plane's coordinates.
+    let map = |q: [f64; 2]| -> [f64; 2] {
+        let p = geom::add(o, geom::add(geom::scale(ex, q[0]), geom::scale(d, q[1])));
+        if world { frame.to2(p) } else { [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)] }
+    };
+    let loops: Vec<Loop> = sharp.iter().map(|lp| mapped(lp, &map)).collect();
+    let up = geom::dot(y, d).abs() > 0.9;
+    Some(Candidate {
+        kind: Kind::Revolve,
+        shape: Shape::Revolve(RevolveShape { plane, x, y, loops, origin: o, dir: d, up, angle: None, adds: true, radial: ex, branch: false, opening: None }),
+        faces: faces.clone(),
+        walls: Vec::new(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.9,
+    })
 }
 
 /// A face's trace in (radius, height) about the axis through `o` along `d`, when it turns about
@@ -465,6 +580,8 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
                 angle: Some(span.to_degrees()),
                 adds,
                 radial: mid,
+                branch: false,
+                opening: None,
             }),
             faces: group,
             walls: Vec::new(),
@@ -492,5 +609,45 @@ fn mapped(lp: &Loop, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Loop {
                 Seg::Circle { c, r } => Seg::Circle { c: round(map(*c)), r: *r },
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(a: [f64; 2], b: [f64; 2]) -> Seg {
+        Seg::Line { a, b }
+    }
+
+    /// A tube branch like the golden hub's, in (radius, height): from its root at 17.7 up the
+    /// outer wall, round an O-ring groove, to the end cap at 107.7 and down the bore.
+    fn tube_branch() -> Loop {
+        let pts = [[22.5, 17.7], [25.0, 17.7], [25.0, 96.7], [23.8, 96.7], [23.8, 99.7], [25.0, 99.7], [25.0, 106.7], [24.0, 107.7], [22.5, 107.7]];
+        Loop { segs: (0..pts.len()).map(|k| line(pts[k], pts[(k + 1) % pts.len()])).collect() }
+    }
+
+    #[test]
+    fn a_tube_branch_is_also_read_solid_to_its_end() {
+        for lp in [tube_branch(), tube_branch().reversed()] {
+            let (solid, opening) = solid_branch(&[lp], 17.7).expect("a solid reading");
+            // The shell opens the cap where it was: between the bore and the chamfer.
+            assert!((opening[0] - 23.25).abs() < 1e-9 && (opening[1] - 107.7).abs() < 1e-9, "{opening:?}");
+            let pts: Vec<[f64; 2]> = solid.segs.iter().map(Seg::start).collect();
+            // No bore: the cap runs on to the axis, and the axis down to the root.
+            assert!(!pts.iter().any(|p| (p[0] - 22.5).abs() < 1e-9), "{pts:?}");
+            assert!(pts.contains(&[0.0, 107.7]) && pts.contains(&[0.0, 17.7]), "{pts:?}");
+            // The groove stays.
+            assert!(pts.contains(&[23.8, 96.7]) && pts.contains(&[23.8, 99.7]), "{pts:?}");
+            assert!(solid.signed_area() > 0.0);
+            assert!((solid.area() - (tube_branch().area() + 22.5 * 90.0)).abs() < 1e-6, "{}", solid.area());
+        }
+    }
+
+    #[test]
+    fn a_branch_with_no_bore_has_no_solid_reading() {
+        let pts = [[0.0, 17.7], [25.0, 17.7], [25.0, 107.7], [0.0, 107.7]];
+        let lp = Loop { segs: (0..4).map(|k| line(pts[k], pts[(k + 1) % 4])).collect() };
+        assert!(solid_branch(&[lp], 17.7).is_none());
     }
 }

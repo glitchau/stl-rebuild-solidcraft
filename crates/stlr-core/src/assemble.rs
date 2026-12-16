@@ -200,7 +200,13 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
             // Another solid prism along the base's axis is a second body: bases only. On another
             // axis it is a branch, joined (the tester and the clean-up judge it). A shell is tried
             // from the start or not at all.
-            let branch = branches && c.kind == Kind::Prism && c.adds() && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+            // A revolve proposed as a branch, closed at its root, joins too (decision 236).
+            let joins = match &c.shape {
+                Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
+                Shape::Revolve(r) => r.branch,
+                _ => false,
+            };
+            let branch = branches && joins && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
             if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
                 continue;
             }
@@ -301,7 +307,8 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
-        if c.kind == Kind::Prism && c.adds() || c.kind == Kind::Revolve {
+        let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
+        if c.kind == Kind::Prism && c.adds() || c.kind == Kind::Revolve && !branch {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
@@ -1177,7 +1184,10 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     continue;
                 }
                 let first = prog.features.is_empty();
+                // A full revolve on another axis than the base's is a branch.
+                let off_base = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, rv.dir).abs() < BRANCH_COS);
                 let role = match (rv.angle.is_some(), rv.adds) {
+                    (false, true) if !first && off_base => "branch",
                     (false, _) => "revolve",
                     (true, true) => "lug",
                     (true, false) => "slot",
@@ -1187,7 +1197,16 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 let label = if first { "Base".to_string() } else { format!("{}{} {k}", role[..1].to_uppercase(), &role[1..]) };
                 let key = if first { "base".to_string() } else { format!("{role}_{k}") };
                 let loops: Vec<Loop> = rv.loops.iter().map(|l| profile::typed_loop(l, snap_tol, move_tol)).collect();
-                let mut sk = program::Sketch::new(rv.plane.clone(), loops.iter().map(curves).collect());
+                // A plane through the axis is written as the axis is, rounded alike: on a slanted
+                // axis, a plane left exact and an axis rounded part company by a hair, and
+                // SolidCraft finds the axis off the plane (decision 236).
+                let plane = match &rv.plane {
+                    Plane::Frame { origin, x_dir, y_dir } if geom::norm(geom::sub(*origin, rv.origin)) < 1e-9 && geom::norm(geom::sub(*y_dir, rv.dir)) < 1e-9 => {
+                        Plane::Frame { origin: origin.map(round6), x_dir: *x_dir, y_dir: y_dir.map(round6) }
+                    }
+                    other => other.clone(),
+                };
+                let mut sk = program::Sketch::new(plane, loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
                 // Its lengths along and across the axis, where the profile is square.
                 if let Some(lp) = loops.first() {
@@ -1240,11 +1259,24 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
                 }
                 let name = add_param(&mut params, "wall_thickness".to_string(), snap(sh.thickness, snap_tol), "shell.thickness", Unit::Mm);
+                // A solid branch's end, which the shell opens to bring its bore back (decision
+                // 236), unless the shell found that opening itself.
+                let mut open = sh.open.clone();
+                for &j in &order {
+                    let Shape::Revolve(r) = &all[j].shape else { continue };
+                    let Some(p) = r.opening else { continue };
+                    // Off the branch's axis: the cap's middle, and any point the shell opens.
+                    let off_axis = |x: V3| geom::norm(geom::sub(geom::sub(x, r.origin), geom::scale(r.dir, geom::dot(geom::sub(x, r.origin), r.dir))));
+                    let reach = off_axis(p);
+                    if !open.iter().any(|q| geom::dot(geom::sub(*q, p), r.dir).abs() <= part.tol.max(1e-3) && off_axis(*q) <= 1.5 * reach) {
+                        open.push(p);
+                    }
+                }
                 prog.features.push(Feature {
                     id: "Shell".to_string(),
                     name: Some("Shell".to_string()),
                     after: Vec::new(),
-                    op: Op::Shell(program::Shelled { faces: sh.open.iter().map(|q| q.map(round6)).collect(), thickness: Size::Expr(name) }),
+                    op: Op::Shell(program::Shelled { faces: open.iter().map(|q| q.map(round6)).collect(), thickness: Size::Expr(name) }),
                     explains: Some(explains(c)),
                     confidence: c.confidence,
                 });

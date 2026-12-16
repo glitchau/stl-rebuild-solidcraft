@@ -641,6 +641,29 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* pattern over an angle, as holes do (decision 198).
     - **No new proposal:** the tree and its fit are the same; only its features change. The tester is not run again.
 
+236. **T3, part 4d: a branch that turns about its own axis is also proposed as a revolve, closed where it stands on the part (plugin 0.21.0).** *(2026-12-16)*
+    - **Before,** a revolve was only proposed about an axis whose faces close a whole profile. A branch's walls run down into the part it stands on and end there on a curve, so its profile never closed. The golden three-way hub's branches were read as two extrudes each, with their O-ring grooves left as gaps.
+    - **The root:** on an axis more than about 25° from a base's (an axis a whole revolve was made about), a wall that ends without meeting anything is carried on to the root, the height along the branch's axis nearest the base's axis. A line across the root closes the profile. A designer starts a branch from the middle of the part, as the original hub's branches do.
+      - *Else:* end each wall at its lowest point. The walls end on a curve, so the profile would have a slanted, made-up foot.
+    - **Two proposals for each branch:** the profile as it is (a tube where it has a bore), and solid: the bore taken out and the end cap carried on to the axis, its bore left to a shell open at its end (as decision 234 reads a shelled base). The tester chooses.
+    - **A branch revolve joins a tree, never starts one.** As a start it was taken for the base, and the hub's tree came out 50% off in volume.
+    - **Only one loop with a straight bore and a straight end cap has a solid reading.** No golden or user STL needs more.
+    - **The shell opens every solid branch's end,** by a point in the middle of its cap as it was, unless the shell finder already opens that cap. The solid reading only makes sense with that opening: without it, the hub's branches stayed closed and its volume was 19% off, against 11% with them.
+    - **A sketch plane through a slanted axis is rounded as the axis is.** The axis was written to six decimal places and its plane exactly, and SolidCraft found the axis off the plane ("the revolve axis does not lie in the sketch plane"). The base's and the lugs' axes are round, so they never met this.
+    - **The flex test fails on the hub (G7):** six of its twelve size changes fail in SolidCraft.
+      - Three fail because the shell's openings stay fixed points when a branch's end moves: SolidCraft #28744, fixed after 0.59.0.
+      - Three fail with "the profile crosses the revolve axis". Nothing in a branch's sketch holds the line along its axis there. Leaving out the dimensions of lines that end on the axis did not help, and lost two named sizes. Whether auto-constrain holds points on a frame plane's axis, as it does on a world plane's, is the next part's first question.
+    - **Not yet:** equal revolved branches as one branch and a pattern.
+
+237. **A revolve's sketch holds the lines drawn on its axis there (T3, part 4e; plugin 0.22.0).** *(2026-12-16)*
+    - **Why:** on the three-way hub, three of the flex test's size changes failed with "the profile crosses the revolve axis" (decision 236). SolidCraft's auto-constrain placed the line along the axis by the lengths of the lines that meet it, not on the sketch's axis. A size that moved those lines moved it off the axis.
+    - **The rule:** in a revolve's sketch, when the revolve's axis is one of the sketch's own (x or y), each line drawn on it has both ends held on that axis (`sketch.constraint.coincident` with the axis) before auto-constrain. Auto-constrain then leaves out the lengths that would fix the same thing.
+      - *Else:* leave out the named dimensions of lines that end on the axis. Tried on the hub: the flex test failed the same way, and two named sizes were lost.
+    - Checked first by hand in SolidCraft, on the hub's own design: with Branch 1's axis line held, the sizes that crossed the axis rebuild, and only the shell's fixed opening fails (SolidCraft #28744).
+    - **For every revolve,** bases too, not only branches: a base's line on its axis is held the same way. It moves nothing in a sketch that rebuilds as it is.
+    - **A line counts as on the axis within 0.0001 mm.** A slanted axis's plane is drawn through rounded directions, which put the ends of the hub's second branch's axis line 0.000016 mm off it. With 0.000001 mm, only the first branch was held.
+    - **The hub's rim chamfer is now four features, one per edge.** SolidCraft refuses the three branch rims chamfered together ("the largest distance that fits is 0.811 mm") but takes 1 mm on each rim alone. Three plain tubes on a plate don't show it, so it is not posted on SolidCraft's tracker until a plain repro shows it.
+
 239. **T3, part 5: a bend is proposed as its ring revolved part of a turn (plugin 0.24.0).** *(2026-12-16)*
     - **Before,** a revolve was only proposed about an axis that some face turns all the way round. A bend's tori cover only part of a turn, so the golden elbow's bend, most of its area, was a gap: 91.6% of its surface off offline.
     - **The rule** (`bends` in `revolve.rs`): about each axis the axis finder reports as at least half torus by area (part 3), the tori that don't turn all the way round and share one centre and one major radius are a ring. Each minor radius is a circle of the ring's sketch, centred on the major radius: a tube's outside and its bore. The span is the turn the tori cover, past the widest gap between their vertices, snapped to 0.01°.
@@ -651,4 +674,4 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* only skip axes near a whole revolve's. The gland nut's thread keeps its body from closing a whole profile, so that list was empty there.
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
-    - Numbered 239 and versioned 0.24.0 because #30 to #32 hold 236 to 238 and 0.21.0 to 0.23.0. Whichever merges later renumbers.
+    - Numbered 239 and versioned 0.24.0 because #32, in review, holds 238 and 0.23.0. Whichever merges later renumbers.
