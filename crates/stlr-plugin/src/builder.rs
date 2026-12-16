@@ -204,7 +204,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             tried(def, &name)?
         }
         Op::Revolve { sketch, axis, angle, symmetric, operation } => {
-            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None)?;
+            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some(axis))?;
             let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name});
             if let Some(a) = angle {
                 args["angle"] = sizes.get(params, a)?;
@@ -497,7 +497,8 @@ fn created(made: &Value) -> Vec<String> {
 /// Draws `sk` (on its face when `on` is given, else its plane), with its named dimensions: the
 /// sketch, its degrees of freedom, its closed profiles, and whether the sketch's normal is the
 /// plane's (a face's sketch can face the other way).
-fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>) -> Result<(Value, i64, u64, bool), String> {
+/// `axis`: a revolve's, whose sketch holds the lines drawn on it there (decision 237).
+fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>, axis: Option<&Axis>) -> Result<(Value, i64, u64, bool), String> {
     let (origin, x, y) = frame(params, sizes, &sk.plane)?;
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
@@ -514,10 +515,45 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
+    if let Some(axis) = axis {
+        hold_on_axis(&sketch, axis)?;
+    }
     // The routes stack many outlines that touch: 0.01 mm apart, they made the user's 18 DP and
     // perno stond worse. Only the designer tree's points may move.
     let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
     Ok((id, dof, profiles, same_way))
+}
+
+/// A revolve's sketch: each line drawn on the revolve's axis is held on it, when the axis is one
+/// of the sketch's own (decision 237). Auto-constrain placed such a line by the lengths of the
+/// lines that meet it, so a size that moved them moved it off the axis, and SolidCraft refused
+/// the revolve: "the profile crosses the revolve axis".
+fn hold_on_axis(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
+    let o = sketch.at(axis.origin);
+    let e = sketch.at(geom::add(axis.origin, axis.dir));
+    let d = [e[0] - o[0], e[1] - o[1]];
+    // Within 0.0001 mm: a slanted axis's plane is drawn through rounded directions, which put
+    // points 100 mm along it a few hundred-thousandths off (the hub's second branch: 0.000016).
+    const ON: f64 = 1e-4;
+    let on = |k: usize| o[1 - k].abs() <= ON && d[1 - k].abs() <= 1e-6 && d[k].abs() > 0.5;
+    // Along the sketch's y the line has x = 0 (the "y" axis), along its x it has y = 0.
+    let Some((k, name)) = [(1, "y"), (0, "x")].into_iter().find(|&(k, _)| on(k)) else { return Ok(()) };
+    let inspected = step("sketch.inspect", json!({}))?;
+    let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    for c in inspected["curves"].as_array().into_iter().flatten() {
+        if c["type"].as_str() != Some("line") {
+            continue;
+        }
+        let (Some(a), Some(b)) = (p2(&c["start_at"]), p2(&c["end_at"])) else { continue };
+        if a[1 - k].abs() > ON || b[1 - k].abs() > ON {
+            continue;
+        }
+        for end in [&c["start"], &c["end"]] {
+            let Some(point) = end.as_str() else { continue };
+            step("sketch.constraint.coincident", json!({"a": point, "b": name, "if_redundant": "skip"}))?;
+        }
+    }
+    Ok(())
 }
 
 /// The sketch's named dimensions (M1a, decision 175): each Program curve found among the drawn
@@ -780,7 +816,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         picked = material_loops(&inspected);
         (id, dof, profiles, curves) = (sketch, 0, u64::from(picked.is_some()), n);
     } else {
-        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})))?;
+        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})), None)?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
             picked = regions_at(&id, &points)?;
@@ -788,7 +824,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
             if picked.is_none() && on_face {
                 step("timeline.delete", json!({"feature": id}))?;
                 on_face = false;
-                (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None)?;
+                (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None, None)?;
                 if profiles > 0 {
                     picked = regions_at(&id, &points)?;
                 }
@@ -805,7 +841,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         if !complete && on_face {
             step("timeline.delete", json!({"feature": id}))?;
             on_face = false;
-            (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None)?;
+            (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None, None)?;
             if profiles > 0 {
                 chosen = material_profiles(&id)?;
             }
