@@ -640,3 +640,17 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a full turn.** Branches over part of a turn stay separate: no golden or user STL has them.
       - *Else:* pattern over an angle, as holes do (decision 198).
     - **No new proposal:** the tree and its fit are the same; only its features change. The tester is not run again.
+
+236. **T3, part 4d: a branch that turns about its own axis is also proposed as a revolve, closed where it stands on the part (plugin 0.21.0).** *(2026-12-16)*
+    - **Before,** a revolve was only proposed about an axis whose faces close a whole profile. A branch's walls run down into the part it stands on and end there on a curve, so its profile never closed. The golden three-way hub's branches were read as two extrudes each, with their O-ring grooves left as gaps.
+    - **The root:** on an axis more than about 25° from a base's (an axis a whole revolve was made about), a wall that ends without meeting anything is carried on to the root, the height along the branch's axis nearest the base's axis. A line across the root closes the profile. A designer starts a branch from the middle of the part, as the original hub's branches do.
+      - *Else:* end each wall at its lowest point. The walls end on a curve, so the profile would have a slanted, made-up foot.
+    - **Two proposals for each branch:** the profile as it is (a tube where it has a bore), and solid: the bore taken out and the end cap carried on to the axis, its bore left to a shell open at its end (as decision 234 reads a shelled base). The tester chooses.
+    - **A branch revolve joins a tree, never starts one.** As a start it was taken for the base, and the hub's tree came out 50% off in volume.
+    - **Only one loop with a straight bore and a straight end cap has a solid reading.** No golden or user STL needs more.
+    - **The shell opens every solid branch's end,** by a point in the middle of its cap as it was, unless the shell finder already opens that cap. The solid reading only makes sense with that opening: without it, the hub's branches stayed closed and its volume was 19% off, against 11% with them.
+    - **A sketch plane through a slanted axis is rounded as the axis is.** The axis was written to six decimal places and its plane exactly, and SolidCraft found the axis off the plane ("the revolve axis does not lie in the sketch plane"). The base's and the lugs' axes are round, so they never met this.
+    - **The flex test fails on the hub (G7):** six of its twelve size changes fail in SolidCraft.
+      - Three fail because the shell's openings stay fixed points when a branch's end moves: SolidCraft #28744, fixed after 0.59.0.
+      - Three fail with "the profile crosses the revolve axis". Nothing in a branch's sketch holds the line along its axis there. Leaving out the dimensions of lines that end on the axis did not help, and lost two named sizes. Whether auto-constrain holds points on a frame plane's axis, as it does on a world plane's, is the next part's first question.
+    - **Not yet:** equal revolved branches as one branch and a pattern.

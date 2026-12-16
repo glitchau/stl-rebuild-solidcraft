@@ -89,6 +89,18 @@ impl Curve {
         }
     }
 
+    /// Where a wall (a cylinder or a cone) is at height `h`, if it reaches it off the axis.
+    fn at_height(&self, h: f64) -> Option<P2> {
+        match *self {
+            Curve::Radius(r) => Some([r, h]),
+            Curve::Slant { h: h0, u } if u[1].abs() > 1e-9 => {
+                let r = (h - h0) * u[0] / u[1];
+                (r > 0.0).then_some([r, h])
+            }
+            _ => None,
+        }
+    }
+
     /// Where the curve meets the axis nearest `near`, if it does.
     fn on_axis(&self, near: P2) -> Option<P2> {
         match *self {
@@ -293,6 +305,17 @@ const COVERED: f64 = 0.2;
 /// (radius, height), closed along the axis where they reach it. An error says why there is none
 /// (a face model that doesn't close into a profile is left to the section reader).
 pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<Vec<Loop>, String> {
+    profile(mesh, model, origin, d, tol, None)
+}
+
+/// A branch's half profile about its own axis (T3 part 4d, decision 236): as [`half_profile`],
+/// but a wall that runs down to where the branch stands on the part, and meets nothing there,
+/// ends at height `root` along the axis. The ends at the root are joined by a line across it.
+pub fn branch_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: f64) -> Result<Vec<Loop>, String> {
+    profile(mesh, model, origin, d, tol, Some(root))
+}
+
+fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Option<f64>) -> Result<Vec<Loop>, String> {
     let close = tol.max(1e-3);
     let (full, mut meet) = groups(mesh, model, origin, d, close);
     if full.is_empty() {
@@ -327,7 +350,7 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
-            if let Some(p) = t.curve.on_axis(near) {
+            if let Some(p) = t.curve.on_axis(near).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
                 ids.push(nodes.len());
                 nodes.push(p);
             }
@@ -430,7 +453,8 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
                 return Err("the profile doesn't close".into());
             }
             let (Some(a), Some(b)) = (nodes.get(node).copied(), nodes.get(s).copied()) else { return Err("no end".into()) };
-            if (a[1] - b[1]).abs() > close {
+            // Along the axis, or across the root.
+            if (a[0] - b[0]).hypot(a[1] - b[1]) > close {
                 segs.push(Seg::Line { a, b });
             }
         }
@@ -555,8 +579,9 @@ mod tests {
     use super::*;
     use crate::stl::Soup;
 
-    /// A tube (radii `r0` < `r1`, height `h`, `n` facets round) with flat annular ends, about Z.
-    fn tube(r0: f64, r1: f64, h: f64, n: usize) -> Soup {
+    /// A tube (radii `r0` < `r1`, height `h`, `n` facets round) with flat annular ends, about Z;
+    /// with no bottom end unless `foot`, as a branch whose foot the part it stands on cuts away.
+    fn tube(r0: f64, r1: f64, h: f64, n: usize, foot: bool) -> Soup {
         let mut soup = Soup::default();
         let at = |r: f64, i: usize, z: f64| {
             let t = std::f64::consts::TAU * i as f64 / n as f64;
@@ -568,8 +593,10 @@ mod tests {
             soup.triangles.push([at(r1, i, 0.0), at(r1, j, h), at(r1, i, h)]);
             soup.triangles.push([at(r0, j, 0.0), at(r0, i, 0.0), at(r0, j, h)]);
             soup.triangles.push([at(r0, j, h), at(r0, i, 0.0), at(r0, i, h)]);
-            soup.triangles.push([at(r0, i, 0.0), at(r1, j, 0.0), at(r1, i, 0.0)]);
-            soup.triangles.push([at(r0, i, 0.0), at(r0, j, 0.0), at(r1, j, 0.0)]);
+            if foot {
+                soup.triangles.push([at(r0, i, 0.0), at(r1, j, 0.0), at(r1, i, 0.0)]);
+                soup.triangles.push([at(r0, i, 0.0), at(r0, j, 0.0), at(r1, j, 0.0)]);
+            }
             soup.triangles.push([at(r0, i, h), at(r1, i, h), at(r1, j, h)]);
             soup.triangles.push([at(r0, i, h), at(r1, j, h), at(r0, j, h)]);
         }
@@ -578,7 +605,7 @@ mod tests {
 
     #[test]
     fn a_tube_is_its_rectangle_exactly() {
-        let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 48), 1e-9);
+        let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 48, true), 1e-9);
         let model = crate::faces::faces(&mesh);
         let loops = half_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01).expect("a profile");
         assert_eq!(loops.len(), 1);
@@ -589,6 +616,31 @@ mod tests {
             let p = s.start();
             assert!([3.0, 5.0].iter().any(|r| (p[0] - r).abs() < 1e-6) && [0.0, 12.0].iter().any(|h| (p[1] - h).abs() < 1e-6), "{p:?}");
         }
+    }
+
+    #[test]
+    fn a_branch_without_its_foot_closes_at_the_root() {
+        let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 48, false), 1e-9);
+        let model = crate::faces::faces(&mesh);
+        // The walls end where they meet nothing: no profile closes without a root.
+        assert!(half_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01).is_err());
+        let loops = branch_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01, -5.0).expect("a profile");
+        assert_eq!(loops.len(), 1);
+        let lp = &loops[0];
+        assert_eq!(lp.segs.len(), 4, "{lp:?}");
+        // Both walls run down to the root, and a line joins them across it.
+        assert!((lp.area() - 2.0 * 17.0).abs() < 1e-6, "{}", lp.area());
+        assert!(lp.segs.iter().any(|s| (s.start()[1] + 5.0).abs() < 1e-9 && (s.end()[1] + 5.0).abs() < 1e-9), "{lp:?}");
+    }
+
+    #[test]
+    fn a_cone_reaches_a_height_off_the_axis_only() {
+        // Through the axis at height 10, widening downwards at 45 degrees.
+        let cone = Curve::Slant { h: 10.0, u: [0.5f64.sqrt(), -(0.5f64.sqrt())] };
+        let p = cone.at_height(4.0).expect("off the axis");
+        assert!((p[0] - 6.0).abs() < 1e-9 && (p[1] - 4.0).abs() < 1e-9, "{p:?}");
+        assert!(cone.at_height(12.0).is_none());
+        assert!(Curve::Height(3.0).at_height(3.0).is_none());
     }
 
     fn turn(curve: Curve, lo: P2, hi: P2) -> Turn {
