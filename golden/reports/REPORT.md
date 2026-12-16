@@ -10,17 +10,17 @@ stlr-core's own nearest-point search, apart from the plugin's check. **Match** m
 
 | Gate | Measure | Target | Result |
 |---|---|---|---|
-| G1 | No retired feature kinds (slab, section, trim, addition) | None, ever | **fails**: 92 of 105 parts |
-| G2 | Face-kind agreement: the original's area made by a compatible kind of feature (decision 218) | 0.85 | 0.927 over 105 parts; 90 at 0.85 or more |
-| G3 | Features at most 1.5 times the original's | Every part | 99 of 105 |
-| G4 | Geometry: no gap and a match, or with gaps no extra material | Every part | 93 of 105 |
+| G1 | No retired feature kinds (slab, section, trim, addition) | None, ever | **fails**: 91 of 105 parts |
+| G2 | Face-kind agreement: the original's area made by a compatible kind of feature (decision 218) | 0.85 | 0.925 over 105 parts; 91 at 0.85 or more |
+| G3 | Features at most 1.5 times the original's | Every part | 98 of 105 |
+| G4 | Geometry: no gap and a match, or with gaps no extra material | Every part | 92 of 105 |
 | G5 | Named key dimensions recovered | 70% | 66.9% |
 | G6 | Sketches fully defined | All | 105 of 105 parts |
 | G7 | Flex test passes | All | 100 of 105 parts |
 | G8 | Questions a run would ask (decision 220) | None | 0 |
-| G9 | Sketch dimensions with more than 2 decimal places in mm (decision 230) | None | 187 of 1324, in 17 of 105 parts |
+| G9 | Sketch dimensions with more than 2 decimal places in mm (decision 230) | None | 177 of 1280, in 16 of 105 parts |
 
-Parts with gaps: 9; failed runs: 0.
+Parts with gaps: 8; failed runs: 0.
 
 ## Gates by tier
 
@@ -29,7 +29,7 @@ Parts with gaps: 9; failed runs: 0.
 | A | 1–60 | small parts | 58 | 56 | 52 | 0.950 | 56 | 71.1% | 3.7 → 3.0 | 39 of 691 |
 | B | 61–80 | blends | 20 | 19 | 18 | 0.980 | 19 | 85.6% | 3.5 → 3.2 | 18 of 101 |
 | C | 81–96 | feature types | 13 | 10 | 11 | 0.907 | 10 | 63.0% | 3.5 → 4.2 | 0 of 62 |
-| D | 97–108 | hydroponic system, complex parts | 12 | 1 | 9 | 0.735 | 6 | 23.0% | 9.7 → 11.4 | 130 of 463 |
+| D | 97–108 | hydroponic system, complex parts | 12 | 1 | 8 | 0.718 | 5 | 22.4% | 9.7 → 12.0 | 120 of 419 |
 | E | 109–110 | repeated features in several patterns | 2 | 2 | 2 | 0.998 | 2 | 47.2% | 8.0 → 7.5 | 0 of 7 |
 
 ## On hold: waiting for SolidCraft fixes
@@ -50,15 +50,15 @@ left out of the gates above until a release fixes the bug; `python -I golden/run
 | Measure | Value |
 |---|---|
 | Match | 88 of 110 |
-| Tree similarity (mean Jaccard of feature kinds) | 0.769 |
+| Tree similarity (mean Jaccard of feature kinds) | 0.767 |
 | Trees the same mix of kinds | 52 of 105 |
 | Named dimensions recovered (mean per part) | 66.9% |
-| Sketches at 0 degrees of freedom | 164 of 164 (100.0%) |
-| Flex test (+10% per parameter) passing | 572 of 583 (98.1%) |
+| Sketches at 0 degrees of freedom | 160 of 160 (100.0%) |
+| Flex test (+10% per parameter) passing | 569 of 576 (98.8%) |
 | Slab fallback used | 0 |
-| Share of STL vertices beyond tolerance (mean, plugin's check) | 3.816% |
-| Share of STL surface beyond tolerance (mean; worst) | 2.309%; 87.099% |
-| p95 deviation (mean, plugin's check) | 0.3534 mm |
+| Share of STL vertices beyond tolerance (mean, plugin's check) | 4.242% |
+| Share of STL surface beyond tolerance (mean; worst) | 2.652%; 87.099% |
+| p95 deviation (mean, plugin's check) | 0.1411 mm |
 
 G2: the share of the original's area made by a feature kind compatible with the rebuilt one (golden/face_kinds.py). Dof 0: sketches fully
 constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;
@@ -67,111 +67,111 @@ dimensions with more than 2 decimal places in mm, of all of them (tools/long_dim
 
 | Part | G1 | G2 face kinds | G3 | G4 | Gaps | Shape match | Plugin's verdict | Max deviation | Volume | Features (original → rebuilt) | Dimensions recovered | Dof 0 | Long dimensions | Flex | Area | Time |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mount-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 2 hole, 1 pattern, 1 fillet | 6/7 | 1/1 | 0/2 | 8/8 | 0.00% | 38.0 s |
+| mount-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole, 1 pattern → 1 extrude, 2 hole, 1 pattern, 1 fillet | 6/7 | 1/1 | 0/2 | 8/8 | 0.00% | 38.4 s |
 | l-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | -0.0000% | 1 extrude, 1 fillet, 4 hole → 1 extrude, 2 hole, 1 fillet | 7/7 | 1/1 | 0/12 | 8/8 | 0.00% | 27.9 s |
-| flanged-bushing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern, 1 chamfer | 3/7 | 0/0 | 0/6 | 6/6 | 0.00% | 32.3 s |
-| v-pulley | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0093% | 1 revolve → 1 revolve | 0/6 | 0/0 | 1/12 | 0/0 | 0.00% | 27.4 s |
-| stepped-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet, 1 chamfer | 4/8 | 0/0 | 0/6 | 8/8 | 0.00% | 30.6 s |
-| pillow-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 3 hole → 1 extrude, 2 hole | 3/8 | 1/1 | 0/12 | 3/3 | 0.00% | 21.9 s |
-| clamp-block | yes | 0.84 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 5/9 | 1/1 | 0/8 | 5/5 | 0.00% | 28.5 s |
-| hex-standoff | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0964% | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 chamfer | 3/4 | 1/1 | 2/10 | 3/3 | 0.00% | 22.1 s |
-| slotted-link | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | +0.0000% | 2 extrude, 2 hole → 1 extrude, 1 cut, 1 hole | 6/6 | 2/2 | 0/6 | 6/6 | 0.00% | 25.2 s |
-| enclosure-lid | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 2 extrude, 1 fillet, 1 shell, 1 hole | 7/7 | 2/2 | 0/8 | 9/9 | 0.00% | 36.9 s |
-| u-channel | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0087 mm | -0.0000% | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 1 extrude, 2 cut, 1 hole, 1 pattern, 1 fillet | 9/9 | 3/3 | 0/16 | 12/12 | 0.00% | 57.1 s |
-| ribbed-tray | **no** | 0.98 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 4 extrude, 1 cut → 7 extrude | 2/6 | 7/7 | 0/29 | 7/7 | 0.00% | 30.2 s |
-| rail-frame | **no** | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 3 extrude, 3 rail, 1 window → 3 extrude | 1/8 | 3/3 | 0/55 | 3/3 | 0.00% | 71.2 s |
-| arch-rack | **no** | 0.87 | yes | **no** | 0 | differs | outside tolerance | 1.2273 mm | +0.5082% | 3 extrude, 6 post, 3 rail → 5 extrude, 1 side extrude, 1 outline trim | 0/7 | 5/5 | 27/172 | 5/5 | 2.02% | 370.8 s |
-| star-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0002% | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1/1 | 0/24 | 2/2 | 0.00% | 14.9 s |
-| keyhole-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0088 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 5/6 | 2/2 | 0/8 | 4/4 | 0.00% | 18.9 s |
-| countersunk-strip | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 6/6 | 1/1 | 0/2 | 6/6 | 0.00% | 32.0 s |
-| pocket-island | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 pocket, 1 boss → 1 extrude, 1 cut | 4/5 | 2/2 | 0/9 | 6/6 | 0.00% | 15.1 s |
-| stepped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 3/3 | 1/1 | 0/6 | 7/7 | 0.00% | 13.1 s |
-| t-slot-block | yes | 0.74 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | -0.0000% | 1 extrude, 1 cut, 2 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 0/14 | 11/11 | 0.00% | 20.5 s |
-| dovetail-slide | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 1 hole | 2/5 | 1/1 | 0/10 | 2/2 | 0.00% | 16.6 s |
-| gusset-angle | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude → 3 extrude | 2/4 | 3/3 | 0/10 | 3/3 | 0.00% | 16.1 s |
-| cross-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern, 1 fillet | 4/5 | 1/1 | 0/12 | 9/9 | 0.00% | 32.0 s |
-| washer | yes | 0.04 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | +0.0000% | 1 revolve, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 4/4 | 1/1 | 0/1 | 4/4 | 0.00% | 19.4 s |
-| flatted-spacer | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0090 mm | +0.0000% | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 3/4 | 1/1 | 0/4 | 4/4 | 0.00% | 20.7 s |
-| domed-knob | yes | 0.93 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0073% | 1 revolve, 1 hole → 1 revolve | 0/5 | 0/0 | 1/9 | 0/0 | 0.00% | 29.8 s |
-| keyed-pulley | **no** | 1.00 | yes | **no** | 0 | differs | outside tolerance | 0.6092 mm | +0.0099% | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1/1 | 2/19 | 0/0 | 0.00% | 51.1 s |
-| keyed-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 extrude, 1 pocket, 2 chamfer → 1 extrude, 1 cut, 1 chamfer | 6/6 | 2/2 | 0/4 | 6/6 | 0.00% | 31.1 s |
-| hex-bolt-blank | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0073% | 2 extrude, 1 chamfer → 2 extrude, 1 chamfer | 4/5 | 2/2 | 3/11 | 4/4 | 0.00% | 19.1 s |
-| flanged-pipe | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 3 extrude, 3 hole, 2 pattern → 1 revolve, 1 hole, 1 pattern | 4/6 | 0/0 | 0/8 | 6/6 | 0.00% | 34.4 s |
-| funnel | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | -0.0000% | 1 revolve → 1 revolve | 0/5 | 1/1 | 0/8 | 0/0 | 0.00% | 690.2 s |
-| round-end-pin | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/4 | 0/0 | 0/8 | 0/0 | 0.00% | 24.4 s |
-| drafted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 hole → 2 extrude, 1 hole | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 24.2 s |
-| chamfered-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 2/2 | 1/1 | 0/2 | 4/4 | 0.00% | 14.6 s |
-| filleted-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/2 | 1/1 | 0/2 | 4/4 | 0.00% | 30.7 s |
-| hinge-leaf | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 cut, 1 hole | 4/6 | 4/4 | 2/14 | 9/9 | 0.00% | 31.8 s |
-| bearing-housing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 3 hole → 1 extrude, 2 hole | 4/7 | 1/1 | 0/12 | 3/3 | 0.00% | 19.0 s |
-| lattice-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 pocket, 1 pattern → 1 extrude, 1 cut, 1 pattern | 4/4 | 2/2 | 0/6 | 7/7 | 0.00% | 15.5 s |
-| slotted-disc | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 cut, 1 pattern, 1 hole | 5/5 | 2/2 | 0/5 | 5/5 | 0.00% | 32.1 s |
-| cable-clip | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 1/1 | 1/12 | 2/2 | 0.00% | 17.8 s |
-| corner-bracket | yes | 0.61 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 3 extrude, 3 hole → 1 extrude, 1 cut, 3 hole | 2/3 | 2/2 | 0/6 | 9/9 | 0.00% | 22.6 s |
-| cross-drilled | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 2 hole | 3/3 | 1/1 | 0/1 | 4/4 | 0.00% | 34.9 s |
-| wedge | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0069 mm | +0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1/1 | 0/3 | 3/3 | 0.00% | 15.9 s |
-| grooved-standoff | yes | 0.82 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 revolve, 2 chamfer, 2 hole → 1 revolve, 1 chamfer | 3/6 | 0/0 | 0/11 | 8/8 | 0.00% | 31.6 s |
-| u-handle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole → 1 extrude, 1 hole, 1 fillet | 4/6 | 1/1 | 0/14 | 11/11 | 0.00% | 26.1 s |
-| snap-hook | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 1/5 | 1/1 | 0/9 | 1/1 | 0.00% | 17.5 s |
-| heat-sink | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 pattern → 1 extrude | 5/6 | 1/1 | 0/34 | 12/12 | 0.00% | 18.0 s |
-| sloped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer, 1 pocket → 1 extrude, 1 cut, 1 chamfer | 5/5 | 2/2 | 0/6 | 7/7 | 0.00% | 18.6 s |
-| round-top-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0075 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 0/2 | 3/5 | 0.00% | 25.6 s |
-| chamfer-top-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 15.1 s |
-| filleted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 2 fillet → 2 extrude, 2 fillet | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 24.8 s |
-| chamfered-holes | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 hole, 1 pattern, 1 chamfer | 5/5 | 1/1 | 0/2 | 7/7 | 0.00% | 30.0 s |
-| two-distance-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 12.0 s |
-| filleted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 cut, 2 fillet | 6/6 | 2/2 | 0/6 | 8/8 | 0.00% | 41.8 s |
-| round-and-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 22.4 s |
-| bent-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 0/4 | 7/7 | 0.00% | 20.1 s |
-| rounded-slot | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0062 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 6/6 | 2/2 | 0/6 | 6/6 | 0.00% | 25.1 s |
-| round-puck | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 4/4 | 1/1 | 0/1 | 4/4 | 0.00% | 33.8 s |
-| block-round-then-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0006 mm | -0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 26.5 s |
-| block-chamfer-then-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 chamfer, 1 fillet → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 24.0 s |
-| block-all-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 33.6 s |
-| block-all-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 16.7 s |
-| block-three-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | +0.0000% | 1 extrude, 2 fillet, 1 chamfer → 1 extrude, 2 fillet, 1 chamfer | 6/6 | 1/1 | 0/2 | 6/6 | 0.00% | 34.0 s |
-| block-setback-corners | **no** | 0.90 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 edge round | 3/5 | 1/1 | 0/2 | 3/3 | 0.00% | 1048.1 s |
-| block-variable-round | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 21.7 s |
-| pocket-floor-and-rim | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet, 1 chamfer → 1 extrude, 1 cut, 2 fillet, 1 chamfer | 9/9 | 2/2 | 0/6 | 7/9 | 0.00% | 66.5 s |
-| boss-fillet-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | -0.0000% | 2 extrude, 1 fillet, 1 chamfer → 2 extrude, 1 fillet, 1 chamfer | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 22.1 s |
-| turned-pin-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0084 mm | +0.0000% | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet, 1 chamfer | 6/9 | 0/0 | 0/8 | 10/10 | 0.00% | 36.2 s |
-| l-bracket-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 fillet, 2 hole, 1 chamfer → 1 extrude, 1 hole, 2 fillet, 1 chamfer | 8/8 | 1/1 | 0/8 | 9/9 | 0.00% | 27.2 s |
-| slot-round-and-chamfer | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet, 1 chamfer → 1 extrude, 1 cut, 1 fillet, 1 chamfer | 6/7 | 2/2 | 0/6 | 7/7 | 0.00% | 29.5 s |
-| star-plate-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0025% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 3/5 | 1/1 | 14/20 | 3/3 | 0.00% | 33.5 s |
-| angle-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0081 mm | +0.0025% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 12.1 s |
-| hex-cone-chamfer | **no** | 0.98 | yes | **no** | 0 | differs | outside tolerance | 0.7760 mm | +0.1847% | 1 extrude, 1 revolve → 1 extrude | 1/3 | 1/1 | 4/10 | 1/1 | 0.70% | 34.8 s |
-| ridge-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | -0.0254% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/5 | 1/1 | 0/5 | 2/2 | 0.00% | 13.7 s |
-| t-slot-inside-rounds | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 cut, 1 fillet → 1 extrude, 1 fillet | 4/6 | 1/1 | 0/10 | 10/10 | 0.00% | 27.0 s |
-| patterned-filleted-bosses | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 fillet, 1 pattern → 2 extrude, 1 pattern, 1 fillet | 8/8 | 2/2 | 0/5 | 8/8 | 0.00% | 30.1 s |
-| alternating-top-edges | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 24.7 s |
-| cover-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | +0.0000% | 1 extrude, 2 fillet, 1 hole, 1 pattern, 2 chamfer → 1 extrude, 1 hole, 1 pattern, 2 fillet, 2 chamfer | 9/9 | 1/1 | 0/2 | 10/10 | 0.00% | 93.4 s |
+| flanged-bushing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 1 chamfer, 1 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern, 1 chamfer | 3/7 | 0/0 | 0/6 | 6/6 | 0.00% | 31.9 s |
+| v-pulley | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0093% | 1 revolve → 1 revolve | 0/6 | 0/0 | 1/12 | 0/0 | 0.00% | 27.9 s |
+| stepped-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 revolve, 2 chamfer, 1 fillet → 1 revolve, 1 fillet, 1 chamfer | 4/8 | 0/0 | 0/6 | 8/8 | 0.00% | 31.1 s |
+| pillow-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 3 hole → 1 extrude, 2 hole | 3/8 | 1/1 | 0/12 | 3/3 | 0.00% | 22.2 s |
+| clamp-block | yes | 0.84 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 2 extrude, 2 hole, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 5/9 | 1/1 | 0/8 | 5/5 | 0.00% | 27.8 s |
+| hex-standoff | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0964% | 1 extrude, 1 hole, 2 chamfer → 1 extrude, 1 hole, 1 chamfer | 3/4 | 1/1 | 2/10 | 3/3 | 0.00% | 21.9 s |
+| slotted-link | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | +0.0000% | 2 extrude, 2 hole → 1 extrude, 1 cut, 1 hole | 6/6 | 2/2 | 0/6 | 6/6 | 0.00% | 25.6 s |
+| enclosure-lid | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 1 shell, 2 extrude_boss, 2 hole → 2 extrude, 1 fillet, 1 shell, 1 hole | 7/7 | 2/2 | 0/8 | 9/9 | 0.00% | 37.5 s |
+| u-channel | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0087 mm | -0.0000% | 3 extrude, 1 fillet, 1 slot, 1 hole, 1 pattern → 1 extrude, 2 cut, 1 hole, 1 pattern, 1 fillet | 9/9 | 3/3 | 0/16 | 12/12 | 0.00% | 55.9 s |
+| ribbed-tray | **no** | 0.98 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 4 extrude, 1 cut → 7 extrude | 2/6 | 7/7 | 0/29 | 7/7 | 0.00% | 33.6 s |
+| rail-frame | **no** | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 3 extrude, 3 rail, 1 window → 3 extrude | 1/8 | 3/3 | 0/55 | 3/3 | 0.00% | 70.4 s |
+| arch-rack | **no** | 0.87 | yes | **no** | 0 | differs | outside tolerance | 1.2273 mm | +0.5082% | 3 extrude, 6 post, 3 rail → 5 extrude, 1 side extrude, 1 outline trim | 0/7 | 5/5 | 27/172 | 5/5 | 2.02% | 365.0 s |
+| star-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0002% | 1 extrude, 1 hole → 1 extrude, 1 hole | 2/4 | 1/1 | 0/24 | 2/2 | 0.00% | 14.7 s |
+| keyhole-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0088 mm | -0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 5/6 | 2/2 | 0/8 | 4/4 | 0.00% | 19.4 s |
+| countersunk-strip | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 countersunk hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 6/6 | 1/1 | 0/2 | 6/6 | 0.00% | 31.1 s |
+| pocket-island | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 pocket, 1 boss → 1 extrude, 1 cut | 4/5 | 2/2 | 0/9 | 6/6 | 0.00% | 15.2 s |
+| stepped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 3/3 | 1/1 | 0/6 | 7/7 | 0.00% | 12.1 s |
+| t-slot-block | yes | 0.74 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | -0.0000% | 1 extrude, 1 cut, 2 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 0/14 | 11/11 | 0.00% | 19.6 s |
+| dovetail-slide | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 1 hole | 2/5 | 1/1 | 0/10 | 2/2 | 0.00% | 16.0 s |
+| gusset-angle | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude → 3 extrude | 2/4 | 3/3 | 0/10 | 3/3 | 0.00% | 20.6 s |
+| cross-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0089 mm | +0.0000% | 1 extrude, 1 fillet, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern, 1 fillet | 4/5 | 1/1 | 0/12 | 9/9 | 0.00% | 31.2 s |
+| washer | yes | 0.04 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | +0.0000% | 1 revolve, 1 chamfer → 1 extrude, 1 hole, 1 chamfer | 4/4 | 1/1 | 0/1 | 4/4 | 0.00% | 18.2 s |
+| flatted-spacer | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0090 mm | +0.0000% | 1 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 3/4 | 1/1 | 0/4 | 4/4 | 0.00% | 20.0 s |
+| domed-knob | yes | 0.93 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | -0.0073% | 1 revolve, 1 hole → 1 revolve | 0/5 | 0/0 | 1/9 | 0/0 | 0.00% | 30.0 s |
+| keyed-pulley | **no** | 1.00 | yes | **no** | 0 | differs | outside tolerance | 0.6092 mm | +0.0099% | 1 revolve, 1 cut → 1 revolve, 1 outline trim | 0/6 | 1/1 | 2/19 | 0/0 | 0.00% | 40.7 s |
+| keyed-shaft | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 extrude, 1 pocket, 2 chamfer → 1 extrude, 1 cut, 1 chamfer | 6/6 | 2/2 | 0/4 | 6/6 | 0.00% | 30.7 s |
+| hex-bolt-blank | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0073% | 2 extrude, 1 chamfer → 2 extrude, 1 chamfer | 4/5 | 2/2 | 3/11 | 4/4 | 0.00% | 19.8 s |
+| flanged-pipe | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 3 extrude, 3 hole, 2 pattern → 1 revolve, 1 hole, 1 pattern | 4/6 | 0/0 | 0/8 | 6/6 | 0.00% | 34.1 s |
+| funnel | **no** | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | -0.0000% | 1 revolve → 1 revolve | 0/5 | 1/1 | 0/8 | 0/0 | 0.00% | 677.9 s |
+| round-end-pin | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve → 1 revolve | 0/4 | 0/0 | 0/8 | 0/0 | 0.00% | 23.9 s |
+| drafted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 hole → 2 extrude, 1 hole | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 24.1 s |
+| chamfered-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 2/2 | 1/1 | 0/2 | 4/4 | 0.00% | 15.2 s |
+| filleted-cube | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/2 | 1/1 | 0/2 | 4/4 | 0.00% | 30.2 s |
+| hinge-leaf | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 1 cut, 1 hole → 3 extrude, 1 cut, 1 hole | 4/6 | 4/4 | 2/14 | 9/9 | 0.00% | 30.7 s |
+| bearing-housing | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | -0.0000% | 2 extrude, 3 hole → 1 extrude, 2 hole | 4/7 | 1/1 | 0/12 | 3/3 | 0.00% | 19.3 s |
+| lattice-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 pocket, 1 pattern → 1 extrude, 1 cut, 1 pattern | 4/4 | 2/2 | 0/6 | 7/7 | 0.00% | 16.2 s |
+| slotted-disc | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 1 cut, 1 pattern, 1 hole → 1 extrude, 1 cut, 1 pattern, 1 hole | 5/5 | 2/2 | 0/5 | 5/5 | 0.00% | 32.0 s |
+| cable-clip | yes | 0.78 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 cut, 1 hole → 1 extrude, 1 hole | 4/7 | 1/1 | 1/12 | 2/2 | 0.00% | 18.5 s |
+| corner-bracket | yes | 0.61 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 3 extrude, 3 hole → 1 extrude, 1 cut, 3 hole | 2/3 | 2/2 | 0/6 | 9/9 | 0.00% | 24.7 s |
+| cross-drilled | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 2 hole → 1 extrude, 2 hole | 3/3 | 1/1 | 0/1 | 4/4 | 0.00% | 35.5 s |
+| wedge | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0069 mm | +0.0000% | 1 extrude, 1 hole → 1 extrude, 1 hole | 3/5 | 1/1 | 0/3 | 3/3 | 0.00% | 15.2 s |
+| grooved-standoff | yes | 0.82 | yes | yes | 0 | **match** | within tolerance | 0.0099 mm | +0.0000% | 1 revolve, 2 chamfer, 2 hole → 1 revolve, 1 chamfer | 3/6 | 0/0 | 0/11 | 8/8 | 0.00% | 32.2 s |
+| u-handle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | +0.0000% | 1 extrude, 1 fillet, 2 hole → 1 extrude, 1 hole, 1 fillet | 4/6 | 1/1 | 0/14 | 11/11 | 0.00% | 22.9 s |
+| snap-hook | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude → 1 extrude | 1/5 | 1/1 | 0/9 | 1/1 | 0.00% | 17.4 s |
+| heat-sink | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 2 extrude, 1 pattern → 1 extrude | 5/6 | 1/1 | 0/34 | 12/12 | 0.00% | 17.1 s |
+| sloped-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer, 1 pocket → 1 extrude, 1 cut, 1 chamfer | 5/5 | 2/2 | 0/6 | 7/7 | 0.00% | 13.3 s |
+| round-top-plate | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0075 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 0/2 | 3/5 | 0.00% | 28.8 s |
+| chamfer-top-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 12.5 s |
+| filleted-boss | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 2 fillet → 2 extrude, 2 fillet | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 24.1 s |
+| chamfered-holes | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern, 1 chamfer → 1 extrude, 1 hole, 1 pattern, 1 chamfer | 5/5 | 1/1 | 0/2 | 7/7 | 0.00% | 29.5 s |
+| two-distance-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 12.7 s |
+| filleted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet → 1 extrude, 1 cut, 2 fillet | 6/6 | 2/2 | 0/6 | 8/8 | 0.00% | 40.4 s |
+| round-and-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 23.6 s |
+| bent-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 5/5 | 1/1 | 0/4 | 7/7 | 0.00% | 18.3 s |
+| rounded-slot | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0062 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet → 1 extrude, 1 cut, 1 fillet | 6/6 | 2/2 | 0/6 | 6/6 | 0.00% | 21.4 s |
+| round-puck | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 4/4 | 1/1 | 0/1 | 4/4 | 0.00% | 31.6 s |
+| block-round-then-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0006 mm | -0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 23.6 s |
+| block-chamfer-then-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 chamfer, 1 fillet → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 29.3 s |
+| block-all-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 32.2 s |
+| block-all-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 4/4 | 1/1 | 0/2 | 4/4 | 0.00% | 15.9 s |
+| block-three-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | +0.0000% | 1 extrude, 2 fillet, 1 chamfer → 1 extrude, 2 fillet, 1 chamfer | 6/6 | 1/1 | 0/2 | 6/6 | 0.00% | 33.2 s |
+| block-setback-corners | **no** | 0.90 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 edge round | 3/5 | 1/1 | 0/2 | 3/3 | 0.00% | 1001.5 s |
+| block-variable-round | yes | 0.96 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 24.8 s |
+| pocket-floor-and-rim | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0008 mm | -0.0000% | 1 extrude, 1 pocket, 2 fillet, 1 chamfer → 1 extrude, 1 cut, 2 fillet, 1 chamfer | 9/9 | 2/2 | 0/6 | 7/9 | 0.00% | 67.7 s |
+| boss-fillet-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | -0.0000% | 2 extrude, 1 fillet, 1 chamfer → 2 extrude, 1 fillet, 1 chamfer | 6/6 | 2/2 | 0/3 | 7/7 | 0.00% | 21.5 s |
+| turned-pin-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0084 mm | +0.0000% | 1 revolve, 2 chamfer, 2 fillet → 1 revolve, 2 fillet, 1 chamfer | 6/9 | 0/0 | 0/8 | 10/10 | 0.00% | 35.9 s |
+| l-bracket-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | -0.0000% | 2 extrude, 2 fillet, 2 hole, 1 chamfer → 1 extrude, 1 hole, 2 fillet, 1 chamfer | 8/8 | 1/1 | 0/8 | 9/9 | 0.00% | 27.7 s |
+| slot-round-and-chamfer | yes | 1.00 | yes | yes | 1 | **match** | within tolerance | 0.0097 mm | +0.0000% | 1 extrude, 1 cut, 1 fillet, 1 chamfer → 1 extrude, 1 cut, 1 fillet, 1 chamfer | 6/7 | 2/2 | 0/6 | 7/7 | 0.00% | 27.1 s |
+| star-plate-blends | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0085 mm | -0.0025% | 1 extrude, 2 fillet → 1 extrude, 2 fillet | 3/5 | 1/1 | 14/20 | 3/3 | 0.00% | 35.9 s |
+| angle-chamfer | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0081 mm | +0.0025% | 1 extrude, 1 chamfer → 1 extrude, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 11.5 s |
+| hex-cone-chamfer | **no** | 0.98 | yes | **no** | 0 | differs | outside tolerance | 0.7760 mm | +0.1847% | 1 extrude, 1 revolve → 1 extrude | 1/3 | 1/1 | 4/10 | 1/1 | 0.70% | 25.2 s |
+| ridge-round | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0092 mm | -0.0254% | 1 extrude, 1 fillet → 1 extrude, 1 fillet | 2/5 | 1/1 | 0/5 | 2/2 | 0.00% | 14.9 s |
+| t-slot-inside-rounds | yes | 0.76 | yes | yes | 0 | **match** | within tolerance | 0.0059 mm | +0.0000% | 1 extrude, 2 cut, 1 fillet → 1 extrude, 1 fillet | 4/6 | 1/1 | 0/10 | 10/10 | 0.00% | 19.6 s |
+| patterned-filleted-bosses | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 fillet, 1 pattern → 2 extrude, 1 pattern, 1 fillet | 8/8 | 2/2 | 0/5 | 8/8 | 0.00% | 30.2 s |
+| alternating-top-edges | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0080 mm | +0.0000% | 1 extrude, 1 fillet, 1 chamfer → 1 extrude, 1 fillet, 1 chamfer | 5/5 | 1/1 | 0/2 | 5/5 | 0.00% | 23.6 s |
+| cover-block | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0083 mm | +0.0000% | 1 extrude, 2 fillet, 1 hole, 1 pattern, 2 chamfer → 1 extrude, 1 hole, 1 pattern, 2 fillet, 2 chamfer | 9/9 | 1/1 | 0/2 | 10/10 | 0.00% | 91.9 s |
 | drafted-block-foot-fillet | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0082 mm | +0.0000% | 2 extrude, 1 draft, 1 fillet → 2 extrude, 1 fillet | 8/8 | 2/2 | 0/6 | 8/8 | 0.00% | 20.3 s |
-| drafted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 1 draft → 1 extrude, 1 cut | 7/7 | 2/2 | 0/6 | 7/7 | 0.00% | 13.6 s |
-| hole-stacks | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 5 hole → 1 extrude, 5 hole | 8/8 | 1/1 | 0/2 | 12/12 | 0.00% | 47.3 s |
-| tapped-hole-m6 | **no** | 0.94 | **no** | **no** | 0 | differs | outside tolerance | 2.1286 mm | +0.0940% | 1 extrude, 1 tapped hole → 16 extrude | 0/2 | 0/0 | 0/0 | 0/0 | 4.68% | 93.0 s |
-| threaded-rod-m10 | **no** | 0.12 | **no** | **no** | 0 | differs | outside tolerance | 4.1834 mm | -49.9848% | 1 extrude, 1 thread → 8 extrude | 0/2 | 0/0 | 0/0 | 0/0 | 87.10% | 278.6 s |
-| partial-bolt-circle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 4/6 | 1/1 | 0/1 | 4/4 | 0.00% | 24.1 s |
-| slot-row | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 extrude, 3 cut, 1 pattern → 1 extrude, 1 cut, 1 pattern | 6/7 | 2/2 | 0/6 | 6/6 | 0.00% | 29.3 s |
-| mirrored-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 hole, 1 mirror → 1 extrude, 1 hole | 4/6 | 1/1 | 0/12 | 7/7 | 0.00% | 19.9 s |
-| flange-oring-groove | yes | 0.86 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 3 extrude, 2 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern | 3/9 | 0/0 | 0/8 | 6/6 | 0.00% | 39.2 s |
-| shaft-circlip-groove | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve, 1 chamfer → 1 revolve, 1 chamfer | 3/6 | 0/0 | 0/6 | 6/6 | 0.00% | 25.1 s |
-| bore-keyway-chamfered | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 extrude, 1 hole, 1 cut, 1 chamfer → 1 extrude, 1 cut, 1 chamfer | 3/6 | 2/2 | 0/5 | 3/3 | 0.00% | 22.9 s |
-| side-step | yes | 0.88 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 cut, 1 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 0/4 | 6/6 | 0.00% | 15.4 s |
-| boss-on-slope | yes | 1.00 | yes | **no** | 0 | differs | outside tolerance | 5.9889 mm | -0.0000% | 2 extrude → 2 extrude | 4/6 | 2/2 | 0/6 | 3/3 | 0.00% | 43.3 s |
-| tower-segment-ports | yes | 1.00 | yes | yes | 3 | differs | outside tolerance | 3.5343 mm | +0.2178% | 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer → 2 revolve, 1 extrude, 4 pattern, 1 shell, 2 cut, 1 chamfer | 5/17 | 3/3 | 0/24 | 6/7 | 0.50% | 347.3 s |
-| three-way-hub | yes | 0.53 | yes | **no** | 3 | differs | outside tolerance | 1.5092 mm | +3.9969% | 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer → 5 revolve, 1 shell, 3 pattern, 2 cut, 4 chamfer | 9/19 | 2/2 | 1/42 | 7/12 | 4.12% | 722.8 s |
-| funnel-spoked | **no** | 0.95 | yes | **no** | 0 | differs | outside tolerance | 3.4987 mm | +5.3725% | 3 revolve, 1 extrude, 3 pattern, 1 chamfer → 1 revolve, 1 bridge (section across the axis), 1 chamfer, 1 lug (partial revolve), 1 circular pattern, 1 outline trim | 2/23 | 1/1 | 80/115 | 2/2 | 0.73% | 479.9 s |
-| strainer-perforated | yes | 1.00 | yes | yes | 3 | differs | outside tolerance | 1.5085 mm | -1.3988% | 4 revolve, 4 hole, 6 pattern, 1 cut, 1 chamfer → 3 revolve, 7 pattern, 2 cut, 3 hole, 1 chamfer | 4/26 | 2/2 | 1/38 | 6/6 | 1.62% | 758.2 s |
-| end-cap-drain | yes | 0.99 | **no** | yes | 6 | differs | outside tolerance | 1.5184 mm | -1.6200% | 2 revolve, 1 chamfer, 1 extrude, 3 pattern, 1 hole, 1 cut → 1 revolve, 8 extrude, 2 cut, 3 pattern, 1 hole, 1 chamfer | 5/24 | 10/10 | 33/88 | 12/12 | 2.87% | 723.8 s |
-| elbow-90-bayonet | yes | 0.64 | yes | yes | 6 | differs | outside tolerance | 35.0000 mm | -34.7257% | 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer → 1 revolve, 4 cut, 2 pattern | 1/14 | 4/4 | 10/30 | 5/5 | 35.36% | 213.9 s |
-| reducer-coupler | yes | 1.00 | **no** | **no** | 0 | differs | outside tolerance | 1.0092 mm | -0.4961% | 3 revolve, 2 fillet, 3 pattern, 1 extrude, 1 cut, 1 chamfer → 2 revolve, 8 extrude, 3 pattern, 2 cut, 2 fillet, 1 chamfer | 7/21 | 10/10 | 0/53 | 12/12 | 0.91% | 530.5 s |
-| pump-impeller | yes | 0.36 | yes | yes | 0 | **match** | within tolerance | 0.0141 mm | -0.0002% | 1 revolve, 1 extrude, 2 pattern, 1 hole, 1 cut, 1 chamfer → 3 extrude, 2 pattern, 1 cut, 1 hole, 1 chamfer | 6/12 | 4/4 | 0/12 | 6/7 | 0.00% | 41.5 s |
-| bulkhead-fitting | **no** | 0.24 | **no** | **no** | 0 | differs | outside tolerance | 5.2168 mm | -47.4170% | 1 extrude, 2 revolve, 1 hole, 1 thread, 1 chamfer → 10 extrude | 0/12 | 0/0 | 0/0 | 0/0 | 56.68% | 166.2 s |
-| gland-nut | **no** | 0.31 | **no** | **no** | 0 | differs | outside tolerance | 0.9231 mm | -6.2296% | 1 extrude, 2 revolve, 1 tapped hole, 1 cut, 1 pattern, 1 chamfer → 16 extrude | 0/10 | 0/0 | 0/0 | 0/0 | 35.08% | 123.2 s |
-| net-cup | yes | 0.91 | yes | yes | 27 | differs | outside tolerance | 2.0018 mm | +21.7419% | 1 revolve, 1 fillet, 1 chamfer, 2 cut, 2 pattern, 1 hole → 1 revolve, 1 cut, 1 pattern, 1 fillet, 1 chamfer | 5/15 | 1/1 | 4/22 | 4/4 | 0.00% | 612.4 s |
-| sensor-lid | yes | 0.88 | yes | **no** | 9 | differs | outside tolerance | 19.0041 mm | +6.8832% | 2 revolve, 1 chamfer, 2 cut, 1 mirror, 3 extrude, 2 hole, 1 tapped hole, 1 pattern → 1 revolve, 2 extrude, 3 cut, 1 pattern, 1 hole, 1 chamfer | 8/26 | 5/5 | 1/39 | 11/11 | 10.05% | 410.7 s |
-| disc-hole-rings | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 4 hole, 3 pattern → 1 extrude, 4 hole, 3 pattern | 3/6 | 1/1 | 0/1 | 3/3 | 0.00% | 67.9 s |
-| dish-hole-rings | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | +0.0000% | 1 revolve, 4 hole, 3 pattern → 1 revolve, 3 hole, 3 pattern | 4/9 | 0/0 | 0/6 | 5/5 | 0.00% | 106.6 s |
+| drafted-pocket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | -0.0000% | 1 extrude, 1 pocket, 1 draft → 1 extrude, 1 cut | 7/7 | 2/2 | 0/6 | 7/7 | 0.00% | 23.5 s |
+| hole-stacks | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 5 hole → 1 extrude, 5 hole | 8/8 | 1/1 | 0/2 | 12/12 | 0.00% | 42.5 s |
+| tapped-hole-m6 | **no** | 0.94 | **no** | **no** | 0 | differs | outside tolerance | 2.1286 mm | +0.0940% | 1 extrude, 1 tapped hole → 16 extrude | 0/2 | 0/0 | 0/0 | 0/0 | 4.68% | 100.2 s |
+| threaded-rod-m10 | **no** | 0.12 | **no** | **no** | 0 | differs | outside tolerance | 4.1834 mm | -49.9848% | 1 extrude, 1 thread → 8 extrude | 0/2 | 0/0 | 0/0 | 0/0 | 87.10% | 279.7 s |
+| partial-bolt-circle | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0093 mm | +0.0000% | 1 extrude, 1 hole, 1 pattern → 1 extrude, 1 hole, 1 pattern | 4/6 | 1/1 | 0/1 | 4/4 | 0.00% | 24.9 s |
+| slot-row | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0098 mm | -0.0000% | 1 extrude, 3 cut, 1 pattern → 1 extrude, 1 cut, 1 pattern | 6/7 | 2/2 | 0/6 | 6/6 | 0.00% | 29.8 s |
+| mirrored-bracket | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0094 mm | +0.0000% | 2 extrude, 1 hole, 1 mirror → 1 extrude, 1 hole | 4/6 | 1/1 | 0/12 | 7/7 | 0.00% | 19.5 s |
+| flange-oring-groove | yes | 0.86 | yes | yes | 0 | **match** | within tolerance | 0.0097 mm | +0.0000% | 3 extrude, 2 hole, 1 pattern → 1 revolve, 1 hole, 1 pattern | 3/9 | 0/0 | 0/8 | 6/6 | 0.00% | 40.3 s |
+| shaft-circlip-groove | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 revolve, 1 chamfer → 1 revolve, 1 chamfer | 3/6 | 0/0 | 0/6 | 6/6 | 0.00% | 27.1 s |
+| bore-keyway-chamfered | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0095 mm | -0.0000% | 1 extrude, 1 hole, 1 cut, 1 chamfer → 1 extrude, 1 cut, 1 chamfer | 3/6 | 2/2 | 0/5 | 3/3 | 0.00% | 23.5 s |
+| side-step | yes | 0.88 | yes | yes | 0 | **match** | within tolerance | 0.0000 mm | +0.0000% | 1 extrude, 1 cut, 1 hole → 1 extrude, 1 hole | 6/6 | 1/1 | 0/4 | 6/6 | 0.00% | 15.8 s |
+| boss-on-slope | yes | 1.00 | yes | **no** | 0 | differs | outside tolerance | 5.9889 mm | -0.0000% | 2 extrude → 2 extrude | 4/6 | 2/2 | 0/6 | 3/3 | 0.00% | 43.4 s |
+| tower-segment-ports | yes | 1.00 | yes | yes | 3 | differs | outside tolerance | 3.5343 mm | +0.2178% | 3 revolve, 1 extrude, 3 pattern, 1 shell, 1 cut, 1 chamfer → 2 revolve, 1 extrude, 4 pattern, 1 shell, 2 cut, 1 chamfer | 5/17 | 3/3 | 0/24 | 6/7 | 0.50% | 344.4 s |
+| three-way-hub | yes | 0.97 | yes | **no** | 3 | differs | outside tolerance | 1.5092 mm | +3.9970% | 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer → 3 revolve, 4 pattern, 1 shell, 2 cut, 1 chamfer | 9/19 | 2/2 | 1/28 | 9/10 | 3.79% | 478.8 s |
+| funnel-spoked | **no** | 0.95 | yes | **no** | 0 | differs | outside tolerance | 3.4987 mm | +5.3725% | 3 revolve, 1 extrude, 3 pattern, 1 chamfer → 1 revolve, 1 bridge (section across the axis), 1 chamfer, 1 lug (partial revolve), 1 circular pattern, 1 outline trim | 2/23 | 1/1 | 80/115 | 2/2 | 0.73% | 476.1 s |
+| strainer-perforated | yes | 1.00 | yes | yes | 3 | differs | outside tolerance | 1.5085 mm | -1.3988% | 4 revolve, 4 hole, 6 pattern, 1 cut, 1 chamfer → 3 revolve, 7 pattern, 2 cut, 3 hole, 1 chamfer | 4/26 | 2/2 | 1/38 | 6/6 | 1.62% | 706.3 s |
+| end-cap-drain | yes | 0.99 | **no** | yes | 6 | differs | outside tolerance | 1.5184 mm | -1.6200% | 2 revolve, 1 chamfer, 1 extrude, 3 pattern, 1 hole, 1 cut → 1 revolve, 8 extrude, 2 cut, 3 pattern, 1 hole, 1 chamfer | 5/24 | 10/10 | 33/88 | 12/12 | 2.87% | 673.6 s |
+| elbow-90-bayonet | **no** | 0.01 | **no** | **no** | 0 | differs | outside tolerance | 27.4517 mm | +26.7730% | 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer → 18 extrude | 0/14 | 0/0 | 0/0 | 0/0 | 71.70% | 109.0 s |
+| reducer-coupler | yes | 1.00 | **no** | **no** | 0 | differs | outside tolerance | 1.0092 mm | -0.4961% | 3 revolve, 2 fillet, 3 pattern, 1 extrude, 1 cut, 1 chamfer → 2 revolve, 8 extrude, 3 pattern, 2 cut, 2 fillet, 1 chamfer | 7/21 | 10/10 | 0/53 | 12/12 | 0.91% | 521.6 s |
+| pump-impeller | yes | 0.36 | yes | yes | 0 | **match** | within tolerance | 0.0141 mm | -0.0002% | 1 revolve, 1 extrude, 2 pattern, 1 hole, 1 cut, 1 chamfer → 3 extrude, 2 pattern, 1 cut, 1 hole, 1 chamfer | 6/12 | 4/4 | 0/12 | 6/7 | 0.00% | 41.2 s |
+| bulkhead-fitting | **no** | 0.24 | **no** | **no** | 0 | differs | outside tolerance | 5.2168 mm | -47.4170% | 1 extrude, 2 revolve, 1 hole, 1 thread, 1 chamfer → 10 extrude | 0/12 | 0/0 | 0/0 | 0/0 | 56.68% | 171.5 s |
+| gland-nut | **no** | 0.31 | **no** | **no** | 0 | differs | outside tolerance | 0.9231 mm | -6.2296% | 1 extrude, 2 revolve, 1 tapped hole, 1 cut, 1 pattern, 1 chamfer → 16 extrude | 0/10 | 0/0 | 0/0 | 0/0 | 35.08% | 126.7 s |
+| net-cup | yes | 0.91 | yes | yes | 27 | differs | outside tolerance | 2.0018 mm | +21.7419% | 1 revolve, 1 fillet, 1 chamfer, 2 cut, 2 pattern, 1 hole → 1 revolve, 1 cut, 1 pattern, 1 fillet, 1 chamfer | 5/15 | 1/1 | 4/22 | 4/4 | 0.00% | 565.3 s |
+| sensor-lid | yes | 0.88 | yes | **no** | 9 | differs | outside tolerance | 19.0041 mm | +6.8832% | 2 revolve, 1 chamfer, 2 cut, 1 mirror, 3 extrude, 2 hole, 1 tapped hole, 1 pattern → 1 revolve, 2 extrude, 3 cut, 1 pattern, 1 hole, 1 chamfer | 8/26 | 5/5 | 1/39 | 11/11 | 10.05% | 396.0 s |
+| disc-hole-rings | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0096 mm | +0.0000% | 1 extrude, 4 hole, 3 pattern → 1 extrude, 4 hole, 3 pattern | 3/6 | 1/1 | 0/1 | 3/3 | 0.00% | 81.3 s |
+| dish-hole-rings | yes | 1.00 | yes | yes | 0 | **match** | within tolerance | 0.0100 mm | +0.0000% | 1 revolve, 4 hole, 3 pattern → 1 revolve, 3 hole, 3 pattern | 4/9 | 0/0 | 0/6 | 5/5 | 0.00% | 103.3 s |
 
 ## Each part
 
@@ -1471,15 +1471,15 @@ TS-60 tower segment 150 long with four 40 mm planting ports at 45 degrees, shell
 TS-60 hub 110 long with three 50 mm branches at 45 degrees and 120 apart, shelled 2.5 mm, an O-ring groove near each branch end, three bayonet lugs in its socket and three L-grooves on its spigot.
 
 - STL: 34836 triangles
-- Plugin:     missing    141.49 mm2, max 0.200 mm at [-79.21067, 73.068565, 9.543732], box [-80.609863, 71.669373, -23.999588]..[-46.669285, 105.609917, 23.999611]
-- Deviation: original → rebuilt 1.5092 mm (at [3.064, 3.508, 27.128]), rebuilt → original 1.2492 mm (at [-25.163, 3.644, -6.74])
-- Volume 90289.59 → 93898.34 mm³ (+3.9969%), area +0.8812%, bounding box within 0.0017 mm
-- Faces: original 6 cone, 22 cylinder, 41 plane; rebuilt 16 cone, 16 cylinder, 2 other, 47 plane
-- Features: original 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt Base, Branch 1, Branch 2, Branch 3, Shell, Lug 1, Lug 1 pattern, Step 1, Step 1 pattern, Step 2, Step 2 pattern, Chamfer 1 edge 1, Chamfer 1 edge 2, Chamfer 1 edge 3, Chamfer 1 edge 4
+- Plugin:     missing    113.56 mm2, max 1.300 mm at [-25.550781, 0.0, -9.614968], box [-26.150711, 0.0, -21.530962]..[-14.307281, 5.3, -7.837746]
+- Deviation: original → rebuilt 1.5092 mm (at [3.064, 3.508, 27.128]), rebuilt → original 1.2493 mm (at [18.418, 3.693, -18.422])
+- Volume 90289.59 → 93898.49 mm³ (+3.9970%), area +0.8814%, bounding box within 0.0019 mm
+- Faces: original 6 cone, 22 cylinder, 41 plane; rebuilt 6 cone, 28 cylinder, 47 plane
+- Features: original 4 revolve, 1 extrude, 4 pattern, 1 shell, 1 cut, 1 chamfer; rebuilt Base, Branch 1, Branch 1 pattern, Shell, Lug 1, Lug 1 pattern, Step 1, Step 1 pattern, Step 2, Step 2 pattern, Chamfer 1
 - Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → wall_thickness; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → lug_1_angle; lug_count 3 → branch_1_height_2; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; hub_length 110 → **not found**; branch_diameter 50 → **not found**; branch_angle 45 → **not found**; branch_count 3 → branch_1_height_2; branch_length 90 → branch_1_height; branch_height 25 → branch_1_length; groove_width 3 → branch_1_height_2; groove_depth 1.2 → branch_1_length_2; rim_chamfer 1 → chamfer_1_distance
 - Long dimensions: Step 1 sketch length 1.345716823
-- Flex test: 7/12 ok (failed: branch_1_length +10%, branch_1_height +10%, branch_2_length +10%, branch_2_height +10%, branch_3_length +10%)
-- Notes: 3 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 11.14% of the STL's surface off both ways, against the routes' 100%
+- Flex test: 9/10 ok (failed: branch_1_height +10%)
+- Notes: 3 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 13.92% of the STL's surface off both ways, against the routes' 100%
 
 ### funnel-spoked
 
@@ -1531,15 +1531,13 @@ TS-60 end cap: spigot with three L-grooves, a 66 mm flange with twelve grip ribs
 TS-60 90-degree elbow, bend radius 60: the bend a partial revolve of the tube's ring, a 35 mm socket on the outlet with three bayonet lugs, a spigot with three L-grooves on the inlet, the socket mouth chamfered.
 
 - STL: 48110 triangles
-- Plugin:     missing   6264.37 mm2, max 16.804 mm at [24.799999, -16.700001, 0.0], box [-28.646439, -16.700001, -28.865601]..[29.328449, 0.0, 29.087217]
-- Deviation: original → rebuilt 35.0000 mm (at [95.0, 78.302, -23.771]), rebuilt → original 1.2513 mm (at [60.0, 86.971, -9.95])
-- Volume 65202.49 → 42560.44 mm³ (-34.7257%), area -35.1363%, bounding box within 35.0000 mm
-- Faces: original 2 cone, 10 cylinder, 2 other, 33 plane; rebuilt 1 cylinder, 2 other, 5 plane
-- Features: original 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer; rebuilt Base, Step 2, Step 3, Step 3 pattern, Step 4, Step 4 pattern, Step 5
-- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → **not found**; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; bend_radius 60 → **not found**; bend_angle 90 → base_angle; socket_length 35 → **not found**; rim_chamfer 1 → **not found**
-- Long dimensions: Step 2 sketch length 31.213762114; Step 2 sketch length 31.21376212; Step 2 sketch distance x 86.286572743; Step 2 sketch distance y 8.078743308; Step 2 sketch distance x 56.136401071; Step 5 sketch length 31.21376212; Step 5 sketch length 31.213762114; Step 5 sketch distance x 86.286572791; and 2 more
-- Flex test: 5/5 ok
-- Notes: Step 1 was left out: its sketch has no closed profile. The material it would have removed is still in the solid, and the check counts it as extra / Step 6 was left out: its sketch has no closed profile. The material it would have removed is still in the solid, and the check counts it as extra / Hole 1 was left out: there is no face to start on at [0.0, 0.0, 0.0] / 6 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL / the designer tree was kept: 41.54% of the STL's surface off both ways, against the routes' 95.96%
+- Plugin:     extra       22.62 mm2, max 0.082 mm at [-27.5, 0.0, 0.0], box [-27.5, 0.0, -5.003984]..[-27.040897, 2.31142, 4.554077]
+- Deviation: original → rebuilt 12.3859 mm (at [95.0, 30.0, 0.0]), rebuilt → original 27.4517 mm (at [5.745, 25.714, -0.017])
+- Volume 65202.49 → 82659.12 mm³ (+26.7730%), area +13.7575%, bounding box within 0.2680 mm
+- Faces: original 2 cone, 10 cylinder, 2 other, 33 plane; rebuilt 79 cylinder, 386 plane
+- Features: original 4 revolve, 1 extrude, 2 pattern, 1 cut, 1 chamfer; rebuilt ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+- Dimensions: tube_diameter 60 → **not found**; wall_thickness 2.5 → **not found**; spigot_diameter 54.6 → **not found**; spigot_length 14 → **not found**; lug_angle 30 → **not found**; lug_count 3 → **not found**; lug_depth 1.5 → **not found**; lug_height 4 → **not found**; groove_angle 45 → **not found**; slot_width 16 → **not found**; bend_radius 60 → **not found**; bend_angle 90 → **not found**; socket_length 35 → **not found**; rim_chamfer 1 → **not found**
+- Notes: no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 11.9% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.8% of the surface; this version needs 70%) / a partial build: 18 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps / still off the STL: 71.70% of its surface (38632 mm²) is beyond the tolerance, in 49 region(s); the largest: a surface out of place over 38328.8 mm², up to 12.190 mm off, around (39.3, 43.0, -0.1); a surface out of place over 51.5 mm², up to 0.169 mm off, around (-11.4, 10.0, 26.9); a surface out of place over 49.8 mm², up to 0.311 mm off, around (-15.6, 7.8, -22.0) / built by the routes (turned, extrusions, sides, sections): 95.96% of the STL's surface off both ways, against the designer tree's 100%
 
 ### reducer-coupler
 

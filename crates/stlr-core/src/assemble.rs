@@ -976,6 +976,29 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
     }
 
+    // Equal revolved branches turned about an axis: the first and a circular pattern of it
+    // (decision 238), as for branch prisms.
+    let rev_branch = |j: usize| -> Option<&crate::recognise::revolve::RevolveShape> {
+        match &all[j].shape {
+            Shape::Revolve(r) if r.branch => Some(r),
+            _ => None,
+        }
+    };
+    if order.iter().filter(|&&j| rev_branch(j).is_some()).count() >= 2 {
+        let base_line = order.first().and_then(|&b| if let Shape::Revolve(r) = &all[b].shape { Some((r.origin, r.dir)) } else { None });
+        let lines: Vec<(V3, V3)> = base_line.into_iter().chain(crate::axes::axes(part.model, part.tol).into_iter().map(|a| (a.origin, a.dir))).collect();
+        let eps = (0.2 * part.tol).max(1e-3);
+        for &i in &order {
+            let Some(a) = rev_branch(i).filter(|_| !rev_patterns.iter().any(|(_, m, _)| m.contains(&i))) else { continue };
+            let others: Vec<usize> = order.iter().copied().filter(|&j| j != i && rev_branch(j).is_some() && !rev_patterns.iter().any(|(_, m, _)| m.contains(&j))).collect();
+            let turn = |j: usize, o: V3, d: V3| rev_branch(j).and_then(|b| revolve_turn(a, b, o, d, eps));
+            if let Some((members, axis)) = ring_of(i, a.dir, &others, &lines, &turn) {
+                let count = members.len() as u32;
+                rev_patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
+            }
+        }
+    }
+
     let mut prog = Program::new(body_name);
     let mut kinds: Vec<(String, &'static str)> = Vec::new();
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
@@ -1546,13 +1569,21 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
 /// Equal branches evenly round a full turn of one of `lines` (a point and a unit direction), tried
 /// in order: the members, `seed` first, and the axis (decision 235). `None` when no line has two.
 fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate::recognise::Prism)], lines: &[(V3, V3)], eps: f64) -> Option<(Vec<usize>, program::Axis)> {
+    let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
+    let prism = |j: usize| others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q);
+    ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| prism(j).and_then(|q| turn_between(seed.1, q, o, d, eps)))
+}
+
+/// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through
+/// `o` along `d` that makes the seed (its direction `dir`) into `others`' `j`, where one does.
+fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
     for &(o, d) in lines {
-        // A prism along the line is no branch round it.
-        if geom::dot(seed.1.frame.normal, d).abs() > BRANCH_COS {
+        // A branch along the line is no branch round it.
+        if geom::dot(dir, d).abs() > BRANCH_COS {
             continue;
         }
-        let mut ring: Vec<(f64, usize)> = vec![(0.0, seed.0)];
-        ring.extend(others.iter().filter_map(|&(j, q)| turn_between(seed.1, q, o, d, eps).map(|a| (a.rem_euclid(std::f64::consts::TAU), j))));
+        let mut ring: Vec<(f64, usize)> = vec![(0.0, seed)];
+        ring.extend(others.iter().filter_map(|&j| turn(j, o, d).map(|a| (a.rem_euclid(std::f64::consts::TAU), j))));
         if ring.len() < 2 {
             continue;
         }
@@ -1563,6 +1594,52 @@ fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate
         }
     }
     None
+}
+
+/// The turn about the line through `o` along unit `d` that makes revolved branch `a` into `b`
+/// (decision 238): the same profile about an axis turned onto `b`'s, compared through the world,
+/// as each branch's sketch has its own origin and its own radial direction.
+fn revolve_turn(a: &crate::recognise::revolve::RevolveShape, b: &crate::recognise::revolve::RevolveShape, o: V3, d: V3, eps: f64) -> Option<f64> {
+    if !(a.branch && b.branch) || a.angle.is_some() || b.angle.is_some() || a.adds != b.adds || a.loops.len() != b.loops.len() {
+        return None;
+    }
+    let (Plane::Frame { origin: oa, x_dir: xa, y_dir: ya }, Plane::Frame { origin: ob, .. }) = (&a.plane, &b.plane) else { return None };
+    let across = |n: V3| geom::sub(n, geom::scale(d, geom::dot(n, d)));
+    let (u, v) = (across(a.dir), across(b.dir));
+    if geom::norm(u) < 0.1 || (geom::dot(a.dir, d) - geom::dot(b.dir, d)).abs() > 1e-6 {
+        return None;
+    }
+    let angle = geom::dot(geom::cross(u, v), d).atan2(geom::dot(u, v));
+    let turn = |x: V3| crate::evaluate::rotate(x, o, d, angle);
+    // The axis turned must be `b`'s.
+    let dir = crate::evaluate::rotate(a.dir, [0.0; 3], d, angle);
+    let off_b = |w: V3| {
+        let r = geom::sub(w, *ob);
+        geom::norm(geom::sub(r, geom::scale(b.dir, geom::dot(r, b.dir))))
+    };
+    if geom::dot(dir, b.dir).abs() < 1.0 - 1e-6 || off_b(turn(a.origin)) > eps {
+        return None;
+    }
+    // A profile point of `a`, turned, in `b`'s (radius, height).
+    let m = |q: [f64; 2]| {
+        let w = turn(geom::add(*oa, geom::add(geom::scale(*xa, q[0]), geom::scale(*ya, q[1]))));
+        [off_b(w), geom::dot(geom::sub(w, *ob), b.dir)]
+    };
+    let same = a.loops.iter().zip(&b.loops).all(|(la, lb)| {
+        let turned = Loop {
+            segs: la
+                .segs
+                .iter()
+                .map(|s| match s {
+                    Seg::Line { a, b } => Seg::Line { a: m(*a), b: m(*b) },
+                    Seg::Arc { c, r, a, b, ccw } => Seg::Arc { c: m(*c), r: *r, a: m(*a), b: m(*b), ccw: *ccw },
+                    Seg::Circle { c, r } => Seg::Circle { c: m(*c), r: *r },
+                })
+                .collect(),
+        };
+        same_loop_within(&turned, lb, eps)
+    });
+    same.then_some(angle)
 }
 
 /// A prism's reference point in the world: its profile's mean corner (or centre) at its sketch.
@@ -1914,6 +1991,50 @@ mod tests {
     }
 
     const Y_AXIS: [(V3, V3); 1] = [([0.0; 3], [0.0, 1.0, 0.0])];
+
+    /// A solid revolved branch of radius `r`, rising at 45 degrees from a point 25 up the Y axis
+    /// and turned `deg` about it, its sketch on its own frame plane from the point of its axis
+    /// nearest the world origin.
+    fn revolved(deg: f64, r: f64) -> crate::recognise::revolve::RevolveShape {
+        let turn = |v: V3| crate::evaluate::rotate(v, [0.0; 3], [0.0, 1.0, 0.0], deg.to_radians());
+        let d = turn([0.5f64.sqrt(), 0.5f64.sqrt(), 0.0]);
+        let at = [0.0, 25.0, 0.0];
+        let o = geom::sub(at, geom::scale(d, geom::dot(at, d)));
+        let (x, _) = geom::frame(d);
+        // From the root (where the axis meets Y) to 90 along it.
+        let h0 = geom::dot(geom::sub(at, o), d);
+        let pts = [[0.0, h0], [r, h0], [r, h0 + 90.0], [0.0, h0 + 90.0]];
+        crate::recognise::revolve::RevolveShape {
+            plane: Plane::Frame { origin: o, x_dir: x, y_dir: d },
+            x,
+            y: d,
+            loops: vec![Loop { segs: (0..4).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % 4] }).collect() }],
+            origin: o,
+            dir: d,
+            up: true,
+            angle: None,
+            adds: true,
+            radial: x,
+            branch: true,
+            opening: None,
+        }
+    }
+
+    #[test]
+    fn equal_revolved_branches_are_turned_copies() {
+        let (a, b) = (revolved(0.0, 25.0), revolved(120.0, 25.0));
+        let t = revolve_turn(&a, &b, [0.0; 3], [0.0, 1.0, 0.0], 1e-3).expect("a turn");
+        assert!((t - 120f64.to_radians()).abs() < 1e-9, "{t}");
+        // A wider branch, or the same one about another line, is no copy.
+        assert!(revolve_turn(&a, &revolved(120.0, 27.5), [0.0; 3], [0.0, 1.0, 0.0], 1e-3).is_none());
+        assert!(revolve_turn(&a, &b, [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1e-3).is_none());
+        // Three of them evenly round Y are one ring.
+        let c = revolved(240.0, 25.0);
+        let all = [&a, &b, &c];
+        let turn = |j: usize, o: V3, d: V3| revolve_turn(&a, all[j], o, d, 1e-3);
+        let (members, _) = ring_of(0, a.dir, &[1, 2], &Y_AXIS, &turn).expect("a ring");
+        assert_eq!(members, vec![0, 1, 2]);
+    }
 
     #[test]
     fn equal_branches_evenly_round_an_axis_are_one_ring() {

@@ -664,6 +664,12 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **A line counts as on the axis within 0.0001 mm.** A slanted axis's plane is drawn through rounded directions, which put the ends of the hub's second branch's axis line 0.000016 mm off it. With 0.000001 mm, only the first branch was held.
     - **The hub's rim chamfer is now four features, one per edge.** SolidCraft refuses the three branch rims chamfered together ("the largest distance that fits is 0.811 mm") but takes 1 mm on each rim alone. Three plain tubes on a plate don't show it, so it is not posted on SolidCraft's tracker until a plain repro shows it.
 
+238. **T3, part 4f: equal revolved branches round an axis are one branch and a circular pattern (plugin 0.23.0).** *(2026-12-16)*
+    - **As decision 235 does for branch prisms:** a revolved branch, and every other that is it turned about one axis, evenly round a full turn, become one branch and a circular pattern. The axes tried are the base revolve's, then the axis finder's.
+    - **Compared through the world.** Each branch's sketch is on its own frame plane, from the point of its axis nearest the world origin, with its own radial direction. So the first branch's profile is placed in the world, turned, and read as radius and height about the other's axis.
+      - *Else:* compare the sketches' own coordinates. The hub's three branches' sketches start at different points along their axes, so equal branches would not compare equal.
+    - **The tree and its fit are the same;** only its features change. The golden three-way hub's three branches become `Branch 1` and `Branch 1 pattern` of 3, as the original was made.
+
 239. **T3, part 5: a bend is proposed as its ring revolved part of a turn (plugin 0.24.0).** *(2026-12-16)*
     - **Before,** a revolve was only proposed about an axis that some face turns all the way round. A bend's tori cover only part of a turn, so the golden elbow's bend, most of its area, was a gap: 91.6% of its surface off offline.
     - **The rule** (`bends` in `revolve.rs`): about each axis the axis finder reports as at least half torus by area (part 3), the tori that don't turn all the way round and share one centre and one major radius are a ring. Each minor radius is a circle of the ring's sketch, centred on the major radius: a tube's outside and its bore. The span is the turn the tori cover, past the widest gap between their vertices, snapped to 0.01°.
@@ -674,4 +680,4 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* only skip axes near a whole revolve's. The gland nut's thread keeps its body from closing a whole profile, so that list was empty there.
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
-    - Numbered 239 and versioned 0.24.0 because #32, in review, holds 238 and 0.23.0. Whichever merges later renumbers.
+    -
