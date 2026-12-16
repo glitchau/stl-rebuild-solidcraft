@@ -1895,6 +1895,69 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
 mod tests {
     use super::*;
 
+    /// A tube (radii 27.5 and 30) bent a quarter turn about the line through [60, 0, 0] along Z,
+    /// from the XY plane's side of it, with flat ends: an elbow's bend alone.
+    fn bent_tube() -> crate::mesh::Mesh {
+        let (nb, nt) = (24, 48);
+        let at = |r: f64, i: usize, j: usize| {
+            // `i` along the bend (0 to a quarter turn), `j` round the tube.
+            let a = std::f64::consts::FRAC_PI_2 * i as f64 / nb as f64;
+            let t = std::f64::consts::TAU * j as f64 / nt as f64;
+            let rho = 60.0 + r * t.cos();
+            [60.0 - rho * a.cos(), rho * a.sin(), r * t.sin()]
+        };
+        let mut soup = crate::stl::Soup::default();
+        // Each triangle facing out of the material, along `out`.
+        let mut push = |t: [V3; 3], out: V3| {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        let mid = |t: &[V3; 3]| geom::scale(geom::add(t[0], geom::add(t[1], t[2])), 1.0 / 3.0);
+        for i in 0..nb {
+            // The tube's centre line here.
+            let a = std::f64::consts::FRAC_PI_2 * (i as f64 + 0.5) / nb as f64;
+            let centre = [60.0 - 60.0 * a.cos(), 60.0 * a.sin(), 0.0];
+            for j in 0..nt {
+                let k = (j + 1) % nt;
+                for (r, sign) in [(30.0, 1.0), (27.5, -1.0)] {
+                    for t in [[at(r, i, j), at(r, i + 1, j), at(r, i + 1, k)], [at(r, i, j), at(r, i + 1, k), at(r, i, k)]] {
+                        let out = geom::scale(geom::sub(mid(&t), centre), sign);
+                        push(t, out);
+                    }
+                }
+            }
+        }
+        // The ends face back along the bend at its start and on along it at its end.
+        for (i, out) in [(0, [0.0, -1.0, 0.0]), (nb, [1.0, 0.0, 0.0])] {
+            for j in 0..nt {
+                let k = (j + 1) % nt;
+                push([at(27.5, i, j), at(30.0, i, j), at(30.0, i, k)], out);
+                push([at(27.5, i, j), at(30.0, i, k), at(27.5, i, k)], out);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bent_tube_is_proposed_as_its_ring_revolved_part_of_a_turn() {
+        let (_, _, cands) = tree_and_candidates(&bent_tube(), 0.05, u64::MAX, "Elbow");
+        let bend = cands.iter().find_map(|c| match &c.shape {
+            Shape::Revolve(r) if r.angle.is_some() => Some(r),
+            _ => None,
+        });
+        let r = bend.expect("a bend");
+        assert!((r.angle.unwrap_or(0.0) - 90.0).abs() < 0.5, "{:?}", r.angle);
+        assert!(geom::dot(r.dir, [0.0, 0.0, 1.0]).abs() > 1.0 - 1e-6, "{:?}", r.dir);
+        // The ring: two circles 60 out from the axis, the tube's outside and its bore.
+        let mut radii: Vec<f64> = r.loops.iter().filter_map(|l| match l.segs.as_slice() {
+            [Seg::Circle { c, r }] if (c[0] - 60.0).abs() < 0.05 => Some(*r),
+            _ => None,
+        }).collect();
+        radii.sort_by(f64::total_cmp);
+        assert_eq!(radii.len(), 2, "{:?}", r.loops);
+        assert!((radii[0] - 27.5).abs() < 0.05 && (radii[1] - 30.0).abs() < 0.05, "{radii:?}");
+    }
+
     /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),
     /// with a shell open at one point when `shelled`.
     fn tube_tree(shelled: bool) -> Tree {

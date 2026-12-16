@@ -122,6 +122,119 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         out.extend(partials(part, o, d, &turning));
     }
     out.extend(branch_revolves(part, &bases));
+    out.extend(bends(part));
+    out
+}
+
+/// A bend's ring: its major radius and its centre's height along the axis.
+type Ring = (f64, f64);
+
+/// Bends (T3 part 5, decision 239): about each axis whose faces are mostly tori that don't turn
+/// all the way round, and that is no near-parallel of an axis that turns mostly cylinders and
+/// cones, the tori of one centre and one major radius are a ring revolved part of a turn: each minor radius is a circle of the ring's sketch (a tube's outside and bore), and the
+/// span is the angle the tori cover. The sketch is at the middle of the span, the revolve split
+/// evenly either side of it, as partial revolves are here.
+fn bends(part: &Part) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let mut out = Vec::new();
+    let found = crate::axes::axes(part.model, part.tol);
+    // The axes turned bodies turn about: mostly cylinders and cones.
+    let turned: Vec<V3> = found.iter().filter(|a| a.torus_area < 0.5 * a.area).map(|a| a.dir).collect();
+    for axis in found.iter().cloned() {
+        // Tori about an axis near a turned body's own (within about 25 degrees) are its threads
+        // or rounds, not a bend: the golden gland nut's thread fits tori about a tilted axis.
+        if axis.torus_area < 0.5 * axis.area || turned.iter().any(|t| geom::dot(*t, axis.dir).abs() > 0.9) {
+            continue;
+        }
+        let (o, d) = (axis.origin, axis.dir);
+        let full = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
+        // The tori about this axis that don't turn all the way round, by (major radius, height).
+        let mut rings: Vec<(Ring, Vec<(u32, f64)>)> = Vec::new();
+        for &f in &axis.faces {
+            let Some(Surface::Torus { centre, major, minor, .. }) = part.surface(f) else { continue };
+            // A bend's bore can read as a concave round (the golden elbow's does): it is taken
+            // here whether the sharp model keeps it or not, and a blend a chosen feature takes is
+            // left out of the blends.
+            if full.contains(&f) {
+                continue;
+            }
+            let h = geom::dot(geom::sub(*centre, o), d);
+            match rings.iter_mut().find(|((r, hh), _)| (r - major).abs() <= tol && (hh - h).abs() <= tol) {
+                Some((_, v)) => v.push((f, *minor)),
+                None => rings.push(((*major, h), vec![(f, *minor)])),
+            }
+        }
+        for ((major, h), tori) in rings {
+            // Each minor radius once: a circle of the ring.
+            let mut minors: Vec<f64> = tori.iter().map(|t| t.1).collect();
+            minors.sort_by(f64::total_cmp);
+            minors.dedup_by(|a, b| (*a - *b).abs() <= tol);
+            if minors.iter().any(|&r| r >= major) {
+                continue;
+            }
+            // The span: the turn the tori's vertices cover, past the widest gap between them.
+            let (ex, _) = geom::frame(d);
+            let ey = geom::cross(d, ex);
+            let faces: Vec<u32> = tori.iter().map(|t| t.0).collect();
+            let mut angles: Vec<f64> = faces
+                .iter()
+                .flat_map(|&f| part.verts[f as usize].iter())
+                .map(|p| {
+                    let w = geom::sub(*p, o);
+                    geom::dot(w, ey).atan2(geom::dot(w, ex)).rem_euclid(std::f64::consts::TAU)
+                })
+                .collect();
+            angles.sort_by(f64::total_cmp);
+            let n = angles.len();
+            if n < 3 {
+                continue;
+            }
+            let gap = |k: usize| (angles[(k + 1) % n] - angles[k]).rem_euclid(std::f64::consts::TAU);
+            let widest = (0..n).max_by(|&a, &b| gap(a).total_cmp(&gap(b))).unwrap_or(0);
+            let span = std::f64::consts::TAU - gap(widest);
+            if span < 1e-2 || gap(widest) < 1e-2 {
+                continue;
+            }
+            // Snapped to the degrees a designer types.
+            let span_deg = profile::snap(span.to_degrees(), 0.01);
+            let start = angles[(widest + 1) % n];
+            let mid_angle = start + 0.5 * span;
+            let mid = geom::add(geom::scale(ex, mid_angle.cos()), geom::scale(ey, mid_angle.sin()));
+            let loops: Vec<Loop> = minors.iter().map(|&r| Loop { segs: vec![Seg::Circle { c: [major, h], r }] }).collect();
+            // Only a ring with material in it: the middle between its circles, at the middle of
+            // the span.
+            let between = if minors.len() >= 2 { 0.5 * (minors[0] + minors[1]) } else { 0.5 * minors[0] };
+            let q = geom::add(o, geom::add(geom::scale(mid, major + between), geom::scale(d, h)));
+            if std::env::var("STLR_DEBUG").is_ok() {
+                eprintln!("bend ring R {major:.3} h {h:.3} minors {minors:?} span {:.2} material {}", span.to_degrees(), part.mesh.contains(q));
+            }
+            if !part.mesh.contains(q) {
+                continue;
+            }
+            out.push(Candidate {
+                kind: Kind::Revolve,
+                shape: Shape::Revolve(RevolveShape {
+                    plane: Plane::Frame { origin: o, x_dir: mid, y_dir: d },
+                    x: mid,
+                    y: d,
+                    loops,
+                    origin: o,
+                    dir: d,
+                    up: true,
+                    angle: Some(span_deg),
+                    adds: true,
+                    radial: mid,
+                    branch: false,
+                    opening: None,
+                }),
+                faces,
+                walls: Vec::new(),
+                needs: Vec::new(),
+                short: Vec::new(),
+                confidence: 0.85,
+            });
+        }
+    }
     out
 }
 

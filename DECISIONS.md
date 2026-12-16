@@ -669,3 +669,15 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Compared through the world.** Each branch's sketch is on its own frame plane, from the point of its axis nearest the world origin, with its own radial direction. So the first branch's profile is placed in the world, turned, and read as radius and height about the other's axis.
       - *Else:* compare the sketches' own coordinates. The hub's three branches' sketches start at different points along their axes, so equal branches would not compare equal.
     - **The tree and its fit are the same;** only its features change. The golden three-way hub's three branches become `Branch 1` and `Branch 1 pattern` of 3, as the original was made.
+
+239. **T3, part 5: a bend is proposed as its ring revolved part of a turn (plugin 0.24.0).** *(2026-12-16)*
+    - **Before,** a revolve was only proposed about an axis that some face turns all the way round. A bend's tori cover only part of a turn, so the golden elbow's bend, most of its area, was a gap: 91.6% of its surface off offline.
+    - **The rule** (`bends` in `revolve.rs`): about each axis the axis finder reports as at least half torus by area (part 3), the tori that don't turn all the way round and share one centre and one major radius are a ring. Each minor radius is a circle of the ring's sketch, centred on the major radius: a tube's outside and its bore. The span is the turn the tori cover, past the widest gap between their vertices, snapped to 0.01°.
+    - **The sketch is at the middle of the span, the revolve split evenly either side,** as the partial revolves here are drawn.
+      - *Else:* sketch at one end, as the original elbow does. The Program's partial revolves are all symmetric, and a one-sided one is a builder change of its own.
+    - **A bend's bore is taken whether the sharp model keeps it or not.** The elbow's bore torus reads as a concave round. A blend that a chosen feature takes is already left out of the blends.
+    - **No bend about an axis within about 25° of one that turns mostly cylinders and cones.** Such tori are a turned body's threads or rounds. The golden gland nut's thread fits tori about an axis tilted a little off its own, and read as a bend it failed in SolidCraft.
+      - *Else:* only skip axes near a whole revolve's. The gland nut's thread keeps its body from closing a whole profile, so that list was empty there.
+    - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
+    - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
+    -
