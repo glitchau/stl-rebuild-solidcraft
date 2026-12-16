@@ -350,7 +350,17 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
-            if let Some(p) = t.curve.on_axis(near).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
+            // A flat face at the root ends at its own far edge, where the part it stands on
+            // begins (the golden elbow's spigot: a step inside it, level with the bend's end).
+            // A wall whose far edge lies at the root ends there too, not where it would meet the
+            // axis (the same spigot's shoulder, a cone running up to the bend).
+            let far = if (t.lo[0] - near[0]).hypot(t.lo[1] - near[1]) > (t.hi[0] - near[0]).hypot(t.hi[1] - near[1]) { t.lo } else { t.hi };
+            let at_root = match (t.curve, root) {
+                (Curve::Height(hh), Some(h)) if (hh - h).abs() <= close => Some([far[0], h]),
+                (_, Some(h)) if (far[1] - h).abs() <= close => t.curve.at_height(h),
+                _ => None,
+            };
+            if let Some(p) = at_root.or_else(|| t.curve.on_axis(near)).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
                 ids.push(nodes.len());
                 nodes.push(p);
             }

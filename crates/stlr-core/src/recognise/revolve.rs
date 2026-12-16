@@ -95,7 +95,7 @@ fn sketch_plane(o: V3, d: V3) -> (Plane, V3, V3, V3) {
 pub fn revolves(part: &Part) -> Vec<Candidate> {
     let total: f64 = (0..part.model.faces.len() as u32).map(|f| part.area(f)).sum();
     let mut out = Vec::new();
-    // The axes a whole revolve turns about: a branch stands on one of them.
+    // The axes a whole revolve or a bend turns about: a branch stands on one of them.
     let mut bases: Vec<(V3, V3)> = Vec::new();
     for (o, d, area) in axes(part).into_iter().take(3) {
         if area < 0.1 * total {
@@ -121,8 +121,11 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
         out.extend(partials(part, o, d, &turning));
     }
+    // A bend is a base too: its socket and spigot stand on it (decision 240).
+    let bent = bends(part);
+    bases.extend(bent.iter().filter_map(|c| if let Shape::Revolve(r) = &c.shape { Some((r.origin, r.dir)) } else { None }));
     out.extend(branch_revolves(part, &bases));
-    out.extend(bends(part));
+    out.extend(bent);
     out
 }
 
