@@ -171,9 +171,24 @@ fn valid(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> bool {
     true
 }
 
+/// A prism or revolve whose axis is within about 25 degrees of the base's is along it, not a branch.
+const BRANCH_COS: f64 = 0.9;
+
+/// A candidate's axis: a prism's direction, a revolve's axis.
+fn axis_of(c: &Candidate) -> Option<V3> {
+    match &c.shape {
+        Shape::Prism(p) => Some(p.frame.normal),
+        Shape::Revolve(r) => Some(r.dir),
+        _ => None,
+    }
+}
+
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
-fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize]) -> Vec<usize> {
+fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Vec<usize> {
     let mut chosen = start.to_vec();
+    // The base's direction: a solid prism on another axis is a branch or a port standing on the
+    // part (decision 233), not a second body.
+    let base_dir = start.first().and_then(|&b| axis_of(&all[b]));
     let mut cover = cover_of(ctx, all, &chosen);
     let floor = 1e-4 * ctx.total;
     loop {
@@ -182,9 +197,11 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize]) -> Vec<usize> {
             if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
                 continue;
             }
-            // Another solid prism is a second body unless it stands on the part: bases only. A
-            // shell is tried from the start or not at all.
-            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) {
+            // Another solid prism along the base's axis is a second body: bases only. On another
+            // axis it is a branch, joined (the tester and the clean-up judge it). A shell is tried
+            // from the start or not at all.
+            let branch = branches && c.kind == Kind::Prism && c.adds() && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
                 continue;
             }
             // A cut whose floor is the shell's inside carves the cavity the shell made.
@@ -280,7 +297,7 @@ type Score = (i64, u8, usize, i64, usize);
 type BlendKey = (usize, u8, i64, i64);
 
 /// The best tree of `all` candidates: the indices chosen, base first.
-fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
+fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
@@ -303,7 +320,7 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
     let starts: Vec<Vec<usize>> = bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect();
     for start in &starts {
-        let chosen = grow(ctx, all, start);
+        let chosen = grow(ctx, all, start, branches);
         if !valid(ctx, all, &chosen) {
             continue;
         }
@@ -329,6 +346,87 @@ fn choose(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     ranked.sort_by_key(|a| a.1);
     ranked.into_iter().map(|(c, _)| c).collect()
 }
+
+/// A shelled tree's solid-base reading (DESIGN.md §4.4, decision 234): where the base is a
+/// revolved tube, its bore running from one end cap to the other, and the tree has a shell, the
+/// base is drawn solid to the axis and its two end caps become openings of the shell. That is how
+/// a person makes a shelled tube with ports (golden tower-segment-ports: a solid revolve, the
+/// ports, then a shell open at both ends and at every port). Read as a hollow tube instead, the
+/// branches block its bore, and SolidCraft won't shell it. `None` where it doesn't apply.
+fn solid_base(tree: &Tree) -> Option<Tree> {
+    let mut out = tree.clone();
+    let shell_at = out.program.features.iter().position(|f| matches!(f.op, Op::Shell(_)))?;
+    let base = out.program.features.first_mut()?;
+    let Op::Revolve { sketch, axis, angle: None, .. } = &mut base.op else { return None };
+    let [lp] = sketch.loops.as_slice() else { return None };
+    // The sketch's frame: the axis must be its y axis (x is the radius, y the height).
+    let (o, x, y) = match &sketch.plane {
+        Plane::World { world, offset: Size::Number(off) } => {
+            let (n, x, y) = world.axes();
+            (geom::scale(n, *off), x, y)
+        }
+        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
+        _ => return None,
+    };
+    let to2 = |p: V3| [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)];
+    let a0 = to2(axis.origin);
+    let ad = [geom::dot(axis.dir, x), geom::dot(axis.dir, y)];
+    if a0[0].abs() > 1e-6 || ad[0].abs() > 1e-6 || ad[1].abs() < 1.0 - 1e-6 {
+        return None;
+    }
+    let pts: Vec<[f64; 2]> = lp.iter().map(Curve::start).collect();
+    let eps = 1e-6;
+    if pts.iter().any(|p| p[0] <= eps) || lp.iter().any(|c| !matches!(c, Curve::Line(_) | Curve::Arc { .. })) {
+        return None;
+    }
+    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+    // The end caps: a straight curve at the lowest and at the highest height.
+    let cap = |h: f64| lp.iter().position(|c| matches!(c, Curve::Line([a, b]) if (a[1] - h).abs() <= eps && (b[1] - h).abs() <= eps));
+    let (bottom, top) = (cap(lo)?, cap(hi)?);
+    let n = lp.len();
+    // The two chains between the caps; the inner one (nearer the axis) is the bore.
+    let chain = |from: usize, to: usize| -> Vec<usize> { (1..n).map(|k| (from + k) % n).take_while(|&i| i != to).collect() };
+    let (c1, c2) = (chain(bottom, top), chain(top, bottom));
+    let mean_x = |c: &[usize]| c.iter().map(|&i| 0.5 * (lp[i].start()[0] + lp[i].end()[0])).sum::<f64>() / c.len().max(1) as f64;
+    if c1.is_empty() || c2.is_empty() {
+        return None;
+    }
+    let (outer, outer_first) = if mean_x(&c1) >= mean_x(&c2) { (c1, true) } else { (c2, false) };
+    // Walk the outer chain from the bottom cap's outer end to the top cap's outer end.
+    let mut curves: Vec<Curve> = outer.iter().map(|&i| lp[i].clone()).collect();
+    if !outer_first {
+        curves = curves.into_iter().rev().map(|c| reverse(&c)).collect();
+    }
+    let (start, end) = (curves.first()?.start(), curves.last()?.end());
+    let cap_mid = |i: usize| match &lp[i] {
+        Curve::Line([a, b]) => [0.5 * (a[0] + b[0]), a[1]],
+        _ => [0.0, 0.0],
+    };
+    let (mb, mt) = (cap_mid(bottom), cap_mid(top));
+    curves.push(Curve::Line([end, [0.0, hi]]));
+    curves.push(Curve::Line([[0.0, hi], [0.0, lo]]));
+    curves.push(Curve::Line([[0.0, lo], start]));
+    sketch.loops = vec![curves];
+    sketch.dimensions.clear();
+    sketch.constraints.clear();
+    // The end caps become openings, by a point on each in the world.
+    let to3 = |q: [f64; 2]| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+    let Op::Shell(sh) = &mut out.program.features[shell_at].op else { return None };
+    sh.faces.extend([to3(mb), to3(mt)].map(|p| p.map(round6)));
+    Some(out)
+}
+
+/// A curve run the other way.
+fn reverse(c: &Curve) -> Curve {
+    match c {
+        Curve::Line([a, b]) => Curve::Line([*b, *a]),
+        Curve::Arc { center, radius, start, end, ccw } => Curve::Arc { center: *center, radius: *radius, start: *end, end: *start, ccw: !*ccw },
+        Curve::Circle { .. } => c.clone(),
+    }
+}
+
+/// Trees grown with branches, at most this many, are built and tested too.
+const TESTED_BRANCHED: usize = 2;
 
 /// Trees from the starting bases tried, at most this many, are built and tested both ways.
 const TESTED_STARTS: usize = 4;
@@ -519,29 +617,73 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
-    let ranked = choose(&mut ctx, all);
+    // The trees grown as before (the best four starts), then the two best grown with branches: a
+    // prism on another axis than the base's, joined (decision 233). The plain trees come first,
+    // so a branch tree wins only by fitting nearer.
+    let plain = choose(&mut ctx, all, false);
+    let branched = choose(&mut ctx, all, true);
+    let ranked: Vec<(Vec<usize>, bool)> = plain.into_iter().take(TESTED_STARTS).map(|c| (c, false)).chain(branched.into_iter().take(TESTED_BRANCHED).map(|c| (c, true))).collect();
     let total = ctx.total;
-    let mut best: Option<(Tree, f64)> = None;
     // The STL's test points, sampled once for every tree tried (the winding numbers are most of
     // the cost).
     let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
-    for chosen in ranked.into_iter().take(TESTED_STARTS) {
+    let mut tested: Vec<(Tree, f64, bool)> = Vec::new();
+    // Each tree, and its solid-base reading where it has one (decision 234).
+    let trees = ranked.into_iter().flat_map(|(chosen, with_branches)| {
         let tree = build(part, all, body_name, chosen);
+        let solid = solid_base(&tree);
+        std::iter::once((tree, with_branches)).chain(solid.map(|t| (t, with_branches)))
+    });
+    for (tree, with_branches) in trees {
+        // Two starts can grow the same tree, its sketches drawn a little differently: it is tested
+        // once.
+        let same = |a: &Tree, b: &Tree| {
+            // Names, sizes, and the shape of each sketch and shell (a solid-base reading keeps the
+            // names and sizes of the tree it comes from).
+            let shape = |f: &Feature| match &f.op {
+                Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.loops.iter().map(Vec::len).sum::<usize>(),
+                Op::Shell(sh) => sh.faces.len(),
+                _ => 0,
+            };
+            let key = |t: &Tree| (t.program.features.iter().map(|f| (f.id.clone(), shape(f))).collect::<Vec<_>>(), t.program.parameters.iter().map(|p| (p.value * 1e3).round() as i64).collect::<Vec<_>>());
+            key(a) == key(b)
+        };
+        if tested.iter().any(|(t, _, _)| same(t, &tree)) {
+            continue;
+        }
         let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
         let off = crate::evaluate::score_at(&tree.program, pts, *volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
-        let better = best.as_ref().is_none_or(|(_, b)| off < b - FITS);
-        if better {
-            best = Some((tree, off));
+        if std::env::var("STLR_DEBUG").is_ok() {
+            eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
-        if best.as_ref().is_some_and(|(_, b)| *b <= FITS) {
+        let fits = off <= FITS;
+        tested.push((tree, off, with_branches));
+        if fits {
             break;
         }
     }
-    match (best, points) {
-        (Some((tree, off)), Some((pts, volume))) if off > FITS => clean_up(part, tree, off, &pts, volume, total),
-        (Some((tree, _)), _) => tree,
-        (None, _) => build(part, all, body_name, Vec::new()),
+    let Some((pts, volume)) = points else { return build(part, all, body_name, Vec::new()) };
+    // The nearest first; on a near tie the better cover (the earlier) stays first.
+    tested.sort_by(|a, b| ((a.1 / FITS).round()).total_cmp(&(b.1 / FITS).round()));
+    // The nearest tree grown without branches and the nearest grown with them are each cleaned
+    // up before the last choice: the end cap's plain tree is 35% off before its clean-up and 3.2%
+    // after, its branch tree 4.8% either way (decision 233).
+    let first_plain = tested.iter().position(|t| !t.2);
+    let first_branched = tested.iter().position(|t| t.2);
+    let mut keep: Vec<usize> = [first_plain, first_branched].into_iter().flatten().collect();
+    keep.sort_unstable();
+    let tested: Vec<(Tree, f64)> = tested.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, (t, o, _))| (t, o)).collect();
+    let mut best: Option<(Tree, f64)> = None;
+    for (tree, off) in tested {
+        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total) } else { (tree, off) };
+        if std::env::var("STLR_DEBUG").is_ok() {
+            eprintln!("cleaned tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
+        }
+        if best.as_ref().is_none_or(|(_, b)| off < b - FITS) {
+            best = Some((tree, off));
+        }
     }
+    best.map_or_else(|| build(part, all, body_name, Vec::new()), |(t, _)| t)
 }
 
 /// The most trees the clean-up tests.
@@ -551,12 +693,12 @@ const CLEAN_UP_TRIES: usize = 30;
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
 /// "step" cuts through the top plate). Blends are left: their bands are unknown to the tester.
-fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64) -> Tree {
+fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64) -> (Tree, f64) {
     let mut tries = 0;
     // The current tree's surface share and unknown points: a removal must not make the surface
     // worse, nor leave more points unknown (a blend's corner the tester can no longer read widens
     // its band, and fewer known points can look like a better fit: the user's 18 DP).
-    let Ok((now, mut unknown)) = crate::evaluate::score_at(&tree.program, pts, volume, part.tol) else { return tree };
+    let Ok((now, mut unknown)) = crate::evaluate::score_at(&tree.program, pts, volume, part.tol) else { return (tree, off) };
     let mut surface = now.surface_share;
     'again: while tries < CLEAN_UP_TRIES {
         let features = &tree.program.features;
@@ -612,7 +754,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
         }
         break;
     }
-    tree
+    (tree, off)
 }
 
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.
@@ -864,6 +1006,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
             Shape::Prism(p) => {
                 let p = &typed_prism(p, snap_tol, move_tol);
                 let role = match c.kind {
+                    Kind::Prism if !prog.features.is_empty() => "branch",
                     Kind::Prism => "base",
                     Kind::Boss => "boss",
                     Kind::Pocket => "pocket",
@@ -1547,6 +1690,39 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),
+    /// with a shell open at one point when `shelled`.
+    fn tube_tree(shelled: bool) -> Tree {
+        let pts = [[27.5, 0.0], [30.0, 0.0], [30.0, 150.0], [27.5, 150.0]];
+        let curves: Vec<Curve> = (0..4).map(|i| Curve::Line([pts[i], pts[(i + 1) % 4]])).collect();
+        let sketch = program::Sketch::new(Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves]);
+        let mut prog = Program::new("Tube");
+        let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        prog.features.push(feat("Base", Op::Revolve { sketch, axis: program::Axis { origin: [0.0; 3], dir: [0.0, 1.0, 0.0] }, angle: None, symmetric: false, operation: Operation::New }));
+        if shelled {
+            prog.features.push(feat("Shell", Op::Shell(program::Shelled { faces: vec![[40.0, 75.0, 0.0]], thickness: Size::Number(2.5) })));
+        }
+        Tree { program: prog, gaps: Vec::new(), explained: 1.0, kinds: Vec::new() }
+    }
+
+    #[test]
+    fn a_shelled_tube_is_also_read_with_a_solid_base_open_at_both_ends() {
+        let solid = solid_base(&tube_tree(true)).expect("a solid-base reading");
+        let Op::Revolve { sketch, .. } = &solid.program.features[0].op else { panic!() };
+        let pts: Vec<[f64; 2]> = sketch.loops[0].iter().map(Curve::start).collect();
+        // The outer wall, then the top cap and the axis, then the bottom cap: no bore.
+        assert!(pts.contains(&[0.0, 150.0]) && pts.contains(&[0.0, 0.0]), "{pts:?}");
+        assert!(!pts.iter().any(|p| (p[0] - 27.5).abs() < 1e-9), "{pts:?}");
+        let Op::Shell(sh) = &solid.program.features[1].op else { panic!() };
+        assert_eq!(sh.faces.len(), 3);
+        assert!(sh.faces.contains(&[28.75, 0.0, 0.0]) && sh.faces.contains(&[28.75, 150.0, 0.0]), "{:?}", sh.faces);
+    }
+
+    #[test]
+    fn an_unshelled_tube_has_no_solid_base_reading() {
+        assert!(solid_base(&tube_tree(false)).is_none());
+    }
 
     fn poly(pts: &[[f64; 2]]) -> Loop {
         Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }
