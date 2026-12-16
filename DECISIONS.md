@@ -654,3 +654,12 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - Three fail because the shell's openings stay fixed points when a branch's end moves: SolidCraft #28744, fixed after 0.59.0.
       - Three fail with "the profile crosses the revolve axis". Nothing in a branch's sketch holds the line along its axis there. Leaving out the dimensions of lines that end on the axis did not help, and lost two named sizes. Whether auto-constrain holds points on a frame plane's axis, as it does on a world plane's, is the next part's first question.
     - **Not yet:** equal revolved branches as one branch and a pattern.
+
+237. **A revolve's sketch holds the lines drawn on its axis there (T3, part 4e; plugin 0.22.0).** *(2026-12-16)*
+    - **Why:** on the three-way hub, three of the flex test's size changes failed with "the profile crosses the revolve axis" (decision 236). SolidCraft's auto-constrain placed the line along the axis by the lengths of the lines that meet it, not on the sketch's axis. A size that moved those lines moved it off the axis.
+    - **The rule:** in a revolve's sketch, when the revolve's axis is one of the sketch's own (x or y), each line drawn on it has both ends held on that axis (`sketch.constraint.coincident` with the axis) before auto-constrain. Auto-constrain then leaves out the lengths that would fix the same thing.
+      - *Else:* leave out the named dimensions of lines that end on the axis. Tried on the hub: the flex test failed the same way, and two named sizes were lost.
+    - Checked first by hand in SolidCraft, on the hub's own design: with Branch 1's axis line held, the sizes that crossed the axis rebuild, and only the shell's fixed opening fails (SolidCraft #28744).
+    - **For every revolve,** bases too, not only branches: a base's line on its axis is held the same way. It moves nothing in a sketch that rebuilds as it is.
+    - **A line counts as on the axis within 0.0001 mm.** A slanted axis's plane is drawn through rounded directions, which put the ends of the hub's second branch's axis line 0.000016 mm off it. With 0.000001 mm, only the first branch was held.
+    - **The hub's rim chamfer is now four features, one per edge.** SolidCraft refuses the three branch rims chamfered together ("the largest distance that fits is 0.811 mm") but takes 1 mm on each rim alone. Three plain tubes on a plate don't show it, so it is not posted on SolidCraft's tracker until a plain repro shows it.
