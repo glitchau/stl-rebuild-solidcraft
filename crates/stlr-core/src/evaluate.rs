@@ -128,7 +128,8 @@ impl Map {
     }
 }
 
-fn rotate(p: V3, o: V3, d: V3, angle: f64) -> V3 {
+/// `p` turned by `angle` (radians) about the line through `o` along unit `d`.
+pub(crate) fn rotate(p: V3, o: V3, d: V3, angle: f64) -> V3 {
     let v = geom::sub(p, o);
     let (c, s) = (angle.cos(), angle.sin());
     let along = geom::scale(d, geom::dot(v, d));
