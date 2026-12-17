@@ -1199,6 +1199,17 @@ fn surface_bits(s: &Surface) -> (u8, Vec<u64>) {
     }
 }
 
+/// How far, in ε, the smaller of two faces may lie from the bigger one's surface for a refit
+/// through both to be tried. Both together fit about the bigger one, so a refit can't take in
+/// points that far off it. On the threaded rod the refits that joined two faces had the smaller
+/// within 5.7 ε; of those that failed, 3,601 of 5,615 had it beyond 50 ε (#11, decision 250).
+const REFIT_REACH: f64 = 100.0;
+
+/// Whether every point of `small` lies within [`REFIT_REACH`] ε of `big`.
+fn within_reach(big: &Surface, small: &[V3], eps: f64) -> bool {
+    small.iter().all(|p| big.distance(*p) <= REFIT_REACH * eps)
+}
+
 fn merge(ctx: &Ctx, model: &mut FaceModel) {
     let n = model.faces.len();
     let mut parent: Vec<usize> = (0..n).collect();
@@ -1238,7 +1249,10 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
                     && ((verts(b).iter().all(|p| sa.distance(*p) <= ctx.eps)
                         && verts(a).iter().all(|p| sb.distance(*p) <= ctx.eps))
                         // Or one surface through both (each fitted on a part, a little apart).
-                        || (ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some()))
+                        || ({
+                            let (big, small) = if fa.triangles.len() >= fb.triangles.len() { (sa, b) } else { (sb, a) };
+                            within_reach(big, &verts(small), ctx.eps)
+                        } && ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some()))
             }
             _ => false,
         };
@@ -1277,6 +1291,16 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_far_off_the_bigger_ones_surface_is_never_refitted_with_it() {
+        let shaft = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 5.0 };
+        let eps = 1e-3;
+        // A piece of the shaft fitted a little apart: tried.
+        assert!(within_reach(&shaft, &[[5.002, 0.0, 1.0], [0.0, 4.999, 2.0]], eps));
+        // A thread's flank 0.5 mm off it: not.
+        assert!(!within_reach(&shaft, &[[5.002, 0.0, 1.0], [5.5, 0.0, 2.0]], eps));
+    }
     use crate::stl::Soup;
 
     /// A closed cylinder (radius r, height h, n facets round) with flat caps.
