@@ -681,3 +681,12 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
+
+243. **The final check's volume share uses 8,000 points, and a closed mesh's point budget bounds its columns (issue #10; plugin 0.24.1).** *(2026-12-17)*
+    - **Why:** the volume that the STL and the solid don't share was measured with about 1,000 points on a grid through the STL's box. On a part that fills little of its box, few land in the material, and the share moved by several percent when the points moved. The golden funnel-spoked's offline share went from 0.8% to 2.5% when the grid changed, with the same tree, and in SolidCraft the routes then won.
+    - **Measured on the funnel's tree,** shifting the points four ways: at 1,000 points its volume share ranged 0.0–2.5%, at 4,000 0.0–1.8%, at 16,000 0.3–1.1%.
+    - **The final check** (`both_ways` in the plugin), which keeps the designer tree or the routes, now samples 8,000 volume points. SolidCraft classifies them against the rebuilt body, and the STL's side is labelled a column at a time, so they cost little guest time.
+    - **The tester's own points stay at 1,000.** It scores every tree it builds; at 4,000 points the golden hub's analysis took 22% longer (18.6 s against 15.2 s natively), and #11 already has parts near the 30 s guest limit.
+      - *Else:* 4,000 points everywhere. It would also steady the tester's choices, at that cost.
+    - **A closed mesh's budget bounds columns, not points.** The budget (1.5e8 point-facet passes) was written for a winding number per point; on a closed mesh one pass labels a whole column, about the cube root of the points. Without this, 8,000 points would have been cut to 4,285 on a 35,000-facet STL. The tester's 1,000 points are unchanged on every golden.
+    - **Result:** the golden funnel-spoked keeps its designer tree again (3 revolves, 2 patterns and a chamfer, against the routes' outline trim and bridge); G1, G3 and G4 now pass on it. No other golden changed its tree or route. On the user's 13 parts every route stayed the same; HYDRO_6_1's volume share went from 4.9% to 4.0%, and the final check took about 5% longer.
