@@ -372,7 +372,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
 /// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried edge by
 /// edge (the edges that take it are kept, as one feature each).
 /// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
-/// mount: its slot cut, decision 249) is undone and left out, as SolidCraft's refusals are.
+/// mount: its slot cut, decision 241) is undone and left out, as SolidCraft's refusals are.
 fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
     let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. });
     if !cuts || body.is_empty() {
