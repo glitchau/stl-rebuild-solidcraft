@@ -680,4 +680,15 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* only skip axes near a whole revolve's. The gland nut's thread keeps its body from closing a whole profile, so that list was empty there.
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
-    -
+
+254. **SolidCraft 0.67.0 is the default CLI, and the five shelled goldens come off hold.** *(2026-12-18)*
+    - Downloaded from the release (17 Dec), its checksum checked against SHA256SUMS.txt (e46aecc1…), and unpacked to `C:\dev-ai\solidcraft-0.67.0\cli`. The defaults are switched in `build.sh`, `golden/run.py`, `golden/tester_check.py`, `tools/rebuild.py` and `tools/probe/run_probe.py`. `./build.sh` passes on it, with all 69 plugin test cases.
+    - **Holds:** SolidCraft #28744 is fixed in it. Open-box, rect-tube and the three shelled boxes pass every flex step, so `golden/holds.json` is empty.
+    - **Goldens, all 110 against a fresh run of master on 0.59.0 the same morning:** 93 match on both. The runner re-exports each original, and 0.67.0's mesh export changes the STL of 46 of them; most read the same. What moves:
+      - sensor-lid: designer 14.5% off → the side route, 54.5% beyond tolerance. Its new mesh puts a corner of its tapped thread off its faces, and the base revolve is refused. With threads pressed to their cylinders (#47, decision 253) it reads as on 0.59.0 (12.1% off), so this switch merges after #47.
+      - bulkhead-fitting: its 0.59.0 run failed to load the design; on 0.67.0 it runs (sections).
+      - small moves within tolerance on hex-cone-chamfer, reducer-coupler, strainer-perforated and tower-segment-ports.
+      - the run takes 10 min instead of 15.
+    - **User board, against 0.59.0's (runs-11p2):** nine parts unchanged. The Dyson wall mount 2.55% → 1.38% off; 18 DP 6.06% → 6.37%; second_box 7.34% → 13.82%. On second_box one outline trim that 0.59.0 made would leave four bodies where there are two on 0.67.0, so it is left out, and the side steps after it no longer help. Whose bug that is is #48's part 2.
+    - **Parallel runs are slower:** from 0.66.0 SolidCraft's kernel uses every core, so 14 runs at once contend. Under `--jobs 14` second_box reached the run's 600 s deadline; alone it takes 493 s.
+      - *Else:* stay on 0.59.0 until part 2 is done. The rule is always the newest release (decision 214), and 0.67.0 frees five goldens from holds.

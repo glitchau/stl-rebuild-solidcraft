@@ -3,10 +3,10 @@
 #   ./build.sh            build, check, test
 #   ./build.sh --no-test  build and check only
 #   ./build.sh --zip      also write dist/stl-rebuild-<version>.zip
-# SOLIDCRAFT_CLI picks the CLI (default: the 0.59.0 CLI next to this folder; decisions 158 and 214).
+# SOLIDCRAFT_CLI picks the CLI (default: the 0.67.0 CLI next to this folder; decisions 158, 214 and 254).
 set -euo pipefail
 cd "$(dirname "$0")"
-CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.59.0/cli/solidcraft-cli-0.59.0-windows-x64/solidcraft-cli.exe}"
+CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.67.0/cli/solidcraft-cli-0.67.0-windows-x64/solidcraft-cli.exe}"
 # The plugin asks for more fuel than SolidCraft allows by default (tools/plugin-limits.json).
 CLI_LIMITS=(--plugin-limits tools/plugin-limits.json)
 
