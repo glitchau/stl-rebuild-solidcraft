@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+pub mod search;
+
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
@@ -184,6 +186,33 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
+/// Whether candidate `i` may join the tree `chosen` (its cover `cover`) after its base: with
+/// `branch_from`, the base's direction, a solid prism or a branch revolve on another axis joins
+/// as a branch (decision 233).
+fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
+    let c = &all[i];
+    if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
+        return false;
+    }
+    // Another solid prism along the base's axis is a second body: bases only. On another axis it
+    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
+    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    let joins = match &c.shape {
+        Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
+        Shape::Revolve(r) => r.branch,
+        _ => false,
+    };
+    let branch = joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
+        return false;
+    }
+    // A cut whose floor is the shell's inside carves the cavity the shell made.
+    if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
+        return false;
+    }
+    c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f))
+}
+
 fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Vec<usize> {
     let mut chosen = start.to_vec();
     // The base's direction: a solid prism on another axis is a branch or a port standing on the
@@ -194,27 +223,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
-            if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
-                continue;
-            }
-            // Another solid prism along the base's axis is a second body: bases only. On another
-            // axis it is a branch, joined (the tester and the clean-up judge it). A shell is tried
-            // from the start or not at all.
-            // A revolve proposed as a branch, closed at its root, joins too (decision 236).
-            let joins = match &c.shape {
-                Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
-                Shape::Revolve(r) => r.branch,
-                _ => false,
-            };
-            let branch = branches && joins && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
-            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
-                continue;
-            }
-            // A cut whose floor is the shell's inside carves the cavity the shell made.
-            if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
-                continue;
-            }
-            if !c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f)) {
+            if !addable(ctx, all, &chosen, &cover, i, branches.then_some(base_dir).flatten()) {
                 continue;
             }
             let g = gain(ctx, &cover, c);
@@ -302,8 +311,8 @@ type Score = (i64, u8, usize, i64, usize);
 /// Blends made by one feature: level, kind, sizes.
 type BlendKey = (usize, u8, i64, i64);
 
-/// The best tree of `all` candidates: the indices chosen, base first.
-fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
+/// The trees' starts: the eight bases that explain the most, each alone and with each shell.
+fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
@@ -318,15 +327,19 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
     let step = 0.002 * ctx.total;
     bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
+    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
+    bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
+}
+
+/// The best tree of `all` candidates: the indices chosen, base first.
+fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let mut ranked: Vec<(Vec<usize>, Score)> = Vec::new();
     let bucket = 0.002 * ctx.total;
     // The area a tree's sketches draw, past its base.
     let drawn = |chosen: &[usize]| -> f64 {
         chosen.iter().skip(1).filter_map(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.outer.area() - p.islands.iter().map(Loop::area).sum::<f64>()) } else { None }).sum()
     };
-    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
-    let starts: Vec<Vec<usize>> = bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect();
-    for start in &starts {
+    for start in &starts(ctx, all) {
         let chosen = grow(ctx, all, start, branches);
         if !valid(ctx, all, &chosen) {
             continue;

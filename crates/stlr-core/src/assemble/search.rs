@@ -1,0 +1,165 @@
+//! The beam search (T4 part 1, #7; DESIGN.md §4.6, decision 251): trees chosen by how well they
+//! fit, not by the faces they explain. `assemble` does not use it yet.
+//!
+//! The search starts where the greedy cover does: each of the bases that explain the most, alone
+//! and with each shell. At each step every tree in the beam is grown by one more proposal, of the
+//! few that explain the most of what it leaves, and each tree so grown is scored by the tester,
+//! both ways against the STL (decision 223). The best few go on, if no further off. The search
+//! stops when two steps bring no tree nearer. Its tree is kept only where it is nearer than
+//! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
+
+use super::{Ctx, FITS, TESTED_BRANCHED, TESTED_STARTS, Tree, addable, axis_of, build, choose, clean_up, cover_of, gain, starts, valid};
+use crate::recognise::{Candidate, Part};
+
+/// The trees kept from one step to the next.
+pub const WIDTH: usize = 3;
+/// The proposals tried on each tree at each step: those that explain the most of what it leaves.
+pub const BRANCH: usize = 4;
+/// The most steps: a tree of the base and this many more features.
+pub const DEPTH: usize = 20;
+/// Steps without a nearer tree before the search stops.
+pub const PATIENCE: usize = 2;
+
+/// The tree the beam search finds among `all` candidates, and how far off the STL it is both
+/// ways (the larger of its surface and volume shares).
+pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
+    let n = part.model.faces.len();
+    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
+    let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted };
+    let (pts, volume) = (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs());
+    let score = |chosen: &[usize]| -> f64 {
+        let tree = build(part, all, body_name, chosen.to_vec());
+        crate::evaluate::score_at(&tree.program, &pts, volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+    };
+    // Trees met already, as sorted sets: one reached in two orders is grown once.
+    let mut seen: Vec<Vec<usize>> = Vec::new();
+    let mut key = |chosen: &[usize]| {
+        let mut k = chosen.to_vec();
+        k.sort_unstable();
+        if seen.contains(&k) {
+            false
+        } else {
+            seen.push(k);
+            true
+        }
+    };
+    // From the bare starts, and from the trees the greedy cover grows from them (with and without
+    // branches), so the search ends no further off than `assemble` before its clean-up.
+    let mut first = starts(&mut ctx, all);
+    first.extend(choose(&mut ctx, all, false).into_iter().take(TESTED_STARTS));
+    first.extend(choose(&mut ctx, all, true).into_iter().take(TESTED_BRANCHED));
+    let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| key(s)).map(|s| {
+        let off = score(&s);
+        (s, off)
+    }).collect();
+    rank(&mut ctx, all, &mut beam);
+    beam.truncate(WIDTH);
+    let mut best = beam.first().cloned();
+    let floor = 1e-4 * ctx.total;
+    // Steps since the best tree last came nearer.
+    let mut idle = 0;
+    for _ in 0..DEPTH {
+        if best.as_ref().is_some_and(|b| b.1 <= FITS) {
+            break;
+        }
+        let mut next: Vec<(Vec<usize>, f64)> = Vec::new();
+        for (chosen, off) in &beam {
+            let cover = cover_of(&mut ctx, all, chosen);
+            let from = chosen.first().and_then(|&b| axis_of(&all[b]));
+            let open: Vec<usize> = (0..all.len()).filter(|&i| addable(&ctx, all, chosen, &cover, i, from)).collect();
+            let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(&mut ctx, &cover, &all[i]))).filter(|(_, g)| *g > floor).collect();
+            options.sort_by(|a, b| b.1.total_cmp(&a.1));
+            // Each tree grown by one of the proposals, or with one of its features after the base
+            // taken out (the clean-up's step: a reading can explain faces and still be wrong).
+            let added = options.into_iter().take(BRANCH).map(|(i, _)| {
+                let mut grown = chosen.clone();
+                grown.push(i);
+                grown
+            });
+            let taken = (1..chosen.len()).map(|k| {
+                let mut less = chosen.clone();
+                less.remove(k);
+                less
+            });
+            let moves: Vec<Vec<usize>> = added.chain(taken).collect();
+            for grown in moves {
+                if !key(&grown) || !valid(&mut ctx, all, &grown) {
+                    continue;
+                }
+                let o = score(&grown);
+                // A step that leaves the fit no worse goes on too: a boss can be needed before the
+                // hole in it helps.
+                if o <= off + FITS {
+                    next.push((grown, o));
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        rank(&mut ctx, all, &mut next);
+        next.truncate(WIDTH);
+        if best.as_ref().is_none_or(|b| next[0].1 < b.1 - FITS) {
+            best = next.first().cloned();
+            idle = 0;
+        } else {
+            idle += 1;
+            if idle >= PATIENCE {
+                break;
+            }
+        }
+        beam = next;
+    }
+    let found = best.map(|(chosen, off)| {
+        let tree = build(part, all, body_name, chosen);
+        if off > FITS { clean_up(part, tree, off, &pts, volume, ctx.total) } else { (tree, off) }
+    });
+    // `assemble`'s tree, unless the search's is nearer: its trees from a solid base under a shell
+    // (decision 234) are not among the search's moves.
+    let greedy = super::assemble(part, all, body_name);
+    let greedy_off = crate::evaluate::score_at(&greedy.program, &pts, volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+    match found {
+        Some((tree, off)) if off < greedy_off - FITS => (tree, off),
+        _ => (greedy, greedy_off),
+    }
+}
+
+/// Nearest first; within the tester's resolution, the tree that explains more of the part's faces
+/// (a reading that fits as well and explains its faces is the one a designer drew), then the tree
+/// of fewer features.
+fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
+    let bucket = 0.002 * ctx.total;
+    let explained: Vec<i64> = trees.iter().map(|(c, _)| (cover_of(ctx, all, c).area(ctx) / bucket).round() as i64).collect();
+    let mut order: Vec<usize> = (0..trees.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&trees[a], &trees[b]);
+        (x.1 / FITS).round().total_cmp(&(y.1 / FITS).round()).then(explained[b].cmp(&explained[a])).then(x.0.len().cmp(&y.0.len()))
+    });
+    let sorted: Vec<(Vec<usize>, f64)> = order.into_iter().map(|i| trees[i].clone()).collect();
+    trees.clone_from_slice(&sorted);
+}
+
+/// [`search`] on `mesh`, from the face model up, as `assemble::tree_and_candidates` does.
+pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, f64) {
+    let model = crate::faces::faces_within(mesh, budget);
+    let blends = crate::blends::blends(mesh, &model);
+    let sharp = crate::sharp::sharp(&model, &blends);
+    let part = Part::new(mesh, &model, &sharp, &blends, tol);
+    let cands = crate::recognise::candidates(&part, 6);
+    search(&part, &cands, body_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_is_searched_to_one_extrude_that_fits() {
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
+        let (tree, off) = search_tree(&mesh, 0.05, u64::MAX, "Block");
+        assert!(off <= FITS, "{off}");
+        assert_eq!(tree.program.features.len(), 1, "{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
+        assert!(tree.gaps.is_empty());
+    }
+}
