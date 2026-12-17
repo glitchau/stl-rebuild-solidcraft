@@ -292,6 +292,8 @@ pub fn full_turn_faces(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f
 struct Piece {
     a: usize,
     b: usize,
+    /// Its group.
+    g: usize,
     seg: Seg,
     /// How much of the surface the segment turns into its faces cover, by area.
     covered: f64,
@@ -301,10 +303,36 @@ struct Piece {
 /// at first: less is a hole's or a lug's wall, or a band of spokes.
 const COVERED: f64 = 0.2;
 
+/// The least a piece's faces must cover to be a path the profile leaves out ([`Alternative`]):
+/// a bayonet's slot floor covers what its three slots span, 18% of the turn on the user's
+/// HYDRO_4.
+const MINOR: f64 = 0.02;
+
 /// The half profile of `mesh` about the axis through `origin` along `d`: closed loops in
 /// (radius, height), closed along the axis where they reach it. An error says why there is none
 /// (a face model that doesn't close into a profile is left to the section reader).
 pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<Vec<Loop>, String> {
+    profile(mesh, model, origin, d, tol, None).map(|(loops, _)| loops)
+}
+
+/// A path the profile left out at corners where three pieces met (decision 247): a bayonet's
+/// slot floor beside the lug's tooth the profile kept, or a lug's face beside the wall. Where
+/// its faces stand round the axis, the part follows it instead of the profile.
+#[derive(Debug, Clone)]
+pub struct Alternative {
+    /// The region between it and the profile, in (radius, height).
+    pub region: Loop,
+    /// The faces on it.
+    pub faces: Vec<u32>,
+    /// Where they stand round the axis: each triangle's middle on the path (an angle in radians
+    /// from [`crate::prism::sketch_frame`]'s first axis) with its face, and the angles of its
+    /// corners within the path's heights (the ends of a slot's floor are exact there).
+    pub middles: Vec<(f64, u32)>,
+    pub corners: Vec<f64>,
+}
+
+/// [`half_profile`], with the paths it left out ([`Alternative`]).
+pub fn half_profile_and_alternatives(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<(Vec<Loop>, Vec<Alternative>), String> {
     profile(mesh, model, origin, d, tol, None)
 }
 
@@ -312,10 +340,10 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
 /// but a wall that runs down to where the branch stands on the part, and meets nothing there,
 /// ends at height `root` along the axis. The ends at the root are joined by a line across it.
 pub fn branch_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: f64) -> Result<Vec<Loop>, String> {
-    profile(mesh, model, origin, d, tol, Some(root))
+    profile(mesh, model, origin, d, tol, Some(root)).map(|(loops, _)| loops)
 }
 
-fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Option<f64>) -> Result<Vec<Loop>, String> {
+fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Option<f64>) -> Result<(Vec<Loop>, Vec<Alternative>), String> {
     let close = tol.max(1e-3);
     let (full, mut meet) = groups(mesh, model, origin, d, close);
     if full.is_empty() {
@@ -346,6 +374,7 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     // Each group's pieces: between consecutive corners along its curve (and the axis, where the
     // curve reaches it), where its faces cover the surface that piece turns into.
     let mut pieces: Vec<Piece> = Vec::new();
+    let mut minor: Vec<Piece> = Vec::new();
     for (g, t) in full.iter().enumerate() {
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
@@ -366,7 +395,9 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
             let whole = turned_area(&seg);
             let covered = if whole > 0.0 { area / whole } else { 0.0 };
             if covered >= COVERED {
-                pieces.push(Piece { a: *x, b: *y, seg, covered });
+                pieces.push(Piece { a: *x, b: *y, g, seg, covered });
+            } else if covered >= MINOR {
+                minor.push(Piece { a: *x, b: *y, g, seg, covered });
             }
         }
     }
@@ -415,7 +446,13 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
             None => break,
         }
     }
-    let pieces: Vec<Piece> = pieces.into_iter().zip(kept).filter(|(_, k)| *k).map(|(p, _)| p).collect();
+    let mut left: Vec<Piece> = Vec::new();
+    let mut profile_pieces: Vec<Piece> = Vec::new();
+    for (p, k) in pieces.into_iter().zip(kept) {
+        if k { profile_pieces.push(p) } else { left.push(p) }
+    }
+    let pieces = profile_pieces;
+    left.extend(minor);
     let mut at: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (k, p) in pieces.iter().enumerate() {
         for n in [p.a, p.b] {
@@ -464,7 +501,104 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
         }
         loops.push(if lp.signed_area() < 0.0 { lp.reversed() } else { lp });
     }
-    Ok(loops)
+    let alternatives = alternatives(mesh, model, origin, d, close, &full, &nodes, &pieces, &left);
+    Ok((loops, alternatives))
+}
+
+/// From node `from` along `first`, on through nodes where exactly one other piece of `set`
+/// goes on, to a node `stop` accepts: the segments in order, the pieces, and that node.
+fn walk(set: &[&Piece], from: usize, first: usize, stop: &dyn Fn(usize) -> bool) -> Option<(Vec<Seg>, Vec<usize>, usize)> {
+    let (mut node, mut k, mut segs, mut used) = (from, first, Vec::new(), Vec::new());
+    for _ in 0..set.len() {
+        let p = set.get(k)?;
+        let (seg, to) = if p.a == node { (p.seg.clone(), p.b) } else { (p.seg.reversed(), p.a) };
+        segs.push(seg);
+        used.push(k);
+        if stop(to) {
+            return Some((segs, used, to));
+        }
+        let mut next = (0..set.len()).filter(|&j| j != k && (set[j].a == to || set[j].b == to));
+        let (Some(j), None) = (next.next(), next.next()) else { return None };
+        (node, k) = (to, j);
+    }
+    None
+}
+
+/// The paths of pieces left out between two corners of the profile ([`Alternative`]), each with
+/// the region between it and the profile's own path between those corners (the shorter way).
+#[allow(clippy::too_many_arguments)]
+fn alternatives(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64, full: &[Turn], nodes: &[P2], kept: &[Piece], left: &[Piece]) -> Vec<Alternative> {
+    let kept: Vec<&Piece> = kept.iter().collect();
+    let left: Vec<&Piece> = left.iter().collect();
+    let on_profile = |n: usize| kept.iter().any(|p| p.a == n || p.b == n);
+    let (ex, ey) = crate::prism::sketch_frame(d);
+    let mut done = vec![false; left.len()];
+    let mut out = Vec::new();
+    for (k, p) in left.iter().enumerate() {
+        let Some(from) = [p.a, p.b].into_iter().find(|&n| on_profile(n)) else { continue };
+        if done[k] {
+            continue;
+        }
+        let Some((path, used, to)) = walk(&left, from, k, &on_profile) else { continue };
+        for &j in &used {
+            done[j] = true;
+        }
+        if to == from {
+            continue;
+        }
+        // The profile's own way between the two corners: the one closing the smaller region. It
+        // must be partial too, about as much as the path is not: a lug's tooth beside a slot's
+        // floor. A whole wall beside a path (the floor of spokes across a bore) is no such pair.
+        let least = used.iter().map(|&j| left[j].covered).fold(1.0, f64::min);
+        let region = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| q.a == from || q.b == from)
+            .filter_map(|(j, _)| walk(&kept, from, j, &|n| n == to))
+            .filter(|(_, way, _)| way.iter().all(|&j| kept[j].covered <= 1.0 - 0.5 * least))
+            .map(|(back, _, _)| Loop { segs: path.iter().cloned().chain(back.iter().rev().map(Seg::reversed)).collect() })
+            .filter(|lp| lp.area() > close * close)
+            .min_by(|a, b| a.area().total_cmp(&b.area()));
+        let Some(region) = region else { continue };
+        let region = if region.signed_area() < 0.0 { region.reversed() } else { region };
+        // Where the path's faces stand round the axis.
+        let (mut faces, mut middles, mut corners) = (Vec::new(), Vec::new(), Vec::new());
+        let angle = |p: V3| {
+            let w = geom::sub(p, origin);
+            geom::dot(w, ey).atan2(geom::dot(w, ex))
+        };
+        for &j in &used {
+            let piece = left[j];
+            let Some(t) = full.get(piece.g) else { continue };
+            let (Some(a), Some(b)) = (nodes.get(piece.a), nodes.get(piece.b)) else { continue };
+            let (lo, hi) = {
+                let (x, y) = (t.curve.param(*a, t.mid), t.curve.param(*b, t.mid));
+                (x.min(y), x.max(y))
+            };
+            let on = |q: P2, slack: f64| t.curve.distance(q) <= close && (lo - slack..=hi + slack).contains(&t.curve.param(q, t.mid));
+            for &f in &t.faces {
+                let Some(face) = model.faces.get(f) else { continue };
+                let mut any = false;
+                for &tri in &face.triangles {
+                    let Some(c) = mesh.corners(tri as usize) else { continue };
+                    let m = geom::scale(geom::add(c[0], geom::add(c[1], c[2])), 1.0 / 3.0);
+                    if !on(rh_of(m, origin, d), -close) {
+                        continue;
+                    }
+                    any = true;
+                    middles.push((angle(m), f as u32));
+                    corners.extend(c.iter().filter(|q| on(rh_of(**q, origin, d), close)).map(|q| angle(*q)));
+                }
+                if any {
+                    faces.push(f as u32);
+                }
+            }
+        }
+        if !middles.is_empty() {
+            out.push(Alternative { region, faces, middles, corners });
+        }
+    }
+    out
 }
 
 /// Corners whose blend doesn't turn all the way round (a chamfer broken by flats or a port: golden

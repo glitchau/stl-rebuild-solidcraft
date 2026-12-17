@@ -680,4 +680,12 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* only skip axes near a whole revolve's. The gland nut's thread keeps its body from closing a whole profile, so that list was empty there.
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
-    -
+
+247. **T3, part 8: a path the turned profile leaves out is a lug or a slot over each span its faces cover (plugin 0.28.0).** *(2026-12-17)*
+    - **Why:** the user's HYDRO_4 has a bayonet: three teeth on its bottom ring, with slots between them where the ring's wall runs straight down. The profile keeps the teeth (they cover most of the turn), so the designer's revolve turned them all the way round and filled the slots: 342 mm² of material the STL doesn't have. The 0.8.0 turned route cut them as one partial revolve and a pattern (decision 208's reference tree).
+    - **The paths left out:** where three pieces of the profile meet, the least covered path goes (decision 225), and so do pieces that cover less than a fifth of their turn. Those that cover at least 2% are kept aside. Each such path between two corners of the profile, beside a way of the profile that is partial too (no piece covering more than 1 − half the path's least cover), bounds a region with it.
+    - **Over each span:** the path's faces' triangles on it, sorted round the axis and split where 5° stand empty, give the spans, widened to their triangles' corners (a slot's floor ends at its walls). The region is cut over a span where the part has no material in its middle and has some just past its end, and joined where the reverse holds. The planes through the axis beside its faces at its ends are its walls.
+    - **The tester chooses:** each span is one candidate, as a partial revolve is; equal ones round the axis become one and a pattern as before.
+    - **Result:** HYDRO_4's designer tree gains three 21.70° slots as one cut and a pattern, the route's angle: 342 mm² of extra material goes to none, and 5.78% of the surface off becomes 4.91%. What's left is the floor's spokes, the next part.
+    - **Checks:** the goldens' trees and choices are as before (elbow-90-bayonet's switch to its designer tree in the committed reports came with #33, whose run wasn't committed). Gates: G3 99, G4 93, G7 100. Offline: mean 4.41% of the surface off, 91 of 110 fit, as on master. On the user board only HYDRO_4 moves; it keeps the routes (1.61% off).
+

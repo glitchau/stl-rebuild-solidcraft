@@ -1938,6 +1938,78 @@ mod tests {
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
+    /// A bayonet ring about Z: a tube (radii 10 and 12, height 10) with three teeth (radius 12 to
+    /// 14, height 0 to 4), each 90° wide, from 0°, 120° and 240°: slots 30° wide between them.
+    fn bayonet() -> crate::mesh::Mesh {
+        let n = 120;
+        let step = std::f64::consts::TAU / n as f64;
+        let at = |r: f64, i: usize, z: f64| [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z];
+        let tooth = |i: usize| (i % 40) < 30;
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let nrm = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(nrm, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        // A quad between angles i and i + 1 of corners (r0, z0) and (r1, z1) in (radius, height).
+        let mut quad = |i: usize, a: [f64; 2], b: [f64; 2], out: &dyn Fn(f64) -> V3| {
+            let j = i + 1;
+            let mid = step * (i as f64 + 0.5);
+            let o = out(mid);
+            push([at(a[0], i, a[1]), at(b[0], i, b[1]), at(b[0], j, b[1])], o);
+            push([at(a[0], i, a[1]), at(b[0], j, b[1]), at(a[0], j, a[1])], o);
+        };
+        let radial = |t: f64| [t.cos(), t.sin(), 0.0];
+        for i in 0..n {
+            quad(i, [10.0, 0.0], [10.0, 10.0], &|t| geom::scale(radial(t), -1.0));
+            quad(i, [10.0, 10.0], [12.0, 10.0], &|_| [0.0, 0.0, 1.0]);
+            quad(i, [10.0, 0.0], [12.0, 0.0], &|_| [0.0, 0.0, -1.0]);
+            quad(i, [12.0, 4.0], [12.0, 10.0], &radial);
+            if tooth(i) {
+                quad(i, [12.0, 0.0], [14.0, 0.0], &|_| [0.0, 0.0, -1.0]);
+                quad(i, [14.0, 0.0], [14.0, 4.0], &radial);
+                quad(i, [12.0, 4.0], [14.0, 4.0], &|_| [0.0, 0.0, 1.0]);
+            } else {
+                quad(i, [12.0, 0.0], [12.0, 4.0], &radial);
+            }
+        }
+        // The teeth's sides: planes through the axis where a tooth starts or ends.
+        for i in 0..n {
+            let (was, is) = (tooth((i + n - 1) % n), tooth(i));
+            if was == is {
+                continue;
+            }
+            let t = step * i as f64;
+            let out = if is { [t.sin(), -t.cos(), 0.0] } else { [-t.sin(), t.cos(), 0.0] };
+            push([at(12.0, i, 0.0), at(14.0, i, 0.0), at(14.0, i, 4.0)], out);
+            push([at(12.0, i, 0.0), at(14.0, i, 4.0), at(12.0, i, 4.0)], out);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bayonets_slots_are_cuts_of_its_tooth_between_its_lugs() {
+        let mesh = bayonet();
+        let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Bayonet");
+        // Three cuts of the tooth, each over a slot's 30°.
+        let slots: Vec<&crate::recognise::revolve::RevolveShape> = cands
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Revolve(r) if !r.adds && r.angle.is_some() => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(slots.len(), 3, "{slots:?}");
+        for r in &slots {
+            assert!((r.angle.unwrap_or(0.0) - 30.0).abs() < 0.05, "{:?}", r.angle);
+            let mut pts: Vec<[f64; 2]> = r.loops[0].segs.iter().map(|s| s.start().map(|v| (v * 1e3).round() / 1e3)).collect();
+            pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            assert_eq!(pts, vec![[12.0, 0.0], [12.0, 4.0], [14.0, 0.0], [14.0, 4.0]]);
+        }
+        // The tree: the tube with its teeth turned all the way round, and the slots cut, fits.
+        let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_bent_tube_is_proposed_as_its_ring_revolved_part_of_a_turn() {
         let (_, _, cands) = tree_and_candidates(&bent_tube(), 0.05, u64::MAX, "Elbow");
