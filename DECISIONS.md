@@ -681,3 +681,11 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
+
+245. **A sketch whose level was only typed off its face still picks the face (issue #13; plugin 0.24.2).** *(2026-12-17)*
+    - **Why:** the golden boss-on-slope's rebuild had a sheet of no thickness. Its boss's level along the slope's normal, 37.9473, was typed to 37.95 (decision 226), and the face pick was moved onto that plane with it, 2.7 µm off the slope. The builder found no face there and sketched on the plane, so the boss floated over the slope as a second shell, its bottom disc a sheet 6 mm from the STL. The two-sided check cannot see a sheet, and both pipelines scored 0% off.
+    - **The pick stays on the face** when typing the level moved it by no more than typing may move a size (`move_tol`, half the tolerance). The builder then sketches on the face, so what the sketch adds or cuts starts on the body.
+    - **A pick farther off still moves onto the plane:** such a sketch is meant to be on a plane of its own.
+      - *Else:* leave the level untyped when it lies on a face. The Program would then show 37.9473 where a person types 37.95, and the face is where the person sketched anyway.
+    - **Result:** boss-on-slope's boss is sketched on the slope and joins it: one shell, 7 plane faces where there were 8, 0.012 mm off at most where it was 6 mm, within tolerance and a match. No other golden and none of the user's 13 parts changed.
+    - **Not yet:** the plugin's choice between the designer tree and the routes still can't see a sheet (#13's second part).

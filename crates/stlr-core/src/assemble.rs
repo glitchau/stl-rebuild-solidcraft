@@ -463,6 +463,17 @@ fn typed_points(points: Vec<V3>, into: V3, tol: f64) -> Vec<V3> {
     points.into_iter().map(|q| std::array::from_fn(|i| if i == k { q[i] } else { profile::typed(q[i], tol) })).collect()
 }
 
+/// Where a sketch picks its face: `q`, a point of the face, moved onto the sketch's plane (at
+/// `level` along `normal`), unless typing the level is all that moved the plane, by no more than
+/// `move_tol`. Then on the face itself, so that the sketch goes on the face and what it adds
+/// touches the body (golden boss-on-slope's boss, at 37.9473 along the slope's normal typed
+/// 37.95, floated 2.7 µm off it as a shell of its own; #13, decision 245).
+fn face_pick(q: V3, normal: V3, level: f64, move_tol: f64) -> V3 {
+    let off = level - geom::dot(q, normal);
+    let q = if off.abs() <= move_tol { q } else { geom::add(q, geom::scale(normal, off)) };
+    q.map(round6)
+}
+
 fn round6(v: f64) -> f64 {
     (v * 1e6).round() / 1e6 + 0.0
 }
@@ -1079,11 +1090,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 }
                 let mut sk = program::Sketch::new(plane(p.frame.normal, p.frame.x, p.frame.y, sketch_level), loops);
                 sk.name = Some(format!("{label} sketch"));
-                sk.face = p.face_point.map(|q| {
-                    // On the sketch's plane.
-                    let off = sketch_level - geom::dot(q, p.frame.normal);
-                    geom::add(q, geom::scale(p.frame.normal, off)).map(round6)
-                });
+                sk.face = p.face_point.map(|q| face_pick(q, p.frame.normal, sketch_level, move_tol));
                 if c.kind == Kind::Step {
                     // Sketched past the edge: on its plane, not the face (decision 186).
                     sk.face = None;
@@ -2018,6 +2025,21 @@ mod tests {
             branch: true,
             opening: None,
         }
+    }
+
+    #[test]
+    fn a_sketch_typed_a_hair_off_its_face_still_picks_the_face() {
+        // A slope's normal; a point of the slope at level 37.9473 along it.
+        let n = [1.0 / 10f64.sqrt(), 0.0, 3.0 / 10f64.sqrt()];
+        let q = [30.0, 20.0, 30.0];
+        let level = geom::dot(q, n);
+        assert!((level - 37.9473).abs() < 1e-4);
+        // Typed to 37.95: the pick stays on the face.
+        let p = face_pick(q, n, 37.95, 0.025);
+        assert!(geom::norm(geom::sub(p, q)) < 1e-6, "{p:?}");
+        // A sketch on another level (a step's, sketched past the edge) picks on its own plane.
+        let p = face_pick(q, n, 40.0, 0.025);
+        assert!((geom::dot(p, n) - 40.0).abs() < 1e-5, "{p:?}");
     }
 
     #[test]
