@@ -156,6 +156,26 @@ pub enum Op {
     Shell(Shelled),
     /// `faces` leaned by `angle` from the pull direction, hinged on the neutral plane.
     Draft(Drafted),
+    /// A modelled thread cut into a shaft's or a hole's cylindrical face.
+    Thread(Threaded),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Threaded {
+    /// A point on the cylindrical face, at its nominal diameter.
+    pub face: P3,
+    /// The point of the axis where the thread starts, the way it runs, and how far.
+    pub from: P3,
+    pub dir: P3,
+    pub length: f64,
+    /// The size as SolidCraft's thread service reads it: `M24x1.5`, `Custom 12x1.27x60`.
+    pub size: String,
+    /// Its nominal diameter and pitch, for the tester (mm).
+    pub diameter: f64,
+    pub pitch: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -601,6 +621,7 @@ impl Feature {
             Op::Mirror(m) => out.extend(plane(&mut m.plane)),
             Op::Shell(sh) => out.push(&mut sh.thickness),
             Op::Draft(d) => out.push(&mut d.angle),
+            Op::Thread(_) => {}
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(angle.as_mut());
@@ -792,6 +813,14 @@ impl Program {
                 }
                 Op::Shell(sh) => {
                     sizes.push(&sh.thickness);
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Thread(t) => {
+                    if t.size.is_empty() || t.pitch <= 0.0 || t.length <= 0.0 || t.diameter <= 0.0 || norm(t.dir) < 1e-9 {
+                        bad.push(format!("{at}: a thread needs its size, pitch, length, diameter and direction"));
+                    }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }

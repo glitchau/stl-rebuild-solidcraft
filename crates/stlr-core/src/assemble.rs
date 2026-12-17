@@ -1881,6 +1881,44 @@ pub fn tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) ->
 
 /// [`tree`], with the candidates it chose from.
 pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
+    // Threads first (decision 253): the tree is read from the plain shafts and holes they are cut
+    // into, and each thread then follows as a feature on its cylinder.
+    let threads = crate::thread::threads(mesh, tol);
+    if threads.is_empty() {
+        return plain_tree(mesh, tol, budget, body_name);
+    }
+    let (mut t, model, cands) = plain_tree(&crate::thread::nominal(mesh, &threads, tol), tol, budget, body_name);
+    // A thread is cut into a body: none without one.
+    let threads = if t.program.features.is_empty() { &[][..] } else { &threads[..] };
+    for (k, th) in threads.iter().enumerate() {
+        let id = format!("Thread {}", k + 1);
+        let from = geom::add(th.origin, geom::scale(th.dir, th.start));
+        let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
+        let (x, _) = geom::frame(th.dir);
+        t.program.features.push(Feature {
+            id: id.clone(),
+            name: Some(id.clone()),
+            after: Vec::new(),
+            op: Op::Thread(program::Threaded {
+                face: geom::add(mid, geom::scale(x, 0.5 * th.diameter)).map(round6),
+                from: from.map(round6),
+                dir: th.dir,
+                length: round6(th.end - th.start),
+                size: th.spec(),
+                diameter: th.diameter,
+                pitch: th.pitch,
+                left: !th.right_hand,
+            }),
+            explains: None,
+            confidence: 1.0,
+        });
+        t.kinds.push((id, "thread"));
+    }
+    (t, model, cands)
+}
+
+/// [`tree_and_candidates`] on a mesh with no threads left in it.
+fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
     let sharp = crate::sharp::sharp(&model, &blends);
