@@ -681,3 +681,13 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
+
+241. **T3, part 7: a region fit — two plane faces facing each other across empty space are a slot cut between them (plugin 0.26.0).** *(2026-12-17)*
+    - **Why:** the golden net cup's twelve wall slots were gaps, 8.9% of its surface off. Each slot is a rectangle sketched in a radial plane and cut 2 mm either side of it, through the cup's conical wall. Its two sides are planes facing each other; nothing runs along the cut but its two short ends. The extrude recogniser traces a profile from walls along the cut, so it never proposed the slot.
+    - **The rule** (`region::fits`, run after every other recogniser, on the faces none of their candidates explains): two unexplained plane faces with opposite outward normals, each in front of the other, with one outline (areas within 20%, each one's middle inside the other's) and empty space between them, are one cut along their normal from one to the other. Each face takes part in one such pair at most.
+    - **Its profile is a rectangle round the outline, as a slot is drawn,** not the outline itself. Square to the slot's own ends, where plane faces beside it run along the cut; else the smallest rectangle. Where the outline runs along a curved wall, the rectangle passes just outside it, in empty space.
+      - *Else:* the outline's convex hull. It fits as well, but draws 20 short lines for a rectangle.
+      - *Else:* always the smallest rectangle. On the net cup it leans with the wall, clips the wall's corners at the slot's ends (0.43% off) and is not how the slot was drawn.
+    - **Only planes facing each other, as a first region fit.** Part 7 of #6 names other regions: one extrude along a found direction, one revolve about a found axis. They come as later parts, with a golden each.
+    - **Not yet:** the twelve slots are twelve cuts (opposite pairs share a sketch), not one cut and a circular pattern.
+    - Versioned 0.26.0 because #34, in review, holds 0.25.0 and decision 240.
