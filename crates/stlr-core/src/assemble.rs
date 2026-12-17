@@ -803,11 +803,45 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
     }
 
+    // Equal cuts turned about an axis (the base's, then the axis finder's), each on its own
+    // plane: the first and a circular pattern of it (decision 242), as for branches (decision 235).
+    // Found first, so two opposite ones aren't paired into one sketch.
+    let mut cut_rings: Vec<(usize, Vec<usize>, Pattern)> = Vec::new();
+    {
+        let cut = |j: usize| -> Option<&crate::recognise::Prism> {
+            match &all[j].shape {
+                Shape::Prism(p) if !p.adds && order.first() != Some(&j) => Some(p),
+                _ => None,
+            }
+        };
+        if order.iter().filter(|&&j| cut(j).is_some()).count() >= 3 {
+            let base_line = order.first().and_then(|&b| if let Shape::Revolve(r) = &all[b].shape { Some((r.origin, r.dir)) } else { None });
+            let lines: Vec<(V3, V3)> = base_line.into_iter().chain(crate::axes::axes(part.model, part.tol).into_iter().map(|a| (a.origin, a.dir))).collect();
+            let eps = (0.2 * part.tol).max(1e-3);
+            for &i in &order {
+                let taken = |j: usize| cut_rings.iter().any(|(_, m, _)| m.contains(&j));
+                let Some(p) = cut(i).filter(|_| !taken(i)) else { continue };
+                let others: Vec<(usize, &crate::recognise::Prism)> = order.iter().filter(|&&j| j != i && !taken(j)).filter_map(|&j| cut(j).map(|q| (j, q))).collect();
+                // A cut is the same either way round: the other may be the seed turned, or the
+                // seed turned and seen from its other side (the region fit picks a side, decision 241).
+                let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
+                let turn = |j: usize, o: V3, d: V3| {
+                    let q = others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q)?;
+                    turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps))
+                };
+                // Three or more: two cuts are drawn in one sketch where they can be (decision 189).
+                if let Some((members, axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
+                    let count = members.len() as u32;
+                    cut_rings.push((i, members, Pattern::Circular { axis, count, angle: None }));
+                }
+            }
+        }
+    }
     // Equal prisms in a row, a grid or round an axis: the first and a pattern of it.
     let mut pgroups: Vec<(usize, Vec<usize>)> = Vec::new();
     for &i in order.iter().skip(1) {
         let Shape::Prism(p) = &all[i].shape else { continue };
-        if pgroups.iter().any(|(_, m)| m.contains(&i)) {
+        if pgroups.iter().any(|(_, m)| m.contains(&i)) || cut_rings.iter().any(|(_, m, _)| m.contains(&i)) {
             continue;
         }
         let members: Vec<usize> = order
@@ -816,6 +850,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
             .filter(|&j| {
                 j == i
                     || (!pgroups.iter().any(|(_, m)| m.contains(&j))
+                        && !cut_rings.iter().any(|(_, m, _)| m.contains(&j))
                         && all[j].kind == all[i].kind
                         && matches!(&all[j].shape, Shape::Prism(q) if alike_prisms(p, q)))
             })
@@ -825,7 +860,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
     }
     // Each group's seed and pattern (a group that makes none is left as it is).
-    let mut patterns: Vec<(usize, Vec<usize>, Pattern)> = Vec::new();
+    let mut patterns: Vec<(usize, Vec<usize>, Pattern)> = cut_rings;
     // Two alike are one feature with both profiles in its sketch (decision 189).
     let pairs: Vec<(usize, usize)> = pgroups.iter().filter(|(_, m)| m.len() == 2).map(|(_, m)| (m[0], m[1])).collect();
     for (_, members) in pgroups.iter().filter(|(_, m)| m.len() >= 3) {
@@ -1574,6 +1609,36 @@ fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate
     ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| prism(j).and_then(|q| turn_between(seed.1, q, o, d, eps)))
 }
 
+/// Prism `p` seen from its other side: the same solid, its frame's normal and y turned round.
+fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
+    let m = |q: [f64; 2]| [q[0], -q[1]];
+    let outer = Loop {
+        segs: p
+            .outer
+            .segs
+            .iter()
+            .map(|s| match s {
+                Seg::Line { a, b } => Seg::Line { a: m(*a), b: m(*b) },
+                Seg::Arc { c, r, a, b, ccw } => Seg::Arc { c: m(*c), r: *r, a: m(*a), b: m(*b), ccw: !*ccw },
+                Seg::Circle { c, r } => Seg::Circle { c: m(*c), r: *r },
+            })
+            .collect(),
+    };
+    let f = &p.frame;
+    crate::recognise::Prism {
+        frame: crate::recognise::Frame { normal: geom::scale(f.normal, -1.0), x: f.x, y: geom::scale(f.y, -1.0) },
+        outer,
+        islands: p.islands.clone(),
+        sketch: p.to.map_or(-p.sketch, |t| -t),
+        to: p.to.map(|_| -p.sketch),
+        // Only a through-all prism's side matters (its `to` is `None`).
+        towards: if p.to.is_some() { p.towards } else { -p.towards },
+        adds: p.adds,
+        face_point: p.face_point,
+        taper: p.taper,
+    }
+}
+
 /// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through
 /// `o` along `d` that makes the seed (its direction `dir`) into `others`' `j`, where one does.
 fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
@@ -2034,6 +2099,42 @@ mod tests {
         let turn = |j: usize, o: V3, d: V3| revolve_turn(&a, all[j], o, d, 1e-3);
         let (members, _) = ring_of(0, a.dir, &[1, 2], &Y_AXIS, &turn).expect("a ring");
         assert_eq!(members, vec![0, 1, 2]);
+    }
+
+    /// A slot cut 2 mm either side of a radial plane turned `deg` about Y: a 42 by 7 rectangle
+    /// out from the axis, its normal square to that plane, seen from one side or the other.
+    fn slot(deg: f64, other_side: bool) -> crate::recognise::Prism {
+        let turn = |v: V3| crate::evaluate::rotate(v, [0.0; 3], [0.0, 1.0, 0.0], deg.to_radians());
+        let radial = turn([1.0, 0.0, 0.0]);
+        let n = turn([0.0, 0.0, if other_side { -1.0 } else { 1.0 }]);
+        let frame = crate::recognise::Frame::along(n);
+        let corners: Vec<[f64; 2]> = [[20.0, 8.0], [27.0, 8.0], [27.0, 50.0], [20.0, 50.0]]
+            .iter()
+            .map(|q| frame.to2(geom::add(geom::scale(radial, q[0]), [0.0, q[1], 0.0])))
+            .collect();
+        crate::recognise::Prism {
+            frame,
+            outer: Loop { segs: (0..4).map(|k| Seg::Line { a: corners[k], b: corners[(k + 1) % 4] }).collect() },
+            islands: Vec::new(),
+            sketch: -2.0,
+            to: Some(2.0),
+            towards: 1.0,
+            adds: false,
+            face_point: None,
+            taper: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_cut_seen_from_its_other_side_is_still_the_seed_turned() {
+        // At 30 degrees: a world axis's frame is the same either way round (`Frame::along`).
+        let (a, b) = (slot(0.0, false), slot(30.0, true));
+        let y = ([0.0; 3], [0.0, 1.0, 0.0]);
+        // As found, the copy faces the other way round: no turn makes one into the other.
+        assert!(turn_between(&a, &b, y.0, y.1, 1e-3).is_none());
+        // Seen from its other side, it is the seed turned 30 degrees.
+        let t = turn_between(&a, &flipped(&b), y.0, y.1, 1e-3).expect("a turn");
+        assert!((t.abs() - 30f64.to_radians()).abs() < 1e-9, "{t}");
     }
 
     #[test]
