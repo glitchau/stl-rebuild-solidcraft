@@ -691,3 +691,4 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only planes facing each other, as a first region fit.** Part 7 of #6 names other regions: one extrude along a found direction, one revolve about a found axis. They come as later parts, with a golden each.
     - **Not yet:** the twelve slots are twelve cuts (opposite pairs share a sketch), not one cut and a circular pattern.
     - Versioned 0.26.0 because #34, in review, holds 0.25.0 and decision 240.
+    - **A cut that would take the whole body away is left out** (the user's Dyson wall mount: the slot between its two plates, read before the plates' base, held all of a small first extrude). SolidCraft then removes the body, and the run ended on the next feature that named it. The designer build now takes a checkpoint before each cut and goes back to it when no body of that name is left, as a refused feature is left out. Plugin case `build-cut-takes-whole-body`.
