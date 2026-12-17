@@ -17,6 +17,40 @@ fn main() {
     };
     let ms = t.elapsed().as_secs_f64() * 1e3;
     eprintln!("work {}", stlr_core::fit3d::work());
+    // --slivers TOL: the faces narrower than TOL (twice their area over their boundary's length),
+    // as the face model breaks other exporters' meshes into (DESIGN.md §4.1, T3 part 9).
+    if let Some(tol) = args.iter().position(|a| a == "--slivers").and_then(|i| args.get(i + 1)).and_then(|t| t.parse::<f64>().ok()) {
+        let mut face_of = vec![u32::MAX; mesh.triangles.len()];
+        for (i, f) in model.faces.iter().enumerate() {
+            for &t in &f.triangles {
+                face_of[t as usize] = i as u32;
+            }
+        }
+        let nb = mesh.neighbours();
+        let mut rim = vec![0.0; model.faces.len()];
+        for (t, ids) in mesh.triangles.iter().enumerate() {
+            let f = face_of[t];
+            if f == u32::MAX {
+                continue;
+            }
+            for k in 0..3 {
+                if nb[t][k].is_none_or(|o| face_of[o as usize] != f) {
+                    let (a, b) = (mesh.vertices[ids[k] as usize], mesh.vertices[ids[(k + 1) % 3] as usize]);
+                    rim[f as usize] += ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                }
+            }
+        }
+        let slivers: Vec<(usize, f64, f64)> = model.faces.iter().enumerate().filter_map(|(i, f)| {
+            let w = 2.0 * f.area / rim[i].max(1e-12);
+            (w < tol).then_some((i, w, f.area))
+        }).collect();
+        let area: f64 = slivers.iter().map(|s| s.2).sum();
+        println!("{} faces, {} slivers under {tol} mm wide, {area:.1} mm2 of {:.1}", model.faces.len(), slivers.len(), model.faces.iter().map(|f| f.area).sum::<f64>());
+        for (i, w, a) in slivers.iter().take(if args.iter().any(|a| a == "--all") { usize::MAX } else { 12 }) {
+            println!("{i:5} {:9} {:5} tris {a:9.3} mm2 width {w:.4}", model.faces[*i].kind(), model.faces[*i].triangles.len());
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--json") {
         let counts: Vec<String> = model.counts().iter().map(|(k, n)| format!("\"{k}\": {n}")).collect();
         let kind = |k: faces::EdgeKind| model.edges.iter().filter(|e| e.kind == k).count();

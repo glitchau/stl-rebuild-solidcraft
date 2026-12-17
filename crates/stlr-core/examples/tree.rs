@@ -42,7 +42,7 @@ fn main() {
     }
     if std::env::var("STLR_DEBUG").is_ok() {
         let blends = stlr_core::blends::blends(&mesh, &model);
-        let sharp = stlr_core::sharp::sharp(&model, &blends);
+        let sharp = stlr_core::sharp::sharp(&model, &blends, tol);
         let part = stlr_core::recognise::Part::new(&mesh, &model, &sharp, &blends, tol);
         println!("directions {:?}", stlr_core::recognise::directions(&part));
         for (i, f) in model.faces.iter().enumerate() {

@@ -30,7 +30,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12357 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 38.4,
+  "seconds": 9.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -194,7 +194,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 60626.64140261722
      },
-     "ms": 3867.4,
+     "ms": 769.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -220,7 +220,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 61136.53536638488
      },
-     "ms": 3476.3,
+     "ms": 660.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -240,7 +240,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 61667.18097891018
      },
-     "ms": 1581.1,
+     "ms": 402.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -260,7 +260,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58251.85489493962
      },
-     "ms": 1460.0,
+     "ms": 332.0,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -280,7 +280,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58611.080306914344
      },
-     "ms": 1512.5,
+     "ms": 319.4,
      "name": "hole_2_diameter +10%",
      "ok": true
     },
@@ -300,7 +300,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58834.197156577226
      },
-     "ms": 1545.6,
+     "ms": 338.5,
      "name": "hole_2_spacing +10%",
      "ok": true
     },
@@ -320,7 +320,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58730.82211090592
      },
-     "ms": 1099.5,
+     "ms": 302.9,
      "name": "hole_2_spacing2 +10%",
      "ok": true
     },
@@ -340,7 +340,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 58691.884753672755
      },
-     "ms": 881.9,
+     "ms": 216.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -429,7 +429,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "l-bracket",
@@ -461,7 +461,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8588 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.9,
+  "seconds": 6.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -617,7 +617,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36138.74539850096
      },
-     "ms": 1144.6,
+     "ms": 270.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -637,7 +637,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35914.98710405818
      },
-     "ms": 1337.9,
+     "ms": 303.0,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -657,7 +657,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36038.74539850096
      },
-     "ms": 1094.2,
+     "ms": 237.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -677,7 +677,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36005.562326097424
      },
-     "ms": 1075.7,
+     "ms": 197.2,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -697,7 +697,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36952.47991604352
      },
-     "ms": 1191.4,
+     "ms": 252.9,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -717,7 +717,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35069.06094645352
      },
-     "ms": 918.4,
+     "ms": 177.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -737,7 +737,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35088.85298017114
      },
-     "ms": 635.8,
+     "ms": 138.6,
      "name": "hole_2_diameter +10%",
      "ok": true
     },
@@ -757,7 +757,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35167.58788534035
      },
-     "ms": 320.2,
+     "ms": 61.8,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -846,7 +846,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "flanged-bushing",
@@ -880,7 +880,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 6162 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 31.9,
+  "seconds": 7.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -1030,7 +1030,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 25992.124935523298
      },
-     "ms": 1747.4,
+     "ms": 333.8,
      "name": "base_length +10%",
      "ok": true
     },
@@ -1050,7 +1050,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 25110.122798055854
      },
-     "ms": 1284.8,
+     "ms": 297.1,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -1070,7 +1070,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 25666.18469775295
      },
-     "ms": 1840.1,
+     "ms": 370.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1090,7 +1090,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 25422.318567989285
      },
-     "ms": 1432.8,
+     "ms": 424.6,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -1110,7 +1110,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 24853.258328706914
      },
-     "ms": 1337.3,
+     "ms": 250.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -1130,7 +1130,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 24915.091678913646
      },
-     "ms": 271.8,
+     "ms": 108.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -1219,7 +1219,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "v-pulley",
@@ -1250,7 +1250,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8200 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.9,
+  "seconds": 6.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -1430,7 +1430,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "stepped-shaft",
@@ -1464,7 +1464,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 5371 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 31.1,
+  "seconds": 7.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -1625,7 +1625,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 45648.51373427769
      },
-     "ms": 1225.6,
+     "ms": 233.7,
      "name": "base_length +10%",
      "ok": true
     },
@@ -1645,7 +1645,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39932.82933919388
      },
-     "ms": 1054.7,
+     "ms": 234.9,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -1665,7 +1665,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40330.53342261719
      },
-     "ms": 1036.9,
+     "ms": 236.7,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -1691,7 +1691,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42425.347402353465
      },
-     "ms": 1229.5,
+     "ms": 301.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -1711,7 +1711,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40295.34758322679
      },
-     "ms": 869.3,
+     "ms": 236.1,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -1731,7 +1731,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40854.551075565585
      },
-     "ms": 948.1,
+     "ms": 192.6,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -1751,7 +1751,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40520.69241903459
      },
-     "ms": 702.4,
+     "ms": 155.5,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -1771,7 +1771,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40505.39656244073
      },
-     "ms": 563.4,
+     "ms": 87.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -1860,7 +1860,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "pillow-block",
@@ -1891,7 +1891,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12423 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 22.2,
+  "seconds": 5.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -2029,7 +2029,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108350.71602548542
      },
-     "ms": 867.2,
+     "ms": 186.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2049,7 +2049,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 101816.39762740262
      },
-     "ms": 525.3,
+     "ms": 114.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -2069,7 +2069,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 102844.75871264708
      },
-     "ms": 412.3,
+     "ms": 129.3,
      "name": "hole_2_diameter +10%",
      "ok": true
     }
@@ -2158,7 +2158,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "clamp-block",
@@ -2190,7 +2190,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 11718 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.8,
+  "seconds": 6.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -2341,7 +2341,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114191.91517524206
      },
-     "ms": 1303.1,
+     "ms": 247.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2361,7 +2361,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108400.8371511065
      },
-     "ms": 678.8,
+     "ms": 169.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -2381,7 +2381,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108532.907742768
      },
-     "ms": 630.2,
+     "ms": 178.9,
      "name": "hole_1_counterbore_diameter +10%",
      "ok": true
     },
@@ -2401,7 +2401,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108587.98378897624
      },
-     "ms": 663.8,
+     "ms": 136.9,
      "name": "hole_1_counterbore_depth +10%",
      "ok": true
     },
@@ -2421,7 +2421,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108605.29454992474
      },
-     "ms": 431.3,
+     "ms": 98.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -2555,7 +2555,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "hex-standoff",
@@ -2587,7 +2587,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1098 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 21.9,
+  "seconds": 5.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -2716,7 +2716,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3051.3063532731194
      },
-     "ms": 580.9,
+     "ms": 135.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -2736,7 +2736,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2847.761706622351
      },
-     "ms": 524.3,
+     "ms": 102.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -2756,7 +2756,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2905.631454846496
      },
-     "ms": 221.6,
+     "ms": 49.8,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -2856,7 +2856,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "slotted-link",
@@ -2887,7 +2887,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 5322 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 25.6,
+  "seconds": 6.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -3030,7 +3030,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20619.87386589693
      },
-     "ms": 955.2,
+     "ms": 159.3,
      "name": "base_width +10%",
      "ok": true
     },
@@ -3050,7 +3050,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20224.03319153814
      },
-     "ms": 899.6,
+     "ms": 220.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -3070,7 +3070,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20227.24557148172
      },
-     "ms": 1059.4,
+     "ms": 211.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3090,7 +3090,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19120.407530957866
      },
-     "ms": 557.8,
+     "ms": 125.7,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -3110,7 +3110,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19156.033191552833
      },
-     "ms": 767.9,
+     "ms": 165.5,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -3130,7 +3130,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19137.3641757519
      },
-     "ms": 442.7,
+     "ms": 84.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -3219,7 +3219,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "enclosure-lid",
@@ -3253,7 +3253,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 15659 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 37.5,
+  "seconds": 8.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -3415,7 +3415,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31830.347306786032
      },
-     "ms": 1073.5,
+     "ms": 268.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -3435,7 +3435,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31688.08182432859
      },
-     "ms": 1269.9,
+     "ms": 264.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -3455,7 +3455,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31384.081824328576
      },
-     "ms": 1162.1,
+     "ms": 302.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3475,7 +3475,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30606.88774694572
      },
-     "ms": 1211.6,
+     "ms": 290.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -3495,7 +3495,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31943.94738000896
      },
-     "ms": 1048.2,
+     "ms": 278.4,
      "name": "wall_thickness +10%",
      "ok": true
     },
@@ -3515,7 +3515,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30733.144536646265
      },
-     "ms": 624.4,
+     "ms": 168.2,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -3535,7 +3535,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30728.141550345423
      },
-     "ms": 573.5,
+     "ms": 130.1,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -3555,7 +3555,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30607.4651225394
      },
-     "ms": 478.9,
+     "ms": 120.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -3575,7 +3575,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30618.264347286116
      },
-     "ms": 302.7,
+     "ms": 86.5,
      "name": "hole_1_depth +10%",
      "ok": true
     }
@@ -3664,7 +3664,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "u-channel",
@@ -3698,7 +3698,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 37838 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 55.9,
+  "seconds": 13.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -3900,7 +3900,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 140810.88201410827
      },
-     "ms": 2386.2,
+     "ms": 572.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -3920,7 +3920,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 138437.62978467267
      },
-     "ms": 2472.4,
+     "ms": 536.8,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -3940,7 +3940,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 138437.62978467267
      },
-     "ms": 2180.7,
+     "ms": 530.8,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -3960,7 +3960,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 173191.87758839593
      },
-     "ms": 2861.2,
+     "ms": 661.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -3980,7 +3980,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 105989.89525507236
      },
-     "ms": 2832.0,
+     "ms": 583.4,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -4000,7 +4000,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 144185.76251987249
      },
-     "ms": 2316.8,
+     "ms": 611.1,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -4020,7 +4020,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136697.18907792566
      },
-     "ms": 2111.8,
+     "ms": 415.4,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -4040,7 +4040,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136720.93951825512
      },
-     "ms": 2214.1,
+     "ms": 483.5,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -4060,7 +4060,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136697.18907792566
      },
-     "ms": 1748.6,
+     "ms": 383.3,
      "name": "cut_2_width +10%",
      "ok": true
     },
@@ -4080,7 +4080,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136720.93951825512
      },
-     "ms": 1412.4,
+     "ms": 335.4,
      "name": "cut_2_length +10%",
      "ok": true
     },
@@ -4100,7 +4100,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136912.93951822555
      },
-     "ms": 1703.3,
+     "ms": 370.3,
      "name": "cut_2_depth +10%",
      "ok": true
     },
@@ -4120,7 +4120,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 136870.71651296134
      },
-     "ms": 1310.0,
+     "ms": 350.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -4209,7 +4209,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "ribbed-tray",
@@ -4239,7 +4239,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 28086 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 33.6,
+  "seconds": 7.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4387,7 +4387,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.0
      },
-     "ms": 721.8,
+     "ms": 151.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4407,7 +4407,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104240.0
      },
-     "ms": 802.4,
+     "ms": 122.8,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -4427,7 +4427,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 103920.0
      },
-     "ms": 521.0,
+     "ms": 114.7,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -4447,7 +4447,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.0
      },
-     "ms": 490.8,
+     "ms": 81.1,
      "name": "extrude_4_height +10%",
      "ok": true
     },
@@ -4467,7 +4467,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 103920.0
      },
-     "ms": 369.9,
+     "ms": 67.9,
      "name": "extrude_5_height +10%",
      "ok": true
     },
@@ -4487,7 +4487,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104852.0
      },
-     "ms": 302.7,
+     "ms": 52.2,
      "name": "extrude_6_height +10%",
      "ok": true
     },
@@ -4507,7 +4507,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 104240.0
      },
-     "ms": 225.7,
+     "ms": 37.8,
      "name": "extrude_7_height +10%",
      "ok": true
     }
@@ -4663,7 +4663,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "rail-frame",
@@ -4695,7 +4695,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 29515 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 70.4,
+  "seconds": 16.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -4832,7 +4832,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 115285.69689146316
      },
-     "ms": 2134.4,
+     "ms": 482.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -4852,7 +4852,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114658.51989311005
      },
-     "ms": 1644.7,
+     "ms": 309.4,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -4872,7 +4872,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 115285.69689146314
      },
-     "ms": 717.8,
+     "ms": 224.5,
      "name": "extrude_3_height +10%",
      "ok": true
     }
@@ -5050,7 +5050,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "arch-rack",
@@ -5082,7 +5082,7 @@
    }
   },
   "plugin_summary": "    extra        6.69 mm2, max 0.825 mm at [39.175358, 22.06587, 59.027779], box [37.303154, 20.647404, 57.335129]..[39.929314, 22.984644, 59.722221]",
-  "seconds": 365.0,
+  "seconds": 97.2,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sides",
@@ -5229,7 +5229,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 129033.81402220744
      },
-     "ms": 9067.8,
+     "ms": 2208.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -5255,7 +5255,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 128871.5178287958
      },
-     "ms": 8875.5,
+     "ms": 2286.2,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -5275,7 +5275,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 129178.90716507488
      },
-     "ms": 9043.9,
+     "ms": 2045.4,
      "name": "extrude_3_height +10%",
      "ok": true
     },
@@ -5295,7 +5295,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 129164.1803961335
      },
-     "ms": 8262.6,
+     "ms": 2059.2,
      "name": "extrude_4_height +10%",
      "ok": true
     },
@@ -5315,7 +5315,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 129164.32037902669
      },
-     "ms": 7873.2,
+     "ms": 1836.9,
      "name": "extrude_5_height +10%",
      "ok": true
     }
@@ -5902,7 +5902,7 @@
    "beyond_share": 0.08404440081552518,
    "beyond_area_share": 0.020164031370905743
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "star-plate",
@@ -5933,7 +5933,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7015 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 14.7,
+  "seconds": 3.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -6050,7 +6050,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 32275.530890546797
      },
-     "ms": 326.9,
+     "ms": 80.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6070,7 +6070,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30639.69158826449
      },
-     "ms": 228.0,
+     "ms": 41.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -6159,7 +6159,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "keyhole-plate",
@@ -6191,7 +6191,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 5736 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.4,
+  "seconds": 4.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -6326,7 +6326,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23211.735022739107
      },
-     "ms": 722.6,
+     "ms": 146.1,
      "name": "base_length +10%",
      "ok": true
     },
@@ -6346,7 +6346,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23362.814715707307
      },
-     "ms": 572.0,
+     "ms": 163.1,
      "name": "base_width +10%",
      "ok": true
     },
@@ -6366,7 +6366,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23539.27814228995
      },
-     "ms": 446.9,
+     "ms": 83.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6386,7 +6386,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 22403.945160864016
      },
-     "ms": 266.9,
+     "ms": 38.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -6475,7 +6475,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "countersunk-strip",
@@ -6508,7 +6508,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 5043 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 31.1,
+  "seconds": 7.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -6652,7 +6652,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 21822.60098369507
      },
-     "ms": 1598.8,
+     "ms": 354.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -6672,7 +6672,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 21822.60098369507
      },
-     "ms": 1579.0,
+     "ms": 373.9,
      "name": "base_width +10%",
      "ok": true
     },
@@ -6692,7 +6692,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 21793.973220639233
      },
-     "ms": 1820.2,
+     "ms": 403.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -6712,7 +6712,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20703.881934162047
      },
-     "ms": 1420.5,
+     "ms": 392.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -6732,7 +6732,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20669.313910272125
      },
-     "ms": 1228.2,
+     "ms": 333.7,
      "name": "hole_1_countersink_diameter +10%",
      "ok": true
     },
@@ -6752,7 +6752,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20742.60098369507
      },
-     "ms": 882.9,
+     "ms": 250.0,
      "name": "hole_1_spacing +10%",
      "ok": true
     }
@@ -6841,7 +6841,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "pocket-island",
@@ -6873,7 +6873,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 14248 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 15.2,
+  "seconds": 3.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -7010,7 +7010,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114691.63303022296
      },
-     "ms": 112.0,
+     "ms": 33.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -7030,7 +7030,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114691.63303022292
      },
-     "ms": 134.6,
+     "ms": 52.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -7050,7 +7050,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114691.63303022296
      },
-     "ms": 157.1,
+     "ms": 51.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7070,7 +7070,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 105891.63303022296
      },
-     "ms": 116.2,
+     "ms": 27.5,
      "name": "pocket_1_length +10%",
      "ok": true
     },
@@ -7090,7 +7090,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 105891.63303022296
      },
-     "ms": 134.9,
+     "ms": 24.9,
      "name": "pocket_1_width +10%",
      "ok": true
     },
@@ -7110,7 +7110,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 106076.35867825404
      },
-     "ms": 176.6,
+     "ms": 41.6,
      "name": "pocket_1_depth +10%",
      "ok": true
     }
@@ -7212,7 +7212,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "stepped-block",
@@ -7241,7 +7241,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7800 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 12.1,
+  "seconds": 3.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -7371,7 +7371,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 73800.0
      },
-     "ms": 76.3,
+     "ms": 16.7,
      "name": "base_length +10%",
      "ok": true
     },
@@ -7391,7 +7391,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 73200.0
      },
-     "ms": 81.2,
+     "ms": 39.6,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -7411,7 +7411,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72600.0
      },
-     "ms": 70.2,
+     "ms": 13.6,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -7431,7 +7431,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 75600.0
      },
-     "ms": 56.5,
+     "ms": 25.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7451,7 +7451,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72600.0
      },
-     "ms": 48.3,
+     "ms": 26.7,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -7471,7 +7471,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71400.0
      },
-     "ms": 50.7,
+     "ms": 15.9,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -7491,7 +7491,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 75600.0
      },
-     "ms": 58.3,
+     "ms": 18.5,
      "name": "base_height_4 +10%",
      "ok": true
     }
@@ -7580,7 +7580,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "t-slot-block",
@@ -7612,7 +7612,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 17508 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.6,
+  "seconds": 4.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -7773,7 +7773,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 164405.25226918334
      },
-     "ms": 345.5,
+     "ms": 104.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -7793,7 +7793,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159669.25226918334
      },
-     "ms": 284.7,
+     "ms": 66.1,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -7813,7 +7813,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159669.25226918334
      },
-     "ms": 314.9,
+     "ms": 59.8,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -7833,7 +7833,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 161973.25226918334
      },
-     "ms": 336.0,
+     "ms": 80.2,
      "name": "base_length_4 +10%",
      "ok": true
     },
@@ -7853,7 +7853,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 161973.25226918334
      },
-     "ms": 419.1,
+     "ms": 56.3,
      "name": "base_length_5 +10%",
      "ok": true
     },
@@ -7873,7 +7873,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 166645.25226918334
      },
-     "ms": 352.4,
+     "ms": 69.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -7893,7 +7893,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 160181.25226918334
      },
-     "ms": 325.5,
+     "ms": 66.2,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -7913,7 +7913,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 158901.25226918334
      },
-     "ms": 348.0,
+     "ms": 80.4,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -7933,7 +7933,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 167989.25226918334
      },
-     "ms": 319.2,
+     "ms": 110.7,
      "name": "base_height_4 +10%",
      "ok": true
     },
@@ -7953,7 +7953,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159782.7496264165
      },
-     "ms": 340.6,
+     "ms": 59.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -7973,7 +7973,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159857.3938678658
      },
-     "ms": 322.5,
+     "ms": 94.8,
      "name": "hole_1_depth +10%",
      "ok": true
     }
@@ -8140,7 +8140,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "dovetail-slide",
@@ -8171,7 +8171,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8701 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 16.0,
+  "seconds": 4.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -8292,7 +8292,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 67603.59579275445
      },
-     "ms": 307.8,
+     "ms": 71.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8312,7 +8312,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64240.63562416638
      },
-     "ms": 327.6,
+     "ms": 73.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -8401,7 +8401,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "gusset-angle",
@@ -8430,7 +8430,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 11162 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 20.6,
+  "seconds": 3.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -8550,7 +8550,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50531.249999999985
      },
-     "ms": 242.8,
+     "ms": 49.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -8570,7 +8570,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49912.499999999985
      },
-     "ms": 235.4,
+     "ms": 44.6,
      "name": "extrude_2_height +10%",
      "ok": true
     },
@@ -8590,7 +8590,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50531.249999999985
      },
-     "ms": 110.4,
+     "ms": 26.2,
      "name": "extrude_3_height +10%",
      "ok": true
     }
@@ -8679,7 +8679,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "cross-plate",
@@ -8712,7 +8712,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8667 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 31.2,
+  "seconds": 7.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -8865,7 +8865,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37602.33029848646
      },
-     "ms": 1062.6,
+     "ms": 274.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -8885,7 +8885,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39224.73029848645
      },
-     "ms": 1094.3,
+     "ms": 340.3,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -8905,7 +8905,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38946.33029848646
      },
-     "ms": 1432.9,
+     "ms": 337.7,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -8925,7 +8925,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38475.930298486455
      },
-     "ms": 1189.8,
+     "ms": 242.3,
      "name": "base_width +10%",
      "ok": true
     },
@@ -8945,7 +8945,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38821.530298486454
      },
-     "ms": 1088.1,
+     "ms": 262.3,
      "name": "base_width_2 +10%",
      "ok": true
     },
@@ -8965,7 +8965,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38475.93029848645
      },
-     "ms": 1124.2,
+     "ms": 291.2,
      "name": "base_width_3 +10%",
      "ok": true
     },
@@ -8985,7 +8985,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39976.14800736506
      },
-     "ms": 1512.9,
+     "ms": 390.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9005,7 +9005,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37930.227655719624
      },
-     "ms": 1333.3,
+     "ms": 257.4,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -9025,7 +9025,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38099.770129898374
      },
-     "ms": 836.6,
+     "ms": 134.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -9114,7 +9114,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "washer",
@@ -9146,7 +9146,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1525 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 18.2,
+  "seconds": 4.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -9274,7 +9274,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3865.1957118161313
      },
-     "ms": 374.9,
+     "ms": 96.7,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -9294,7 +9294,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3593.290867647934
      },
-     "ms": 421.9,
+     "ms": 107.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9314,7 +9314,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3337.431707957948
      },
-     "ms": 318.4,
+     "ms": 94.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -9334,7 +9334,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3418.6223739988527
      },
-     "ms": 229.7,
+     "ms": 54.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -9468,7 +9468,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "flatted-spacer",
@@ -9500,7 +9500,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 3049 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 20.0,
+  "seconds": 4.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -9625,7 +9625,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 14867.387232643225
      },
-     "ms": 330.0,
+     "ms": 106.8,
      "name": "base_width +10%",
      "ok": true
     },
@@ -9645,7 +9645,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13686.06634946624
      },
-     "ms": 342.2,
+     "ms": 74.1,
      "name": "base_length +10%",
      "ok": true
     },
@@ -9665,7 +9665,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 14564.094103422673
      },
-     "ms": 409.4,
+     "ms": 79.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -9685,7 +9685,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13553.840880512162
      },
-     "ms": 265.7,
+     "ms": 57.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -9797,7 +9797,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "domed-knob",
@@ -9829,7 +9829,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 3178 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 30.0,
+  "seconds": 6.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -10028,7 +10028,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "keyed-pulley",
@@ -10059,7 +10059,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4805 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 40.7,
+  "seconds": 9.5,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "turned",
@@ -10249,7 +10249,7 @@
    "beyond_share": 0.016870144284128745,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "keyed-shaft",
@@ -10282,7 +10282,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 3537 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 30.7,
+  "seconds": 6.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -10432,7 +10432,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 25670.26477518476
      },
-     "ms": 664.2,
+     "ms": 148.0,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -10458,7 +10458,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 24368.110419253742
      },
-     "ms": 678.7,
+     "ms": 153.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10478,7 +10478,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23118.721623545305
      },
-     "ms": 529.7,
+     "ms": 130.6,
      "name": "pocket_1_length +10%",
      "ok": true
     },
@@ -10498,7 +10498,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23123.388515877792
      },
-     "ms": 606.9,
+     "ms": 106.1,
      "name": "pocket_1_width +10%",
      "ok": true
     },
@@ -10518,7 +10518,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23116.738840275262
      },
-     "ms": 496.2,
+     "ms": 129.4,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -10538,7 +10538,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 23151.876333738088
      },
-     "ms": 439.2,
+     "ms": 86.9,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -10627,7 +10627,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "hex-bolt-blank",
@@ -10659,7 +10659,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1835 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.8,
+  "seconds": 4.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -10790,7 +10790,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8359.526437862783
      },
-     "ms": 423.7,
+     "ms": 106.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -10810,7 +10810,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8677.529493616981
      },
-     "ms": 336.7,
+     "ms": 119.7,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -10836,7 +10836,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8419.91889602262
      },
-     "ms": 375.2,
+     "ms": 107.9,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -10856,7 +10856,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 8181.347397106561
      },
-     "ms": 236.8,
+     "ms": 52.4,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -10961,7 +10961,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "flanged-pipe",
@@ -10993,7 +10993,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 20750 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 34.1,
+  "seconds": 8.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -11136,7 +11136,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 80791.92048047352
      },
-     "ms": 1517.6,
+     "ms": 367.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -11156,7 +11156,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72248.54775459526
      },
-     "ms": 1288.6,
+     "ms": 310.7,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -11176,7 +11176,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 80730.8479192878
      },
-     "ms": 2034.5,
+     "ms": 485.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -11196,7 +11196,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 79899.58250314786
      },
-     "ms": 1051.5,
+     "ms": 310.9,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -11216,7 +11216,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 79899.58250314789
      },
-     "ms": 1076.7,
+     "ms": 259.2,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -11236,7 +11236,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78410.09059422789
      },
-     "ms": 1392.4,
+     "ms": 375.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -11337,7 +11337,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "funnel",
@@ -11368,7 +11368,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9889 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 677.9,
+  "seconds": 199.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "turned",
@@ -11545,7 +11545,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "round-end-pin",
@@ -11576,7 +11576,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1614 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.9,
+  "seconds": 5.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -11742,7 +11742,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "open-box",
@@ -11774,7 +11774,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 15388 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 13.3,
+  "seconds": 4.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -11915,7 +11915,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31169.52371065998
      },
-     "ms": 467.8,
+     "ms": 182.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -11935,7 +11935,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 30945.523710659993
      },
-     "ms": 495.0,
+     "ms": 216.6,
      "name": "base_width +10%",
      "ok": true
     },
@@ -11954,7 +11954,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 50.1,
+     "ms": 20.8,
      "name": "base_height +10%",
      "ok": false
     },
@@ -11974,7 +11974,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 29946.859617903498
      },
-     "ms": 572.5,
+     "ms": 212.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -11994,7 +11994,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31399.34139735237
      },
-     "ms": 486.1,
+     "ms": 182.2,
      "name": "wall_thickness +10%",
      "ok": true
     }
@@ -12083,7 +12083,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "drafted-boss",
@@ -12115,7 +12115,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9609 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 24.1,
+  "seconds": 5.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -12262,7 +12262,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44029.80543691927
      },
-     "ms": 397.8,
+     "ms": 77.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -12282,7 +12282,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44029.80543691904
      },
-     "ms": 465.3,
+     "ms": 94.1,
      "name": "base_width +10%",
      "ok": true
     },
@@ -12302,7 +12302,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44004.67269569098
      },
-     "ms": 832.0,
+     "ms": 196.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -12322,7 +12322,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43157.565030713085
      },
-     "ms": 737.7,
+     "ms": 183.1,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -12342,7 +12342,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42504.73206557699
      },
-     "ms": 595.9,
+     "ms": 179.4,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -12362,7 +12362,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42173.31524477093
      },
-     "ms": 423.7,
+     "ms": 126.4,
      "name": "boss_1_draft_angle +10%",
      "ok": true
     },
@@ -12382,7 +12382,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42018.690410598465
      },
-     "ms": 179.4,
+     "ms": 43.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -12471,7 +12471,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "chamfered-cube",
@@ -12501,7 +12501,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4972 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 15.2,
+  "seconds": 3.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -12623,7 +12623,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55332.00000000001
      },
-     "ms": 491.5,
+     "ms": 98.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -12649,7 +12649,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55332.00000000001
      },
-     "ms": 449.8,
+     "ms": 99.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -12675,7 +12675,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55332.00000000001
      },
-     "ms": 549.8,
+     "ms": 87.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -12695,7 +12695,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52520.68800000002
      },
-     "ms": 437.9,
+     "ms": 144.2,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -12784,7 +12784,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "filleted-cube",
@@ -12816,7 +12816,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4926 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 30.2,
+  "seconds": 7.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -12940,7 +12940,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55354.51280969006
      },
-     "ms": 783.3,
+     "ms": 185.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -12966,7 +12966,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55354.51280969006
      },
-     "ms": 645.6,
+     "ms": 169.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -12992,7 +12992,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 55354.51280969006
      },
-     "ms": 665.0,
+     "ms": 203.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -13012,7 +13012,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52543.64345520815
      },
-     "ms": 647.8,
+     "ms": 168.2,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -13101,7 +13101,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "hinge-leaf",
@@ -13133,7 +13133,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4444 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 30.7,
+  "seconds": 7.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -13296,7 +13296,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11857.210042450331
      },
-     "ms": 595.7,
+     "ms": 151.1,
      "name": "base_length +10%",
      "ok": true
     },
@@ -13316,7 +13316,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11853.368371964714
      },
-     "ms": 461.6,
+     "ms": 130.1,
      "name": "base_width +10%",
      "ok": true
     },
@@ -13336,7 +13336,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11857.210042450331
      },
-     "ms": 486.1,
+     "ms": 133.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -13356,7 +13356,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11465.26004245033
      },
-     "ms": 479.1,
+     "ms": 116.9,
      "name": "step_1_length +10%",
      "ok": true
     },
@@ -13376,7 +13376,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11465.26004245033
      },
-     "ms": 551.7,
+     "ms": 124.6,
      "name": "step_1_width +10%",
      "ok": true
     },
@@ -13396,7 +13396,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11438.26004245033
      },
-     "ms": 425.6,
+     "ms": 156.0,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -13416,7 +13416,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11564.436966614585
      },
-     "ms": 443.5,
+     "ms": 113.3,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -13436,7 +13436,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11564.436966614585
      },
-     "ms": 297.7,
+     "ms": 112.7,
      "name": "boss_2_height +10%",
      "ok": true
     },
@@ -13456,7 +13456,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 11405.883941297485
      },
-     "ms": 321.5,
+     "ms": 69.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -13557,7 +13557,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "bearing-housing",
@@ -13588,7 +13588,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13356 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.3,
+  "seconds": 5.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -13722,7 +13722,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114427.1248605825
      },
-     "ms": 798.6,
+     "ms": 141.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -13742,7 +13742,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 106487.7313218502
      },
-     "ms": 374.9,
+     "ms": 101.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -13762,7 +13762,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108671.45237536047
      },
-     "ms": 309.1,
+     "ms": 89.9,
      "name": "hole_2_diameter +10%",
      "ok": true
     }
@@ -13851,7 +13851,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "lattice-plate",
@@ -13882,7 +13882,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 11776 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 16.2,
+  "seconds": 4.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -14020,7 +14020,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35328.0
      },
-     "ms": 508.7,
+     "ms": 107.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -14040,7 +14040,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 35328.0
      },
-     "ms": 546.2,
+     "ms": 111.9,
      "name": "base_width +10%",
      "ok": true
     },
@@ -14060,7 +14060,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34406.4
      },
-     "ms": 539.5,
+     "ms": 120.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -14080,7 +14080,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31846.39999999999
      },
-     "ms": 432.9,
+     "ms": 96.4,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -14100,7 +14100,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 31846.4
      },
-     "ms": 401.1,
+     "ms": 115.1,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -14120,7 +14120,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 32768.0
      },
-     "ms": 356.0,
+     "ms": 90.2,
      "name": "cut_1_spacing +10%",
      "ok": true
     },
@@ -14140,7 +14140,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 32768.0
      },
-     "ms": 397.9,
+     "ms": 82.8,
      "name": "cut_1_spacing_2 +10%",
      "ok": true
     }
@@ -14229,7 +14229,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "slotted-disc",
@@ -14262,7 +14262,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 11303 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 32.0,
+  "seconds": 8.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -14399,7 +14399,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46952.13184157011
      },
-     "ms": 1015.4,
+     "ms": 236.9,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -14419,7 +14419,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43758.15863699957
      },
-     "ms": 1130.3,
+     "ms": 254.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -14439,7 +14439,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41208.127880400134
      },
-     "ms": 1079.6,
+     "ms": 220.5,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -14459,7 +14459,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41386.25618355053
      },
-     "ms": 1042.8,
+     "ms": 246.9,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -14479,7 +14479,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41555.50398123356
      },
-     "ms": 299.0,
+     "ms": 85.3,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -14568,7 +14568,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "cable-clip",
@@ -14600,7 +14600,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1452 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 18.5,
+  "seconds": 4.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -14729,7 +14729,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2519.0147592881585
      },
-     "ms": 432.5,
+     "ms": 139.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -14749,7 +14749,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 2391.380397756855
      },
-     "ms": 226.4,
+     "ms": 48.1,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -14889,7 +14889,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "corner-bracket",
@@ -14920,7 +14920,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9657 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 24.7,
+  "seconds": 5.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -15065,7 +15065,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39114.36099540171
      },
-     "ms": 569.5,
+     "ms": 139.1,
      "name": "base_length +10%",
      "ok": true
     },
@@ -15085,7 +15085,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39114.3609954017
      },
-     "ms": 466.8,
+     "ms": 123.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -15105,7 +15105,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40410.36099540171
      },
-     "ms": 412.5,
+     "ms": 150.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -15125,7 +15125,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34010.36099540171
      },
-     "ms": 458.2,
+     "ms": 107.4,
      "name": "step_1_length +10%",
      "ok": true
     },
@@ -15145,7 +15145,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34010.36099540171
      },
-     "ms": 435.4,
+     "ms": 108.7,
      "name": "step_1_width +10%",
      "ok": true
     },
@@ -15165,7 +15165,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 29446.548597378016
      },
-     "ms": 455.9,
+     "ms": 129.7,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -15185,7 +15185,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494057
      },
-     "ms": 525.0,
+     "ms": 103.1,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -15205,7 +15205,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494057
      },
-     "ms": 250.6,
+     "ms": 62.0,
      "name": "hole_2_diameter +10%",
      "ok": true
     },
@@ -15225,7 +15225,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33986.61055494058
      },
-     "ms": 281.6,
+     "ms": 69.1,
      "name": "hole_3_diameter +10%",
      "ok": true
     }
@@ -15348,7 +15348,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "cross-drilled",
@@ -15379,7 +15379,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 6460 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 35.5,
+  "seconds": 8.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -15501,7 +15501,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 56198.13660709584
      },
-     "ms": 1502.1,
+     "ms": 413.7,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -15521,7 +15521,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53392.051241001
      },
-     "ms": 1130.9,
+     "ms": 318.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -15541,7 +15541,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50254.261265356094
      },
-     "ms": 929.9,
+     "ms": 361.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -15561,7 +15561,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50254.2612653561
      },
-     "ms": 614.8,
+     "ms": 157.2,
      "name": "hole_2_diameter +10%",
      "ok": true
     }
@@ -15650,7 +15650,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "wedge",
@@ -15681,7 +15681,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7498 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 15.2,
+  "seconds": 4.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -15806,7 +15806,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74796.56376940853
      },
-     "ms": 148.0,
+     "ms": 35.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -15826,7 +15826,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71112.11775884661
      },
-     "ms": 179.6,
+     "ms": 35.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -15846,7 +15846,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71156.35138340916
      },
-     "ms": 131.3,
+     "ms": 29.7,
      "name": "hole_1_depth +10%",
      "ok": true
     }
@@ -15935,7 +15935,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "rect-tube",
@@ -15967,7 +15967,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 16349 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 13.1,
+  "seconds": 4.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -16102,7 +16102,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48712.18501502718
      },
-     "ms": 584.2,
+     "ms": 228.2,
      "name": "base_length +10%",
      "ok": true
     },
@@ -16121,7 +16121,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 56.4,
+     "ms": 22.0,
      "name": "base_width +10%",
      "ok": false
     },
@@ -16141,7 +16141,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48082.18501502717
      },
-     "ms": 626.6,
+     "ms": 263.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -16161,7 +16161,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46851.919472281035
      },
-     "ms": 658.5,
+     "ms": 230.6,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -16181,7 +16181,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49166.28676421112
      },
-     "ms": 503.0,
+     "ms": 212.5,
      "name": "wall_thickness +10%",
      "ok": true
     }
@@ -16270,7 +16270,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "grooved-standoff",
@@ -16303,7 +16303,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1640 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 32.2,
+  "seconds": 9.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -16453,7 +16453,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6092.50791742277
      },
-     "ms": 798.6,
+     "ms": 245.2,
      "name": "base_length +10%",
      "ok": true
     },
@@ -16473,7 +16473,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6022.780268476345
      },
-     "ms": 1158.2,
+     "ms": 324.1,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -16493,7 +16493,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6225.815746811077
      },
-     "ms": 1067.2,
+     "ms": 324.1,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -16519,7 +16519,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6244.312816036882
      },
-     "ms": 1171.3,
+     "ms": 257.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -16539,7 +16539,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6058.764070730562
      },
-     "ms": 737.2,
+     "ms": 256.0,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -16559,7 +16559,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6125.221321724601
      },
-     "ms": 836.1,
+     "ms": 196.7,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -16579,7 +16579,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6059.68141578541
      },
-     "ms": 1087.0,
+     "ms": 266.9,
      "name": "base_height_4 +10%",
      "ok": true
     },
@@ -16599,7 +16599,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 6041.1151728781615
      },
-     "ms": 629.2,
+     "ms": 115.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -16733,7 +16733,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "u-handle",
@@ -16765,7 +16765,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4831 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 22.9,
+  "seconds": 7.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -16934,7 +16934,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18284.321351758124
      },
-     "ms": 789.2,
+     "ms": 213.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -16954,7 +16954,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18087.27200002196
      },
-     "ms": 622.2,
+     "ms": 150.7,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -16974,7 +16974,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18087.27200002196
      },
-     "ms": 555.3,
+     "ms": 103.9,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -16994,7 +16994,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18562.47200002196
      },
-     "ms": 587.0,
+     "ms": 152.4,
      "name": "base_length_4 +10%",
      "ok": true
     },
@@ -17014,7 +17014,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18562.47200002196
      },
-     "ms": 521.5,
+     "ms": 140.5,
      "name": "base_length_5 +10%",
      "ok": true
     },
@@ -17034,7 +17034,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 16604.07200002196
      },
-     "ms": 502.9,
+     "ms": 170.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -17054,7 +17054,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18696.92941233668
      },
-     "ms": 602.7,
+     "ms": 154.1,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -17074,7 +17074,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20002.47200002196
      },
-     "ms": 585.9,
+     "ms": 155.5,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -17094,7 +17094,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 19146.71271054749
      },
-     "ms": 604.9,
+     "ms": 166.9,
      "name": "base_height_4 +10%",
      "ok": true
     },
@@ -17114,7 +17114,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18176.793131743787
      },
-     "ms": 448.1,
+     "ms": 174.5,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -17134,7 +17134,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18234.17749212559
      },
-     "ms": 181.9,
+     "ms": 62.5,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -17223,7 +17223,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "snap-hook",
@@ -17252,7 +17252,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 1357 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 17.4,
+  "seconds": 3.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -17366,7 +17366,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 3225.6
      },
-     "ms": 130.3,
+     "ms": 22.6,
      "name": "base_height +10%",
      "ok": true
     }
@@ -17455,7 +17455,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "heat-sink",
@@ -17485,7 +17485,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 18160 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 17.1,
+  "seconds": 5.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -17679,7 +17679,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42399.99999999999
      },
-     "ms": 206.6,
+     "ms": 86.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -17699,7 +17699,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41599.99999999999
      },
-     "ms": 238.4,
+     "ms": 108.9,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -17719,7 +17719,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 258.4,
+     "ms": 74.0,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -17739,7 +17739,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 194.6,
+     "ms": 52.2,
      "name": "base_length_4 +10%",
      "ok": true
     },
@@ -17759,7 +17759,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 184.8,
+     "ms": 48.6,
      "name": "base_length_5 +10%",
      "ok": true
     },
@@ -17779,7 +17779,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 165.8,
+     "ms": 52.0,
      "name": "base_length_6 +10%",
      "ok": true
     },
@@ -17799,7 +17799,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 181.4,
+     "ms": 51.6,
      "name": "base_length_7 +10%",
      "ok": true
     },
@@ -17819,7 +17819,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 166.7,
+     "ms": 47.8,
      "name": "base_length_8 +10%",
      "ok": true
     },
@@ -17839,7 +17839,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 162.1,
+     "ms": 72.5,
      "name": "base_length_9 +10%",
      "ok": true
     },
@@ -17859,7 +17859,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41759.99999999999
      },
-     "ms": 177.5,
+     "ms": 60.9,
      "name": "base_length_10 +10%",
      "ok": true
     },
@@ -17879,7 +17879,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41599.99999999999
      },
-     "ms": 190.7,
+     "ms": 83.2,
      "name": "base_length_11 +10%",
      "ok": true
     },
@@ -17899,7 +17899,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41599.99999999999
      },
-     "ms": 178.1,
+     "ms": 54.5,
      "name": "base_length_12 +10%",
      "ok": true
     }
@@ -17988,7 +17988,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "sloped-block",
@@ -18019,7 +18019,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 10594 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 13.3,
+  "seconds": 4.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -18161,7 +18161,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 139728.0
      },
-     "ms": 235.0,
+     "ms": 64.2,
      "name": "base_length +10%",
      "ok": true
     },
@@ -18181,7 +18181,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 140160.0
      },
-     "ms": 236.9,
+     "ms": 74.3,
      "name": "base_width +10%",
      "ok": true
     },
@@ -18201,7 +18201,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 140160.0
      },
-     "ms": 213.4,
+     "ms": 73.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -18221,7 +18221,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 132840.0
      },
-     "ms": 194.7,
+     "ms": 62.6,
      "name": "pocket_1_length +10%",
      "ok": true
     },
@@ -18241,7 +18241,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 132840.0
      },
-     "ms": 191.3,
+     "ms": 65.0,
      "name": "pocket_1_width +10%",
      "ok": true
     },
@@ -18261,7 +18261,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 132840.0
      },
-     "ms": 162.1,
+     "ms": 39.5,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -18281,7 +18281,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 132052.8
      },
-     "ms": 132.2,
+     "ms": 41.0,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -18370,7 +18370,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "round-top-plate",
@@ -18402,7 +18402,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9646 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 28.8,
+  "seconds": 7.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -18536,7 +18536,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 842.0,
+     "ms": 180.6,
      "name": "base_length +10%",
      "ok": false
     },
@@ -18561,7 +18561,7 @@
        }
       ]
      },
-     "ms": 825.0,
+     "ms": 190.3,
      "name": "base_width +10%",
      "ok": false
     },
@@ -18581,7 +18581,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65853.6346151739
      },
-     "ms": 1190.7,
+     "ms": 318.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -18601,7 +18601,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62606.46809449987
      },
-     "ms": 1115.8,
+     "ms": 332.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -18621,7 +18621,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62653.989429806075
      },
-     "ms": 991.8,
+     "ms": 278.5,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -18710,7 +18710,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "chamfer-top-block",
@@ -18740,7 +18740,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8559 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 12.5,
+  "seconds": 4.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -18870,7 +18870,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99997.33333333331
      },
-     "ms": 179.6,
+     "ms": 109.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -18896,7 +18896,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100005.33333333334
      },
-     "ms": 188.8,
+     "ms": 53.3,
      "name": "base_width +10%",
      "ok": true
     },
@@ -18916,7 +18916,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100021.33333333331
      },
-     "ms": 186.3,
+     "ms": 65.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -18936,7 +18936,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 95140.864
      },
-     "ms": 168.4,
+     "ms": 37.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -19025,7 +19025,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "filleted-boss",
@@ -19057,7 +19057,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9464 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 24.1,
+  "seconds": 6.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -19205,7 +19205,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 54983.52454478424
      },
-     "ms": 542.8,
+     "ms": 169.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -19225,7 +19225,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 54983.52454478451
      },
-     "ms": 616.0,
+     "ms": 151.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -19245,7 +19245,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 54983.52454478503
      },
-     "ms": 709.5,
+     "ms": 204.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -19265,7 +19265,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53822.22781663561
      },
-     "ms": 751.0,
+     "ms": 208.5,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -19285,7 +19285,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53294.7634428235
      },
-     "ms": 657.0,
+     "ms": 185.5,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -19305,7 +19305,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52851.70068080939
      },
-     "ms": 454.3,
+     "ms": 157.9,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -19325,7 +19325,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52817.48989651981
      },
-     "ms": 281.5,
+     "ms": 84.9,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -19414,7 +19414,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "chamfered-holes",
@@ -19448,7 +19448,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7709 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 29.5,
+  "seconds": 9.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -19594,7 +19594,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43716.908383106726
      },
-     "ms": 1213.8,
+     "ms": 350.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -19614,7 +19614,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43716.90838310673
      },
-     "ms": 1321.8,
+     "ms": 350.8,
      "name": "base_width +10%",
      "ok": true
     },
@@ -19640,7 +19640,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43569.67240740849
      },
-     "ms": 1153.2,
+     "ms": 338.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -19660,7 +19660,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41134.097792747
      },
-     "ms": 1256.4,
+     "ms": 384.1,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -19680,7 +19680,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41476.908383106726
      },
-     "ms": 1102.0,
+     "ms": 228.5,
      "name": "hole_1_spacing +10%",
      "ok": true
     },
@@ -19700,7 +19700,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41476.908383106726
      },
-     "ms": 1006.5,
+     "ms": 365.3,
      "name": "hole_1_spacing2 +10%",
      "ok": true
     },
@@ -19720,7 +19720,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41464.96614223288
      },
-     "ms": 501.1,
+     "ms": 179.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -19809,7 +19809,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "two-distance-chamfer",
@@ -19839,7 +19839,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 6867 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 12.7,
+  "seconds": 3.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -19971,7 +19971,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 77805.0
      },
-     "ms": 187.6,
+     "ms": 53.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -19991,7 +19991,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 77850.0
      },
-     "ms": 165.6,
+     "ms": 64.1,
      "name": "base_width +10%",
      "ok": true
     },
@@ -20011,7 +20011,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 77850.0
      },
-     "ms": 154.5,
+     "ms": 68.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -20031,7 +20031,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74055.0
      },
-     "ms": 105.2,
+     "ms": 66.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     },
@@ -20051,7 +20051,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74055.0
      },
-     "ms": 119.1,
+     "ms": 49.1,
      "name": "chamfer_1_distance2 +10%",
      "ok": true
     }
@@ -20140,7 +20140,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "filleted-pocket",
@@ -20173,7 +20173,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13166 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 40.4,
+  "seconds": 11.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -20326,7 +20326,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117874.03246340089
      },
-     "ms": 865.1,
+     "ms": 241.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -20346,7 +20346,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117874.03246340089
      },
-     "ms": 795.0,
+     "ms": 266.8,
      "name": "base_width +10%",
      "ok": true
     },
@@ -20366,7 +20366,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117874.03246340089
      },
-     "ms": 1106.1,
+     "ms": 273.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -20386,7 +20386,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108358.8972177846
      },
-     "ms": 9498.1,
+     "ms": 2800.7,
      "name": "pocket_1_length +10%",
      "ok": true
     },
@@ -20406,7 +20406,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 109379.18290747936
      },
-     "ms": 1450.0,
+     "ms": 320.3,
      "name": "pocket_1_width +10%",
      "ok": true
     },
@@ -20426,7 +20426,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 109404.93512787166
      },
-     "ms": 1298.9,
+     "ms": 327.6,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -20446,7 +20446,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110938.04382298264
      },
-     "ms": 1551.8,
+     "ms": 378.6,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -20466,7 +20466,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110900.22051569508
      },
-     "ms": 1054.9,
+     "ms": 403.2,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -20555,7 +20555,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "round-and-chamfer",
@@ -20587,7 +20587,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9149 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.6,
+  "seconds": 4.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -20722,7 +20722,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 124595.25126540466
      },
-     "ms": 255.5,
+     "ms": 62.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -20748,7 +20748,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 124662.07649498
      },
-     "ms": 285.2,
+     "ms": 71.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -20768,7 +20768,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 124662.07649498
      },
-     "ms": 293.3,
+     "ms": 61.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -20788,7 +20788,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 118605.74351287182
      },
-     "ms": 178.0,
+     "ms": 46.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -20808,7 +20808,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 118578.07649498
      },
-     "ms": 110.2,
+     "ms": 40.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -20897,7 +20897,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "bent-bracket",
@@ -20928,7 +20928,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 5233 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 18.3,
+  "seconds": 5.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -21070,7 +21070,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18101.11902683705
      },
-     "ms": 433.8,
+     "ms": 133.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -21090,7 +21090,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18053.11902683705
      },
-     "ms": 393.2,
+     "ms": 159.7,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -21110,7 +21110,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18101.11902683705
      },
-     "ms": 536.2,
+     "ms": 112.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -21130,7 +21130,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18053.11902683705
      },
-     "ms": 424.1,
+     "ms": 101.6,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -21150,7 +21150,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 18502.216362366285
      },
-     "ms": 426.3,
+     "ms": 131.9,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -21170,7 +21170,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 17642.750891966585
      },
-     "ms": 324.9,
+     "ms": 135.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -21190,7 +21190,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 17534.5915663189
      },
-     "ms": 237.6,
+     "ms": 91.7,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -21279,7 +21279,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "rounded-slot",
@@ -21312,7 +21312,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7276 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 21.4,
+  "seconds": 7.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -21456,7 +21456,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40893.04753180576
      },
-     "ms": 552.6,
+     "ms": 158.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -21476,7 +21476,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40893.04753180576
      },
-     "ms": 564.2,
+     "ms": 221.6,
      "name": "base_width +10%",
      "ok": true
     },
@@ -21496,7 +21496,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40590.215678733955
      },
-     "ms": 688.3,
+     "ms": 220.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -21516,7 +21516,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38279.583709360566
      },
-     "ms": 947.8,
+     "ms": 190.1,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -21536,7 +21536,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38410.15040701162
      },
-     "ms": 576.4,
+     "ms": 176.1,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -21556,7 +21556,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38643.44155273503
      },
-     "ms": 415.9,
+     "ms": 129.2,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -21645,7 +21645,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "round-puck",
@@ -21679,7 +21679,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4118 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 31.6,
+  "seconds": 8.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -21808,7 +21808,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40868.760239023846
      },
-     "ms": 926.0,
+     "ms": 229.2,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -21828,7 +21828,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38833.71715051517
      },
-     "ms": 785.4,
+     "ms": 211.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -21848,7 +21848,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36900.48437223944
      },
-     "ms": 564.4,
+     "ms": 190.5,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -21868,7 +21868,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36920.24335834924
      },
-     "ms": 292.1,
+     "ms": 86.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -21957,7 +21957,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-round-then-chamfer",
@@ -21990,7 +21990,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8356 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.6,
+  "seconds": 7.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -22137,7 +22137,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99175.5763700649
      },
-     "ms": 1956.5,
+     "ms": 467.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -22168,7 +22168,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99183.5763700649
      },
-     "ms": 1522.9,
+     "ms": 493.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -22188,7 +22188,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99147.47027210142
      },
-     "ms": 943.8,
+     "ms": 357.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -22208,7 +22208,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94301.97468274168
      },
-     "ms": 980.3,
+     "ms": 286.4,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -22228,7 +22228,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94312.76892939242
      },
-     "ms": 727.1,
+     "ms": 246.3,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -22317,7 +22317,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-chamfer-then-round",
@@ -22349,7 +22349,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8368 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 29.3,
+  "seconds": 6.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -22495,7 +22495,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99203.10014533812
      },
-     "ms": 925.4,
+     "ms": 265.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -22526,7 +22526,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99211.10014533812
      },
-     "ms": 930.9,
+     "ms": 232.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -22546,7 +22546,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99184.17977801764
      },
-     "ms": 843.2,
+     "ms": 227.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -22566,7 +22566,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94342.77993228706
      },
-     "ms": 985.6,
+     "ms": 269.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -22586,7 +22586,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94350.92284873684
      },
-     "ms": 853.6,
+     "ms": 229.4,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -22675,7 +22675,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-all-round",
@@ -22707,7 +22707,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4726 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 32.2,
+  "seconds": 8.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -22839,7 +22839,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49047.058316680545
      },
-     "ms": 837.1,
+     "ms": 192.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -22865,7 +22865,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49054.78398279825
      },
-     "ms": 751.3,
+     "ms": 185.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -22885,7 +22885,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49062.50964891593
      },
-     "ms": 849.1,
+     "ms": 193.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -22905,7 +22905,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46543.91462831632
      },
-     "ms": 776.9,
+     "ms": 195.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -22994,7 +22994,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-all-chamfer",
@@ -23024,7 +23024,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4772 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 15.9,
+  "seconds": 4.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -23154,7 +23154,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49024.000000000015
      },
-     "ms": 431.4,
+     "ms": 133.2,
      "name": "base_length +10%",
      "ok": true
     },
@@ -23180,7 +23180,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49032.000000000015
      },
-     "ms": 447.9,
+     "ms": 142.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -23200,7 +23200,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49040.0
      },
-     "ms": 385.1,
+     "ms": 135.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -23220,7 +23220,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46520.68800000001
      },
-     "ms": 369.5,
+     "ms": 107.8,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -23309,7 +23309,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-three-blends",
@@ -23343,7 +23343,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8113 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 33.2,
+  "seconds": 9.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -23500,7 +23500,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 98392.14261285307
      },
-     "ms": 1954.2,
+     "ms": 551.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -23536,7 +23536,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 98394.83433658084
      },
-     "ms": 1633.0,
+     "ms": 518.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -23556,7 +23556,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 98357.48033987472
      },
-     "ms": 2430.6,
+     "ms": 517.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -23576,7 +23576,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 93492.64285852209
      },
-     "ms": 1840.4,
+     "ms": 603.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -23596,7 +23596,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 93545.03588407676
      },
-     "ms": 1618.7,
+     "ms": 449.7,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -23616,7 +23616,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 93575.63910420769
      },
-     "ms": 1060.8,
+     "ms": 223.4,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -23705,7 +23705,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-setback-corners",
@@ -23737,7 +23737,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4714 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 1001.5,
+  "seconds": 416.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "features",
@@ -23863,7 +23863,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49021.42288321069
      },
-     "ms": 15627.7,
+     "ms": 6797.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -23883,7 +23883,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46502.30418022977
      },
-     "ms": 15788.4,
+     "ms": 6787.5,
      "name": "blend_round_1_radius +10%",
      "ok": true
     },
@@ -23903,7 +23903,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 46629.754418513774
      },
-     "ms": 15989.4,
+     "ms": 6951.6,
      "name": "blend_round_1_setback +10%",
      "ok": true
     }
@@ -24065,7 +24065,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "block-variable-round",
@@ -24096,7 +24096,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8688 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 24.8,
+  "seconds": 5.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -24229,7 +24229,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100330.02897269226
      },
-     "ms": 345.4,
+     "ms": 80.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -24249,7 +24249,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100352.37712665636
      },
-     "ms": 339.5,
+     "ms": 79.9,
      "name": "base_width +10%",
      "ok": true
     },
@@ -24269,7 +24269,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 100352.37712656752
      },
-     "ms": 283.5,
+     "ms": 85.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -24289,7 +24289,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 95543.6011669577
      },
-     "ms": 666.7,
+     "ms": 192.8,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -24309,7 +24309,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 95514.95654470685
      },
-     "ms": 265.1,
+     "ms": 84.9,
      "name": "fillet_1_radius2 +10%",
      "ok": true
     }
@@ -24408,7 +24408,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "pocket-floor-and-rim",
@@ -24443,7 +24443,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12998 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 67.7,
+  "seconds": 17.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -24615,7 +24615,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 86747.46738718994
      },
-     "ms": 1509.0,
+     "ms": 460.9,
      "name": "base_length +10%",
      "ok": true
     },
@@ -24635,7 +24635,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 86747.46738718994
      },
-     "ms": 1991.7,
+     "ms": 407.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -24655,7 +24655,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 86747.46738718996
      },
-     "ms": 1806.0,
+     "ms": 480.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -24679,7 +24679,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 15916.5,
+     "ms": 4105.5,
      "name": "pocket_1_length +10%",
      "ok": false
     },
@@ -24703,7 +24703,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 19014.4,
+     "ms": 4538.2,
      "name": "pocket_1_width +10%",
      "ok": false
     },
@@ -24723,7 +24723,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 81240.34349738611
      },
-     "ms": 1840.9,
+     "ms": 559.8,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -24743,7 +24743,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 81974.19955910271
      },
-     "ms": 1986.1,
+     "ms": 516.7,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -24763,7 +24763,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 81970.35961116164
      },
-     "ms": 1795.9,
+     "ms": 461.0,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -24783,7 +24783,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 81933.32209251422
      },
-     "ms": 650.0,
+     "ms": 209.2,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -24872,7 +24872,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "boss-fillet-chamfer",
@@ -24906,7 +24906,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9278 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 21.5,
+  "seconds": 5.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -25056,7 +25056,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53097.17816159714
      },
-     "ms": 676.6,
+     "ms": 114.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -25076,7 +25076,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53097.17816159742
      },
-     "ms": 578.1,
+     "ms": 140.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -25096,7 +25096,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 53097.17816159793
      },
-     "ms": 500.8,
+     "ms": 155.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -25116,7 +25116,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51737.85336560868
      },
-     "ms": 574.0,
+     "ms": 149.6,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -25136,7 +25136,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51314.1692800287
      },
-     "ms": 537.0,
+     "ms": 144.7,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -25156,7 +25156,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50965.35429762228
      },
-     "ms": 451.2,
+     "ms": 129.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -25176,7 +25176,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50930.92743941484
      },
-     "ms": 180.2,
+     "ms": 63.3,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -25265,7 +25265,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "turned-pin-blends",
@@ -25299,7 +25299,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 2544 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 35.9,
+  "seconds": 10.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -25473,7 +25473,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 15229.0934500836
      },
-     "ms": 1403.2,
+     "ms": 440.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -25493,7 +25493,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13848.02499267566
      },
-     "ms": 1312.8,
+     "ms": 311.5,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -25513,7 +25513,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13603.397652155858
      },
-     "ms": 1328.6,
+     "ms": 324.2,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -25544,7 +25544,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 14450.136755989428
      },
-     "ms": 940.1,
+     "ms": 373.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -25564,7 +25564,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13847.055686255306
      },
-     "ms": 1359.5,
+     "ms": 390.2,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -25584,7 +25584,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13998.794611423697
      },
-     "ms": 1254.7,
+     "ms": 309.7,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -25604,7 +25604,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13857.422942012152
      },
-     "ms": 987.8,
+     "ms": 346.5,
      "name": "base_height_4 +10%",
      "ok": true
     },
@@ -25624,7 +25624,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13859.221597145362
      },
-     "ms": 1013.7,
+     "ms": 277.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -25644,7 +25644,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13858.155766247848
      },
-     "ms": 908.8,
+     "ms": 255.6,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -25664,7 +25664,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 13848.220169932236
      },
-     "ms": 348.9,
+     "ms": 124.2,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -25753,7 +25753,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "l-bracket-blends",
@@ -25787,7 +25787,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9924 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.7,
+  "seconds": 7.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -25954,7 +25954,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49848.21692917275
      },
-     "ms": 1044.2,
+     "ms": 382.8,
      "name": "base_length +10%",
      "ok": true
     },
@@ -25974,7 +25974,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49464.21692884428
      },
-     "ms": 1140.2,
+     "ms": 231.4,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -25994,7 +25994,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49608.216929172726
      },
-     "ms": 1435.2,
+     "ms": 318.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -26014,7 +26014,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49670.2877281176
      },
-     "ms": 1151.6,
+     "ms": 367.7,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -26034,7 +26034,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50863.013376545045
      },
-     "ms": 1124.6,
+     "ms": 332.0,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -26054,7 +26054,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48336.49436889128
      },
-     "ms": 1085.4,
+     "ms": 346.7,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -26074,7 +26074,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48292.84698181521
      },
-     "ms": 815.4,
+     "ms": 224.8,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -26094,7 +26094,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48437.05941601212
      },
-     "ms": 560.6,
+     "ms": 177.8,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -26114,7 +26114,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48407.14067188949
      },
-     "ms": 426.6,
+     "ms": 128.7,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -26203,7 +26203,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "slot-round-and-chamfer",
@@ -26238,7 +26238,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 7401 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.1,
+  "seconds": 6.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -26393,7 +26393,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43594.3691750158
      },
-     "ms": 940.5,
+     "ms": 239.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -26413,7 +26413,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43594.3691750158
      },
-     "ms": 892.0,
+     "ms": 232.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -26433,7 +26433,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 43426.15678904985
      },
-     "ms": 1081.0,
+     "ms": 288.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -26453,7 +26453,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41140.3954605707
      },
-     "ms": 1264.9,
+     "ms": 298.6,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -26473,7 +26473,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41223.93775849113
      },
-     "ms": 1332.6,
+     "ms": 358.3,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -26493,7 +26493,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41347.42829431885
      },
-     "ms": 1220.5,
+     "ms": 281.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -26513,7 +26513,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 41352.61611275987
      },
-     "ms": 449.4,
+     "ms": 137.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -26603,7 +26603,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "star-plate-blends",
@@ -26635,7 +26635,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 3973 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 35.9,
+  "seconds": 9.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -26762,7 +26762,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 21847.120420194027
      },
-     "ms": 2835.9,
+     "ms": 798.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -26782,7 +26782,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20774.195166697304
      },
-     "ms": 3526.8,
+     "ms": 805.9,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -26802,7 +26802,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 20795.070490650753
      },
-     "ms": 3009.7,
+     "ms": 756.2,
      "name": "fillet_2_radius +10%",
      "ok": true
     }
@@ -26962,7 +26962,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "angle-chamfer",
@@ -26992,7 +26992,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 6906 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 11.5,
+  "seconds": 3.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -27124,7 +27124,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78266.05994415283
      },
-     "ms": 126.3,
+     "ms": 27.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -27144,7 +27144,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78289.05994415283
      },
-     "ms": 103.8,
+     "ms": 28.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -27164,7 +27164,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 78289.05994415283
      },
-     "ms": 133.7,
+     "ms": 51.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -27184,7 +27184,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74516.05994415283
      },
-     "ms": 93.5,
+     "ms": 44.3,
      "name": "chamfer_1_distance +10%",
      "ok": true
     },
@@ -27204,7 +27204,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 74516.05994415283
      },
-     "ms": 103.3,
+     "ms": 26.2,
      "name": "chamfer_1_distance2 +10%",
      "ok": true
     }
@@ -27293,7 +27293,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "hex-cone-chamfer",
@@ -27324,7 +27324,7 @@
    }
   },
   "plugin_summary": "    extra        1.94 mm2, max 0.447 mm at [-5.609889, -9.19769, 14.553418], box [-6.350412, -9.77001, 14.394348]..[-3.326459, -8.329392, 14.825283]",
-  "seconds": 25.2,
+  "seconds": 4.8,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "features",
@@ -27430,7 +27430,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 10904.188511990604
      },
-     "ms": 96.6,
+     "ms": 18.1,
      "name": "base_height +10%",
      "ok": true
     }
@@ -27886,7 +27886,7 @@
    "beyond_share": 0.02939166097060834,
    "beyond_area_share": 0.006986306406783067
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "ridge-round",
@@ -27917,7 +27917,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 6560 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 14.9,
+  "seconds": 3.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -28038,7 +28038,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 66216.99300304308
      },
-     "ms": 205.3,
+     "ms": 41.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -28058,7 +28058,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 63061.914499769104
      },
-     "ms": 118.5,
+     "ms": 56.8,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -28147,7 +28147,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "t-slot-inside-rounds",
@@ -28179,7 +28179,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12813 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.6,
+  "seconds": 6.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -28342,7 +28342,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 114452.68168384903
      },
-     "ms": 215.0,
+     "ms": 72.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -28362,7 +28362,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 111749.84983077724
      },
-     "ms": 232.0,
+     "ms": 77.3,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -28382,7 +28382,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 111749.84983077724
      },
-     "ms": 242.9,
+     "ms": 80.5,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -28402,7 +28402,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 113989.84983077724
      },
-     "ms": 240.9,
+     "ms": 74.2,
      "name": "base_length_4 +10%",
      "ok": true
     },
@@ -28422,7 +28422,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 113989.84983077724
      },
-     "ms": 232.0,
+     "ms": 65.5,
      "name": "base_length_5 +10%",
      "ok": true
     },
@@ -28442,7 +28442,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117349.84983077724
      },
-     "ms": 316.4,
+     "ms": 79.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -28462,7 +28462,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112389.84983077724
      },
-     "ms": 212.9,
+     "ms": 62.1,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -28482,7 +28482,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110949.84983077724
      },
-     "ms": 213.5,
+     "ms": 84.1,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -28502,7 +28502,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 117673.28346016289
      },
-     "ms": 274.5,
+     "ms": 85.8,
      "name": "base_height_4 +10%",
      "ok": true
     },
@@ -28522,7 +28522,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112077.06045248709
      },
-     "ms": 170.0,
+     "ms": 58.5,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -28689,7 +28689,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "patterned-filleted-bosses",
@@ -28722,7 +28722,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12232 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 30.2,
+  "seconds": 9.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -28883,7 +28883,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65559.41067678045
      },
-     "ms": 1464.5,
+     "ms": 355.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -28903,7 +28903,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65559.41067678046
      },
-     "ms": 931.7,
+     "ms": 323.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -28923,7 +28923,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65559.41067678046
      },
-     "ms": 1307.0,
+     "ms": 391.9,
      "name": "base_height +10%",
      "ok": true
     },
@@ -28943,7 +28943,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 63209.89500879681
      },
-     "ms": 1115.4,
+     "ms": 330.6,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -28963,7 +28963,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62930.73808906764
      },
-     "ms": 1459.0,
+     "ms": 370.2,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -28983,7 +28983,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62679.41067678046
      },
-     "ms": 725.7,
+     "ms": 281.0,
      "name": "boss_1_spacing +10%",
      "ok": true
     },
@@ -29003,7 +29003,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62679.41067678046
      },
-     "ms": 788.7,
+     "ms": 245.4,
      "name": "boss_1_spacing_2 +10%",
      "ok": true
     },
@@ -29023,7 +29023,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 62685.47265550372
      },
-     "ms": 1003.8,
+     "ms": 241.5,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -29112,7 +29112,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "alternating-top-edges",
@@ -29144,7 +29144,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 8493 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.6,
+  "seconds": 5.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -29285,7 +29285,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99625.59923801346
      },
-     "ms": 803.5,
+     "ms": 213.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -29311,7 +29311,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99612.77623636654
      },
-     "ms": 838.8,
+     "ms": 195.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -29331,7 +29331,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 99648.77623636654
      },
-     "ms": 648.9,
+     "ms": 217.6,
      "name": "base_height +10%",
      "ok": true
     },
@@ -29351,7 +29351,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94803.2585324541
      },
-     "ms": 532.5,
+     "ms": 186.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -29371,7 +29371,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94775.49393620183
      },
-     "ms": 678.0,
+     "ms": 162.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -29460,7 +29460,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "cover-block",
@@ -29496,7 +29496,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13963 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 91.9,
+  "seconds": 23.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -29675,7 +29675,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 160588.491944473
      },
-     "ms": 4326.7,
+     "ms": 1030.8,
      "name": "base_length +10%",
      "ok": true
     },
@@ -29695,7 +29695,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 160596.52955549365
      },
-     "ms": 4030.2,
+     "ms": 999.2,
      "name": "base_width +10%",
      "ok": true
     },
@@ -29721,7 +29721,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 160277.14740657245
      },
-     "ms": 4520.7,
+     "ms": 1249.3,
      "name": "base_height +10%",
      "ok": true
     },
@@ -29741,7 +29741,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152034.12818912638
      },
-     "ms": 3939.2,
+     "ms": 976.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -29767,7 +29767,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152612.65835520468
      },
-     "ms": 25266.4,
+     "ms": 6035.1,
      "name": "hole_1_spacing +10%",
      "ok": true
     },
@@ -29787,7 +29787,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152609.92557386158
      },
-     "ms": 3746.1,
+     "ms": 1327.7,
      "name": "hole_1_spacing2 +10%",
      "ok": true
     },
@@ -29807,7 +29807,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152481.51429195373
      },
-     "ms": 3644.9,
+     "ms": 947.1,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -29827,7 +29827,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152607.57513895794
      },
-     "ms": 3079.2,
+     "ms": 715.7,
      "name": "chamfer_1_distance +10%",
      "ok": true
     },
@@ -29847,7 +29847,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152598.77222980055
      },
-     "ms": 2298.4,
+     "ms": 578.1,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -29867,7 +29867,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152552.10400925306
      },
-     "ms": 1004.7,
+     "ms": 281.5,
      "name": "chamfer_2_distance +10%",
      "ok": true
     }
@@ -29956,7 +29956,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "drafted-block-foot-fillet",
@@ -29988,7 +29988,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13911 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 20.3,
+  "seconds": 5.8,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -30146,7 +30146,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108451.92574151716
      },
-     "ms": 468.5,
+     "ms": 148.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -30166,7 +30166,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108451.92574151716
      },
-     "ms": 475.6,
+     "ms": 134.7,
      "name": "base_width +10%",
      "ok": true
     },
@@ -30186,7 +30186,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108451.92574151712
      },
-     "ms": 458.1,
+     "ms": 118.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -30206,7 +30206,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108989.9939586908
      },
-     "ms": 417.0,
+     "ms": 100.2,
      "name": "boss_1_length +10%",
      "ok": true
     },
@@ -30226,7 +30226,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 109014.76667182136
      },
-     "ms": 399.4,
+     "ms": 101.2,
      "name": "boss_1_width +10%",
      "ok": true
     },
@@ -30246,7 +30246,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 108821.56367780692
      },
-     "ms": 511.3,
+     "ms": 135.3,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -30266,7 +30266,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 105941.72938180514
      },
-     "ms": 560.4,
+     "ms": 110.3,
      "name": "boss_1_draft_angle +10%",
      "ok": true
     },
@@ -30286,7 +30286,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 106079.37016692184
      },
-     "ms": 308.2,
+     "ms": 94.9,
      "name": "fillet_1_radius +10%",
      "ok": true
     }
@@ -30375,7 +30375,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "drafted-pocket",
@@ -30406,7 +30406,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 16766 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.5,
+  "seconds": 3.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -30554,7 +30554,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 173843.88502185262
      },
-     "ms": 142.4,
+     "ms": 46.7,
      "name": "base_length +10%",
      "ok": true
     },
@@ -30574,7 +30574,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 173843.8850218526
      },
-     "ms": 115.3,
+     "ms": 29.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -30594,7 +30594,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 173843.8850218526
      },
-     "ms": 251.0,
+     "ms": 82.0,
      "name": "base_height +10%",
      "ok": true
     },
@@ -30614,7 +30614,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 162834.07190271962
      },
-     "ms": 231.3,
+     "ms": 54.4,
      "name": "pocket_1_length +10%",
      "ok": true
     },
@@ -30634,7 +30634,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 162826.52518250287
      },
-     "ms": 173.8,
+     "ms": 39.2,
      "name": "pocket_1_width +10%",
      "ok": true
     },
@@ -30654,7 +30654,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 162912.72720477497
      },
-     "ms": 168.9,
+     "ms": 41.2,
      "name": "pocket_1_depth +10%",
      "ok": true
     },
@@ -30674,7 +30674,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 164295.49190314478
      },
-     "ms": 293.0,
+     "ms": 98.8,
      "name": "pocket_1_draft_angle +10%",
      "ok": true
     }
@@ -30763,7 +30763,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "shelled-box",
@@ -30796,7 +30796,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 21850 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 16.1,
+  "seconds": 6.7,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -30947,7 +30947,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44394.38399742605
      },
-     "ms": 782.4,
+     "ms": 381.5,
      "name": "base_length +10%",
      "ok": true
     },
@@ -30967,7 +30967,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44063.53444150451
      },
-     "ms": 753.2,
+     "ms": 395.5,
      "name": "base_width +10%",
      "ok": true
     },
@@ -30986,7 +30986,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 250.9,
+     "ms": 131.1,
      "name": "base_height +10%",
      "ok": false
     },
@@ -31006,7 +31006,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42642.338658018954
      },
-     "ms": 859.0,
+     "ms": 398.6,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -31026,7 +31026,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 42669.9370637868
      },
-     "ms": 1044.1,
+     "ms": 517.9,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -31046,7 +31046,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 44723.53620166096
      },
-     "ms": 724.9,
+     "ms": 205.9,
      "name": "wall_thickness +10%",
      "ok": true
     }
@@ -31135,7 +31135,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "shelled-box-ribs",
@@ -31168,7 +31168,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 25370 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 16.8,
+  "seconds": 7.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -31340,7 +31340,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51754.49999051354
      },
-     "ms": 817.5,
+     "ms": 410.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -31360,7 +31360,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51423.65043459198
      },
-     "ms": 787.3,
+     "ms": 382.4,
      "name": "base_width +10%",
      "ok": true
     },
@@ -31379,7 +31379,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 426.4,
+     "ms": 140.5,
      "name": "base_height +10%",
      "ok": false
     },
@@ -31399,7 +31399,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50002.454651106425
      },
-     "ms": 826.6,
+     "ms": 421.4,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -31419,7 +31419,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50029.98438428658
      },
-     "ms": 1638.0,
+     "ms": 513.9,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -31439,7 +31439,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 52015.17219474845
      },
-     "ms": 578.0,
+     "ms": 247.9,
      "name": "wall_thickness +10%",
      "ok": true
     },
@@ -31459,7 +31459,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50256.23450805608
      },
-     "ms": 47.9,
+     "ms": 24.2,
      "name": "boss_1_length +10%",
      "ok": true
     },
@@ -31479,7 +31479,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50176.23450805607
      },
-     "ms": 56.7,
+     "ms": 30.7,
      "name": "boss_1_width +10%",
      "ok": true
     },
@@ -31499,7 +31499,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50440.23450805608
      },
-     "ms": 53.4,
+     "ms": 29.4,
      "name": "boss_1_height +10%",
      "ok": true
     }
@@ -31588,7 +31588,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "shelled-box-bosses",
@@ -31622,7 +31622,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 24424 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 22.4,
+  "seconds": 10.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -31827,7 +31827,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51579.758606809744
      },
-     "ms": 1200.9,
+     "ms": 552.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -31847,7 +31847,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51248.90905088819
      },
-     "ms": 1336.4,
+     "ms": 572.0,
      "name": "base_width +10%",
      "ok": true
     },
@@ -31886,7 +31886,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 492.2,
+     "ms": 257.7,
      "name": "base_height +10%",
      "ok": false
     },
@@ -31906,7 +31906,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49827.71326740266
      },
-     "ms": 1189.5,
+     "ms": 488.0,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -31926,7 +31926,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49855.31167317051
      },
-     "ms": 1254.7,
+     "ms": 594.4,
      "name": "fillet_2_radius +10%",
      "ok": true
     },
@@ -31946,7 +31946,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51908.91081104467
      },
-     "ms": 740.4,
+     "ms": 416.3,
      "name": "wall_thickness +10%",
      "ok": true
     },
@@ -31966,7 +31966,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50741.95322963722
      },
-     "ms": 315.8,
+     "ms": 161.5,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -31986,7 +31986,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50299.61698401178
      },
-     "ms": 431.6,
+     "ms": 229.7,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -32006,7 +32006,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50081.2762945873
      },
-     "ms": 338.3,
+     "ms": 165.5,
      "name": "boss_1_spacing +10%",
      "ok": true
     },
@@ -32026,7 +32026,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49900.19858031816
      },
-     "ms": 322.1,
+     "ms": 164.4,
      "name": "boss_1_spacing_2 +10%",
      "ok": true
     },
@@ -32046,7 +32046,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49808.42897262302
      },
-     "ms": 261.9,
+     "ms": 137.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -32066,7 +32066,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 49855.08162352883
      },
-     "ms": 246.0,
+     "ms": 135.8,
      "name": "hole_1_depth +10%",
      "ok": true
     }
@@ -32155,7 +32155,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "hole-stacks",
@@ -32187,7 +32187,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13552 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 42.5,
+  "seconds": 11.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -32373,7 +32373,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 118800.61772317249
      },
-     "ms": 1425.9,
+     "ms": 521.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -32393,7 +32393,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 118800.61772317249
      },
-     "ms": 1778.1,
+     "ms": 484.9,
      "name": "base_width +10%",
      "ok": true
     },
@@ -32413,7 +32413,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 118571.26575149717
      },
-     "ms": 2378.1,
+     "ms": 603.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -32433,7 +32433,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112652.8372047476
      },
-     "ms": 1681.3,
+     "ms": 382.4,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -32453,7 +32453,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112758.39471790822
      },
-     "ms": 1655.2,
+     "ms": 360.6,
      "name": "hole_1_counterbore_diameter +10%",
      "ok": true
     },
@@ -32473,7 +32473,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112785.53807843525
      },
-     "ms": 1595.5,
+     "ms": 342.4,
      "name": "hole_1_counterbore_depth +10%",
      "ok": true
     },
@@ -32493,7 +32493,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112739.54940313676
      },
-     "ms": 1659.6,
+     "ms": 343.1,
      "name": "hole_2_diameter +10%",
      "ok": true
     },
@@ -32513,7 +32513,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112670.89743551493
      },
-     "ms": 1261.1,
+     "ms": 343.7,
      "name": "hole_2_counterbore_diameter +10%",
      "ok": true
     },
@@ -32533,7 +32533,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112761.08392121967
      },
-     "ms": 1407.1,
+     "ms": 299.5,
      "name": "hole_2_counterbore_depth +10%",
      "ok": true
     },
@@ -32553,7 +32553,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112692.85009958004
      },
-     "ms": 1171.5,
+     "ms": 311.2,
      "name": "hole_3_diameter +10%",
      "ok": true
     },
@@ -32573,7 +32573,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112681.7308184284
      },
-     "ms": 637.5,
+     "ms": 182.2,
      "name": "hole_4_diameter +10%",
      "ok": true
     },
@@ -32593,7 +32593,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 112750.35224071504
      },
-     "ms": 851.3,
+     "ms": 253.1,
      "name": "hole_4_depth +10%",
      "ok": true
     }
@@ -32682,7 +32682,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "tapped-hole-m6",
@@ -32714,7 +32714,7 @@
    }
   },
   "plugin_summary": "    mixed      252.94 mm2, max 0.628 mm at [21.90373, 17.681419, 0.671988], box [17.0, 17.0, 0.050075]..[23.0, 23.0, 12.0]",
-  "seconds": 100.2,
+  "seconds": 26.5,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sections",
@@ -32991,7 +32991,7 @@
    "beyond_share": 0.6172254335260116,
    "beyond_area_share": 0.0467809984771775
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "threaded-rod-m10",
@@ -33023,7 +33023,7 @@
    }
   },
   "plugin_summary": "    missing   1332.49 mm2, max 1.898 mm at [2.222028, -4.446687, 0.0], box [-4.999992, -4.999883, 0.0]..[4.999982, 4.999999, 30.0]",
-  "seconds": 279.7,
+  "seconds": 75.9,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sections",
@@ -33311,7 +33311,7 @@
    "beyond_share": 0.9134463276836158,
    "beyond_area_share": 0.8709933510641171
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "partial-bolt-circle",
@@ -33343,7 +33343,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 19598 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 24.9,
+  "seconds": 6.2,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -33478,7 +33478,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 168528.82174679634
      },
-     "ms": 918.5,
+     "ms": 304.5,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -33498,7 +33498,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 159638.11453713724
      },
-     "ms": 1162.9,
+     "ms": 278.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -33518,7 +33518,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 151507.67274964682
      },
-     "ms": 945.1,
+     "ms": 221.2,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -33538,7 +33538,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 152035.46031544992
      },
-     "ms": 2220.7,
+     "ms": 199.0,
      "name": "hole_1_angle +10%",
      "ok": true
     }
@@ -33627,7 +33627,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "slot-row",
@@ -33659,7 +33659,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12966 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 29.8,
+  "seconds": 8.6,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -33806,7 +33806,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72171.8707671396
      },
-     "ms": 460.6,
+     "ms": 124.7,
      "name": "base_length +10%",
      "ok": true
     },
@@ -33826,7 +33826,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 72171.8707671396
      },
-     "ms": 499.7,
+     "ms": 148.4,
      "name": "base_width +10%",
      "ok": true
     },
@@ -33846,7 +33846,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 71748.15396450451
      },
-     "ms": 552.6,
+     "ms": 155.7,
      "name": "base_height +10%",
      "ok": true
     },
@@ -33866,7 +33866,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 67758.86548195142
      },
-     "ms": 569.1,
+     "ms": 169.9,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -33886,7 +33886,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 68043.87076714708
      },
-     "ms": 592.5,
+     "ms": 155.0,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -33906,7 +33906,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 68331.87076713961
      },
-     "ms": 584.8,
+     "ms": 117.1,
      "name": "cut_1_spacing +10%",
      "ok": true
     }
@@ -33995,7 +33995,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "mirrored-bracket",
@@ -34027,7 +34027,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13461 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 19.5,
+  "seconds": 4.9,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -34172,7 +34172,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 68395.63865784448
      },
-     "ms": 580.6,
+     "ms": 105.3,
      "name": "base_length +10%",
      "ok": true
     },
@@ -34192,7 +34192,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 66955.63865783211
      },
-     "ms": 420.3,
+     "ms": 69.2,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -34212,7 +34212,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65995.63865782718
      },
-     "ms": 472.9,
+     "ms": 101.5,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -34232,7 +34232,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 66955.63865783066
      },
-     "ms": 498.7,
+     "ms": 97.2,
      "name": "base_height +10%",
      "ok": true
     },
@@ -34252,7 +34252,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 67237.4793683582
      },
-     "ms": 366.9,
+     "ms": 94.0,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -34272,7 +34272,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 69355.63865783266
      },
-     "ms": 345.5,
+     "ms": 77.6,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -34292,7 +34292,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65868.96964203993
      },
-     "ms": 399.5,
+     "ms": 84.4,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -34381,7 +34381,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "flange-oring-groove",
@@ -34413,7 +34413,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 14810 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 40.3,
+  "seconds": 10.3,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -34568,7 +34568,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 94248.885947427
      },
-     "ms": 1303.3,
+     "ms": 301.6,
      "name": "base_length +10%",
      "ok": true
     },
@@ -34588,7 +34588,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 91335.3729207909
      },
-     "ms": 1519.9,
+     "ms": 415.1,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -34608,7 +34608,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 91456.01007838646
      },
-     "ms": 1220.6,
+     "ms": 297.2,
      "name": "base_length_3 +10%",
      "ok": true
     },
@@ -34628,7 +34628,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 92476.39937227232
      },
-     "ms": 1333.1,
+     "ms": 321.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -34648,7 +34648,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 91349.19593015977
      },
-     "ms": 2613.7,
+     "ms": 639.6,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -34668,7 +34668,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 90538.09953686048
      },
-     "ms": 2175.3,
+     "ms": 511.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -34791,7 +34791,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "shaft-circlip-groove",
@@ -34823,7 +34823,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 4378 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 27.1,
+  "seconds": 8.0,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -34965,7 +34965,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 38384.504183204845
      },
-     "ms": 869.1,
+     "ms": 215.7,
      "name": "base_length +10%",
      "ok": true
     },
@@ -34985,7 +34985,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37479.93991297824
      },
-     "ms": 688.1,
+     "ms": 209.1,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -35011,7 +35011,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 39368.76516156917
      },
-     "ms": 1005.6,
+     "ms": 246.1,
      "name": "base_height +10%",
      "ok": true
     },
@@ -35031,7 +35031,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37479.82760073127
      },
-     "ms": 849.0,
+     "ms": 195.8,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -35051,7 +35051,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37483.80956942039
      },
-     "ms": 1133.0,
+     "ms": 254.4,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -35071,7 +35071,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 37471.308125054464
      },
-     "ms": 350.5,
+     "ms": 93.1,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -35160,7 +35160,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "bore-keyway-chamfered",
@@ -35194,7 +35194,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 9986 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 23.5,
+  "seconds": 7.5,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -35326,7 +35326,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 110141.33820789268
      },
-     "ms": 604.6,
+     "ms": 151.4,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -35346,7 +35346,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 102666.18788811892
      },
-     "ms": 663.8,
+     "ms": 282.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -35366,7 +35366,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 97758.70696484296
      },
-     "ms": 510.8,
+     "ms": 267.4,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -35455,7 +35455,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "side-step",
@@ -35487,7 +35487,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 10912 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 15.8,
+  "seconds": 4.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -35628,7 +35628,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 134993.15771201183
      },
-     "ms": 494.6,
+     "ms": 119.4,
      "name": "base_length +10%",
      "ok": true
     },
@@ -35648,7 +35648,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 127073.15771204174
      },
-     "ms": 240.8,
+     "ms": 53.0,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -35668,7 +35668,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 134842.36126464116
      },
-     "ms": 248.0,
+     "ms": 58.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -35688,7 +35688,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 127133.47629099152
      },
-     "ms": 287.5,
+     "ms": 59.3,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -35708,7 +35708,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 134273.1577120366
      },
-     "ms": 196.4,
+     "ms": 48.6,
      "name": "base_height_3 +10%",
      "ok": true
     },
@@ -35728,7 +35728,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 127603.15418834749
      },
-     "ms": 187.2,
+     "ms": 44.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -35840,7 +35840,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "boss-on-slope",
@@ -35870,7 +35870,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 11231 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 43.4,
+  "seconds": 10.0,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -35998,7 +35998,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 153008.06775625912
      },
-     "ms": 0.4,
+     "ms": 0.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -36127,7 +36127,7 @@
    "beyond_share": 0.024678215426304075,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "tower-segment-ports",
@@ -36163,7 +36163,7 @@
    }
   },
   "plugin_summary": "    extra       13.54 mm2, max 1.084 mm at [3.281657, 44.085365, -28.395063], box [-1.701651, 43.759769, -28.922138]..[8.874352, 45.83453, -27.165066]",
-  "seconds": 344.4,
+  "seconds": 90.1,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -36366,7 +36366,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 220723.6873360734
      },
-     "ms": 9.5,
+     "ms": 3.0,
      "name": "branch_1_diameter +10%",
      "ok": true
     },
@@ -36385,7 +36385,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 1.4,
+     "ms": 1.2,
      "name": "branch_1_height +10%",
      "ok": false
     },
@@ -36405,7 +36405,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 226580.58420102904
      },
-     "ms": 1.7,
+     "ms": 2.8,
      "name": "wall_thickness +10%",
      "ok": true
     },
@@ -36425,7 +36425,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 215996.690887592
      },
-     "ms": 7.5,
+     "ms": 1.4,
      "name": "lug_1_angle +10%",
      "ok": true
     },
@@ -36445,7 +36445,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 215854.73496685812
      },
-     "ms": 7.4,
+     "ms": 2.0,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -36465,7 +36465,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 215971.47960654707
      },
-     "ms": 1.6,
+     "ms": 1.4,
      "name": "step_2_depth +10%",
      "ok": true
     },
@@ -36485,7 +36485,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 215901.59801956065
      },
-     "ms": 0.7,
+     "ms": 0.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -36911,7 +36911,7 @@
    "beyond_share": 0.08813838550247118,
    "beyond_area_share": 0.00500658769737666
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "three-way-hub",
@@ -36947,7 +36947,7 @@
    }
   },
   "plugin_summary": "    missing    113.56 mm2, max 1.300 mm at [-25.550781, 0.0, -9.614968], box [-26.150711, 0.0, -21.530962]..[-14.307281, 5.3, -7.837746]",
-  "seconds": 478.8,
+  "seconds": 128.3,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -37169,7 +37169,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 187594.866222342
      },
-     "ms": 8.9,
+     "ms": 3.0,
      "name": "branch_1_length +10%",
      "ok": true
     },
@@ -37189,7 +37189,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184443.25534631772
      },
-     "ms": 5.7,
+     "ms": 2.5,
      "name": "branch_1_length_2 +10%",
      "ok": true
     },
@@ -37208,7 +37208,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 5.9,
+     "ms": 2.2,
      "name": "branch_1_height +10%",
      "ok": false
     },
@@ -37228,7 +37228,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184203.0366069777
      },
-     "ms": 5.3,
+     "ms": 2.3,
      "name": "branch_1_height_2 +10%",
      "ok": true
     },
@@ -37248,7 +37248,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184220.00120746647
      },
-     "ms": 5.8,
+     "ms": 2.8,
      "name": "branch_1_height_3 +10%",
      "ok": true
     },
@@ -37268,7 +37268,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 193433.92086317725
      },
-     "ms": 10.0,
+     "ms": 2.0,
      "name": "wall_thickness +10%",
      "ok": true
     },
@@ -37288,7 +37288,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184245.21248774795
      },
-     "ms": 6.5,
+     "ms": 2.0,
      "name": "lug_1_angle +10%",
      "ok": true
     },
@@ -37308,7 +37308,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184103.2663026058
      },
-     "ms": 4.7,
+     "ms": 1.6,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -37328,7 +37328,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184219.9955080559
      },
-     "ms": 1.5,
+     "ms": 1.3,
      "name": "step_2_depth +10%",
      "ok": true
     },
@@ -37348,7 +37348,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 184153.07167035327
      },
-     "ms": 0.7,
+     "ms": 0.6,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -37702,7 +37702,7 @@
    "beyond_share": 0.11137117222547299,
    "beyond_area_share": 0.03794332095840236
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "funnel-spoked",
@@ -37736,7 +37736,7 @@
    }
   },
   "plugin_summary": "    missing     11.81 mm2, max 1.000 mm at [7.029737, 10.0, -3.0], box [5.5, 10.0, -3.0]..[11.427732, 11.288352, -1.711648]",
-  "seconds": 476.1,
+  "seconds": 136.8,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "turned",
@@ -37938,7 +37938,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40210.95184622811
      },
-     "ms": 871.0,
+     "ms": 225.4,
      "name": "chamfer_1_distance +10%",
      "ok": true
     },
@@ -37958,7 +37958,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 40264.82806584207
      },
-     "ms": 435.3,
+     "ms": 149.7,
      "name": "lug_angle +10%",
      "ok": true
     }
@@ -38817,7 +38817,7 @@
    "beyond_share": 0.04711156220925315,
    "beyond_area_share": 0.007251216729405353
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "strainer-perforated",
@@ -38852,7 +38852,7 @@
    }
   },
   "plugin_summary": "    missing    127.63 mm2, max 1.500 mm at [-21.839212, 1.325, -16.381052], box [-26.209944, 0.0, -21.530962]..[-14.307281, 5.3, -7.637336]",
-  "seconds": 706.3,
+  "seconds": 284.5,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -39091,7 +39091,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50712.96136870052
      },
-     "ms": 281.4,
+     "ms": 141.4,
      "name": "lug_1_angle +10%",
      "ok": true
     },
@@ -39111,7 +39111,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50571.01517203101
      },
-     "ms": 285.5,
+     "ms": 150.4,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -39131,7 +39131,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50537.21543967097
      },
-     "ms": 97.6,
+     "ms": 86.3,
      "name": "slot_1_angle +10%",
      "ok": true
     },
@@ -39151,7 +39151,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50687.74439423802
      },
-     "ms": 287.2,
+     "ms": 140.6,
      "name": "step_2_depth +10%",
      "ok": true
     },
@@ -39171,7 +39171,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50542.27863983103
      },
-     "ms": 79.2,
+     "ms": 135.9,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -39191,7 +39191,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50669.260767691565
      },
-     "ms": 1.0,
+     "ms": 0.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -39411,7 +39411,7 @@
    "beyond_share": 0.054338057379882475,
    "beyond_area_share": 0.016222399421867498
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "end-cap-drain",
@@ -39447,7 +39447,7 @@
    }
   },
   "plugin_summary": "    missing     20.08 mm2, max 1.514 mm at [-34.5, 14.0, -1.0], box [-34.5, 14.0, -1.0]..[-34.5, 20.0, 1.0]",
-  "seconds": 673.6,
+  "seconds": 260.8,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -39703,7 +39703,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233293364
      },
-     "ms": 18.6,
+     "ms": 8.5,
      "name": "boss_1_height +10%",
      "ok": true
     },
@@ -39723,7 +39723,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233315001
      },
-     "ms": 14.3,
+     "ms": 7.5,
      "name": "boss_2_height +10%",
      "ok": true
     },
@@ -39743,7 +39743,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233302134
      },
-     "ms": 12.5,
+     "ms": 125.3,
      "name": "boss_3_height +10%",
      "ok": true
     },
@@ -39763,7 +39763,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233304954
      },
-     "ms": 325.7,
+     "ms": 156.2,
      "name": "boss_4_height +10%",
      "ok": true
     },
@@ -39783,7 +39783,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233293344
      },
-     "ms": 313.0,
+     "ms": 153.4,
      "name": "boss_5_height +10%",
      "ok": true
     },
@@ -39803,7 +39803,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233314868
      },
-     "ms": 325.1,
+     "ms": 153.6,
      "name": "boss_6_height +10%",
      "ok": true
     },
@@ -39823,7 +39823,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.182333018325
      },
-     "ms": 114.7,
+     "ms": 56.6,
      "name": "boss_7_height +10%",
      "ok": true
     },
@@ -39843,7 +39843,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50948.18233304756
      },
-     "ms": 109.3,
+     "ms": 152.7,
      "name": "boss_8_height +10%",
      "ok": true
     },
@@ -39863,7 +39863,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50829.668013433635
      },
-     "ms": 110.4,
+     "ms": 155.6,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -39883,7 +39883,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50946.358460249714
      },
-     "ms": 103.6,
+     "ms": 153.3,
      "name": "step_2_depth +10%",
      "ok": true
     },
@@ -39903,7 +39903,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50928.56344136383
      },
-     "ms": 86.8,
+     "ms": 157.8,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -39923,7 +39923,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 50938.56388677274
      },
-     "ms": 1.3,
+     "ms": 0.7,
      "name": "chamfer_2_distance +10%",
      "ok": true
     }
@@ -40450,7 +40450,7 @@
    "beyond_share": 0.03375136772998906,
    "beyond_area_share": 0.028678599330424877
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "elbow-90-bayonet",
@@ -40485,84 +40485,97 @@
     "chamfer": 1
    }
   },
-  "plugin_summary": "    extra       22.62 mm2, max 0.082 mm at [-27.5, 0.0, 0.0], box [-27.5, 0.0, -5.003984]..[-27.040897, 2.31142, 4.554077]",
-  "seconds": 109.0,
+  "plugin_summary": "    missing   6264.37 mm2, max 16.804 mm at [24.799999, -16.700001, 0.0], box [-28.646439, -16.700001, -28.865601]..[29.328449, 0.0, 29.087217]",
+  "seconds": 53.9,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
-  "mode": "sections",
-  "sketches": "constrained",
+  "mode": "designer",
+  "sketches": null,
   "rebuilt": {
-   "volume_mm3": 82659.12324023602,
-   "area_mm2": 61304.29735226056,
+   "volume_mm3": 42560.44443808093,
+   "area_mm2": 34955.25896023886,
    "bbox": {
     "max": [
-     95.00000000000001,
-     89.99999950000002,
-     30.26799861758385
+     60.000000933336175,
+     90.0,
+     30.0
     ],
     "min": [
-     -29.915336063180913,
-     -16.700000500000005,
-     -30.247820655651598
+     -29.99999900000002,
+     -1.9999149003524508e-07,
+     -30.0
     ]
    },
    "faces": {
-    "cylinder": 79,
-    "plane": 386
+    "cylinder": 1,
+    "other": 2,
+    "plane": 5
    },
    "features": {
-    "extrude": 18
+    "revolve": 1,
+    "cut": 4,
+    "pattern": 2
    },
    "feature_names": [
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?",
-    "?"
+    "Base",
+    "Step 2",
+    "Step 3",
+    "Step 3 pattern",
+    "Step 4",
+    "Step 4 pattern",
+    "Step 5"
    ],
-   "parameters": []
+   "parameters": [
+    {
+     "name": "base_angle",
+     "value": 90.0
+    },
+    {
+     "name": "step_2_depth",
+     "value": 4.5
+    },
+    {
+     "name": "step_3_depth",
+     "value": 9.7
+    },
+    {
+     "name": "step_4_depth",
+     "value": 4.4
+    },
+    {
+     "name": "step_5_depth",
+     "value": 30.66
+    }
+   ]
   },
   "geometry": {
-   "max_deviation_mm": 27.451713,
+   "max_deviation_mm": 35.000001,
    "measured_by": "the compare tool",
    "original_to_rebuilt": {
-    "max_mm": 12.385896,
-    "mean_mm": 0.780258,
+    "max_mm": 35.000001,
+    "mean_mm": 3.745829,
     "at": [
      95.0,
-     30.0,
-     0.0
+     78.302,
+     -23.771
     ],
-    "beyond": 203366,
+    "beyond": 67115,
     "samples": 250707
    },
    "rebuilt_to_original": {
-    "max_mm": 27.451713,
-    "mean_mm": 0.317381,
+    "max_mm": 1.251304,
+    "mean_mm": 0.0092,
     "at": [
-     5.745,
-     25.714,
-     -0.017
+     60.0,
+     86.971,
+     -9.95
     ],
-    "beyond": 100645,
-    "samples": 230922
+    "beyond": 3532,
+    "samples": 174720
    },
-   "volume_difference_percent": 26.772957860885946,
-   "area_difference_percent": 13.75746971294001,
-   "bbox_error_mm": 0.26799861758384935
+   "volume_difference_percent": -34.72573603753113,
+   "area_difference_percent": -35.13632837795312,
+   "bbox_error_mm": 34.99999906666435
   },
   "faces_match": false,
   "dimensions": {
@@ -40612,7 +40625,7 @@
    },
    "bend_angle": {
     "value": 90,
-    "parameter": null
+    "parameter": "base_angle"
    },
    "socket_length": {
     "value": 35,
@@ -40623,58 +40636,169 @@
     "parameter": null
    }
   },
-  "dimensions_found": 0,
-  "flex_test": null,
+  "dimensions_found": 1,
+  "flex_test": {
+   "baseline": {
+    "bodies": 2,
+    "mass_g": 138.90519263284438,
+    "open_bodies_skipped": 0,
+    "unmeasured_bodies": 0,
+    "volume_mm3": 107678.44390142972
+   },
+   "results": [
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 144.38300824995756,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 111924.81259686632
+     },
+     "ms": 0.7,
+     "name": "base_angle +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 138.90519263284438,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 107678.44390142972
+     },
+     "ms": 0.8,
+     "name": "step_2_depth +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 138.90519263284438,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 107678.44390142972
+     },
+     "ms": 0.7,
+     "name": "step_3_depth +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 138.90519263284438,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 107678.44390142972
+     },
+     "ms": 0.8,
+     "name": "step_4_depth +10%",
+     "ok": true
+    },
+    {
+     "diagnostics": {
+      "failed": [],
+      "joints_flipped": [],
+      "joints_lost": [],
+      "sketches_failed": [],
+      "sketches_flipped": [],
+      "warned": []
+     },
+     "metrics": {
+      "bodies": 2,
+      "mass_g": 138.90519263284438,
+      "open_bodies_skipped": 0,
+      "unmeasured_bodies": 0,
+      "volume_mm3": 107678.44390142972
+     },
+     "ms": 0.8,
+     "name": "step_5_depth +10%",
+     "ok": true
+    }
+   ]
+  },
   "notes": [
-   "no other route reads this part: this version rebuilds parts made by extruding along one direction; the best direction, [0.0, 1.0, 0.0], covers 11.9% of the surface (walls square to it and caps facing along it), and it needs 100%; nor is it turned about one axis, nor made from a few sides (they explain 16.8% of the surface; this version needs 70%)",
-   "a partial build: 18 section extrude(s) along [0.0000, 1.0000, 0.0000], each the STL's section at its middle, so sloped walls, curved faces and features seen from other sides come out as steps",
-   "still off the STL: 71.70% of its surface (38632 mm\u00b2) is beyond the tolerance, in 49 region(s); the largest: a surface out of place over 38328.8 mm\u00b2, up to 12.190 mm off, around (39.3, 43.0, -0.1); a surface out of place over 51.5 mm\u00b2, up to 0.169 mm off, around (-11.4, 10.0, 26.9); a surface out of place over 49.8 mm\u00b2, up to 0.311 mm off, around (-15.6, 7.8, -22.0)",
-   "built by the routes (turned, extrusions, sides, sections): 95.96% of the STL's surface off both ways, against the designer tree's 100%"
+   "Step 1 was left out: its sketch has no closed profile. The material it would have removed is still in the solid, and the check counts it as extra",
+   "Step 6 was left out: its sketch has no closed profile. The material it would have removed is still in the solid, and the check counts it as extra",
+   "Hole 1 was left out: there is no face to start on at [0.0, 0.0, 0.0]",
+   "6 gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL",
+   "the designer tree was kept: 41.54% of the STL's surface off both ways, against the routes' 95.96%"
   ],
   "plugin_check": {
    "deviation": {
-    "faces_measured_exactly": 409,
-    "points_measured_by_mesh": 1398,
-    "rebuilt_mesh_chord_mm": 0.3499136474206817,
+    "faces_measured_exactly": 8,
+    "points_measured_by_mesh": 4281,
+    "rebuilt_mesh_chord_mm": 0.11217429823999404,
     "rebuilt_to_stl": {
      "at": [
-      5.668778,
-      25.714286,
-      -1.264094
+      60.000001,
+      53.880252,
+      28.025871
      ],
-     "beyond": 10777,
-     "beyond_share": 0.731437491516221,
-     "max_mm": 26.218562478181507,
-     "mean_mm": 1.113179941899783,
-     "p50_mm": 0.3633015059832129,
-     "p95_mm": 3.739611598648536,
-     "p99_mm": 16.317775926010647,
-     "samples": 14734
+     "beyond": 28,
+     "beyond_share": 0.0045969463142341155,
+     "max_mm": 1.213500503767273,
+     "mean_mm": 0.012112546396651526,
+     "p50_mm": 0.008928455703373982,
+     "p95_mm": 0.030407448243131515,
+     "p99_mm": 0.0339710364139598,
+     "samples": 6091
     },
-    "stl_facet_sag_mm": 0.03273202149461469,
+    "stl_facet_sag_mm": 0.03190233102177579,
     "stl_to_rebuilt": {
      "at": [
-      67.79248,
-      32.500004,
-      0.011938
+      95.0,
+      90.0,
+      0.0
      ],
-     "beyond": 17572,
-     "beyond_share": 0.7304926210766992,
-     "max_mm": 12.19025200742765,
-     "mean_mm": 0.7039199352980562,
-     "p50_mm": 0.2808802451701071,
-     "p95_mm": 2.5211852462703277,
-     "p99_mm": 6.998133314028831,
+     "beyond": 6682,
+     "beyond_share": 0.27778008729993764,
+     "max_mm": 34.99999919999144,
+     "mean_mm": 3.897453156687256,
+     "p50_mm": 9.651406571720145e-07,
+     "p95_mm": 26.0362921113518,
+     "p99_mm": 33.99999918447517,
      "samples": 24055
     }
    },
    "regions": [
     {
-     "area_mm2": 38328.837475,
+     "area_mm2": 12790.000578,
      "at": [
-      67.79248,
-      32.500004,
-      0.011938
+      95.0,
+      90.0,
+      0.0
      ],
      "box": {
       "max": [
@@ -40683,315 +40807,73 @@
        30.0
       ],
       "min": [
-       -29.979795,
-       -2.7,
+       60.386021,
+       30.0,
        -30.0
       ]
      },
      "centroid": [
-      39.309309,
-      43.029951,
-      -0.057008
-     ],
-     "kind": "mixed",
-     "max_mm": 12.190252,
-     "vertices": 17327
-    },
-    {
-     "area_mm2": 51.544189,
-     "at": [
-      -12.549809,
-      11.104128,
-      26.843678
-     ],
-     "box": {
-      "max": [
-       -4.343197,
-       13.340261,
-       29.626657
-      ],
-      "min": [
-       -20.99102,
-       5.799843,
-       20.466852
-      ]
-     },
-     "centroid": [
-      -11.403968,
-      9.984715,
-      26.873197
-     ],
-     "kind": "mixed",
-     "max_mm": 0.169381,
-     "vertices": 27
-    },
-    {
-     "area_mm2": 49.793027,
-     "at": [
-      -21.078876,
-      6.945865,
-      -17.300953
-     ],
-     "box": {
-      "max": [
-       -10.541282,
-       14.532397,
-       -17.090864
-      ],
-      "min": [
-       -21.078876,
-       4.88846,
-       -25.300768
-      ]
-     },
-     "centroid": [
-      -15.626013,
-      7.813773,
-      -21.956383
-     ],
-     "kind": "mixed",
-     "max_mm": 0.310588,
-     "vertices": 41
-    },
-    {
-     "area_mm2": 32.01101,
-     "at": [
-      11.551027,
-      7.259568,
-      25.19973
-     ],
-     "box": {
-      "max": [
-       13.22381,
-       13.684608,
-       27.317966
-      ],
-      "min": [
-       3.909133,
-       6.189358,
-       24.509552
-      ]
-     },
-     "centroid": [
-      8.606995,
-      10.119928,
-      26.286128
+      77.524779,
+      58.938472,
+      -0.153354
      ],
      "kind": "missing",
-     "max_mm": 0.168464,
-     "vertices": 18
+     "max_mm": 34.999999,
+     "vertices": 3884
     },
     {
-     "area_mm2": 22.619954,
+     "area_mm2": 6264.369042,
      "at": [
-      -27.5,
-      0.0,
+      24.799999,
+      -16.700001,
       0.0
      ],
      "box": {
       "max": [
-       -27.040897,
-       2.31142,
-       4.554077
-      ],
-      "min": [
-       -27.5,
+       29.328449,
        0.0,
-       -5.003984
-      ]
-     },
-     "centroid": [
-      -27.337942,
-      0.873333,
-      0.3435
-     ],
-     "kind": "extra",
-     "max_mm": 0.082331,
-     "vertices": 12
-    },
-    {
-     "area_mm2": 22.447833,
-     "at": [
-      -2.522235,
-      10.858932,
-      27.281691
-     ],
-     "box": {
-      "max": [
-       -0.09033,
-       15.431304,
-       27.442013
+       29.087217
       ],
       "min": [
-       -7.588349,
-       6.977092,
-       26.316792
+       -28.646439,
+       -16.700001,
+       -28.865601
       ]
      },
      "centroid": [
-      -3.554688,
-      10.228169,
-      27.059071
-     ],
-     "kind": "mixed",
-     "max_mm": 0.097944,
-     "vertices": 12
-    },
-    {
-     "area_mm2": 21.190614,
-     "at": [
-      10.217099,
-      6.911507,
-      -25.717501
-     ],
-     "box": {
-      "max": [
-       15.022895,
-       10.504539,
-       -23.677563
-      ],
-      "min": [
-       5.150181,
-       6.768475,
-       -27.116659
-      ]
-     },
-     "centroid": [
-      9.147558,
-      8.814497,
-      -26.05352
+      1.520461,
+      -9.073059,
+      -0.013524
      ],
      "kind": "missing",
-     "max_mm": 0.278405,
-     "vertices": 17
-    },
-    {
-     "area_mm2": 18.810507,
-     "at": [
-      -26.438471,
-      0.0,
-      -7.566851
-     ],
-     "box": {
-      "max": [
-       -23.643867,
-       1.521104,
-       -7.317866
-      ],
-      "min": [
-       -26.495092,
-       0.0,
-       -14.021619
-      ]
-     },
-     "centroid": [
-      -25.169976,
-      0.749974,
-      -10.727517
-     ],
-     "kind": "extra",
-     "max_mm": 0.078719,
-     "vertices": 8
-    },
-    {
-     "area_mm2": 18.205602,
-     "at": [
-      -4.390983,
-      8.135324,
-      -27.059414
-     ],
-     "box": {
-      "max": [
-       -1.54527,
-       10.534932,
-       -26.402121
-      ],
-      "min": [
-       -7.302968,
-       6.794193,
-       -27.412668
-      ]
-     },
-     "centroid": [
-      -4.253175,
-      8.330966,
-      -27.016363
-     ],
-     "kind": "missing",
-     "max_mm": 0.089773,
-     "vertices": 12
-    },
-    {
-     "area_mm2": 17.941773,
-     "at": [
-      -4.757789,
-      13.538527,
-      29.361212
-     ],
-     "box": {
-      "max": [
-       -0.349644,
-       14.545705,
-       29.955587
-      ],
-      "min": [
-       -7.305883,
-       10.812634,
-       28.744036
-      ]
-     },
-     "centroid": [
-      -2.652869,
-      12.981248,
-      29.63331
-     ],
-     "kind": "mixed",
-     "max_mm": 0.095728,
-     "vertices": 7
+     "max_mm": 16.804246,
+     "vertices": 2798
     }
    ],
-   "region_count": 49,
+   "region_count": 2,
    "beyond_area": {
-    "extra_mm2": 74.534588,
-    "missing_mm2": 79.584498,
-    "mixed_mm2": 38477.924435,
-    "mm2": 38632.043522,
-    "share": 0.7169726785551193,
+    "extra_mm2": 0.0,
+    "missing_mm2": 19054.36962,
+    "mixed_mm2": 0.0,
+    "mm2": 19054.36962,
+    "share": 0.3536303332518645,
     "stl_area_mm2": 53882.16968
    },
    "both_ways": {
     "points": 3853,
-    "surface_extra_mm2": 18643.230709,
-    "surface_missing_mm2": 19720.874103,
-    "surface_off_share": 0.7131886477461936,
-    "volume_extra_mm3": 44769.231089,
-    "volume_missing_mm3": 17721.153973,
-    "volume_off_share": 0.9596484163703543
+    "surface_extra_mm2": 0.0,
+    "surface_missing_mm2": 19684.952656,
+    "surface_off_share": 0.365943238731193,
+    "volume_extra_mm3": 0.0,
+    "volume_missing_mm3": 27048.077116,
+    "volume_off_share": 0.4153702100707503
    }
   },
   "questions": 0,
   "face_kinds": {
-   "share": 0.005115475421312913,
+   "share": 0.6400730404027158,
    "faces": 47,
    "disagree": [
-    {
-     "face": "F2:side:c1",
-     "area_mm2": 17765.29,
-     "original": [
-      "add by revolve"
-     ],
-     "rebuilt": null,
-     "rebuilt_face": null
-    },
-    {
-     "face": "F2:side:c2",
-     "area_mm2": 16284.85,
-     "original": [
-      "add by revolve"
-     ],
-     "rebuilt": null,
-     "rebuilt_face": null
-    },
     {
      "face": "F4:side:c1",
      "area_mm2": 6597.34,
@@ -41007,8 +40889,10 @@
      "original": [
       "add by extrude"
      ],
-     "rebuilt": null,
-     "rebuilt_face": null
+     "rebuilt": [
+      "cut"
+     ],
+     "rebuilt_face": "F16:side:a1"
     },
     {
      "face": "F6:side:l5",
@@ -41016,10 +40900,8 @@
      "original": [
       "add by revolve"
      ],
-     "rebuilt": [
-      "add by extrude"
-     ],
-     "rebuilt_face": "F7:side:c1"
+     "rebuilt": null,
+     "rebuilt_face": null
     },
     {
      "face": "F6:side:l2",
@@ -41027,10 +40909,8 @@
      "original": [
       "add by revolve"
      ],
-     "rebuilt": [
-      "add by extrude"
-     ],
-     "rebuilt_face": "F9:side:c1"
+     "rebuilt": null,
+     "rebuilt_face": null
     },
     {
      "face": "F6:side:l3",
@@ -41042,36 +40922,103 @@
      "rebuilt_face": null
     },
     {
-     "face": "F6:side:l4",
-     "area_mm2": 443.62,
+     "face": "F6:side:l1",
+     "area_mm2": 356.2,
      "original": [
       "add by revolve"
      ],
-     "rebuilt": [
+     "rebuilt": null,
+     "rebuilt_face": null
+    },
+    {
+     "face": "F4:top",
+     "area_mm2": 275.67,
+     "original": [
       "add by extrude"
      ],
-     "rebuilt_face": "F11:top"
+     "rebuilt": null,
+     "rebuilt_face": null
+    },
+    {
+     "face": "F15:blend(F4:side:c2|F4:top)",
+     "area_mm2": 248.8,
+     "original": [
+      "chamfer"
+     ],
+     "rebuilt": null,
+     "rebuilt_face": null
     }
    ]
   },
   "sketch_dims": {
-   "total": 0,
-   "long": []
+   "total": 30,
+   "long": [
+    {
+     "feature": "Step 2 sketch",
+     "type": "length",
+     "value": 31.213762114
+    },
+    {
+     "feature": "Step 2 sketch",
+     "type": "length",
+     "value": 31.21376212
+    },
+    {
+     "feature": "Step 2 sketch",
+     "type": "distance_x",
+     "value": 86.286572743
+    },
+    {
+     "feature": "Step 2 sketch",
+     "type": "distance_y",
+     "value": 8.078743308
+    },
+    {
+     "feature": "Step 2 sketch",
+     "type": "distance_x",
+     "value": 56.136401071
+    },
+    {
+     "feature": "Step 5 sketch",
+     "type": "length",
+     "value": 31.21376212
+    },
+    {
+     "feature": "Step 5 sketch",
+     "type": "length",
+     "value": 31.213762114
+    },
+    {
+     "feature": "Step 5 sketch",
+     "type": "distance_x",
+     "value": 86.286572791
+    },
+    {
+     "feature": "Step 5 sketch",
+     "type": "distance_y",
+     "value": 8.078743152
+    },
+    {
+     "feature": "Step 5 sketch",
+     "type": "distance_x",
+     "value": 56.136401071
+    }
+   ]
   },
   "golden": "differs",
   "metrics": {
-   "tree_similarity": 0.038461538461538464,
-   "dimension_recall": 0.0,
-   "sketches": 0,
-   "sketches_dof0": 0,
-   "flex": 0,
-   "flex_ok": 0,
+   "tree_similarity": 0.3333333333333333,
+   "dimension_recall": 0.07142857142857142,
+   "sketches": 4,
+   "sketches_dof0": 4,
+   "flex": 5,
+   "flex_ok": 5,
    "slab_fallback": false,
-   "p95_mm": 3.739611598648536,
-   "beyond_share": 0.731437491516221,
-   "beyond_area_share": 0.7169726785551193
+   "p95_mm": 26.0362921113518,
+   "beyond_share": 0.27778008729993764,
+   "beyond_area_share": 0.3536303332518645
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "reducer-coupler",
@@ -41108,7 +41055,7 @@
    }
   },
   "plugin_summary": "    missing     69.14 mm2, max 1.000 mm at [13.693316, 3.533333, -10.572753], box [12.697515, 0.0, -11.750026]..[16.299999, 5.3, -1.288907]",
-  "seconds": 521.6,
+  "seconds": 156.1,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -41427,7 +41374,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.5194258524
      },
-     "ms": 9.6,
+     "ms": 6.9,
      "name": "branch_1_length +10%",
      "ok": true
     },
@@ -41447,7 +41394,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.57076167184
      },
-     "ms": 9.8,
+     "ms": 5.9,
      "name": "branch_1_width +10%",
      "ok": true
     },
@@ -41467,7 +41414,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59466.497199925005
      },
-     "ms": 6.4,
+     "ms": 4.6,
      "name": "branch_1_height +10%",
      "ok": true
     },
@@ -41487,7 +41434,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.519425852384
      },
-     "ms": 9.1,
+     "ms": 4.5,
      "name": "branch_2_length +10%",
      "ok": true
     },
@@ -41507,7 +41454,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.57076167184
      },
-     "ms": 8.6,
+     "ms": 4.8,
      "name": "branch_2_width +10%",
      "ok": true
     },
@@ -41527,7 +41474,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.57719992501
      },
-     "ms": 6.8,
+     "ms": 4.4,
      "name": "branch_2_height +10%",
      "ok": true
     },
@@ -41547,7 +41494,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.57076167185
      },
-     "ms": 7.4,
+     "ms": 4.8,
      "name": "branch_3_length +10%",
      "ok": true
     },
@@ -41567,7 +41514,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.51942585241
      },
-     "ms": 5.3,
+     "ms": 4.4,
      "name": "branch_3_width +10%",
      "ok": true
     },
@@ -41587,7 +41534,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.57719992504
      },
-     "ms": 5.2,
+     "ms": 4.2,
      "name": "branch_3_height +10%",
      "ok": true
     },
@@ -41607,7 +41554,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.570761671835
      },
-     "ms": 9.9,
+     "ms": 4.4,
      "name": "branch_4_length +10%",
      "ok": true
     },
@@ -41627,7 +41574,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59472.5194258524
      },
-     "ms": 11.0,
+     "ms": 4.4,
      "name": "branch_4_width +10%",
      "ok": true
     },
@@ -41647,7 +41594,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 59466.497199925005
      },
-     "ms": 8.0,
+     "ms": 3.7,
      "name": "branch_4_height +10%",
      "ok": true
     }
@@ -41821,7 +41768,7 @@
    "beyond_share": 0.013879250520471894,
    "beyond_area_share": 0.009071951404854372
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "pump-impeller",
@@ -41857,7 +41804,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 13003 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 41.2,
+  "seconds": 11.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -42036,7 +41983,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 36178.825534981734
      },
-     "ms": 2743.0,
+     "ms": 800.7,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -42056,7 +42003,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34878.40727409004
      },
-     "ms": 3148.0,
+     "ms": 973.8,
      "name": "base_height +10%",
      "ok": true
     },
@@ -42076,7 +42023,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33754.30140457381
      },
-     "ms": 6.7,
+     "ms": 0.6,
      "name": "boss_1_diameter +10%",
      "ok": true
     },
@@ -42095,7 +42042,7 @@
       "sketches_flipped": [],
       "warned": []
      },
-     "ms": 2215.4,
+     "ms": 513.9,
      "name": "boss_1_height +10%",
      "ok": false
     },
@@ -42115,7 +42062,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 34109.77852377434
      },
-     "ms": 2533.5,
+     "ms": 553.6,
      "name": "boss_2_height +10%",
      "ok": true
     },
@@ -42135,7 +42082,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33706.80052365153
      },
-     "ms": 1809.0,
+     "ms": 617.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -42155,7 +42102,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33751.10103481607
      },
-     "ms": 600.9,
+     "ms": 273.5,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -42300,7 +42247,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "bulkhead-fitting",
@@ -42336,7 +42283,7 @@
    }
   },
   "plugin_summary": "    missing    132.00 mm2, max 1.507 mm at [14.81102, 5.0, -2.331848], box [-15.011726, 5.0, -15.011726]..[15.592758, 5.0, 15.011726]",
-  "seconds": 171.5,
+  "seconds": 45.7,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sections",
@@ -42883,7 +42830,7 @@
    "beyond_share": 0.663167666381034,
    "beyond_area_share": 0.5668043875832696
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "gland-nut",
@@ -42920,7 +42867,7 @@
    }
   },
   "plugin_summary": "    missing      6.08 mm2, max 0.083 mm at [-9.623998, 14.5, -12.781966], box [-15.887147, 14.5, -12.781966]..[-9.623998, 14.5, -1.896991]",
-  "seconds": 126.7,
+  "seconds": 32.4,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "sections",
@@ -43494,7 +43441,7 @@
    "beyond_share": 0.5494085103878524,
    "beyond_area_share": 0.35076118419103003
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "net-cup",
@@ -43531,7 +43478,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 20737 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 565.3,
+  "seconds": 232.6,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -43708,7 +43655,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33257.20664778729
      },
-     "ms": 1.2,
+     "ms": 0.8,
      "name": "cut_1_length +10%",
      "ok": true
     },
@@ -43728,7 +43675,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33257.20664778726
      },
-     "ms": 1.0,
+     "ms": 0.7,
      "name": "cut_1_width +10%",
      "ok": true
     },
@@ -43748,7 +43695,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33305.7213518885
      },
-     "ms": 0.5,
+     "ms": 0.3,
      "name": "fillet_1_radius +10%",
      "ok": true
     },
@@ -43768,7 +43715,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 33284.003872871224
      },
-     "ms": 0.4,
+     "ms": 0.2,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -43952,7 +43899,7 @@
    "beyond_share": 0.20266072393300918,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "sensor-lid",
@@ -43991,7 +43938,7 @@
    }
   },
   "plugin_summary": "    missing    121.93 mm2, max 1.600 mm at [-25.90906, 5.3, -8.602945], box [-26.209944, 0.0, -21.530962]..[-14.307281, 5.3, -7.637336]",
-  "seconds": 396.0,
+  "seconds": 112.7,
   "status": "ok",
   "plugin_verdict": "outside tolerance",
   "mode": "designer",
@@ -44244,7 +44191,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65380.86706914789
      },
-     "ms": 460.3,
+     "ms": 157.8,
      "name": "branch_1_diameter +10%",
      "ok": true
     },
@@ -44264,7 +44211,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 65040.13133117328
      },
-     "ms": 509.2,
+     "ms": 233.8,
      "name": "branch_1_height +10%",
      "ok": true
     },
@@ -44284,7 +44231,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64826.228993789904
      },
-     "ms": 420.8,
+     "ms": 212.5,
      "name": "branch_2_diameter +10%",
      "ok": true
     },
@@ -44304,7 +44251,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64811.07200478148
      },
-     "ms": 51.5,
+     "ms": 16.8,
      "name": "branch_2_height +10%",
      "ok": true
     },
@@ -44324,7 +44271,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64770.6828204551
      },
-     "ms": 274.6,
+     "ms": 121.6,
      "name": "step_1_depth +10%",
      "ok": true
     },
@@ -44344,7 +44291,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64809.5855542896
      },
-     "ms": 306.0,
+     "ms": 116.1,
      "name": "step_2_depth +10%",
      "ok": true
     },
@@ -44364,7 +44311,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64789.830003535986
      },
-     "ms": 280.1,
+     "ms": 140.6,
      "name": "step_3_depth +10%",
      "ok": true
     },
@@ -44384,7 +44331,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64661.7744355324
      },
-     "ms": 302.6,
+     "ms": 127.1,
      "name": "hole_1_diameter +10%",
      "ok": true
     },
@@ -44404,7 +44351,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64738.334232906185
      },
-     "ms": 270.2,
+     "ms": 135.6,
      "name": "hole_1_counterbore_diameter +10%",
      "ok": true
     },
@@ -44424,7 +44371,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64790.73599836805
      },
-     "ms": 258.3,
+     "ms": 119.2,
      "name": "hole_1_counterbore_depth +10%",
      "ok": true
     },
@@ -44444,7 +44391,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 64763.2545239317
      },
-     "ms": 1.1,
+     "ms": 1.0,
      "name": "chamfer_1_distance +10%",
      "ok": true
     }
@@ -44897,7 +44844,7 @@
    "beyond_share": 0.2736540664375716,
    "beyond_area_share": 0.10045235169696631
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "disc-hole-rings",
@@ -44929,7 +44876,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12552 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 81.3,
+  "seconds": 17.1,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -45065,7 +45012,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 51399.25012121054
      },
-     "ms": 9082.8,
+     "ms": 1936.7,
      "name": "base_diameter +10%",
      "ok": true
     },
@@ -45085,7 +45032,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 48427.30347091459
      },
-     "ms": 10034.9,
+     "ms": 2161.5,
      "name": "base_height +10%",
      "ok": true
     },
@@ -45105,7 +45052,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 45685.9497213921
      },
-     "ms": 11023.7,
+     "ms": 1973.6,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -45194,7 +45141,7 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  },
  {
   "part": "dish-hole-rings",
@@ -45226,7 +45173,7 @@
    }
   },
   "plugin_summary": "    beyond tolerance 0.00% of the STL's surface (0.0 of 12751 mm2: 0.0 missing, 0.0 extra, 0.0 mixed)",
-  "seconds": 103.3,
+  "seconds": 25.4,
   "status": "ok",
   "plugin_verdict": "within tolerance",
   "mode": "designer",
@@ -45381,7 +45328,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 27389.02009462111
      },
-     "ms": 9651.0,
+     "ms": 2615.0,
      "name": "base_length +10%",
      "ok": true
     },
@@ -45401,7 +45348,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 27792.746166533943
      },
-     "ms": 8843.2,
+     "ms": 2894.0,
      "name": "base_length_2 +10%",
      "ok": true
     },
@@ -45421,7 +45368,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 27927.58332322602
      },
-     "ms": 10229.2,
+     "ms": 2652.4,
      "name": "base_height +10%",
      "ok": true
     },
@@ -45441,7 +45388,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 28046.492605164374
      },
-     "ms": 13576.0,
+     "ms": 2609.9,
      "name": "base_height_2 +10%",
      "ok": true
     },
@@ -45461,7 +45408,7 @@
       "unmeasured_bodies": 0,
       "volume_mm3": 27099.443791776463
      },
-     "ms": 10142.3,
+     "ms": 2430.5,
      "name": "hole_1_diameter +10%",
      "ok": true
     }
@@ -45562,6 +45509,6 @@
    "beyond_share": 0.0,
    "beyond_area_share": 0.0
   },
-  "plugin_zip_time": "2026-12-16 19:40:53"
+  "plugin_zip_time": "2026-12-18 02:11:07"
  }
 ]
