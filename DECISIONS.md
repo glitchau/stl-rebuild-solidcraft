@@ -681,3 +681,13 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
+
+244. **The face model does less repeated work; its output is unchanged (issue #11, part 1).** *(2026-12-17)*
+    - **Why:** `analyse` stopped at the plugin's 30 s of guest time on the golden threaded rod, and the bulkhead fitting and sensor lid were near it. Profiled natively, the face model took 11.5 of the sensor lid's 14.6 s and 37 of the threaded rod's 37 s. Most of that was the same test done again.
+    - **`swallow` tests each neighbouring face once.** It tested whether a bigger neighbour was trusted once for every triangle beside a small face, and each test is a pass over the neighbour's vertices. Faces found trusted are remembered, since here a face only grows and stays trusted. On the threaded rod this took 6.2 s; it now takes 0.01 s.
+    - **`merge` finds each face's vertices once,** where it found them again for every pair a face is in.
+    - **`merge` remembers the pairs it found not to be one surface,** by a 64-bit fingerprint of both faces' surfaces, bit for bit, and their triangles. A later `merge` skips a pair whose faces are unchanged. The third pass on the threaded rod went from 4.4 s to 0.02 s. A fingerprint collision would skip one pair's test; with a few thousand pairs that is about a chance in 10¹².
+    - **Near copies of a known axis are tried once.** Axes parallel within about 0.6° and within 10 ε of each other beside the facets being fitted refine to the same surface.
+      - *Else:* looser (about 2.6° and 50 ε). It saved nothing more on the threaded rod, whose thread's axes are further apart.
+    - **Result:** all 110 goldens give the same tree, program for program, and the total native time is 18% less. In SolidCraft, `analyse` takes 17 s on the bulkhead fitting (was 30 s) and 20 s on the sensor lid (was 24 s).
+    - **Not yet:** the threaded rod still stops at 30 s. Its thread's faces are fitted as hundreds of tilted cones, and `merge` tries a refit on each of about 2,600 such pairs, twice. Reading a thread as a thread is T6 (#9).
