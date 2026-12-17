@@ -707,3 +707,10 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* four walls, for a square nut with its corners cut. None is among the goldens or the user's STLs, and the rectangle reading costs the turned parts.
     - **Results:** offline only the gland nut changes, 99.1% → 11.4% of its surface off: a hex extrude, the six notches (a cut and a pattern), the collar, the bore and its M24x1.5 thread. In SolidCraft (0.59.0) its designer tree is kept at 14.05% off against the routes' 43.46%. The corner chamfer, a revolve cut of two triangles, is not proposed yet: that is the 267 mm² of extra material left.
     - The user's two nut STLs don't change: neither is a plain hex nut.
+
+256. **T6: a prism's corners turned off at its ends are a revolve cut (plugin 0.33.0).** *(2026-12-18)*
+    - **Before,** the golden gland nut's hex (decision 255) kept its corners: its 30° corner chamfers, one revolve cut of two triangles in the original, were proposed by nothing, and were 267 mm² of extra material.
+    - **The rule** (`revolve::corner_cuts`): about each turning axis, the cones that widen from an end of the part out to its widest radius. Each gives a triangle beyond the cone's line, from its inner edge on the end out past the part (to the next whole millimetre past 110% of the widest radius). It is kept when a point in the triangle is empty and a point across the line is material, both measured round the axis at one of the cone's own faces. An axis's triangles are one full-turn revolve cut.
+    - **The inner edge is snapped** to the round numbers a designer typed, as the axes are. The slope stays as fitted: snapping the outer point to 0.01 mm tilted a 30° cone by about 0.1°.
+    - **One triangle per cone:** the face model can split one cone into two groups of faces, and two loops on top of each other in one sketch cancel.
+    - **Results:** offline only the gland nut changes, 11.4% → 5.5% of its surface off, with the hex extrude, the corner cut, the notches, the collar, the bore and the thread. In SolidCraft (0.59.0) its designer tree is 9.99% off, against 14.05% before and 43.46% for the routes.
