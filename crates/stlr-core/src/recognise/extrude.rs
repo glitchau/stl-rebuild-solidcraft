@@ -43,6 +43,18 @@ fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
     inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
 }
 
+/// Whether face `f` lies wholly inside `lp` seen along the frame: every vertex inside it or on its
+/// edge (within `tol`). A prism's own bottom does; a larger face it stands flush with does not
+/// (decision 240).
+fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> bool {
+    part.verts.get(f as usize).is_some_and(|vs| {
+        vs.iter().all(|p| {
+            let q = frame.to2(*p);
+            lp.contains(q) || lp.boundary_distance(q) <= tol
+        })
+    })
+}
+
 /// The runs of `l` (a loop of the cap at level `cap`) to trace in `frame` at level `at`, the walls
 /// they lie on, and the lean those walls share (radians; 0 for walls along the frame's normal):
 /// `None` when a run's face is not a wall or the walls lean by different angles. `keep(kind)`:
@@ -53,7 +65,7 @@ fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bo
     runs_with(part, frame, l, keep, push, cap, at, false)
 }
 
-/// The most a drafted side may lean (radians), where a Draft makes it (decision 248).
+/// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
 const STEEP: f64 = std::f64::consts::FRAC_PI_3;
 
 /// As `runs`; with `ends`, the concave runs are on walls the feature meets (a spoke's ends on
@@ -141,7 +153,7 @@ fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
 
 /// The Draft that leans `walls` by `lean` (radians) from an extrude standing at level `foot`
 /// and rising to `to`: a point on each wall as the extrude makes it, straight up from the
-/// wall's foot (decision 248).
+/// wall's foot (decision 6-p8b.1).
 fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: f64) -> Option<Draft> {
     let e = frame.normal;
     let mid = 0.5 * (foot + to);
@@ -234,8 +246,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         // A rib or spoke spanning between walls of the part joins it there, even where it stands
         // on nothing (a spoke flush with the part's bottom, between two rings).
         let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
-        let spans_walls = stood.is_empty() && bottoms.is_empty() && !met.is_empty();
-        let boss = (!stood.is_empty() && bottoms.is_empty()) || spans_walls;
+        // Its own bottom lies wholly inside its profile: a larger face it is flush with (a rib
+        // flush with the flange it stands on) doesn't make it a solid of its own (decision 240).
+        let own_bottom = bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
+        let spans_walls = stood.is_empty() && !own_bottom && !met.is_empty();
+        let boss = (!stood.is_empty() && !own_bottom) || spans_walls;
         let stood = if spans_walls { met } else { stood };
         let (sketch, to, face_point) = if spans_walls {
             (he, h, None)

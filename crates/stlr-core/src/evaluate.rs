@@ -8,11 +8,13 @@
 //! - a revolve: the point's radius and height in the profile, its angle in the span;
 //! - a hole: its bore, counterbore or countersink and drill point, at each start and copy;
 //! - a pattern or mirror: the point mapped back through each copy;
-//! - a shell: the walls within the thickness of the body's faces, the openings left open.
+//! - a shell: the walls within the thickness of the body's faces, the openings left open;
+//! - a loft through parallel sections: ruled walls between paired points of the sections.
 //!
 //! Where the plugin can't be exact the answer is [`Tri::Unknown`]: round blends (a band round
 //! their sharp edges), draft (a wedge round each drafted face), section sketches, and the
-//! shell's walls within the band of the thickness. SolidCraft verifies those (§4.7).
+//! shell's walls within the band of the thickness, a loft's walls where the tester can't pair its
+//! sections as SolidCraft does, and lofts through sections that aren't parallel. SolidCraft verifies those (§4.7).
 
 use std::collections::HashMap;
 
@@ -108,6 +110,28 @@ enum Tool {
     /// Not known within these zones; elsewhere the body is as before.
     Bands { edges: Vec<Vec<V3>>, reaches: Vec<f64>, balls: Vec<V3>, reach: f64 },
     Draft { faces: Vec<(V3, V3)>, origin: V3, pull: V3, tan: f64 },
+    Loft(Lofted),
+    /// Not known inside the box, out of the body outside it.
+    Hull { lo: V3, hi: V3 },
+}
+
+/// A loft through parallel sections, in the first section's frame (decision 9-p7a.1).
+#[derive(Clone, Debug)]
+struct Lofted {
+    frame: Frame,
+    /// Each section's height along the frame's normal, rising or falling in order.
+    heights: Vec<f64>,
+    /// Between each section and the next: the loops of both as points paired one to one.
+    spans: Vec<Span>,
+}
+
+#[derive(Clone, Debug)]
+struct Span {
+    from: Vec<Vec<P2>>,
+    to: Vec<Vec<P2>>,
+    /// How far SolidCraft's walls may stand from the ruled walls drawn here, halfway along: 0 where
+    /// the pairing is SolidCraft's (as many segments in each loop, corner to corner).
+    slack: f64,
 }
 
 /// A copy's transform, applied to a point to find where it came from.
@@ -305,6 +329,11 @@ impl Tester {
                 // A chamfer is set by its distances along the faces.
                 blend_step(f, &ch.edges, 1.5 * r, self.band)
             }
+            Op::Loft(l) => {
+                let frames = l.sections.iter().map(|sk| Self::frame(&sk.plane, size)).collect::<Result<Vec<_>, _>>()?;
+                let loops: Vec<Vec<Loop>> = l.sections.iter().map(|sk| sk.loops.iter().map(|c| to_loop(c)).collect()).collect();
+                Step { tool: loft_tool(&frames, &loops).ok_or_else(|| format!("{}: a loft needs two sections or more, with as many loops in each", f.id))?, op: l.operation }
+            }
             Op::Draft(dr) => {
                 let faces = dr.faces.iter().map(|q| (*q, self.plane_normal_at(*q))).collect();
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
@@ -360,7 +389,7 @@ impl Tester {
 
     /// The normal of the plane face through `q`, from where the body's surface crosses three
     /// lines near it; `normal_at`'s 26 directions place a slanted face's normal only to about
-    /// 20°, which a draft's foot on the plane can't take (decision 248).
+    /// 20°, which a draft's foot on the plane can't take (decision 6-p8b.1).
     fn plane_normal_at(&self, q: V3) -> V3 {
         let n = self.normal_at(q);
         // Lines `u` apart on the face, searched `s` either side: within the face's reach, and
@@ -446,7 +475,7 @@ impl Tester {
                 let h = geom::dot(geom::sub(p, *origin), *pull).abs();
                 // In a face's wedge where that face is: its foot on the face's plane has the body on
                 // one side and none on the other. Elsewhere along the plane the draft moves nothing,
-                // which a steep draft's wedge would otherwise cover (decision 248).
+                // which a steep draft's wedge would otherwise cover (decision 6-p8b.1).
                 let e = 2.0 * self.band.max(1e-3);
                 let near = faces.iter().any(|(q, n)| {
                     let d = geom::dot(geom::sub(p, *q), *n);
@@ -560,6 +589,11 @@ impl Tester {
                     out = out.or(here);
                 }
                 out
+            }
+            Tool::Loft(l) => l.at(p, band),
+            Tool::Hull { lo, hi } => {
+                let inside = (0..3).all(|k| p[k] >= lo[k] - band && p[k] <= hi[k] + band);
+                if inside { Tri::Unknown } else { Tri::Out }
             }
             // Copies, shells, bands and drafts act on the body, not as a tool.
             _ => Tri::Unknown,
@@ -806,6 +840,165 @@ fn forward(m: &Map, s: V3, d: V3) -> (V3, V3) {
     }
 }
 
+/// Points per segment where the sections pair corner to corner; points per loop where they don't.
+const PER_SEG: usize = 64;
+const EVEN: usize = 256;
+
+/// A loft's tool: ruled between its sections when they are parallel and in order along their
+/// normal, else the box round them, unknown. `None`: under two sections, or loops that don't pair.
+fn loft_tool(frames: &[Frame], loops: &[Vec<Loop>]) -> Option<Tool> {
+    let f0 = *frames.first()?;
+    if frames.len() < 2 || loops.iter().any(|l| l.len() != loops[0].len() || l.is_empty()) {
+        return None;
+    }
+    let world = |f: &Frame, q: P2| geom::add(f.o, geom::add(geom::scale(f.x, q[0]), geom::scale(f.y, q[1])));
+    // Each section's loops in the first section's frame, counter-clockwise.
+    let local = |k: usize, pts: Vec<P2>| -> Vec<P2> { ccw(pts.into_iter().map(|q| f0.local(world(&frames[k], q)).0).collect()) };
+    let heights: Vec<f64> = frames.iter().map(|f| geom::dot(geom::sub(f.o, f0.o), f0.n)).collect();
+    let parallel = frames.iter().all(|f| geom::dot(f.n, f0.n).abs() > 1.0 - 1e-9);
+    let ordered = heights.windows(2).all(|w| w[1] > w[0] + 1e-9) || heights.windows(2).all(|w| w[1] < w[0] - 1e-9);
+    if !parallel || !ordered {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for (k, ls) in loops.iter().enumerate() {
+            for q in ls.iter().flat_map(|l| corner_points(l, 4)) {
+                let w = world(&frames[k], q);
+                for i in 0..3 {
+                    lo[i] = lo[i].min(w[i]);
+                    hi[i] = hi[i].max(w[i]);
+                }
+            }
+        }
+        // A smooth loft may bulge a little past its sections.
+        let grow = 0.05 * geom::norm(geom::sub(hi, lo));
+        return Some(Tool::Hull { lo: lo.map(|v| v - grow), hi: hi.map(|v| v + grow) });
+    }
+    let mut spans = Vec::new();
+    for k in 0..frames.len() - 1 {
+        let (mut from, mut to, mut slack) = (Vec::new(), Vec::new(), 0.0f64);
+        for (a, b) in loops[k].iter().zip(&loops[k + 1]) {
+            let corners = a.segs.len() == b.segs.len();
+            let (pa, pb, step) = if corners {
+                (local(k, corner_points(a, PER_SEG)), local(k + 1, corner_points(b, PER_SEG)), PER_SEG)
+            } else {
+                slack = slack.max(0.1 * a.size().max(b.size()));
+                (local(k, even_points(a)), local(k + 1, even_points(b)), 1)
+            };
+            let pb = paired(&pa, pb, step);
+            from.push(pa);
+            to.push(pb);
+        }
+        // Through three sections or more SolidCraft's loft is smooth, not ruled.
+        if frames.len() > 2 {
+            slack = slack.max(0.05 * loops[k].iter().chain(&loops[k + 1]).map(Loop::size).fold(0.0, f64::max));
+        }
+        spans.push(Span { from, to, slack });
+    }
+    Some(Tool::Loft(Lofted { frame: f0, heights, spans }))
+}
+
+impl Lofted {
+    fn at(&self, p: V3, band: f64) -> Tri {
+        let (q, w) = self.frame.local(p);
+        let (first, last) = (self.heights[0], self.heights[self.heights.len() - 1]);
+        let (lo, hi) = (first.min(last), first.max(last));
+        if w < lo - band || w > hi + band {
+            return Tri::Out;
+        }
+        let near_end = (w - lo).abs() <= band || (w - hi).abs() <= band;
+        let w = w.clamp(lo, hi);
+        let k = self.heights.windows(2).position(|h| w >= h[0].min(h[1]) && w <= h[0].max(h[1])).unwrap_or(0);
+        let t = ((w - self.heights[k]) / (self.heights[k + 1] - self.heights[k])).clamp(0.0, 1.0);
+        let span = &self.spans[k];
+        let (mut inside, mut edge) = (false, f64::INFINITY);
+        for (a, b) in span.from.iter().zip(&span.to) {
+            let pts: Vec<P2> = a.iter().zip(b).map(|(u, v)| [u[0] + t * (v[0] - u[0]), u[1] + t * (v[1] - u[1])]).collect();
+            let lp = Loop { segs: (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect() };
+            inside ^= lp.contains(q);
+            edge = edge.min(lp.boundary_distance(q));
+        }
+        let margin = band + 4.0 * t * (1.0 - t) * span.slack;
+        if edge <= margin || near_end && inside {
+            return Tri::Unknown;
+        }
+        Tri::of(inside)
+    }
+}
+
+/// `per` points along each segment, from its start: each corner is a multiple of `per` along.
+fn corner_points(lp: &Loop, per: usize) -> Vec<P2> {
+    let mut out = Vec::new();
+    for s in &lp.segs {
+        for i in 0..per {
+            let f = i as f64 / per as f64;
+            out.push(match s {
+                Seg::Line { a, b } => [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])],
+                Seg::Arc { c, r, a, .. } => {
+                    let t = (a[1] - c[1]).atan2(a[0] - c[0]) + f * s.sweep();
+                    [c[0] + r * t.cos(), c[1] + r * t.sin()]
+                }
+                Seg::Circle { c, r } => {
+                    let t = f * std::f64::consts::TAU;
+                    [c[0] + r * t.cos(), c[1] + r * t.sin()]
+                }
+            });
+        }
+    }
+    out
+}
+
+/// [`EVEN`] points evenly spaced along the loop.
+fn even_points(lp: &Loop) -> Vec<P2> {
+    let fine = corner_points(lp, 64);
+    let n = fine.len();
+    let seg = |i: usize| (fine[i], fine[(i + 1) % n]);
+    let lens: Vec<f64> = (0..n).map(|i| {
+        let (a, b) = seg(i);
+        (b[0] - a[0]).hypot(b[1] - a[1])
+    }).collect();
+    let total: f64 = lens.iter().sum();
+    let (mut out, mut i, mut before) = (Vec::with_capacity(EVEN), 0, 0.0);
+    for j in 0..EVEN {
+        let at = total * j as f64 / EVEN as f64;
+        while i + 1 < n && before + lens[i] < at {
+            before += lens[i];
+            i += 1;
+        }
+        let (a, b) = seg(i);
+        let f = if lens[i] > 0.0 { ((at - before) / lens[i]).clamp(0.0, 1.0) } else { 0.0 };
+        out.push([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]);
+    }
+    out
+}
+
+/// The points counter-clockwise, still starting at the first (so corners stay at their steps).
+fn ccw(mut pts: Vec<P2>) -> Vec<P2> {
+    let n = pts.len();
+    let area: f64 = (0..n).map(|i| pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1]).sum();
+    if area < 0.0 && n > 1 {
+        pts[1..].reverse();
+    }
+    pts
+}
+
+/// `b` turned round (by a multiple of `step` points) to pair best with `a`: the least sum of
+/// squared distances, each loop about its own centre.
+fn paired(a: &[P2], b: Vec<P2>, step: usize) -> Vec<P2> {
+    let n = a.len();
+    if n == 0 || b.len() != n {
+        return b;
+    }
+    let centre = |pts: &[P2]| pts.iter().fold([0.0, 0.0], |c, q| [c[0] + q[0] / n as f64, c[1] + q[1] / n as f64]);
+    let (ca, cb) = (centre(a), centre(&b));
+    let cost = |s: usize| -> f64 {
+        (0..n).map(|i| {
+            let (u, v) = (a[i], b[(i + s) % n]);
+            ((u[0] - ca[0]) - (v[0] - cb[0])).powi(2) + ((u[1] - ca[1]) - (v[1] - cb[1])).powi(2)
+        }).sum()
+    };
+    let best = (0..n).step_by(step.max(1)).min_by(|x, y| cost(*x).total_cmp(&cost(*y))).unwrap_or(0);
+    (0..n).map(|i| b[(i + best) % n]).collect()
+}
+
 fn to_loop(curves: &[Curve]) -> Loop {
     Loop {
         segs: curves
@@ -944,5 +1137,57 @@ mod tests {
         assert_eq!(t.classify([0.0, 0.0, 0.5]), Tri::In, "floor");
         assert_eq!(t.classify([19.5, 0.0, 2.5]), Tri::In, "side wall");
         assert_eq!(t.classify([0.0, 0.0, 4.5]), Tri::Out, "under the opening");
+    }
+
+    fn loft(sections: Vec<(f64, Vec<Curve>)>) -> Program {
+        let mut p = Program::new("Loft");
+        let sections = sections.into_iter().map(|(z, c)| Sketch::new(Plane::World { world: WorldPlane::XY, offset: z.into() }, vec![c])).collect();
+        p.features.push(feat("Loft", Op::Loft(crate::program::Lofted { sections, operation: Operation::New })));
+        p
+    }
+
+    fn circle(r: f64) -> Vec<Curve> {
+        vec![Curve::Circle { center: [0.0, 0.0], radius: r }]
+    }
+
+    #[test]
+    fn a_loft_between_two_circles_is_a_cone() {
+        // Radius 10 at z = 0 to 5 at z = 20: 7.5 halfway.
+        let t = Tester::new(&loft(vec![(0.0, circle(10.0)), (20.0, circle(5.0))]), 0.01).unwrap();
+        assert_eq!(t.classify([0.0, 0.0, 10.0]), Tri::In);
+        assert_eq!(t.classify([0.0, 7.4, 10.0]), Tri::In);
+        assert_eq!(t.classify([-7.6, 0.0, 10.0]), Tri::Out);
+        assert_eq!(t.classify([7.5, 0.0, 10.0]), Tri::Unknown, "on the wall");
+        assert_eq!(t.classify([0.0, 0.0, 20.5]), Tri::Out, "past the top");
+        assert_eq!(t.classify([9.0, 0.0, 1.0]), Tri::In);
+    }
+
+    #[test]
+    fn a_loft_between_squares_pairs_their_corners() {
+        // A square 20 wide at z = 0 to one 10 wide at z = 20, the second drawn clockwise from
+        // another corner: 15 wide halfway, corners and all.
+        let mut top = rect(10.0, 10.0);
+        top.rotate_left(2);
+        let top: Vec<Curve> = top.iter().rev().map(|c| match c { Curve::Line([a, b]) => Curve::Line([*b, *a]), c => c.clone() }).collect();
+        let t = Tester::new(&loft(vec![(0.0, rect(20.0, 20.0)), (20.0, top)]), 0.01).unwrap();
+        assert_eq!(t.classify([7.4, 7.4, 10.0]), Tri::In, "in the corner");
+        assert_eq!(t.classify([7.6, 0.0, 10.0]), Tri::Out);
+        assert_eq!(t.classify([-7.5, 3.0, 10.0]), Tri::Unknown, "on the wall");
+    }
+
+    #[test]
+    fn a_loft_the_tester_cant_pair_is_known_only_away_from_its_walls() {
+        // A square 20 wide to a circle of radius 6: the walls are unknown within 10% of the size.
+        let t = Tester::new(&loft(vec![(0.0, rect(20.0, 20.0)), (30.0, circle(6.0))]), 0.01).unwrap();
+        assert_eq!(t.classify([0.0, 0.0, 15.0]), Tri::In);
+        assert_eq!(t.classify([12.0, 0.0, 15.0]), Tri::Out);
+        assert_eq!(t.classify([8.0, 0.0, 15.0]), Tri::Unknown);
+        // Sections on planes that aren't parallel: unknown within their box, out past it.
+        let mut p = loft(vec![(0.0, circle(10.0)), (20.0, circle(5.0))]);
+        let Op::Loft(l) = &mut p.features[0].op else { unreachable!() };
+        l.sections[1].plane = Plane::Frame { origin: [0.0, 0.0, 20.0], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.6, 0.8] };
+        let t = Tester::new(&p, 0.01).unwrap();
+        assert_eq!(t.classify([0.0, 0.0, 10.0]), Tri::Unknown);
+        assert_eq!(t.classify([0.0, 0.0, 40.0]), Tri::Out);
     }
 }

@@ -40,11 +40,16 @@ pub struct Point {
 const SMOOTH_DEG: f64 = 30.0;
 
 /// The test points of `mesh`: at most `surface` facets sampled (two points each) and about
-/// `volume` volume points, fewer on a big mesh, where each winding number costs a pass over
-/// every facet (`budget` bounds points × facets). Deterministic: the same mesh gives the same points.
+/// `volume` volume points, fewer on a big mesh (`budget` bounds the passes over its facets). On a
+/// closed mesh a pass labels a whole column of points, so the budget bounds columns × facets, and
+/// a column holds about the cube root of the points; on an open one each point's winding number is
+/// a pass of its own (decision 243). Deterministic: the same mesh gives the same points.
 pub fn points(mesh: &Mesh, tolerance: f64, surface: usize, volume: usize, budget: f64) -> Vec<Point> {
     let mut out = surface_points(mesh, tolerance, surface);
-    out.extend(volume_points(mesh, volume.min((budget / mesh.triangles.len().max(1) as f64) as usize)));
+    let passes = budget / mesh.triangles.len().max(1) as f64;
+    let st = mesh.stats();
+    let cap = if st.open_edges == 0 && st.nonmanifold_edges == 0 { passes.powf(1.5) } else { passes };
+    out.extend(volume_points(mesh, volume.min(cap as usize)));
     out
 }
 
@@ -245,6 +250,19 @@ mod tests {
         }
         let vol: f64 = pts.iter().filter(|p| p.band == Band::Volume).map(|p| p.weight).sum();
         assert!((vol - 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_closed_meshs_budget_bounds_its_columns_not_its_points() {
+        // A cube of 12 facets with a budget of 100 passes over them: an open mesh's points would
+        // each be a pass (100 points); a closed one's columns are, so 1,000 points fit.
+        let m = cube();
+        let volume = |pts: &[Point]| pts.iter().filter(|p| p.band == Band::Volume).count();
+        let pts = points(&m, 0.05, 0, 1000, 100.0 * 12.0);
+        assert!(volume(&pts) >= 800, "{}", volume(&pts));
+        // A tighter budget still holds it back.
+        let pts = points(&m, 0.05, 0, 1000, 10.0 * 12.0);
+        assert!(volume(&pts) <= 60, "{}", volume(&pts));
     }
 
     #[test]

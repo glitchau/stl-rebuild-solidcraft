@@ -61,7 +61,7 @@ impl Trace {
             Surface::Plane { point, normal } => {
                 let m = [crate::geom::dot(*normal, frame.x), crate::geom::dot(*normal, frame.y)];
                 let l = len(m);
-                // Up to a drafted side's steepest lean, 60° (decision 248).
+                // Up to a drafted side's steepest lean, 60° (decision 6-p8b.1).
                 if l < 0.45 {
                     return None;
                 }
@@ -384,8 +384,12 @@ fn corners_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
                 if dist(a, b) < 1e-9 {
                     return None;
                 }
-                let inside = pts.iter().filter(|q| (ang(**q) - ang(a)).rem_euclid(tau) < sweep).count();
-                let ccw = if 2 * inside == pts.len() { sweep < std::f64::consts::PI } else { 2 * inside > pts.len() };
+                // The run's points at the arc's own ends say nothing about the way round: a micron
+                // either side of an end puts them on the long way (the golden end cap's rib at 0°:
+                // both ends "inside" against its one middle point; decision 240).
+                let between: Vec<&P2> = pts.iter().filter(|q| dist(**q, a) > tol && dist(**q, b) > tol).collect();
+                let inside = between.iter().filter(|q| (ang(***q) - ang(a)).rem_euclid(tau) < sweep).count();
+                let ccw = if 2 * inside == between.len() { sweep < std::f64::consts::PI } else { 2 * inside > between.len() };
                 segs.push(Seg::Arc { c, r, a, b, ccw });
             }
         }
@@ -436,5 +440,23 @@ mod tests {
         let lp = trace_loop(&runs, 1e-6, 1.0).expect("a loop");
         let want = 40.0 + std::f64::consts::PI * 4.0;
         assert!((lp.area() - want).abs() < 1e-6, "{} vs {want}", lp.area());
+    }
+
+    #[test]
+    fn a_short_arc_whose_end_points_sit_a_hair_past_its_ends_goes_the_short_way() {
+        // A rib 2 wide standing on a ring of radius 33 at 0 degrees, as the golden end cap's: its
+        // inner end is the ring's arc from z = -1 to z = 1. The arc's run has its two ends,
+        // fitted a micron in from the corners, and its middle.
+        let x = (33.0f64 * 33.0 - 1.0).sqrt();
+        let off = x - 1e-6;
+        let runs = vec![
+            Run { trace: line([0.0, -1.0], [1.0, 0.0]), points: vec![[x, -1.0], [34.5, -1.0]], own: true, push: 0.0 },
+            Run { trace: line([34.5, 0.0], [0.0, 1.0]), points: vec![[34.5, -1.0], [34.5, 1.0]], own: true, push: 0.0 },
+            Run { trace: line([0.0, 1.0], [-1.0, 0.0]), points: vec![[34.5, 1.0], [x, 1.0]], own: true, push: 0.0 },
+            Run { trace: Trace::Circle { c: [0.0, 0.0], r: 33.0 }, points: vec![[off, 1.0], [33.0, 0.0], [off, -1.0]], own: true, push: 0.0 },
+        ];
+        let lp = trace_loop(&runs, 1e-3, 1.0).expect("a loop");
+        // The rib's own small area, not a ring of nearly the whole circle.
+        assert!(lp.area() < 3.1, "{}", lp.area());
     }
 }

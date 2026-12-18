@@ -124,7 +124,7 @@ pub struct Prism {
     /// Degrees the walls lean, positive when the far end is the wider (a drafted extrude).
     pub taper: f64,
     /// Sides leaning too far for a taper, or where the ends it meets stand straight: a Draft
-    /// after the extrude (decision 248).
+    /// after the extrude (decision 6-p8b.1).
     pub draft: Option<Draft>,
 }
 
