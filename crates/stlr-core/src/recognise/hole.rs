@@ -95,6 +95,55 @@ fn ends_of(part: &Part, fs: &[u32], a: V3) -> Vec<End> {
         .collect()
 }
 
+/// How far a drill of radius `r` from `p` along `dir` goes before it meets the part's surface,
+/// past `skip`: the nearest crossing of the mesh by the axis and four lines round it at 0.9 of
+/// the radius. `None`: the drill leaves the part without meeting it (decision 9-p3a.1).
+fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> Option<f64> {
+    let (u, v) = geom::frame(dir);
+    let starts = [p, geom::add(p, geom::scale(u, 0.9 * r)), geom::sub(p, geom::scale(u, 0.9 * r)), geom::add(p, geom::scale(v, 0.9 * r)), geom::sub(p, geom::scale(v, 0.9 * r))];
+    let mut best: Option<f64> = None;
+    for t in 0..part.mesh.triangles.len() {
+        let Some([a, b, c]) = part.mesh.corners(t) else { continue };
+        let (e1, e2) = (geom::sub(b, a), geom::sub(c, a));
+        let h = geom::cross(dir, e2);
+        let det = geom::dot(e1, h);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        for s in &starts {
+            // Moller and Trumbore's test: the crossing's place in the triangle and along the line.
+            let w = geom::sub(*s, a);
+            let bu = geom::dot(w, h) / det;
+            if !(0.0..=1.0).contains(&bu) {
+                continue;
+            }
+            let q = geom::cross(w, e1);
+            let bv = geom::dot(dir, q) / det;
+            if bv < 0.0 || bu + bv > 1.0 {
+                continue;
+            }
+            let d = geom::dot(e2, q) / det;
+            if d > skip && best.is_none_or(|x| d < x) {
+                best = Some(d);
+            }
+        }
+    }
+    best
+}
+
+/// A blind hole's depth, from `from` to somewhere in the empty run `gap` long beyond it: the
+/// roundest number in the run's middle half, nearest its middle (decision 9-p3a.1).
+fn round_depth(from: f64, gap: f64) -> f64 {
+    let (lo, hi, mid) = (from + 0.25 * gap, from + 0.75 * gap, from + 0.5 * gap);
+    for step in [1.0, 0.5, 0.1, 0.01] {
+        let d = (mid / step).round() * step;
+        if (lo..=hi).contains(&d) {
+            return (d * 1e9).round() / 1e9;
+        }
+    }
+    mid
+}
+
 fn coaxial(s: &Surface, o: V3, a: V3, eps: f64) -> bool {
     let on_axis = |p: V3| {
         let w = geom::sub(p, o);
@@ -227,13 +276,23 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
         };
         let k0 = sunk(&es[0], es[1].level, read(&es[0], es[1].level));
         let k1 = sunk(&es[1], es[0].level, read(&es[1], es[0].level));
-        // The mouth to drill from: the one with a counterbore or countersink, else the first
-        // that faces up most along the axis.
+        // The axis point at a level along it.
+        let along = |l: f64| geom::add(o, geom::scale(a, l - geom::dot(o, a)));
+        let skip = part.tol.max(1e-3);
+        let lo = pieces.iter().map(|&g| part.span(g, a).0).fold(f64::INFINITY, f64::min);
+        let hi = pieces.iter().map(|&g| part.span(g, a).1).fold(f64::NEG_INFINITY, f64::max);
+        // The mouth to drill from: the one with a counterbore or countersink; else the one a
+        // drill reaches from outside the part (a hole through one wall of a tube opens into the
+        // bore at its other end: decision 9-p3a.1); else the first that faces up most along the axis.
         let (mouth, bottom, bottom_level) = match (&k0, &k1) {
             (Kind2::Mouth { .. }, Kind2::Mouth { .. }) => {
                 let fancy = |k: &Kind2| matches!(k, Kind2::Mouth { sink: Some(_), .. } | Kind2::Mouth { bore: Some(_), .. });
                 let up = |l: f64| geom::dot(a, [0.0, 0.0, 1.0]) * l + geom::dot(a, [0.0, 1.0, 0.0]) * l * 1e-3 + geom::dot(a, [1.0, 0.0, 0.0]) * l * 1e-6;
-                if fancy(&k1) && !fancy(&k0) || (fancy(&k1) == fancy(&k0) && up(es[1].level) > up(es[0].level)) { (k1, k0, es[0].level) } else { (k0, k1, es[1].level) }
+                // `es` is lowest first: end 0 opens at `lo`, end 1 at `hi`.
+                let open0 = first_crossing(part, along(lo), geom::scale(a, -1.0), r, skip).is_none();
+                let open1 = first_crossing(part, along(hi), a, r, skip).is_none();
+                let second = if fancy(&k1) != fancy(&k0) { fancy(&k1) } else if open0 != open1 { open1 } else { up(es[1].level) > up(es[0].level) };
+                if second { (k1, k0, es[0].level) } else { (k0, k1, es[1].level) }
             }
             (Kind2::Mouth { .. }, _) => (k0, k1, es[1].level),
             (_, Kind2::Mouth { .. }) => (k1, k0, es[0].level),
@@ -241,14 +300,10 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
         };
         let Kind2::Mouth { face: mouth_face, level, sink, bore } = mouth else { continue };
         let into = if bottom_level > level { a } else { geom::scale(a, -1.0) };
-        // The axis point at the mouth's level.
-        let along = |l: f64| geom::add(o, geom::scale(a, l - geom::dot(o, a)));
         // On a curved face the mouth's level is where the wall reaches furthest out.
         let level = match mouth_face.and_then(|g| part.surface(g)) {
             Some(Surface::Plane { point, normal }) if geom::dot(*normal, a).abs() >= super::CAP_COS => geom::dot(*point, a),
             _ => {
-                let lo = pieces.iter().map(|&g| part.span(g, a).0).fold(f64::INFINITY, f64::min);
-                let hi = pieces.iter().map(|&g| part.span(g, a).1).fold(f64::NEG_INFINITY, f64::max);
                 if geom::dot(into, a) > 0.0 { lo.min(level) } else { hi.max(level) }
             }
         };
@@ -256,7 +311,12 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
         let spans: Vec<(f64, f64)> = pieces.iter().map(|&g| part.span(g, a)).collect();
         let wall_end = if geom::dot(into, a) > 0.0 { spans.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max) } else { spans.iter().map(|x| x.0).fold(f64::INFINITY, f64::min) };
         let (depth, tip) = match bottom {
-            Kind2::Mouth { .. } => (None, None),
+            // Open at both ends: through, unless a drill carried on past the far end would meet
+            // the part again (the far wall of a tube). Then it stops in the empty run between.
+            Kind2::Mouth { .. } => match first_crossing(part, along(wall_end), into, r, skip) {
+                Some(gap) => (Some(round_depth((wall_end - level).abs(), gap)), None),
+                None => (None, None),
+            },
             Kind2::Flat(g) => {
                 // The floor is the hole's when it is a disc with this one loop.
                 if part.sharp.loops.get(g as usize).is_some_and(|ls| ls.len() == 1) {

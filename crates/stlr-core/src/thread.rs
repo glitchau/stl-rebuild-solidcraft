@@ -1,4 +1,4 @@
-//! Threads (T6 part 5, decision 252): a helical surface read from the mesh by its periodic shape
+//! Threads (T6 part 5, decision 9-p5.1): a helical surface read from the mesh by its periodic shape
 //! along an axis, then matched to an ISO metric size.
 //!
 //! On a thread, a point's distance from the axis depends only on its helical phase: its height

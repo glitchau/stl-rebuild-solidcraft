@@ -227,6 +227,32 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             let made = step("solid.revolve", args)?;
             Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
         }
+        Op::Loft(l) => {
+            // Each section drawn on its plane, then the loft through them in order. Made outright,
+            // as a revolve is (decision 9-p7a.2).
+            let (mut sections, mut dof) = (Vec::new(), 0);
+            for (k, sk) in l.sections.iter().enumerate() {
+                let (id, d, _, _) = draw(params, &mut sizes, sk, &format!("{name} {}", k + 1), None, None)?;
+                sections.push(json!({"sketch": id}));
+                dof += d;
+            }
+            let mut args = json!({"sections": sections, "name": name});
+            args["operation"] = json!(match l.operation {
+                Operation::New => {
+                    args["body_name"] = json!(params.1.program.body_name);
+                    "new"
+                }
+                Operation::Join => "join",
+                Operation::Cut => "cut",
+                Operation::Intersect => "intersect",
+                Operation::Trim => return Err(format!("{}: a loft doesn't trim", feature.id)),
+            });
+            if l.operation != Operation::New {
+                args["targets"] = json!(targets);
+            }
+            let made = step("solid.loft", args)?;
+            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
+        }
         Op::Pattern(c) => {
             let mut copied = Vec::new();
             for of in &c.features {
@@ -272,7 +298,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
         }
         Op::Thread(t) => {
             // A modelled thread on the face's cylinder, from its end at `from`; SolidCraft sets
-            // the face to the thread's size first (decision 253).
+            // the face to the thread's size first (decision 9-p5b.1).
             let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "designation": t.size, "modeled": true, "from": round3(t.from),
                                  "extent": "length", "length": format!("{}", (t.length * 1000.0).round() / 1000.0)});
             if t.left {

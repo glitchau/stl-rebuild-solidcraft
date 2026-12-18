@@ -368,7 +368,7 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
     })
 }
 
-/// A convex prism read from its walls (T6, decision 255): the planar walls along `d` that the
+/// A convex prism read from its walls (T6, decision 9-p5c.1): the planar walls along `d` that the
 /// whole part lies behind, as a hex nut's six flats are, cut each other into a convex polygon,
 /// extruded over the walls' span. Its caps need not show that outline: a nut's corners chamfered
 /// both ways leave each cap a circle. Proposed only where a corner is missing at both ends, as a

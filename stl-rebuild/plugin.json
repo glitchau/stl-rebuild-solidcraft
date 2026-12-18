@@ -1,7 +1,7 @@
 {
   "id": "stl-rebuild",
   "name": "STL Rebuild",
-  "version": "0.33.0",
+  "version": "0.27.1",
   "description": "Rebuilds an STL exported from CAD as the feature tree a designer would draw: extrudes, cuts, holes, patterns, fillets, chamfers and named parameters; gaps are listed, not filled. Agents: call stl-rebuild.help first.",
   "capabilities": [
     "commands@0.2",
@@ -45,6 +45,7 @@
       "solid.extrude",
       "solid.fillet",
       "solid.hole",
+      "solid.loft",
       "solid.mirror",
       "solid.pattern.circular",
       "solid.pattern.rectangular",

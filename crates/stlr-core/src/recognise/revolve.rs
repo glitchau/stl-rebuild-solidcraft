@@ -652,7 +652,7 @@ mod tests {
     }
 }
 
-/// A prism's corners turned off at its ends (T6, decision 256): about each axis, the cones that
+/// A prism's corners turned off at its ends (T6, decision 9-p5d.1): about each axis, the cones that
 /// widen from an end of the part out to its widest, as a hex nut's 30-degree corner chamfers do.
 /// Each is a triangle beyond its cone's line, from the end out past the part, and an axis's
 /// triangles are one revolve cut.
