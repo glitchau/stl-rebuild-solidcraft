@@ -158,6 +158,8 @@ pub enum Op {
     Draft(Drafted),
     /// A solid through planar sections in order, ruled between two (decision 9-p7a.1).
     Loft(Lofted),
+    /// A profile swept along a path of lines and arcs (decision 9-p8a.1).
+    Sweep(Swept),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,6 +169,25 @@ pub struct Lofted {
     /// (holes pair with holes, in order).
     pub sections: Vec<Sketch>,
     pub operation: Operation,
+}
+
+/// A sweep: the sketch's profile carried along the path, kept square to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Swept {
+    /// The profile, on a plane square to the path at its start, through that start.
+    pub sketch: Sketch,
+    pub path: SweepPath,
+    pub operation: Operation,
+}
+
+/// A sweep's path: lines and arcs in one plane, in its coordinates, each starting where the one
+/// before ends and tangent to it there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SweepPath {
+    pub plane: Plane,
+    pub curves: Vec<Curve>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,6 +390,26 @@ impl Curve {
             Curve::Line([_, b]) => *b,
             Curve::Arc { end, .. } => *end,
             Curve::Circle { center, radius } => [center[0] + radius, center[1]],
+        }
+    }
+    /// The unit directions it runs in at its start and its end; `None` for a circle or a curve
+    /// of no length.
+    pub fn tangents(&self) -> Option<(P2, P2)> {
+        let unit = |v: P2| {
+            let n = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            (n > 1e-12).then(|| [v[0] / n, v[1] / n])
+        };
+        match self {
+            Curve::Line([a, b]) => unit([b[0] - a[0], b[1] - a[1]]).map(|t| (t, t)),
+            Curve::Arc { center, start, end, ccw, .. } => {
+                // Square to the radius, turning the arc's way.
+                let along = |p: &P2| {
+                    let r = [p[0] - center[0], p[1] - center[1]];
+                    unit(if *ccw { [-r[1], r[0]] } else { [r[1], -r[0]] })
+                };
+                Some((along(start)?, along(end)?))
+            }
+            Curve::Circle { .. } => None,
         }
     }
 }
@@ -617,6 +658,10 @@ impl Feature {
                     out.extend(plane(&mut sk.plane));
                 }
             }
+            Op::Sweep(sw) => {
+                out.extend(plane(&mut sw.sketch.plane));
+                out.extend(plane(&mut sw.path.plane));
+            }
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(angle.as_mut());
@@ -812,6 +857,19 @@ impl Program {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }
                 }
+                Op::Sweep(sw) => {
+                    check_sketch(&sw.sketch, &names, &at, &mut bad, &mut sizes);
+                    if let Plane::World { offset, .. } = &sw.path.plane {
+                        sizes.push(offset);
+                    }
+                    check_path(&sw.path.curves, &at, &mut bad);
+                    if sw.sketch.section || !sw.sketch.curves.is_empty() || !sw.sketch.regions.is_empty() {
+                        bad.push(format!("{at}: a sweep's profile is its loops, every region of them"));
+                    }
+                    if (k == 0) != (sw.operation == Operation::New) || sw.operation == Operation::Trim {
+                        bad.push(format!("{at}: only the first feature makes the body (operation new), and a sweep doesn't trim"));
+                    }
+                }
                 Op::Draft(d) => {
                     sizes.push(&d.angle);
                     if d.faces.is_empty() {
@@ -915,6 +973,28 @@ fn norm(v: P3) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
+/// A sweep's path: at least one line or arc, no circle, each curve starting where the one before
+/// ends and tangent to it there (within about 0.06 degrees).
+fn check_path(curves: &[Curve], at: &str, bad: &mut Vec<String>) {
+    if curves.is_empty() {
+        bad.push(format!("{at}: the path has no curves"));
+    }
+    if curves.iter().any(|c| c.tangents().is_none()) {
+        bad.push(format!("{at}: the path has a circle or a curve of no length"));
+        return;
+    }
+    for (k, w) in curves.windows(2).enumerate() {
+        let (e, s) = (w[0].end(), w[1].start());
+        if ((e[0] - s[0]).powi(2) + (e[1] - s[1]).powi(2)).sqrt() > JOIN {
+            bad.push(format!("{at}: the path is broken after curve {k}"));
+        }
+        let (Some((_, t0)), Some((t1, _))) = (w[0].tangents(), w[1].tangents()) else { continue };
+        if t0[0] * t1[0] + t0[1] * t1[1] < 1.0 - 5e-7 {
+            bad.push(format!("{at}: the path turns a corner after curve {k}"));
+        }
+    }
+}
+
 fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<String>, sizes: &mut Vec<&'a Size>) {
     if let Plane::World { offset, .. } = &s.plane {
         sizes.push(offset);
@@ -971,6 +1051,20 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
         }
     }
 }
+
+/// A rod of 8 mm bent 90 degrees on a 15 mm radius, with 20 mm straight legs: a sweep, for tests.
+#[cfg(test)]
+pub(crate) const BENT_ROD: &str = r#"{
+  "schema": "stl-rebuild.program/1", "body_name": "bent-rod",
+  "parameters": [{"name": "rod_diameter", "value": 8, "role": "sweep.diameter"}],
+  "features": [{"id": "Rod", "kind": "sweep", "operation": "new",
+    "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"circle": {"center": [0, 0], "radius": 4}}]],
+               "dimensions": [{"name": "rod_diameter", "type": "diameter", "curve": 0}]},
+    "path": {"plane": {"world": "XZ", "offset": 0},
+             "curves": [{"line": [[0, 0], [0, -20]]},
+                        {"arc": {"center": [15, -20], "radius": 15, "start": [0, -20], "end": [15, -35], "ccw": true}},
+                        {"line": [[15, -35], [35, -35]]}]}}]
+}"#;
 
 #[cfg(test)]
 mod tests {
@@ -1139,7 +1233,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");
@@ -1232,5 +1326,25 @@ mod tests {
         }
         let Op::Hole(h) = &f.op else { unreachable!() };
         assert_eq!((&h.diameter, &h.countersink.as_ref().map(|c| c.diameter.clone())), (&Size::from("dia"), &Some(Size::from("2 * dia"))));
+    }
+
+    #[test]
+    fn a_sweep_round_trips_and_its_path_must_be_one_smooth_chain() {
+        let p = Program::from_json(BENT_ROD).expect("parses");
+        assert_eq!(p.check(), Ok(()));
+        assert_eq!(Program::from_json(&p.to_json()), Ok(p.clone()));
+        let with = |curves: Vec<Curve>| {
+            let mut q = p.clone();
+            let Op::Sweep(sw) = &mut q.features[0].op else { unreachable!() };
+            sw.path.curves = curves;
+            q.check().err().unwrap_or_default().join("; ")
+        };
+        let leg = |a: P2, b: P2| Curve::Line([a, b]);
+        assert!(with(vec![leg([0.0, 0.0], [0.0, -20.0]), leg([0.0, -20.0], [20.0, -20.0])]).contains("turns a corner"));
+        assert!(with(vec![leg([0.0, 0.0], [0.0, -20.0]), leg([0.0, -21.0], [0.0, -30.0])]).contains("broken"));
+        assert!(with(vec![Curve::Circle { center: [0.0, 0.0], radius: 5.0 }]).contains("circle"));
+        assert!(with(Vec::new()).contains("no curves"));
+        // The arc turning the other way leaves the line at a corner.
+        assert!(with(vec![leg([0.0, 0.0], [0.0, -20.0]), Curve::Arc { center: [15.0, -20.0], radius: 15.0, start: [0.0, -20.0], end: [15.0, -35.0], ccw: false }]).contains("corner"));
     }
 }

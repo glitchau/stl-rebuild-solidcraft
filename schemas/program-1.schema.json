@@ -561,7 +561,8 @@
             "mirror",
             "shell",
             "draft",
-            "loft"
+            "loft",
+            "sweep"
           ]
         },
         "explains": {
@@ -685,6 +686,52 @@
                 "type": "boolean",
                 "default": false,
                 "description": "The angle split evenly either side of the sketch's plane."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "sweep"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sketch",
+              "path",
+              "operation"
+            ],
+            "properties": {
+              "sketch": {
+                "$ref": "#/$defs/sketch",
+                "description": "The profile, on a plane square to the path at its start, through that start; every region of its loops."
+              },
+              "path": {
+                "type": "object",
+                "required": [
+                  "plane",
+                  "curves"
+                ],
+                "additionalProperties": false,
+                "description": "Lines and arcs in one plane, in its coordinates, each starting where the one before ends and tangent to it there.",
+                "properties": {
+                  "plane": {
+                    "$ref": "#/$defs/plane"
+                  },
+                  "curves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/curve"
+                    }
+                  }
+                }
+              },
+              "operation": {
+                "$ref": "#/$defs/operation"
               }
             }
           }

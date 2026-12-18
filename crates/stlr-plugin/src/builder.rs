@@ -253,6 +253,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             let made = step("solid.loft", args)?;
             Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
         }
+        Op::Sweep(sw) => sweep(params, body, &feature, sw, &mut sizes)?,
         Op::Pattern(c) => {
             let mut copied = Vec::new();
             for of in &c.features {
@@ -829,6 +830,53 @@ fn to_loop(curves: &[Curve]) -> Loop {
             })
             .collect(),
     }
+}
+
+/// A sweep (decision 9-p8a.1): its path drawn in a sketch of its own, then its profile, swept along
+/// the path's curves in order. Made outright, as a revolve is.
+fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let name = f.name.clone().unwrap_or_else(|| f.id.clone());
+    let (origin, x, y) = frame(params, sizes, &sw.path.plane)?;
+    let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+    let path = Sketch::open(plane_value(&sw.path.plane, origin, x, y), &format!("{name} path"))?;
+    path.draw_mapped(&to_loop(&sw.path.curves), &place)?;
+    // Each Program curve's ends in the sketch, to find its id among the drawn curves.
+    let ends: Vec<([f64; 2], [f64; 2])> = sw.path.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
+    let (path_id, _, _) = path.finish_counted(params.1.tolerance, true)?;
+    let inspected = step("sketch.inspect", json!({"sketch": path_id}))?;
+    let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
+    let mut ids = Vec::new();
+    for (s, e) in ends {
+        let found = inspected["curves"].as_array().into_iter().flatten().find(|c| match (p2(&c["start_at"]), p2(&c["end_at"])) {
+            (Some(a), Some(b)) => (near(a, s) && near(b, e)) || (near(a, e) && near(b, s)),
+            _ => false,
+        });
+        match found.and_then(|c| c["id"].as_str()) {
+            Some(id) => ids.push(id.to_string()),
+            None => return Err(format!("{}: a curve of the path was not drawn", f.id)),
+        }
+    }
+    let (id, dof, profiles, _) = draw(params, sizes, &sw.sketch, &name, None, None)?;
+    if profiles == 0 {
+        step("timeline.delete", json!({"feature": id}))?;
+        step("timeline.delete", json!({"feature": path_id}))?;
+        return Ok(Outcome::NoProfile);
+    }
+    let mut args = json!({"sketch": id, "path_sketch": path_id, "path": ids, "name": name});
+    match sw.operation {
+        Operation::New => args["body_name"] = json!(params.1.program.body_name),
+        _ => args["targets"] = json!([body]),
+    }
+    args["operation"] = json!(match sw.operation {
+        Operation::New => "new",
+        Operation::Join => "join",
+        Operation::Cut => "cut",
+        Operation::Intersect => "intersect",
+        Operation::Trim => return Err(format!("{}: a sweep doesn't trim", f.id)),
+    });
+    let made = step("solid.sweep", args)?;
+    Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
 }
 
 fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {
