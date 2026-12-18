@@ -27,9 +27,10 @@ A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tan
    - the issue line: `Part of #N (part k of n: <name>)`, or `Fixes #N` on the last part. Only a change too small for an issue, such as a typo, says `No issue: <why>`;
    - **What this is**, **Change**, **Validation**, **Decisions** and **Next**;
    - `Changes a default: no`, or `yes — <what>`;
+   - `Version: minor`, `patch` or `none`: what the next release does with the plugin's version. Never change `version` in `stl-rebuild/plugin.json` yourself;
    - `Test change: <reason>` when an existing test, plugin test case, gate target or `golden/holds.json` changes;
    - `Large because: <reason>`, only when a pull request over 500 lines can't be split.
-6. Check it with `python -I tools/pr_check.py --body <file>`. GitHub runs the same checks on every pull request that is not a draft.
+6. Check it with `python -I tools/pr_check.py --body <file> --title "<title>"`. GitHub runs the same checks on every pull request that is not a draft.
 
 Write the title as `Area: what the plugin now does, in plain words`, such as `Tester: holes in a pattern are tested at every copy`. It becomes the commit on `master`. Write the description in plain English: one idea per sentence, active voice, and one word for one thing.
 
@@ -37,6 +38,7 @@ Write the title as `Area: what the plugin now does, in plain words`, such as `Te
 
 - A maintainer reviews each pull request: its description, its numbers and its diff.
 - Each review comment gets a fix or a reason. The author replies in the thread.
+- **A release** is a pull request of its own, titled `Release 0.N.M`. It bumps `version` in `stl-rebuild/plugin.json` by the largest `Version:` line among the pull requests merged since the last release. It is the only pull request that changes the version, so open pull requests never conflict on it.
 - The maintainer merges with **Squash and merge**. The title becomes the commit on `master`, and the description becomes its message.
 - Don't push only to catch up with `master`. Merge `master` in, or rebase your own branch, when the pull request conflicts.
 

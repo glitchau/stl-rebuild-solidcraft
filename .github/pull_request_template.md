@@ -26,6 +26,9 @@ Part of #N (part k of n: <the part's name in the issue>)
 Changes a default: no
 <!-- Or "Changes a default: yes — <what>": a value an entry's user meets without choosing it (the tolerance, legacy_routes, the fuel, an option). -->
 
+Version: none
+<!-- What the next release does with the plugin's version: "minor" for a new ability, "patch" for a fix to what the plugin builds or replies, "none" for tooling and documents. Never change the version in stl-rebuild/plugin.json here: only a release PR (title "Release 0.N.M") does. -->
+
 <!-- When the diff changes or deletes a line of an existing test, a plugin test case, a gate's target or golden/holds.json, say why the old line was wrong:
 Test change: <reason> -->
 
