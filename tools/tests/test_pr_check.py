@@ -166,6 +166,18 @@ class DiffChecks(unittest.TestCase):
         self.commit("new case")
         self.assertEqual(self.facts().test_changes, [])
 
+    def test_reports_and_status_only_in_a_release(self) -> None:
+        self.write("golden/reports/results.json", '["one"]\n')
+        self.write("STATUS.md", "# Status\n")
+        self.commit("reports")
+        facts = self.facts()
+        self.assertEqual(sorted(facts.release_only), ["STATUS.md", "golden/reports/results.json"])
+        result = pr_check.check_release("Revolve: bends", "Version: minor", facts)
+        self.assertFalse(result.ok)
+        self.assertIn("only a release PR commits", result.message)
+        self.bump()
+        self.assertTrue(pr_check.check_release("Release 0.28.0", "", self.facts()).ok)
+
     def test_generated_files_do_not_count(self) -> None:
         self.write("golden/reports/results.json", "".join(f'"{i}",\n' for i in range(2000)))
         self.write("Cargo.lock", "".join(f"# {i}\n" for i in range(300)))
