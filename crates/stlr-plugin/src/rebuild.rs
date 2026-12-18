@@ -101,14 +101,16 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
 
 /// How far a reply's solid is off the STL, both ways (1: no solid): the largest of the STL's area
 /// beyond tolerance (its vertices measured), the STL's area whose stand-off points the solid holds
-/// on the wrong side, and the volume the two don't share over the STL's (an uncut slot shows only
-/// in the last two; decisions 216 and 221).
+/// on the wrong side, the volume the two don't share over the STL's (an uncut slot shows only
+/// in these two; decisions 216 and 221), and the rebuild's area beyond tolerance (a sheet of no
+/// thickness shows only there; decision 13-p2.1).
 fn off_share(reply: &Value) -> f64 {
     let check = &reply["check"];
     let stl_side = check["beyond_area"]["share"].as_f64().unwrap_or(1.0);
     let surface = check["both_ways"]["surface_off_share"].as_f64().unwrap_or(0.0);
     let volume = check["both_ways"]["volume_off_share"].as_f64().unwrap_or(0.0);
-    stl_side.max(surface).max(volume).min(1.0)
+    let rebuilt_side = check["rebuilt_beyond_area"]["share"].as_f64().unwrap_or(0.0);
+    stl_side.max(surface).max(volume).max(rebuilt_side).min(1.0)
 }
 
 /// Both pipelines, the better kept (decision 208): the designer tree, and when it isn't within
@@ -1418,6 +1420,11 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
     // count against it (HYDRO_5 went from 0.036 to 0.064 mm with a coarser mesh, decision 143).
     let rebuilt_points: Vec<V3> = deviation::vertices(&rebuilt_tris).into_iter().map(|p| surface::onto(p, &surfaces, chord)).collect();
     let rebuilt_to_stl = deviation::one_way(&rebuilt_points, &stl_tree(mesh), tolerance + sag);
+    // The rebuild's own area beyond tolerance: each of its facets (split to a fortieth of the
+    // part) whose middle, on its exact surface, lies farther from the STL. A sheet of no
+    // thickness has no volume and stands off no STL point, so only this side sees it (golden
+    // boss-on-slope's floating boss; #13, decision 13-p2.1).
+    let rebuilt_beyond = if full { rebuilt_beyond(&rebuilt_tris, &surfaces, chord, &stl_tree(mesh), tolerance + sag) } else { (0.0, 0.0) };
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
     let one = |w: &OneWay| {
         json!({
@@ -1474,6 +1481,11 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
         } else {
             Value::Null
         },
+        "rebuilt_beyond_area": if full {
+            json!({"mm2": round_len(rebuilt_beyond.0), "share": if rebuilt_beyond.1 > 0.0 { rebuilt_beyond.0 / rebuilt_beyond.1 } else { 0.0 }, "rebuilt_area_mm2": round_len(rebuilt_beyond.1)})
+        } else {
+            Value::Null
+        },
         "volume_mm3": {"stl": stl_volume, "rebuilt": volume, "difference_percent": 100.0 * (volume - stl_volume) / stl_volume},
         "deviation": {
             "stl_to_rebuilt": one(&stl_to_rebuilt),
@@ -1487,6 +1499,21 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
         "region_count": found.len(),
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
     }))
+}
+
+/// The area of `tris` whose facets' middles, put on the exact `surfaces`, lie farther than
+/// `limit` from the STL (`tree`), and their whole area.
+fn rebuilt_beyond(tris: &[[V3; 3]], surfaces: &[Surface], chord: f64, tree: &Tree, limit: f64) -> (f64, f64) {
+    let (mut beyond, mut all) = (0.0, 0.0);
+    for t in tris {
+        let a = 0.5 * geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0])));
+        all += a;
+        let mid = surface::onto(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0), surfaces, chord);
+        if tree.nearest(mid).is_some_and(|(d, _)| d > limit) {
+            beyond += a;
+        }
+    }
+    (beyond + 0.0, all)
 }
 
 /// Facets sampled for the two-sided comparison (two points each), volume points, and the most
@@ -1611,3 +1638,32 @@ fn mesh_reply(body: &str, chord: f64) -> Result<Vec<[V3; 3]>, PluginError> {
         .unwrap_or_default())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rebuilt_face_away_from_the_stl_counts_by_its_area() {
+        // The STL: one unit square in z = 0. The rebuild: that square, and a sheet of 2 by 1 at
+        // z = 6 (no volume, so only the rebuild's side sees it).
+        let tree = Tree::new(vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]]);
+        let tris = vec![
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            [[0.0, 0.0, 6.0], [2.0, 0.0, 6.0], [2.0, 1.0, 6.0]],
+            [[0.0, 0.0, 6.0], [2.0, 1.0, 6.0], [0.0, 1.0, 6.0]],
+        ];
+        let (beyond, all) = rebuilt_beyond(&tris, &[], 0.0, &tree, 0.05);
+        assert!((beyond - 2.0).abs() < 1e-12 && (all - 3.0).abs() < 1e-12, "{beyond} of {all}");
+    }
+
+    #[test]
+    fn a_sheet_seen_only_from_the_rebuild_counts_against_its_tree() {
+        let reply = json!({"check": {"beyond_area": {"share": 0.0}, "both_ways": {"surface_off_share": 0.0, "volume_off_share": 0.0}, "rebuilt_beyond_area": {"share": 0.02}}});
+        assert!((off_share(&reply) - 0.02).abs() < 1e-12);
+        // A reply from before the rebuild's side was measured counts as before.
+        let reply = json!({"check": {"beyond_area": {"share": 0.01}, "both_ways": {"surface_off_share": 0.0, "volume_off_share": 0.0}}});
+        assert!((off_share(&reply) - 0.01).abs() < 1e-12);
+    }
+}
