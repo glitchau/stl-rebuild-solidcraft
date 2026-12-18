@@ -308,7 +308,8 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
-        if c.kind == Kind::Prism && c.adds() || c.kind == Kind::Revolve && !branch {
+        // A loft that adds can be the base too (decision 9-p7c.1).
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
@@ -791,7 +792,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
     let rank = |k: Kind| match k {
         Kind::Prism | Kind::Revolve => 0,
         Kind::Shell => 1,
-        Kind::Boss => 2,
+        Kind::Boss | Kind::Loft => 2,
         Kind::Pocket | Kind::Step | Kind::Through => 3,
         Kind::Hole => 4,
     };
@@ -1317,6 +1318,40 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     });
                     kinds.push((plabel, "pattern"));
                 }
+            }
+            Shape::Loft(lf) => {
+                let first = prog.features.is_empty();
+                let k = counts.entry("loft").or_default();
+                *k += 1;
+                let label = if first { "Base".to_string() } else { format!("Loft {k}") };
+                let key = if first { "base".to_string() } else { format!("loft_{k}") };
+                let mut sections = Vec::new();
+                for (end, (lp, level)) in ["start", "end"].into_iter().zip(lf.loops.iter().zip(lf.levels)) {
+                    let lp = profile::typed_loop(lp, snap_tol, move_tol);
+                    let mut sk = program::Sketch::new(plane(lf.frame.normal, lf.frame.x, lf.frame.y, profile::typed(level, snap_tol)), vec![curves(&lp)]);
+                    sk.name = Some(format!("{label} {end} sketch"));
+                    for (name, kind, curve, to, value) in profile_sizes(&lp, false) {
+                        let n = add_param(&mut params, format!("{key}_{end}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
+                        sk.dimensions.push(Dimension { name: n, kind, curve, to });
+                    }
+                    sections.push(sk);
+                }
+                let operation = if first {
+                    Operation::New
+                } else if lf.adds {
+                    Operation::Join
+                } else {
+                    Operation::Cut
+                };
+                prog.features.push(Feature {
+                    id: label.clone(),
+                    name: Some(label.clone()),
+                    after: Vec::new(),
+                    op: Op::Loft(program::Lofted { sections, operation }),
+                    explains: Some(explains(c)),
+                    confidence: c.confidence,
+                });
+                kinds.push((label, "loft"));
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.
@@ -2028,6 +2063,44 @@ mod tests {
         radii.sort_by(f64::total_cmp);
         assert_eq!(radii.len(), 2, "{:?}", r.loops);
         assert!((radii[0] - 27.5).abs() < 0.05 && (radii[1] - 30.0).abs() < 0.05, "{radii:?}");
+    }
+
+    /// A block lofted 25 high from a 40 x 20 rectangle to a 20 x 30 one, both centred on Z: its
+    /// side walls lean out on two sides and in on the other two.
+    fn lofted_block() -> crate::mesh::Mesh {
+        let low = [[-20.0, -10.0, 0.0], [20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]];
+        let high = [[-10.0, -15.0, 25.0], [10.0, -15.0, 25.0], [10.0, 15.0, 25.0], [-10.0, 15.0, 25.0]];
+        let mut soup = crate::stl::Soup::default();
+        // Each quad split in two, its corners counter-clockwise seen from outside.
+        let mut quad = |q: [V3; 4]| {
+            soup.triangles.push([q[0], q[1], q[2]]);
+            soup.triangles.push([q[0], q[2], q[3]]);
+        };
+        quad([low[0], low[3], low[2], low[1]]);
+        quad([high[0], high[1], high[2], high[3]]);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad([low[i], low[j], high[j], high[i]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_block_between_two_unlike_rectangles_is_one_loft() {
+        let (tree, _, _) = tree_and_candidates(&lofted_block(), 0.05, u64::MAX, "Transition");
+        let f = &tree.program.features;
+        assert_eq!(f.len(), 1, "{:#?}", f.iter().map(|x| &x.id).collect::<Vec<_>>());
+        let Op::Loft(l) = &f[0].op else { panic!("{:?}", f[0].op) };
+        assert_eq!(l.operation, Operation::New);
+        let level = |sk: &program::Sketch| match &sk.plane {
+            Plane::World { world: WorldPlane::XY, offset: Size::Number(v) } => *v,
+            p => panic!("{p:?}"),
+        };
+        assert_eq!((level(&l.sections[0]), level(&l.sections[1])), (0.0, 25.0));
+        assert!(l.sections.iter().all(|sk| sk.loops.len() == 1 && sk.loops[0].len() == 4));
+        assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained", tree.explained);
+        // Each section's width and height are named.
+        assert_eq!(tree.program.parameters.len(), 4, "{:?}", tree.program.parameters);
     }
 
     /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),
