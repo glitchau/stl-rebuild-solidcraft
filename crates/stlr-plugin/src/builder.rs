@@ -615,14 +615,23 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
             })
             .and_then(|x| x["id"].as_str().map(str::to_string))
     };
+    // Whether the drawn sketch's axes are the Program's: on its plane, not moved onto a face's own.
+    let same_axes = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].iter().all(|q| near(at(*q), *q));
     for d in &sk.dimensions {
         let Some(c) = curves.get(d.curve) else { continue };
         let Some(id) = id_of(c) else { continue };
-        // A distance between two curves (across a hexagon's flats).
+        // A distance between two curves (across a hexagon's flats), or from the sketch's origin
+        // (a turned profile's line from the axis through it, decision 9-p4a.1).
         let mut entities = vec![id];
         if let Some(t) = d.to {
             let Some(other) = curves.get(t).and_then(|c| id_of(c)) else { continue };
             entities.push(other);
+        } else if d.kind == program::DimensionKind::Distance {
+            // Only where the drawn sketch's origin is the Program's.
+            if !same_axes {
+                continue;
+            }
+            entities.insert(0, "origin".to_string());
         }
         let kind = match d.kind {
             program::DimensionKind::Length => "length",
@@ -636,7 +645,6 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
     }
     // Symmetry about the sketch's axes (a base centred on the origin), only where the drawn
     // sketch's axes are the Program's: on its plane, not moved onto a face's own axes.
-    let same_axes = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].iter().all(|q| near(at(*q), *q));
     for c in &sk.constraints {
         let program::Constraint::Symmetric { curves: [a, b], about } = c else { continue };
         if !same_axes {

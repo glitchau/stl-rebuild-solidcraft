@@ -625,6 +625,103 @@ fn profile_sizes(lp: &Loop, up: bool) -> Vec<(String, DimensionKind, usize, Opti
     out
 }
 
+/// A size of a turned profile ([`turned_sizes`]): its name's end, kind, curve, value, and whether
+/// the dimension takes half the value (a diameter dimensioned as its radius from the axis).
+type TurnedSize = (String, DimensionKind, usize, f64, bool);
+
+/// The sizes a designer gives a turned profile of lines along and across its axis (issue #9,
+/// part 4a; decision 9-p4a.1): each line along the axis off it is a diameter, dimensioned as its
+/// distance from the axis (half the diameter), the lines at one radius sharing it, largest first;
+/// then the lines along the axis set its lengths, the longest first and then the shortest up,
+/// each kept only when it sets a length the ones before don't. The shoulders are left to auto-constrain.
+///
+/// `at` and `dir`: the axis in the sketch's coordinates, a point on it and its direction. The
+/// distance is measured from the sketch's origin, so `None` when the axis misses the origin, and
+/// `None` for a profile with a slanted line or an arc.
+fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize>> {
+    let n = dir[0].hypot(dir[1]);
+    if n < 1e-9 {
+        return None;
+    }
+    let dir = [dir[0] / n, dir[1] / n];
+    let cross = |u: [f64; 2]| u[0] * dir[1] - u[1] * dir[0];
+    if cross(at).abs() > 1e-6 {
+        return None;
+    }
+    // Square profiles only: past a cone or an arc, auto-constrain closes the chain of sizes
+    // with lengths that refuse a changed diameter (a V pulley's groove refused its rim's).
+    let square = |s: &Seg| match s {
+        Seg::Line { a, b } => {
+            let u = [b[0] - a[0], b[1] - a[1]];
+            let len = u[0].hypot(u[1]);
+            len > 1e-6 && (cross(u).abs() <= 1e-6 * len || (u[0] * dir[0] + u[1] * dir[1]).abs() <= 1e-6 * len)
+        }
+        _ => false,
+    };
+    if !lp.segs.iter().all(square) {
+        return None;
+    }
+    // The lines along the axis: (curve, length, radius, where along the axis each end is).
+    let mut along = Vec::new();
+    for (i, s) in lp.segs.iter().enumerate() {
+        let Seg::Line { a, b } = s else { continue };
+        let u = [b[0] - a[0], b[1] - a[1]];
+        let len = u[0].hypot(u[1]);
+        if len <= 1e-6 || cross([u[0] / len, u[1] / len]).abs() > 1e-6 {
+            continue;
+        }
+        let t = |p: [f64; 2]| (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
+        along.push((i, len, cross([a[0] - at[0], a[1] - at[1]]).abs(), t(*a), t(*b)));
+    }
+    let key = |v: f64| (v * 1e4).round() as i64;
+    let mut out = Vec::new();
+    // Diameters: each radius once, largest first; every line at it dimensioned by it.
+    let mut radii: Vec<f64> = along.iter().map(|l| l.2).filter(|&r| r > 1e-6).collect();
+    radii.sort_by(|a, b| b.total_cmp(a));
+    radii.dedup_by(|a, b| key(*a) == key(*b));
+    for (k, r) in radii.iter().enumerate() {
+        let name = if k == 0 { "diameter".to_string() } else { format!("diameter_{}", k + 1) };
+        for l in along.iter().filter(|l| key(l.2) == key(*r)) {
+            out.push((name.clone(), DimensionKind::Distance, l.0, 2.0 * r, true));
+        }
+    }
+    // Lengths: a line is kept when its two ends' places along the axis aren't yet tied by the
+    // lines kept before it (union-find over the places, rounded). The longest first (the overall
+    // length), then the shortest up, as a designer dimensions a groove and a step: the length
+    // left to follow is then a long one, which a changed size moves least (a circlip groove's
+    // width followed from the shaft's lengths, and a longer shaft closed it).
+    along.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(longest) = along.pop() {
+        along.insert(0, longest);
+    }
+    let mut parent: HashMap<i64, i64> = HashMap::new();
+    fn root(p: &mut HashMap<i64, i64>, x: i64) -> i64 {
+        let mut r = x;
+        while let Some(&q) = p.get(&r) {
+            if q == r {
+                break;
+            }
+            r = q;
+        }
+        p.insert(x, r);
+        r
+    }
+    let mut k = 0;
+    for &(i, len, _, ta, tb) in &along {
+        let (x, y) = (key(ta), key(tb));
+        parent.entry(x).or_insert(x);
+        parent.entry(y).or_insert(y);
+        let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+        if rx == ry {
+            continue;
+        }
+        parent.insert(rx, ry);
+        k += 1;
+        out.push((if k == 1 { "length".to_string() } else { format!("length_{k}") }, DimensionKind::Length, i, len, false));
+    }
+    Some(out)
+}
+
 /// Builds the Program of the tree for `part` from `all` candidates.
 /// The tree: the starting bases' trees, best covers first, are built and tested both ways in the
 /// plugin's own geometry (`evaluate::score`), and the one nearest the STL is kept; on a near tie,
@@ -1273,8 +1370,27 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 };
                 let mut sk = program::Sketch::new(plane, loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
-                // Its lengths along and across the axis, where the profile is square.
-                if let Some(lp) = loops.first() {
+                // A square profile's diameters and lengths along the axis (decision 9-p4a.1); where
+                // the axis misses the sketch's origin, its lengths along and across the axis.
+                // The axis in the sketch's coordinates: a world plane's are (p·x, p·y), a frame
+                // plane's are from its origin.
+                let from = if let Plane::Frame { origin, .. } = &rv.plane { geom::sub(rv.origin, *origin) } else { rv.origin };
+                let at = [geom::dot(from, rv.x), geom::dot(from, rv.y)];
+                let turned = loops.first().and_then(|lp| turned_sizes(lp, at, [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)]));
+                if let Some(sizes) = turned {
+                    let mut named: HashMap<String, String> = HashMap::new();
+                    for (name, kind, curve, value, half) in sizes {
+                        let n = match named.get(&name) {
+                            Some(n) => n.clone(),
+                            None => {
+                                let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
+                                named.insert(name, n.clone());
+                                n
+                            }
+                        };
+                        sk.dimensions.push(Dimension { name: if half { format!("{n} / 2") } else { n }, kind, curve, to: None });
+                    }
+                } else if let Some(lp) = loops.first() {
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
                         let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
                         sk.dimensions.push(Dimension { name: n, kind, curve, to });
@@ -2312,6 +2428,50 @@ mod tests {
         assert_eq!(sizes.len(), 2);
         assert!(sizes.iter().any(|s| s.0 == "width" && s.1 == DimensionKind::Diameter && s.4 == 6.0));
         assert!(sizes.iter().any(|s| s.0 == "length" && s.4 == 10.0));
+    }
+
+    #[test]
+    fn a_stepped_shafts_sizes_are_its_diameters_and_lengths() {
+        // Golden stepped-shaft: 20 for 30, 16 for 40, 12 for 25, about the sketch's y axis.
+        let shaft = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 30.0], [8.0, 30.0], [8.0, 70.0], [6.0, 70.0], [6.0, 95.0], [0.0, 95.0]]);
+        let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let got: Vec<(&str, usize, f64, bool)> = sizes.iter().map(|s| (s.0.as_str(), s.2, s.3, s.4)).collect();
+        // The diameters, halved from the axis; then the overall length and the shortest steps
+        // (the longest step follows from the others).
+        assert_eq!(got, vec![("diameter", 1, 20.0, true), ("diameter_2", 3, 16.0, true), ("diameter_3", 5, 12.0, true),
+                             ("length", 7, 95.0, false), ("length_2", 5, 25.0, false), ("length_3", 1, 30.0, false)]);
+        assert!(sizes[..3].iter().all(|s| s.1 == DimensionKind::Distance));
+    }
+
+    #[test]
+    fn a_turned_profile_with_slopes_is_left_to_auto_constrain() {
+        // A V pulley's half: bore 8, rim 50 with a sloped groove, hub 20, about the sketch's y.
+        let pulley = poly(&[[4.0, 0.0], [25.0, 0.0], [25.0, 2.0], [17.0, 4.912], [17.0, 9.088], [25.0, 12.0], [25.0, 14.0], [10.0, 14.0], [10.0, 22.0], [4.0, 22.0]]);
+        assert!(turned_sizes(&pulley, [0.0, 0.0], [0.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn a_shaft_on_both_sides_of_a_groove_shares_its_diameter() {
+        // A 10 mm shaft with a circlip groove 9 mm across, 1.3 wide.
+        let shaft = poly(&[[0.0, 0.0], [5.0, 0.0], [5.0, 45.0], [4.5, 45.0], [4.5, 46.3], [5.0, 46.3], [5.0, 60.0], [0.0, 60.0]]);
+        let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let diameters: Vec<(&str, usize, f64)> = sizes.iter().filter(|s| s.4).map(|s| (s.0.as_str(), s.2, s.3)).collect();
+        assert_eq!(diameters, vec![("diameter", 1, 10.0), ("diameter", 5, 10.0), ("diameter_2", 3, 9.0)]);
+        // The overall length, the groove's width and the shaft past it; the shaft before it follows.
+        let lengths: Vec<(usize, f64)> = sizes.iter().filter(|s| !s.4).map(|s| (s.2, s.3)).collect();
+        let want = [(7, 60.0), (3, 1.3), (5, 13.7)];
+        assert_eq!(lengths.len(), want.len());
+        assert!(lengths.iter().zip(want).all(|(l, w)| l.0 == w.0 && (l.1 - w.1).abs() < 1e-9), "{lengths:?}");
+    }
+
+    #[test]
+    fn a_turned_profile_about_an_axis_off_the_origin_is_not_named_by_diameters() {
+        let shaft = poly(&[[5.0, 0.0], [15.0, 0.0], [15.0, 30.0], [5.0, 30.0]]);
+        assert!(turned_sizes(&shaft, [5.0, 0.0], [0.0, 1.0]).is_none());
+        // About the sketch's x axis, the same.
+        let along_x = poly(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [0.0, 10.0]]);
+        let sizes = turned_sizes(&along_x, [0.0, 0.0], [1.0, 0.0]).unwrap();
+        assert_eq!(sizes.iter().map(|s| (s.0.as_str(), s.3)).collect::<Vec<_>>(), vec![("diameter", 20.0), ("length", 30.0)]);
     }
 
     #[test]

@@ -376,7 +376,7 @@ impl Curve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dimension {
-    /// The parameter that drives it.
+    /// The parameter that drives it, or an expression over the parameters (`base_diameter / 2`).
     pub name: String,
     #[serde(rename = "type")]
     pub kind: DimensionKind,
@@ -952,7 +952,9 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     }
     let count: usize = s.loops.iter().map(Vec::len).sum();
     for d in &s.dimensions {
-        if !names.contains(&d.name.as_str()) {
+        // A parameter, or an expression over them (a diameter dimensioned as its radius).
+        let used = words(&d.name);
+        if used.is_empty() || used.iter().any(|w| !names.contains(w)) {
             bad.push(format!("{at}: a dimension names {:?}, which is no parameter", d.name));
         }
         if d.curve >= count || d.to.is_some_and(|t| t >= count) {

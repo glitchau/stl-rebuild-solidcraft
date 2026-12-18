@@ -260,7 +260,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The parameter that drives it."
+          "description": "The parameter that drives it, or an expression over the parameters (base_diameter / 2)."
         },
         "type": {
           "enum": [
@@ -278,7 +278,8 @@
         },
         "to": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "For a distance: the other curve (or none: from the sketch's origin)."
         }
       }
     },
