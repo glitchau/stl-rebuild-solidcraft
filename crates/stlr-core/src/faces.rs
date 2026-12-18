@@ -138,6 +138,9 @@ struct Ctx<'a> {
     neighbours: Vec<[Option<u32>; 3]>,
     facets: Vec<Option<Facet>>,
     eps: f64,
+    /// Pairs of faces `merge` found not to be one surface, each a fingerprint of both faces as
+    /// they were: a later `merge` meets those left unchanged again (#11).
+    apart: std::cell::RefCell<HashSet<u64>>,
 }
 
 impl Ctx<'_> {
@@ -186,7 +189,18 @@ impl Ctx<'_> {
             d.sort_by(f64::total_cmp);
             d[d.len() / 2] <= reach
         };
-        let axes: Vec<(V3, V3)> = self.axes.borrow().iter().copied().filter(|(p, a)| near(*p, *a)).collect();
+        // Near copies of one axis (each fitted on a few facets of the same face) refine to the
+        // same surface: only the first is tried, of those parallel within 0.6° and within 10 ε
+        // of each other beside these facets (#11).
+        let mid = geom::scale(geom::add(lo, hi), 0.5);
+        let beside = |p: V3, a: V3| geom::add(p, geom::scale(a, geom::dot(geom::sub(mid, p), a)));
+        let mut axes: Vec<(V3, V3)> = Vec::new();
+        for (p, a) in self.axes.borrow().iter().copied().filter(|(p, a)| near(*p, *a)) {
+            let copy = |(q, b): &(V3, V3)| geom::dot(a, *b).abs() > COPY_DOT && geom::norm(geom::sub(beside(p, a), beside(*q, *b))) <= COPY_EPS * self.eps;
+            if !axes.iter().any(copy) {
+                axes.push((p, a));
+            }
+        }
         axes.iter()
             .flat_map(|(p, a)| fit3d::about_axis(&s, *p, *a, self.eps))
             .map(|(s, _)| s)
@@ -279,6 +293,7 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             })
             .collect(),
         eps: eps(mesh),
+        apart: std::cell::RefCell::new(HashSet::new()),
     };
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     // Largest first: their axes are then known when the small patches round them are fitted
@@ -701,6 +716,9 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     let mut order: Vec<usize> = (0..model.faces.len()).collect();
     order.sort_by_key(|&i| model.faces[i].triangles.len());
     let mut sags: HashMap<u32, f64> = HashMap::new();
+    // Faces found trusted: here a face only grows, and stays trusted as it does (#11: each was
+    // tested once for every triangle beside a smaller face, each test a pass over its own).
+    let mut sure: HashSet<u32> = HashSet::new();
     let mut changed = false;
     for id in order {
         let tris = model.faces[id].triangles.clone();
@@ -712,10 +730,15 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
             .flat_map(|&t| ctx.neighbours.get(t as usize).map(|n| n.to_vec()).unwrap_or_default())
             .flatten()
             .filter_map(|u| model.of.get(u as usize).copied())
-            .filter(|&f| f as usize != id && model.faces.get(f as usize).is_some_and(|b| b.triangles.len() >= 4 * tris.len() && b.surface.is_some() && trusted(ctx, b)))
             .collect();
         around.sort_unstable();
         around.dedup();
+        around.retain(|&f| {
+            f as usize != id
+                && model.faces.get(f as usize).is_some_and(|b| {
+                    b.triangles.len() >= 4 * tris.len() && b.surface.is_some() && (sure.contains(&f) || (trusted(ctx, b) && sure.insert(f)))
+                })
+        });
         let verts = ctx.vertices(&tris);
         let Some(to) = around.into_iter().find(|&b| {
             let Some(s) = model.faces[b as usize].surface.clone() else { return false };
@@ -1147,6 +1170,35 @@ fn neighbourhood(ctx: &Ctx, seed: u32, free: &[bool], want: usize) -> Vec<u32> {
 
 /// Joins adjacent faces on one surface (an exporter or the growing can split one face), and
 /// adjacent freeform faces.
+/// Two known axes are copies of one when parallel within about 0.6° ...
+const COPY_DOT: f64 = 0.99995;
+/// ... and within this many ε of each other beside the facets being fitted.
+const COPY_EPS: f64 = 10.0;
+
+/// A fingerprint of two faces in order: their surfaces bit for bit and their triangles, all that
+/// `merge`'s answer for the pair depends on.
+fn fingerprint(a: &Face, b: &Face) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in [a, b] {
+        f.surface.as_ref().map(surface_bits).hash(&mut h);
+        f.triangles.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// A surface's kind and parameters as exact bits.
+fn surface_bits(s: &Surface) -> (u8, Vec<u64>) {
+    let v = |p: &V3| p.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    match s {
+        Surface::Plane { point, normal } => (0, [v(point), v(normal)].concat()),
+        Surface::Cylinder { origin, axis, radius } => (1, [v(origin), v(axis), vec![radius.to_bits()]].concat()),
+        Surface::Cone { apex, axis, half_angle } => (2, [v(apex), v(axis), vec![half_angle.to_bits()]].concat()),
+        Surface::Sphere { centre, radius } => (3, [v(centre), vec![radius.to_bits()]].concat()),
+        Surface::Torus { centre, axis, major, minor } => (4, [v(centre), v(axis), vec![major.to_bits(), minor.to_bits()]].concat()),
+    }
+}
+
 fn merge(ctx: &Ctx, model: &mut FaceModel) {
     let n = model.faces.len();
     let mut parent: Vec<usize> = (0..n).collect();
@@ -1170,19 +1222,29 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
     }
     let mut pairs: Vec<(u32, u32)> = pairs.into_iter().collect();
     pairs.sort_unstable();
+    // Each face's vertices, found once: a big face borders many small ones (#11).
+    let mut known: HashMap<u32, std::rc::Rc<Vec<V3>>> = HashMap::new();
     for (a, b) in pairs {
         let (fa, fb) = (&model.faces[a as usize], &model.faces[b as usize]);
+        let key = fingerprint(fa, fb);
+        if ctx.apart.borrow().contains(&key) {
+            continue;
+        }
+        let mut verts = |f: u32| known.entry(f).or_insert_with(|| std::rc::Rc::new(ctx.vertices(&model.faces[f as usize].triangles))).clone();
         let same = match (&fa.surface, &fb.surface) {
             (None, None) => true,
             (Some(sa), Some(sb)) => {
                 std::mem::discriminant(sa) == std::mem::discriminant(sb)
-                    && ((ctx.vertices(&fb.triangles).iter().all(|p| sa.distance(*p) <= ctx.eps)
-                        && ctx.vertices(&fa.triangles).iter().all(|p| sb.distance(*p) <= ctx.eps))
+                    && ((verts(b).iter().all(|p| sa.distance(*p) <= ctx.eps)
+                        && verts(a).iter().all(|p| sb.distance(*p) <= ctx.eps))
                         // Or one surface through both (each fitted on a part, a little apart).
                         || (ctx.refit(sa, &[fa.triangles.as_slice(), fb.triangles.as_slice()].concat()).is_some()))
             }
             _ => false,
         };
+        if !same {
+            ctx.apart.borrow_mut().insert(key);
+        }
         if same {
             let (ra, rb) = (root(&mut parent, a as usize), root(&mut parent, b as usize));
             if ra != rb {
