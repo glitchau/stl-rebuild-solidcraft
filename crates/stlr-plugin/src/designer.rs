@@ -376,7 +376,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
 /// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
 /// mount: its slot cut, decision 241) is undone and left out, as SolidCraft's refusals are.
 fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
-    let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Cut);
+    let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Cut) || matches!(&feature.op, Op::Sweep(sw) if sw.operation == Operation::Cut);
     if !cuts || body.is_empty() {
         return make(built, body, feature, program, notes);
     }
