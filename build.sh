@@ -3,7 +3,7 @@
 #   ./build.sh            build, check, test
 #   ./build.sh --no-test  build and check only
 #   ./build.sh --zip      also write dist/stl-rebuild-<version>.zip
-# SOLIDCRAFT_CLI picks the CLI (default: the 0.67.1 CLI next to this folder; decisions 158, 214, 254 and 48-p1.1).
+# SOLIDCRAFT_CLI picks the CLI (default: the 0.67.1 CLI next to this folder; decisions 158, 214, 48-p1.1 and 48-p1.2).
 set -euo pipefail
 cd "$(dirname "$0")"
 CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.67.1/cli/solidcraft-cli-0.67.1-windows-x64/solidcraft-cli.exe}"
