@@ -2,6 +2,8 @@
 
 Every design decision, numbered, with what was chosen, the alternatives (*Else:*) and why. The design these decisions serve is [DESIGN.md](DESIGN.md).
 
+**This file holds decisions 169 to 250 and takes no new entries.** From issue #54 on, each decision is a file of its own in [decisions/](decisions/README.md), named by the issue and part that make it (decision 54-p2.1).
+
 **Decisions 1 to 168 belonged to the slice-based design, retired on 2026-12-08 (decision 169).** They are not in this file and are not to be followed. They stay in git history at the tag `legacy-slice-design`, where code comments citing them can be looked up. The platform facts learned under them that still hold are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## The redesign (2026-12-08)
