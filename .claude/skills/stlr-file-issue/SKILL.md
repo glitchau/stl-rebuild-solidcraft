@@ -56,7 +56,7 @@ Ways to cut work in this codebase:
 - **Tooling stays apart.** A change to the golden runner, its reports or a script doesn't ride with a recognition change.
 - **One feature kind at a time.** Holes, then patterns, then shells: three parts, not one.
 - **A SolidCraft bug gets its own part.** Posting it upstream and putting its goldens on hold is a small PR of its own (`golden/holds.json` and a `Test change:` line).
-- **The last part ends the issue.** It runs the goldens on every tier, the held parts and the user board, and updates STATUS.md.
+- **The last part ends the issue.** It runs the goldens on every tier, the held parts and the user board, and gives the numbers in its description. The next release PR carries them into STATUS.md.
 - **A finding partway through becomes a new part.** Add it to the list and say why in one comment. It doesn't grow the PR you are on.
 
 **An example from this repository's history.** "T3, part 1" (commit dd2acd9) landed as one commit with about 260 changed lines and four ideas. As parts it would have been four pull requests:

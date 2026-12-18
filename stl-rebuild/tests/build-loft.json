@@ -1,0 +1,40 @@
+{
+  "entry": "build",
+  "params": {
+    "file": "loft-neck.stl",
+    "tolerance": 0.05,
+    "program": "{\"schema\": \"stl-rebuild.program/1\", \"units\": \"mm\", \"body_name\": \"loft-neck\", \"features\": [{\"id\": \"Base\", \"name\": \"Base\", \"kind\": \"extrude\", \"operation\": \"new\", \"extent\": {\"direction\": \"positive\", \"distance\": 5.0}, \"sketch\": {\"plane\": {\"world\": \"XY\", \"offset\": 0.0}, \"loops\": [[{\"circle\": {\"center\": [0.0, 0.0], \"radius\": 30.0}}]]}}, {\"id\": \"Neck\", \"name\": \"Neck\", \"kind\": \"loft\", \"operation\": \"join\", \"sections\": [{\"plane\": {\"world\": \"XY\", \"offset\": 5.0}, \"loops\": [[{\"line\": [[-10.0, -10.0], [10.0, -10.0]]}, {\"line\": [[10.0, -10.0], [10.0, 10.0]]}, {\"line\": [[10.0, 10.0], [-10.0, 10.0]]}, {\"line\": [[-10.0, 10.0], [-10.0, -10.0]]}]]}, {\"plane\": {\"world\": \"XY\", \"offset\": 35.0}, \"loops\": [[{\"circle\": {\"center\": [0.0, 0.0], \"radius\": 6.0}}]]}]}]}"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "proposed": false,
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          },
+          {
+            "feature": "Neck",
+            "kind": "loft"
+          }
+        ]
+      }
+    },
+    "tolerance": 0.05
+  }
+}

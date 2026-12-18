@@ -315,7 +315,7 @@ pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64)
     profile(mesh, model, origin, d, tol, None).map(|(loops, _)| loops)
 }
 
-/// A path the profile left out at corners where three pieces met (decision 247): a bayonet's
+/// A path the profile left out at corners where three pieces met (decision 6-p8.1): a bayonet's
 /// slot floor beside the lug's tooth the profile kept, or a lug's face beside the wall. Where
 /// its faces stand round the axis, the part follows it instead of the profile.
 #[derive(Debug, Clone)]

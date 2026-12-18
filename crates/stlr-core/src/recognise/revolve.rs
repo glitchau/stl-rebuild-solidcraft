@@ -598,7 +598,7 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
 /// between two spans (a lug or a slot each).
 const SPAN_GAP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
-/// A path the profile left out (decision 247), as partial revolves of the region between it and
+/// A path the profile left out (decision 6-p8.1), as partial revolves of the region between it and
 /// the profile, one over each span where its faces stand: a cut where the part has no material
 /// there (a bayonet's slots between its lugs), a join where it has (lugs on a wall). The tester
 /// chooses: a ramp or a step a span doesn't hold stays off.

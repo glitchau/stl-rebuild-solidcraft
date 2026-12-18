@@ -341,9 +341,15 @@ def more_long_dims(results, before):
 
 
 def committed_results():
-    """The results of the last commit, or none when git can't give them."""
-    done = subprocess.run(["git", "-C", ROOT, "show", "HEAD:golden/reports/results.json"], capture_output=True)
-    return json.loads(done.stdout.decode("utf-8")) if done.returncode == 0 else []
+    """`master`'s committed results, or none when git can't give them.
+
+    Only a release PR commits golden/reports/, so a branch's own HEAD holds `master`'s results as of
+    the branch's start; origin/master's are newer. HEAD is the fallback when there's no remote."""
+    for ref in ("origin/master", "HEAD"):
+        done = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:golden/reports/results.json"], capture_output=True)
+        if done.returncode == 0:
+            return json.loads(done.stdout.decode("utf-8"))
+    return []
 
 
 def gates(r):
@@ -701,7 +707,7 @@ def main():
             print(line)
     more = more_long_dims(results, committed_results())
     if more:
-        print("more long dimensions than in the committed results: " + ", ".join(f"{n} {a} → {b}" for n, a, b in more))
+        print("more long dimensions than in master's committed results: " + ", ".join(f"{n} {a} → {b}" for n, a, b in more))
 
 
 if __name__ == "__main__":

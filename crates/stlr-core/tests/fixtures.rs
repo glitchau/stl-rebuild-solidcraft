@@ -381,3 +381,27 @@ fn dumped_sections_paths() {
         println!("{:.3}-{:.3}: {}", s.from, s.to, out.join(" | "));
     }
 }
+
+#[test]
+fn a_cross_hole_through_one_wall_of_a_tube_stops_in_the_bore() {
+    // A turned tube, bore 8, with a 3 mm hole through its +X wall (outside 16) and a 2 mm hole
+    // through its -Z wall (outside 12), exported at a chord of 0.02 mm (under the plugin's 1 MiB
+    // file limit). Each is drilled from outside to the axis, not through the far wall (decision
+    // 9-p3a.1).
+    use stlr_core::recognise::{Part, Shape, hole};
+    let mesh = load("tube-cross-holes");
+    let model = stlr_core::faces::faces(&mesh);
+    let blends = stlr_core::blends::blends(&mesh, &model);
+    let sharp = stlr_core::sharp::sharp(&model, &blends);
+    let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+    let mut got: Vec<(f64, Option<f64>, [i64; 3])> = hole::holes(&part)
+        .iter()
+        .filter_map(|c| match &c.shape {
+            // The radial holes; the bore along Y is a hole too, through all.
+            Shape::Hole(h) if h.into[1].abs() < 0.5 => Some(((h.diameter * 100.0).round() / 100.0, h.depth, h.into.map(|v| v.round() as i64))),
+            _ => None,
+        })
+        .collect();
+    got.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(got, [(2.0, Some(6.0), [0, 0, 1]), (3.0, Some(8.0), [-1, 0, 0])]);
+}
