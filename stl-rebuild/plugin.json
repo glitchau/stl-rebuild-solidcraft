@@ -45,6 +45,7 @@
       "solid.extrude",
       "solid.fillet",
       "solid.hole",
+      "solid.loft",
       "solid.mirror",
       "solid.pattern.circular",
       "solid.pattern.rectangular",

@@ -156,6 +156,17 @@ pub enum Op {
     Shell(Shelled),
     /// `faces` leaned by `angle` from the pull direction, hinged on the neutral plane.
     Draft(Drafted),
+    /// A solid through planar sections in order, ruled between two (decision 9-p7a.1).
+    Loft(Lofted),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lofted {
+    /// The sections, 2 to 50, each a sketch of closed loops: the same number of loops in each
+    /// (holes pair with holes, in order).
+    pub sections: Vec<Sketch>,
+    pub operation: Operation,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -601,6 +612,11 @@ impl Feature {
             Op::Mirror(m) => out.extend(plane(&mut m.plane)),
             Op::Shell(sh) => out.push(&mut sh.thickness),
             Op::Draft(d) => out.push(&mut d.angle),
+            Op::Loft(l) => {
+                for sk in &mut l.sections {
+                    out.extend(plane(&mut sk.plane));
+                }
+            }
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
                 out.extend(angle.as_mut());
@@ -806,6 +822,26 @@ impl Program {
                     }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Loft(l) => {
+                    for sk in &l.sections {
+                        check_sketch(sk, &names, &at, &mut bad, &mut sizes);
+                        if sk.section || !sk.curves.is_empty() || !sk.regions.is_empty() {
+                            bad.push(format!("{at}: a loft's section is closed loops only"));
+                        }
+                    }
+                    if !(2..=50).contains(&l.sections.len()) {
+                        bad.push(format!("{at}: a loft has 2 to 50 sections"));
+                    }
+                    if l.sections.iter().any(|sk| sk.loops.len() != l.sections[0].loops.len() || sk.loops.is_empty()) {
+                        bad.push(format!("{at}: a loft's sections have the same number of loops, at least one"));
+                    }
+                    if l.operation == Operation::Trim {
+                        bad.push(format!("{at}: a loft doesn't trim"));
+                    }
+                    if (k == 0) != (l.operation == Operation::New) {
+                        bad.push(format!("{at}: only the first feature makes the body (operation new)"));
                     }
                 }
                 Op::Chamfer(c) => {
@@ -1103,7 +1139,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");
@@ -1117,6 +1153,48 @@ mod tests {
                 assert!(allowed.contains(k), "{k} is not in the schema");
             }
         }
+    }
+
+    /// A square base lofted up to a round top, on a plate.
+    const LOFT: &str = r#"{
+      "schema": "stl-rebuild.program/1", "body_name": "Neck",
+      "parameters": [{"name": "neck_height", "value": 30}],
+      "features": [
+        {"id": "base", "kind": "extrude", "operation": "new", "extent": {"direction": "positive", "distance": 5},
+         "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"circle": {"center": [0, 0], "radius": 30}}]]}},
+        {"id": "neck", "kind": "loft", "operation": "join", "sections": [
+          {"plane": {"world": "XY", "offset": 5}, "loops": [[{"line": [[-10, -10], [10, -10]]}, {"line": [[10, -10], [10, 10]]}, {"line": [[10, 10], [-10, 10]]}, {"line": [[-10, 10], [-10, -10]]}]]},
+          {"plane": {"world": "XY", "offset": "5 + neck_height"}, "loops": [[{"circle": {"center": [0, 0], "radius": 6}}]]}]}
+      ]
+    }"#;
+
+    #[test]
+    fn a_loft_reads_checks_round_trips_and_keeps_to_the_schema() {
+        let mut p = Program::from_json(LOFT).expect("parses");
+        assert_eq!(p.check(), Ok(()));
+        assert!(matches!(&p.features[1].op, Op::Loft(l) if l.sections.len() == 2 && l.operation == Operation::Join));
+        assert_eq!(Program::from_json(&p.to_json()).expect("its own JSON parses"), p);
+        let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
+        let branch = schema["$defs"]["feature"]["allOf"].as_array().expect("allOf").iter().find(|b| b["if"]["properties"]["kind"]["const"] == "loft").expect("a loft branch");
+        let v = serde_json::to_value(&p.features[1]).expect("to JSON");
+        for k in v.as_object().expect("object").keys() {
+            assert!(schema["$defs"]["feature"]["properties"].get(k).is_some() || branch["then"]["properties"].get(k).is_some(), "{k} is not in the schema");
+        }
+        // The section planes' offsets are sizes: renamed with the parameters.
+        let mut f = p.features[1].clone();
+        assert_eq!(f.sizes_mut().len(), 2);
+        // One section, mismatched loops and a trim are refused.
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        let again = l.sections[1].loops[0].clone();
+        l.sections[1].loops.push(again);
+        l.operation = Operation::Trim;
+        let bad = p.check().expect_err("bad");
+        for want in ["same number of loops", "doesn't trim"] {
+            assert!(bad.iter().any(|b| b.contains(want)), "{want:?} not in {bad:#?}");
+        }
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        l.sections.truncate(1);
+        assert!(p.check().expect_err("bad").iter().any(|b| b.contains("2 to 50 sections")));
     }
 
     #[test]

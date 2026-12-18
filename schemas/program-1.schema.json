@@ -560,7 +560,8 @@
             "pattern",
             "mirror",
             "shell",
-            "draft"
+            "draft",
+            "loft"
           ]
         },
         "explains": {
@@ -989,6 +990,35 @@
               "normal": {
                 "$ref": "#/$defs/p3",
                 "description": "The neutral plane's normal: the pull direction."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "loft"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sections",
+              "operation"
+            ],
+            "properties": {
+              "sections": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 50,
+                "items": {
+                  "$ref": "#/$defs/sketch"
+                },
+                "description": "The sections in order, each closed loops on its plane, with the same number of loops in each; ruled between two."
+              },
+              "operation": {
+                "$ref": "#/$defs/operation"
               }
             }
           }
