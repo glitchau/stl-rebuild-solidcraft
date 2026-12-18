@@ -8,6 +8,7 @@
 
 pub mod extrude;
 pub mod hole;
+pub mod region;
 pub mod revolve;
 pub mod shell;
 pub mod trace;
@@ -352,5 +353,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    let fits = region::fits(part, &out);
+    out.extend(fits);
     out
 }
