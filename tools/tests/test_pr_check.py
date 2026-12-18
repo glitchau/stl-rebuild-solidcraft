@@ -100,6 +100,7 @@ class DiffChecks(unittest.TestCase):
         self.write("golden/holds.json", '{\n "holds": {}\n}\n')
         self.write("golden/reports/results.json", "[]\n")
         self.write("stl-rebuild/plugin.json", '{\n  "name": "stl-rebuild",\n  "version": "0.27.0"\n}\n')
+        self.write("DECISIONS.md", "# Decisions log\n\n250. **The last numbered one.** *(2026-12-18)*\n    - **Why:** a test.\n")
         self.write("tools/old_name.py", "".join(f"line {i}\n" for i in range(200)))
         self.commit("base")
         self.git("checkout", "-q", "-b", "part")
@@ -201,7 +202,7 @@ class DiffChecks(unittest.TestCase):
         self.edit("crates/core/src/lib.rs", "    1\n}", "    2 - 1\n}")
         self.commit("code")
         results = pr_check.run_checks(GOOD_BODY, "master", "HEAD", self.repo)
-        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests", "release"])
+        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests", "release", "decisions"])
         for result in results:
             self.assertTrue(result.ok, f"{result.name}: {result.message}")
 
@@ -238,6 +239,30 @@ class DiffChecks(unittest.TestCase):
             self.assertFalse(pr_check.check_release("Revolve: bends", line, facts).ok, line)
         self.assertTrue(pr_check.check_release("Released parts keep their trees", "Version: minor", facts).ok,
                         '"Released" is not a release title')
+
+    def test_a_numbered_entry_in_the_old_log_fails(self) -> None:
+        self.edit("DECISIONS.md", "a test.\n", "a test.\n\n251. **A new one.** *(2026-12-19)*\n    - **Why:** 2. reasons.\n")
+        self.commit("old log")
+        facts = self.facts()
+        self.assertEqual(facts.old_log_entries, 1)
+        self.assertFalse(pr_check.check_decisions(facts).ok)
+
+    def test_a_fix_to_an_old_entry_passes(self) -> None:
+        self.edit("DECISIONS.md", "a test.", "a test of the log.")
+        self.commit("fix")
+        self.assertTrue(pr_check.check_decisions(self.facts()).ok)
+
+    def test_decision_files_are_named_by_their_part(self) -> None:
+        self.write("decisions/9-p3a.1.md", "**A choice.** *(2026-12-19, issue #9 part 3a)*\n")
+        self.write("decisions/54-p2.2.md", "**Another.**\n")
+        self.commit("good names")
+        self.assertTrue(pr_check.check_decisions(self.facts()).ok)
+        self.write("decisions/0251-title.md", "**Numbered.**\n")
+        self.write("decisions/9-p3.md", "**No place.**\n")
+        self.commit("bad names")
+        facts = self.facts()
+        self.assertEqual(sorted(facts.misnamed_decisions), ["decisions/0251-title.md", "decisions/9-p3.md"])
+        self.assertFalse(pr_check.check_decisions(facts).ok)
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ The description is detailed. A reviewer should understand the change before open
   - for a refactor: the evidence that nothing changed, such as identical golden results;
   - the user board when the part aims at the user's STLs, or ends a milestone, as summaries only;
   - what you didn't run, and why.
-- **Decisions:** each new entry in DECISIONS.md, by number with one line, or "None". Put first the choice the maintainer is most likely to overturn.
+- **Decisions:** each new file in `decisions/`, by name with one line, or "None". Put first the choice the maintainer is most likely to overturn.
 - **Next:** what the next part of the issue does, or "Last part".
 - **`Changes a default: no`**, or `Changes a default: yes — <what>`. A default is a value an entry's user meets without choosing it: the tolerance, `legacy_routes`, the fuel or an option's value.
 - **`Version: minor`**, `patch` or `none`: what the next release does with the plugin's version. The PR itself never changes `version` in `stl-rebuild/plugin.json`; only a release PR, titled `Release 0.N.M`, does. A changed result is not a changed default.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a pull request against the routine in CONTRIBUTING.md ("Sending a pull request").
 
-Six checks, on the pull request's title, description and diff:
+Seven checks, on the pull request's title, description and diff:
   issue     a line "Part of #N", or "Fixes #N" on an issue's last part, or "No issue: <why>" for a
             change too small for an issue;
   sections  "What this is", "Change" and "Validation" are written, not left as the template's
@@ -11,7 +11,9 @@ Six checks, on the pull request's title, description and diff:
   tests     a "Test change: <reason>" line when the diff changes or deletes a line of an existing
             test, a plugin test case or golden/holds.json;
   release   only a release PR (its title starts with "Release") changes the plugin's version, and it
-            must; every other PR says on a "Version: minor|patch|none" line what the next release does.
+            must; every other PR says on a "Version: minor|patch|none" line what the next release does;
+  decisions a new decision is a file decisions/<issue>-p<part>.<n>.md, never a numbered entry added
+            to DECISIONS.md (decisions/README.md).
 
     python -I tools/pr_check.py --body pr-body.md                     # against origin/master
     python -I tools/pr_check.py --base 41-p1-score --body pr-body.md   # a stacked part
@@ -42,6 +44,10 @@ TEST_FILES = (re.compile(r"^crates/[^/]+/tests/"), re.compile(r"^stl-rebuild/tes
 HOLDS = "golden/holds.json"
 # The plugin's manifest: its "version" moves only in a release PR.
 MANIFEST = "stl-rebuild/plugin.json"
+# Decisions 169-250 live in DECISIONS.md; later ones are one file each in decisions/.
+OLD_DECISIONS = "DECISIONS.md"
+DECISION_ENTRY = re.compile(r"^\+\d+\.[ \t]", re.M)
+DECISION_FILE = re.compile(r"^decisions/(?:README\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
 RELEASE_TITLE = re.compile(r"^[ \t]*release\b", re.I)
 # The crates keep their unit tests in one module at the end of each source file, after #[cfg(test)].
 RUST_SOURCE = re.compile(r"^crates/[^/]+/src/.+\.rs$")
@@ -85,6 +91,9 @@ class DiffFacts:
     test_changes: list[str] = field(default_factory=list)
     # The manifest's version before and after, when the diff changes it.
     version_change: tuple[str, str] | None = None
+    # Numbered entries added to DECISIONS.md, and added files in decisions/ whose names don't fit.
+    old_log_entries: int = 0
+    misnamed_decisions: list[str] = field(default_factory=list)
 
 
 def git(cwd: Path | None, *args: str) -> str:
@@ -208,6 +217,19 @@ def check_release(title: str, text: str, facts: DiffFacts) -> Result:
                                     "it fixes what the plugin builds or replies, none for tooling and documents")
 
 
+def check_decisions(facts: DiffFacts) -> Result:
+    problems = []
+    if facts.old_log_entries:
+        problems.append(f"{facts.old_log_entries} numbered entries added to {OLD_DECISIONS}, which takes no new ones: "
+                        "write each decision to decisions/<issue>-p<part>.<n>.md instead")
+    if facts.misnamed_decisions:
+        problems.append(", ".join(facts.misnamed_decisions) + " don't fit decisions/<issue>-p<part>.<n>.md "
+                        "(such as decisions/9-p3a.1.md)")
+    if problems:
+        return Result("decisions", False, "; ".join(problems))
+    return Result("decisions", True, "no numbered entry added to DECISIONS.md; decision files well named")
+
+
 def manifest_version(cwd: Path | None, commit: str) -> str | None:
     """The plugin's version in the manifest at `commit`, or None when there's no manifest or no version."""
     try:
@@ -286,6 +308,11 @@ def diff_facts(base: str, head: str, cwd: Path | None = None) -> DiffFacts:
             changed = False
         if changed:
             facts.test_changes.append(path)
+    # Decisions: numbered entries added to the old log, and the names of new files.
+    log = git(cwd, "diff", "-U0", "--no-renames", fork, head, "--", OLD_DECISIONS)
+    facts.old_log_entries = len(DECISION_ENTRY.findall(log))
+    added = git(cwd, "diff", "--name-only", "--diff-filter=AR", "-M", fork, head, "--", "decisions/").split()
+    facts.misnamed_decisions = [path for path in added if not DECISION_FILE.match(path)]
     old, new = manifest_version(cwd, fork), manifest_version(cwd, head)
     if old != new:
         facts.version_change = (old or "none", new or "none")
@@ -296,7 +323,8 @@ def run_checks(body: str, base: str, head: str, cwd: Path | None = None, title: 
     text = visible(body)
     facts = diff_facts(base, head, cwd)
     return [check_issue(text), check_sections(text), check_default(text),
-            check_size(text, facts), check_tests(text, facts), check_release(title, text, facts)]
+            check_size(text, facts), check_tests(text, facts), check_release(title, text, facts),
+            check_decisions(facts)]
 
 
 def summary_table(results: list[Result]) -> str:

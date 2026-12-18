@@ -5,7 +5,7 @@
 - On 2026-12-09 the design moved from reading the part once to **trial and error** (decisions 214–220). The plugin proposes the ways the part could have been made, tests them against the STL, and keeps the one that matches it and reads as designed.
 
 Related documents:
-- Decisions from 169 on: [DECISIONS.md](DECISIONS.md).
+- Decisions 169–250: [DECISIONS.md](DECISIONS.md); later ones, one file each: [decisions/](decisions/README.md).
 - SolidCraft's platform facts and limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 - Progress: [STATUS.md](STATUS.md).
 
@@ -468,8 +468,8 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, 
 
 ## 12. Working rules
 
-- **Read first:** this document, DECISIONS.md, docs/solidcraft-notes.md and STATUS.md.
-- **Log decisions.** Work autonomously (decision 179). Every choice that would otherwise be a question for the user goes into DECISIONS.md, in the pull request that makes it: the choice, the alternatives and why.
+- **Read first:** this document, DECISIONS.md and decisions/, docs/solidcraft-notes.md and STATUS.md.
+- **Log decisions.** Work autonomously (decision 179). Every choice that would otherwise be a question for the user goes into a file of its own in decisions/, in the pull request that makes it: the choice, the alternatives and why.
 - **Issues and pull requests** ([CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md)). Work starts from an issue, which may be large, and lands as small pull requests with detailed descriptions. Agents push their own branches and open issues and pull requests. Only maintainers merge into `master`.
 - **No SolidCraft workarounds** (decision 217). A SolidCraft bug is reproduced, posted (search first, generic wording, no plugin named), and its golden put on hold.
 - **One build or test at a time.**

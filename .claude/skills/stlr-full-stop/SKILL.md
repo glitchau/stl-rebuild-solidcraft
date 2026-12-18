@@ -20,7 +20,7 @@ Nobody is watching. You own the work until each part's pull request is ready for
 1. **The issue.** Find it, or write it with its plan in parts (`.claude/skills/stlr-file-issue/SKILL.md`). Read DESIGN.md, STATUS.md, the decisions since your last session, and the issue's comments.
 2. **The next part.** Take the first part on the list that has no PR and whose needs are met: merged, or in review and safe to stack on. Check the open PRs first: another session may have it.
 3. **The branch.** Make a worktree from `origin/master`, or from the branch of the part below: `git worktree add ../stlr-<branch> -b <branch> <base>`.
-4. **The change.** Make the smallest change that delivers the part, following DESIGN.md's rules. Log each would-be question as a decision in DECISIONS.md.
+4. **The change.** Make the smallest change that delivers the part, following DESIGN.md's rules. Log each would-be question as a decision, one file each in `decisions/`.
 5. **Prove it** with evidence you saw yourself:
    - the unit tests, including one that failed before a bug fix;
    - `./build.sh`;
@@ -32,7 +32,7 @@ Nobody is watching. You own the work until each part's pull request is ready for
 6. **Review it yourself.** Read the whole diff against its base once more, with this list:
    - DESIGN.md §2: no slices; every feature explains faces; alternatives tested, not guessed; both ways; designer conventions; no question without need; key sizes named; the check never loosened; no SolidCraft workarounds; the plugin's tree complete on its own;
    - one thing, within the size budget, no stray files, nothing the part doesn't need. Cut what grew;
-   - DECISIONS.md and STATUS.md moved if the part changes decisions or numbers; the version left alone, with a `Version:` line in the description.
+   - a file in `decisions/` for each decision, and STATUS.md moved if the part changes numbers; the version left alone, with a `Version:` line in the description.
 7. **File it** with `.claude/skills/stlr-file-pr/SKILL.md`, and put its link in the issue's plan.
 8. **Watch it** with `.claude/skills/stlr-babysit-pr/SKILL.md` until the checks pass and no review waits on you.
 9. **Go on.** Return to step 2. Stop when every part is in review or merged, when three parts wait in one stack and no other part is free, or when you are blocked.

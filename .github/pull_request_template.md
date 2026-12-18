@@ -17,7 +17,7 @@ Part of #N (part k of n: <the part's name in the issue>)
 
 ## Decisions
 
-<!-- Each new entry in DECISIONS.md, by number with one line, or "None". -->
+<!-- Each new file in decisions/, by name ("9-p3a.1") with one line, or "None". -->
 
 ## Next
 
