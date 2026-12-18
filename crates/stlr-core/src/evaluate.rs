@@ -573,11 +573,65 @@ pub fn score(program: &Program, mesh: &crate::mesh::Mesh, tolerance: f64) -> Res
 
 /// [`score`] at points already sampled (the STL's points, sampled once for every tree tried).
 pub fn score_at(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64) -> Result<(crate::sample::Comparison, f64), String> {
+    score_with(program, points, stl_volume, tolerance, &mut Prefixes::default())
+}
+
+/// The most prefixes [`Prefixes`] keeps: one byte a point each, so about 2.5 MB at the search's
+/// 2500 points. Past it, prefixes already kept are still used, and no new one is kept.
+const PREFIXES_KEPT: usize = 1000;
+
+/// The tester's answer at each test point after the first steps of the Programs scored so far,
+/// for one set of points and one tolerance. The search scores many trees that begin alike (the
+/// base and the shell, whose walls cost 26 directions of marching at each point), so each tree
+/// starts from the longest beginning met before and tests only its own later steps.
+///
+/// A step's answer at a point depends only on the answer before it, the step and the point, and
+/// a step is made from its feature and the steps before it. So two Programs whose first `k` steps
+/// are the same have the same answers after them, and the scores are the same as without it.
+/// Steps are compared by their full printed form, numbers to the last digit (decision 7-p2a.1).
+#[derive(Default)]
+pub struct Prefixes {
+    /// The points and the tolerance the answers are for (their count, and the tolerance's bits).
+    of: Option<(usize, u64)>,
+    /// Each step met, by its printed form, numbered.
+    steps: HashMap<String, u32>,
+    /// Each prefix, by its steps' numbers, and the answers after it.
+    kept: HashMap<Vec<u32>, Vec<Tri>>,
+}
+
+/// [`score_at`], starting from the longest beginning of `program` that `prefixes` holds, and
+/// keeping the beginnings it meets.
+pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64, prefixes: &mut Prefixes) -> Result<(crate::sample::Comparison, f64), String> {
     use crate::sample::{self, Held};
     let tester = Tester::new(program, 0.5 * tolerance)?;
-    let held: Vec<Option<Held>> = points
+    let of = Some((points.len(), tolerance.to_bits()));
+    if prefixes.of != of {
+        *prefixes = Prefixes { of, ..Prefixes::default() };
+    }
+    let ids: Vec<u32> = tester
+        .steps
         .iter()
-        .map(|p| match tester.classify(p.p) {
+        .map(|s| {
+            let next = prefixes.steps.len() as u32;
+            *prefixes.steps.entry(format!("{s:?}")).or_insert(next)
+        })
+        .collect();
+    // The longest prefix kept: its answers, and the first step still to apply.
+    let (mut state, start) = match (1..=ids.len()).rev().find(|&k| prefixes.kept.contains_key(&ids[..k])) {
+        Some(k) => (prefixes.kept[&ids[..k]].clone(), k),
+        None => (vec![Tri::Out; points.len()], 0),
+    };
+    for k in start..ids.len() {
+        for (s, p) in state.iter_mut().zip(points) {
+            *s = tester.apply(*s, k, p.p);
+        }
+        if prefixes.kept.len() < PREFIXES_KEPT {
+            prefixes.kept.insert(ids[..=k].to_vec(), state.clone());
+        }
+    }
+    let held: Vec<Option<Held>> = state
+        .iter()
+        .map(|t| match t {
             Tri::In => Some(Held::Inside),
             Tri::Out => Some(Held::Outside),
             Tri::Unknown => None,
@@ -866,5 +920,30 @@ mod tests {
         assert_eq!(t.classify([0.0, 0.0, 0.5]), Tri::In, "floor");
         assert_eq!(t.classify([19.5, 0.0, 2.5]), Tri::In, "side wall");
         assert_eq!(t.classify([0.0, 0.0, 4.5]), Tri::Out, "under the opening");
+    }
+
+    #[test]
+    fn trees_that_begin_alike_score_the_same_from_the_answers_kept() {
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([-20.0, -10.0, 0.0], [20.0, 10.0, 5.0]), 1e-9);
+        let (pts, volume) = (crate::sample::points(&mesh, 0.05, 300, 200, 1e7), mesh.stats().volume.abs());
+        let hole = |x: f64| Hole { at: vec![[x, 0.0, 5.0]], direction: Some([0.0, 0.0, -1.0]), diameter: 4.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, pattern: None, plane: None, face: None };
+        let shelled = || {
+            let mut p = plate();
+            p.features.push(feat("Shell", Op::Shell(crate::program::Shelled { faces: vec![[0.0, 0.0, 5.0]], thickness: 1.0.into() })));
+            p
+        };
+        let with_hole = |x: f64| {
+            let mut p = shelled();
+            p.features.push(feat("Hole", Op::Hole(hole(x))));
+            p
+        };
+        let mut prefixes = Prefixes::default();
+        // Three steps kept, then one more for the second hole; the shell alone is a prefix kept.
+        for (program, kept) in [(with_hole(-10.0), 3), (with_hole(10.0), 4), (shelled(), 4), (plate(), 4)] {
+            let fresh = score_at(&program, &pts, volume, 0.05).unwrap();
+            let reused = score_with(&program, &pts, volume, 0.05, &mut prefixes).unwrap();
+            assert_eq!(fresh, reused);
+            assert_eq!(prefixes.kept.len(), kept);
+        }
     }
 }
