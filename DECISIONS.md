@@ -682,6 +682,14 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
 
+240. **T3, part 6: a rib flush with the face it stands on is a rib, and a short arc goes the short way (plugin 0.25.0).** *(2026-12-17)*
+    - **Why:** the golden end cap has twelve grip ribs round its flange. Only the eight off the world axes were found as ribs; the four at 0°, 90°, 180° and 270° were missed. Two things went wrong with those four.
+    - **A prism's own bottom lies wholly inside its profile** (`wholly_within` in `extrude.rs`). The ribs stand flush with the flange's underside, one large face. Whether a face was a prism's bottom was judged by one point: the middle of its largest triangle. On the end cap that point lay under the rib at 0°, so the whole underside counted as that rib's own bottom, and the rib was read as a solid of its own, not one standing on the part. Now a bottom must lie wholly inside the profile for the boss-or-solid choice. The faces a prism explains are found as before.
+      - *Else:* use the stricter test for the faces a prism explains too. Tried: it changed many other candidates, and the end cap's tree took a tilted extrude for its base (7.8% off, from 3.2%).
+    - **The way round an arc is judged by the run's points between its ends** (`trace_loop`). A run's points at an arc's own ends are fitted a micron or so off the corners, which can put them on the long way round. On the rib at 0° both ends did, against its one middle point, and the rib's inner end became an arc of nearly the whole circle.
+    - **The end cap, offline:** its twelve ribs are one boss and a circular pattern of 12, and its tree has 10 features, from 16; its surface off goes from 3.18% to 2.29%.
+    - **The flange's underside is left a gap** (1115 mm²). The misread rib used to claim it. The revolve and the ribs make it together, and no one feature does.
+
 244. **The face model does less repeated work; its output is unchanged (issue #11, part 1).** *(2026-12-17)*
     - **Why:** `analyse` stopped at the plugin's 30 s of guest time on the golden threaded rod, and the bulkhead fitting and sensor lid were near it. Profiled natively, the face model took 11.5 of the sensor lid's 14.6 s and 37 of the threaded rod's 37 s. Most of that was the same test done again.
     - **`swallow` tests each neighbouring face once.** It tested whether a bigger neighbour was trusted once for every triangle beside a small face, and each test is a pass over the neighbour's vertices. Faces found trusted are remembered, since here a face only grows and stays trusted. On the threaded rod this took 6.2 s; it now takes 0.01 s.
