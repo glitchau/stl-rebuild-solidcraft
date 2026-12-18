@@ -16,9 +16,9 @@ A pull request here is one part of one issue. It is small, and its description i
   - it does one thing;
   - no `target/`, `dist/`, `out/`, `golden/out/`, STLs, logs or scratch files;
   - no reformatting of lines it doesn't change (never run `cargo fmt`).
-- Check the size. Aim for about 300 changed lines of code and tests. 500 is the limit. Files a tool writes don't count: `golden/reports/` and `Cargo.lock`. Over 500, split the part and update the issue's plan. Only when it truly can't be split, say why on a `Large because:` line.
+- Check the size. Aim for about 300 changed lines of code and tests. 500 is the limit. `Cargo.lock` doesn't count. `golden/reports/` is never in an ordinary PR: only a release PR commits it. Over 500, split the part and update the issue's plan. Only when it truly can't be split, say why on a `Large because:` line.
 - `./build.sh` passed on this commit.
-- `python -I tools/pr_check.py --body <body file>` passes. It runs the same checks as GitHub, against `origin/master` (`--base <branch>` for a stacked part).
+- `python -I tools/pr_check.py --body <body file> --title "<title>"` passes. It runs the same checks as GitHub, against `origin/master` (`--base <branch>` for a stacked part).
 
 ## Branches
 
@@ -61,9 +61,10 @@ The description is detailed. A reviewer should understand the change before open
   - for a refactor: the evidence that nothing changed, such as identical golden results;
   - the user board when the part aims at the user's STLs, or ends a milestone, as summaries only;
   - what you didn't run, and why.
-- **Decisions:** each new entry in DECISIONS.md, by number with one line, or "None". Put first the choice the maintainer is most likely to overturn.
+- **Decisions:** each new file in `decisions/`, by name with one line, or "None". Put first the choice the maintainer is most likely to overturn.
 - **Next:** what the next part of the issue does, or "Last part".
-- **`Changes a default: no`**, or `Changes a default: yes — <what>`. A default is a value an entry's user meets without choosing it: the tolerance, `legacy_routes`, the fuel or an option's value. A changed result is not a changed default.
+- **`Changes a default: no`**, or `Changes a default: yes — <what>`. A default is a value an entry's user meets without choosing it: the tolerance, `legacy_routes`, the fuel or an option's value.
+- **`Version: minor`**, `patch` or `none`: what the next release does with the plugin's version. The PR itself never changes `version` in `stl-rebuild/plugin.json`; only a release PR, titled `Release 0.N.M`, does. A changed result is not a changed default.
 - **`Test change: <reason>`**, when the diff changes or deletes a line of an existing test, a plugin test case in `stl-rebuild/tests/`, a gate's target or `golden/holds.json`. Say why the old line was wrong, or which SolidCraft issue a new hold waits for. New tests need no line.
 - **`Large because: <reason>`**, only when the PR is over the limit and can't be split.
 

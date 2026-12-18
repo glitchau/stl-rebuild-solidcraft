@@ -37,7 +37,7 @@ pub struct SharpModel {
     pub corner_patch: Vec<bool>,
     /// Rounds no blend explains (decision 190): out of the sharp model, and gaps in the tree.
     pub unsized_round: Vec<bool>,
-    /// Slivers (decision 249): faces narrower than the tolerance, which other exporters' meshes
+    /// Slivers (decision 6-p9.1): faces narrower than the tolerance, which other exporters' meshes
     /// leave along edges. Out of the loops, as corner patches are, so they never break one.
     pub sliver: Vec<bool>,
     /// Each face's loops with the blends taken out (empty for a blend).

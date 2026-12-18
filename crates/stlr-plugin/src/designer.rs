@@ -219,7 +219,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             not_made.push((feature.id.clone(), faces, "there is no body to make it on".to_string()));
             continue;
         };
-        let joins = matches!(&feature.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. });
+        let joins = matches!(&feature.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Join);
         let outcome = if joins && bodies.len() > 1 {
             let declared = program.parameters.clone();
             let out = builder::run_on(&mut built, &bodies, feature.clone(), declared).map_err(PluginError::Unsupported)?;
@@ -234,7 +234,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             }
             out
         } else {
-            make(&mut built, &on, feature, &program, &mut notes)?
+            whole_body_kept(&mut built, &on, feature, &program, &mut notes)?
         };
         match outcome {
             Outcome::Made(done) => {
@@ -348,7 +348,7 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64) -> Result<()
 
 /// Whether `f` makes the body (the first feature).
 fn first_makes(f: &Feature) -> bool {
-    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. })
+    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. }) || matches!(&f.op, Op::Loft(l) if l.operation == Operation::New)
 }
 
 /// A made SolidCraft feature's kind, for the reply: a cut extrude is a cut, a patterned hole's
@@ -366,11 +366,38 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Mirror(_) => "mirror",
         Op::Shell(_) => "shell",
         Op::Draft(_) => "draft",
+        Op::Loft(_) => "loft",
     }
 }
 
 /// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried edge by
 /// edge (the edges that take it are kept, as one feature each).
+/// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
+/// mount: its slot cut, decision 241) is undone and left out, as SolidCraft's refusals are.
+fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
+    let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Cut);
+    if !cuts || body.is_empty() {
+        return make(built, body, feature, program, notes);
+    }
+    let before = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let mark = built.mark();
+    let outcome = make(built, body, feature, program, notes)?;
+    if !matches!(outcome, Outcome::Made(_)) {
+        features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
+        return Ok(outcome);
+    }
+    let measured = features::step("inspect.measure", json!({})).map_err(PluginError::Unsupported)?;
+    let alive = measured["bodies"].as_array().is_some_and(|v| v.iter().any(|b| b["name"].as_str().or(b["body"].as_str()) == Some(body)));
+    if alive {
+        features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
+        return Ok(outcome);
+    }
+    // Back to before the cut (`forget` would only drop the checkpoint).
+    features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
+    built.restore(mark);
+    Ok(Outcome::Refused("it would take the whole body away".to_string()))
+}
+
 fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
     let declared = program.parameters.clone();
     let outcome = builder::run(built, body, feature.clone(), declared.clone()).map_err(PluginError::Unsupported)?;

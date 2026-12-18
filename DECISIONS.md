@@ -2,6 +2,8 @@
 
 Every design decision, numbered, with what was chosen, the alternatives (*Else:*) and why. The design these decisions serve is [DESIGN.md](DESIGN.md).
 
+**This file holds decisions 169 to 250 and takes no new entries.** From issue #54 on, each decision is a file of its own in [decisions/](decisions/README.md), named by the issue and part that make it (decision 54-p2.1).
+
 **Decisions 1 to 168 belonged to the slice-based design, retired on 2026-12-08 (decision 169).** They are not in this file and are not to be followed. They stay in git history at the tag `legacy-slice-design`, where code comments citing them can be looked up. The platform facts learned under them that still hold are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## The redesign (2026-12-08)
@@ -681,10 +683,61 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Only a ring with material in it:** the middle between its circles, at the middle of the span, must be inside the part.
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
-249. **T3, part 9: a face narrower than the tolerance never breaks a loop (plugin 0.30.0).** *(2026-12-18)*
-    - **Why:** DESIGN.md §4.1 lists what the face model needs for other exporters' meshes. Two of its items are already in place: a triangle joins a face only when its three corners lie on the face's surface (`Ctx::on`), and each curved face is refitted by the simplest surface that fits all its vertices (`simplify`). The third was not: a sliver face sat in its neighbours' loops like any other face, and a run along it could break an extrude's profile.
-    - **The rule:** in the sharp model, a face whose width (twice its area over its boundary's length) is under the tolerance is a sliver. It is set aside as corner patches are: out of the loops (its neighbours' runs along it go, and the runs either side join), and not kept. The sharp model takes the tolerance for this.
-    - **Measured:** the `faces` example's `--slivers TOL` lists such faces. On the user board at 0.05 mm, 66 faces were slivers before, nearly all on two parts: 50 on the Dyson wall mount (1.4 mm² in all) and 10 on Nut3. The rest had 3 or fewer. The earlier face-model work (decisions 210–216) had already taken most of them out.
-      - *Else:* handing each sliver's triangles to a neighbour. A sliver at a corner lies on none of them within ε, and the loops are what the recognisers read.
-    - **The fourth item,** the same faces natively and in the plugin (decision 204), stays open.
-    - **Result:** no golden's tree, choice or fit changed (gates G3 99, G4 93, G7 100; offline mean 4.41%, 91 fit), and no board part's route or shares (the five with slivers included; the Dyson wall mount's designer tree explains none of the part either way). The rule meets T3's measure for the user's STLs without a cost there.
+
+240. **T3, part 6: a rib flush with the face it stands on is a rib, and a short arc goes the short way (plugin 0.25.0).** *(2026-12-17)*
+    - **Why:** the golden end cap has twelve grip ribs round its flange. Only the eight off the world axes were found as ribs; the four at 0°, 90°, 180° and 270° were missed. Two things went wrong with those four.
+    - **A prism's own bottom lies wholly inside its profile** (`wholly_within` in `extrude.rs`). The ribs stand flush with the flange's underside, one large face. Whether a face was a prism's bottom was judged by one point: the middle of its largest triangle. On the end cap that point lay under the rib at 0°, so the whole underside counted as that rib's own bottom, and the rib was read as a solid of its own, not one standing on the part. Now a bottom must lie wholly inside the profile for the boss-or-solid choice. The faces a prism explains are found as before.
+      - *Else:* use the stricter test for the faces a prism explains too. Tried: it changed many other candidates, and the end cap's tree took a tilted extrude for its base (7.8% off, from 3.2%).
+    - **The way round an arc is judged by the run's points between its ends** (`trace_loop`). A run's points at an arc's own ends are fitted a micron or so off the corners, which can put them on the long way round. On the rib at 0° both ends did, against its one middle point, and the rib's inner end became an arc of nearly the whole circle.
+    - **The end cap, offline:** its twelve ribs are one boss and a circular pattern of 12, and its tree has 10 features, from 16; its surface off goes from 3.18% to 2.29%.
+    - **The flange's underside is left a gap** (1115 mm²). The misread rib used to claim it. The revolve and the ribs make it together, and no one feature does.
+
+241. **T3, part 7: a region fit — two plane faces facing each other across empty space are a slot cut between them (plugin 0.26.0).** *(2026-12-17)*
+    - **Why:** the golden net cup's twelve wall slots were gaps, 8.9% of its surface off. Each slot is a rectangle sketched in a radial plane and cut 2 mm either side of it, through the cup's conical wall. Its two sides are planes facing each other; nothing runs along the cut but its two short ends. The extrude recogniser traces a profile from walls along the cut, so it never proposed the slot.
+    - **The rule** (`region::fits`, run after every other recogniser, on the faces none of their candidates explains): two unexplained plane faces with opposite outward normals, each in front of the other, with one outline (areas within 20%, each one's middle inside the other's) and empty space between them, are one cut along their normal from one to the other. Each face takes part in one such pair at most.
+    - **Its profile is a rectangle round the outline, as a slot is drawn,** not the outline itself. Square to the slot's own ends, where plane faces beside it run along the cut; else the smallest rectangle. Where the outline runs along a curved wall, the rectangle passes just outside it, in empty space.
+      - *Else:* the outline's convex hull. It fits as well, but draws 20 short lines for a rectangle.
+      - *Else:* always the smallest rectangle. On the net cup it leans with the wall, clips the wall's corners at the slot's ends (0.43% off) and is not how the slot was drawn.
+    - **Only planes facing each other, as a first region fit.** Part 7 of #6 names other regions: one extrude along a found direction, one revolve about a found axis. They come as later parts, with a golden each.
+    - **Not yet:** the twelve slots are twelve cuts (opposite pairs share a sketch), not one cut and a circular pattern.
+    - Versioned 0.26.0 because #34, in review, holds 0.25.0 and decision 240.
+    - **A cut that would take the whole body away is left out** (the user's Dyson wall mount: the slot between its two plates, read before the plates' base, held all of a small first extrude). SolidCraft then removes the body, and the run ended on the next feature that named it. The designer build now takes a checkpoint before each cut and goes back to it when no body of that name is left, as a refused feature is left out. Plugin case `build-cut-takes-whole-body`.
+
+242. **T3, part 7b: equal cuts round an axis are one cut and a circular pattern (plugin 0.27.0).** *(2026-12-17)*
+    - **As decision 235 does for branches:** a cut, and every other cut that is it turned about one axis (the base revolve's, then the axis finder's), evenly round a full turn, become one cut and a circular pattern. Three or more: two equal cuts are drawn in one sketch where they can be (decision 189).
+    - **Found before equal prisms are paired.** Otherwise two opposite cuts, which share a normal, are paired into one sketch first, and the ring loses them. The golden net cup's twelve wall slots became ten cuts that way.
+    - **A cut is the same either way round.** The region fit (decision 241) takes a slot's normal from whichever of its two faces comes first, so equal slots can point opposite ways. A cut that is not the seed turned is also tried seen from its other side (`flipped`): its frame's normal and y turned round, its levels and profile mirrored to match.
+    - **The golden net cup:** its twelve wall slots are one cut and a pattern of 12, as the original's are (its six floor slots already were one cut and a pattern of 6). Its tree has 7 features, from 14 (the original has 8), and still fits its STL exactly offline.
+
+244. **The face model does less repeated work; its output is unchanged (issue #11, part 1).** *(2026-12-17)*
+    - **Why:** `analyse` stopped at the plugin's 30 s of guest time on the golden threaded rod, and the bulkhead fitting and sensor lid were near it. Profiled natively, the face model took 11.5 of the sensor lid's 14.6 s and 37 of the threaded rod's 37 s. Most of that was the same test done again.
+    - **`swallow` tests each neighbouring face once.** It tested whether a bigger neighbour was trusted once for every triangle beside a small face, and each test is a pass over the neighbour's vertices. Faces found trusted are remembered, since here a face only grows and stays trusted. On the threaded rod this took 6.2 s; it now takes 0.01 s.
+    - **`merge` finds each face's vertices once,** where it found them again for every pair a face is in.
+    - **`merge` remembers the pairs it found not to be one surface,** by a 64-bit fingerprint of both faces' surfaces, bit for bit, and their triangles. A later `merge` skips a pair whose faces are unchanged. The third pass on the threaded rod went from 4.4 s to 0.02 s. A fingerprint collision would skip one pair's test; with a few thousand pairs that is about a chance in 10¹².
+    - **Near copies of a known axis are tried once.** Axes parallel within about 0.6° and within 10 ε of each other beside the facets being fitted refine to the same surface.
+      - *Else:* looser (about 2.6° and 50 ε). It saved nothing more on the threaded rod, whose thread's axes are further apart.
+    - **Result:** all 110 goldens give the same tree, program for program, and the total native time is 18% less. In SolidCraft, `analyse` takes 17 s on the bulkhead fitting (was 30 s) and 20 s on the sensor lid (was 24 s).
+    - **Not yet:** the threaded rod still stops at 30 s. Its thread's faces are fitted as hundreds of tilted cones, and `merge` tries a refit on each of about 2,600 such pairs, twice. Reading a thread as a thread is T6 (#9).
+250. **#11, part 2: a refit through two faces is tried only when the smaller lies near the bigger one's surface (no output change).** *(2026-12-18)*
+    - **Why:** after part 1 (#38) the golden threaded rod's `analyse` still stopped at the plugin's 30 s. Its thread is fitted as about 900 tilted cylinders and 230 cones, and `merge` tried a refit on every adjacent pair that didn't already lie on one surface: 5,642 refits, 3.2 s of its 11 s natively.
+    - **Measured:** the refits that joined two faces had the smaller face's farthest vertex within 5.7 ε of the bigger face's surface (27 on the rod, 5 on the golden funnel, at 0 ε). Of the 5,615 that failed on the rod, 3,601 had it beyond 50 ε; on the sensor lid 115 of 229, and on the bulkhead fitting 75 of 235, beyond 100 ε.
+    - **The rule:** a refit through both is tried only when every vertex of the smaller face is within 100 ε of the bigger face's surface. Both together fit about the bigger one, so a refit can't take in points that far off it.
+      - *Else:* not refitting turned faces whose axes are more than 10° apart. On the rod that held (joined faces were 5.8° apart at most), but on the golden funnel small cone pieces with axes 20° and more out were joined to its cone by a refit. Without them the funnel lost its revolve (0% → 86% off offline).
+    - **Not yet:** reading the thread as a thread (T6, #9), which would leave its faces whole.
+
+243. **The final check's volume share uses 8,000 points, and a closed mesh's point budget bounds its columns (issue #10; plugin 0.27.1).** *(2026-12-17)*
+    - **Why:** the volume that the STL and the solid don't share was measured with about 1,000 points on a grid through the STL's box. On a part that fills little of its box, few land in the material, and the share moved by several percent when the points moved. The golden funnel-spoked's offline share went from 0.8% to 2.5% when the grid changed, with the same tree, and in SolidCraft the routes then won.
+    - **Measured on the funnel's tree,** shifting the points four ways: at 1,000 points its volume share ranged 0.0–2.5%, at 4,000 0.0–1.8%, at 16,000 0.3–1.1%.
+    - **The final check** (`both_ways` in the plugin), which keeps the designer tree or the routes, now samples 8,000 volume points. SolidCraft classifies them against the rebuilt body, and the STL's side is labelled a column at a time, so they cost little guest time.
+    - **The tester's own points stay at 1,000.** It scores every tree it builds; at 4,000 points the golden hub's analysis took 22% longer (18.6 s against 15.2 s natively), and #11 already has parts near the 30 s guest limit.
+      - *Else:* 4,000 points everywhere. It would also steady the tester's choices, at that cost.
+    - **A closed mesh's budget bounds columns, not points.** The budget (1.5e8 point-facet passes) was written for a winding number per point; on a closed mesh one pass labels a whole column, about the cube root of the points. Without this, 8,000 points would have been cut to 4,285 on a 35,000-facet STL. The tester's 1,000 points are unchanged on every golden.
+    - **Result:** the golden funnel-spoked keeps its designer tree again (3 revolves, 2 patterns and a chamfer, against the routes' outline trim and bridge); G1, G3 and G4 now pass on it. No other golden changed its tree or route. On the user's 13 parts every route stayed the same; HYDRO_6_1's volume share went from 4.9% to 4.0%, and the final check took about 5% longer.
+
+245. **A sketch whose level was only typed off its face still picks the face (issue #13, part 1).** *(2026-12-17)*
+    - **Why:** the golden boss-on-slope's rebuild had a sheet of no thickness. Its boss's level along the slope's normal, 37.9473, was typed to 37.95 (decision 226), and the face pick was moved onto that plane with it, 2.7 µm off the slope. The builder found no face there and sketched on the plane, so the boss floated over the slope as a second shell, its bottom disc a sheet 6 mm from the STL. The two-sided check cannot see a sheet, and both pipelines scored 0% off.
+    - **The pick stays on the face** when typing the level moved it by no more than typing may move a size (`move_tol`, half the tolerance). The builder then sketches on the face, so what the sketch adds or cuts starts on the body.
+    - **A pick farther off still moves onto the plane:** such a sketch is meant to be on a plane of its own.
+      - *Else:* leave the level untyped when it lies on a face. The Program would then show 37.9473 where a person types 37.95, and the face is where the person sketched anyway.
+    - **Result:** boss-on-slope's boss is sketched on the slope and joins it: one shell, 7 plane faces where there were 8, 0.012 mm off at most where it was 6 mm, within tolerance and a match. No other golden and none of the user's 13 parts changed.
+    - **Not yet:** the plugin's choice between the designer tree and the routes still can't see a sheet (#13's second part).
