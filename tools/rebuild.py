@@ -23,7 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.67.0", "cli", "solidcraft-cli-0.67.0-windows-x64", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.67.1", "cli", "solidcraft-cli-0.67.1-windows-x64", "solidcraft-cli.exe"
 )
 
 
