@@ -55,7 +55,8 @@ By default, `build.sh` uses the CLI at `../solidcraft-0.57.0/cli/`. Set `SOLIDCR
 | Path | What's there |
 |---|---|
 | `DESIGN.md` | The design, its rules and its milestones. Read it first. |
-| `DECISIONS.md` | Every design decision from 169 on, with the reason. Decisions 1–168 belong to the retired design: see the git tag `legacy-slice-design`. |
+| `DECISIONS.md` | Design decisions 169–250, with the reason. Decisions 1–168 belong to the retired design: see the git tag `legacy-slice-design`. |
+| `decisions/` | Every later design decision, one file each, named by the issue and part that made it. |
 | `STATUS.md` | Where the work stands. |
 | `docs/solidcraft-notes.md` | What a SolidCraft command plugin can and can't do. |
 | `crates/stlr-core` | The analysis, in plain Rust with no SolidCraft dependency: STL reading, the face model (faces on planes, cylinders, cones, spheres and tori), blend recognition, the Program (the feature tree as data), snapping, and the deviation check. |

@@ -1,4 +1,4 @@
-//! The beam search (T4 part 1, #7; DESIGN.md §4.6, decision 251): trees chosen by how well they
+//! The beam search (T4 part 1, #7; DESIGN.md §4.6, decision 7-p1.1): trees chosen by how well they
 //! fit, not by the faces they explain. `assemble` does not use it yet.
 //!
 //! The search starts where the greedy cover does: each of the bases that explain the most, alone
