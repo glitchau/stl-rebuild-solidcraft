@@ -47,6 +47,11 @@ impl Stats {
 impl Mesh {
     /// Weld corners closer than `rel_tol` times the box diagonal (CAD exports share exact
     /// coordinates, so a tiny tolerance only merges float noise).
+    /// The same triangles on moved vertices, with nothing cached from this mesh.
+    pub fn moved(&self, vertices: Vec<V3>) -> Mesh {
+        Mesh { vertices, triangles: self.triangles.clone(), dropped_degenerate: self.dropped_degenerate, weld: self.weld, ..Mesh::default() }
+    }
+
     pub fn weld(soup: &Soup, rel_tol: f64) -> Mesh {
         let Some((lo, hi)) = geom::bounds(soup.triangles.iter().flatten().copied()) else {
             return Mesh::default();

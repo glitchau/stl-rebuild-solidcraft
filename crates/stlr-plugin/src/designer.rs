@@ -366,6 +366,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Mirror(_) => "mirror",
         Op::Shell(_) => "shell",
         Op::Draft(_) => "draft",
+        Op::Thread(_) => "thread",
     }
 }
 

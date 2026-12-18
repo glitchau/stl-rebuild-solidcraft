@@ -31,6 +31,8 @@ pub struct Thread {
     pub end: f64,
     /// The ISO metric size it matches, as `M24x1.5`, when one does.
     pub designation: Option<String>,
+    /// Its nominal diameter: the ISO size's, else the major diameter read (mm).
+    pub diameter: f64,
     /// The share of the radii's spread the helical phase leaves unexplained: near 0 for a thread.
     pub residual: f64,
     /// The triangles of its flanks.
@@ -226,6 +228,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         facing += a * geom::dot(n, radial).signum();
     }
     let internal = facing < 0.0;
+    let iso = designation(major, minor, pitch);
     Some(Thread {
         origin,
         dir: d,
@@ -236,7 +239,8 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         minor,
         start,
         end,
-        designation: designation(major, minor, pitch),
+        designation: iso.as_ref().map(|i| i.1.clone()),
+        diameter: iso.map_or(major, |i| i.0),
         residual,
         triangles: flank,
     })
@@ -319,6 +323,49 @@ fn pieces(mesh: &Mesh, tris: &[u32]) -> Vec<(Vec<u32>, Vec<u32>)> {
     out
 }
 
+impl Thread {
+    /// The size as SolidCraft's thread service reads it: the ISO designation, else a custom
+    /// 60-degree thread of the diameter and pitch read.
+    pub fn spec(&self) -> String {
+        self.designation.clone().unwrap_or_else(|| format!("Custom {}x{}x60", trim(self.diameter), trim(self.pitch)))
+    }
+
+    /// Height along `dir` and distance from the axis of `p`.
+    fn polar(&self, p: V3) -> (f64, f64) {
+        let q = geom::sub(p, self.origin);
+        let z = geom::dot(q, self.dir);
+        (z, geom::norm(geom::sub(q, geom::scale(self.dir, z))))
+    }
+
+    /// Whether `p` lies where the thread's teeth or grooves may be: from its root to its crest
+    /// and a little past (`near`), over its length and a pitch past either end, where a runout
+    /// may end it.
+    pub fn holds(&self, p: V3, near: f64) -> bool {
+        let (z, r) = self.polar(p);
+        let depth = 0.7 * self.pitch;
+        z > self.start - self.pitch && z < self.end + self.pitch && r > 0.5 * self.minor.min(self.diameter - 2.0 * depth) - near && r < 0.5 * self.major.max(self.diameter) + near
+    }
+}
+
+/// `mesh` with each thread's teeth and grooves pressed onto its nominal cylinder: every vertex
+/// in the thread's band moved straight out from (or in to) the axis to the nominal radius, so
+/// the face model sees the plain shaft or hole a thread is cut into. A thread's surface has one
+/// radius over each height and angle, so the triangles keep their order on the cylinder.
+pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
+    let mut vertices = mesh.vertices.clone();
+    for t in threads {
+        let near = tol.max(0.05 * t.pitch);
+        for v in &mut vertices {
+            let (z, r) = t.polar(*v);
+            if r > 1e-9 && z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near {
+                let foot = geom::add(t.origin, geom::scale(t.dir, z));
+                *v = geom::add(foot, geom::scale(geom::sub(*v, foot), 0.5 * t.diameter / r));
+            }
+        }
+    }
+    mesh.moved(vertices)
+}
+
 /// Where a vertex's phase falls, as a bin.
 fn bin(p: &Polar, pitch: f64, right: bool) -> usize {
     let turn = p.theta / std::f64::consts::TAU;
@@ -384,12 +431,12 @@ fn residual(polar: &[Polar], pitch: f64, right: bool) -> f64 {
 /// The ISO metric size whose nominal diameter lies between the thread's minor and major
 /// diameters (a little past the major, where a crest is cut short) and nearest its major, with
 /// this pitch.
-fn designation(major: f64, minor: f64, pitch: f64) -> Option<String> {
+fn designation(major: f64, minor: f64, pitch: f64) -> Option<(f64, String)> {
     ISO.iter()
         .filter(|(_, ps)| ps.iter().any(|p| (p - pitch).abs() < 1e-3 * pitch))
         .filter(|(dn, _)| *dn > minor && *dn < major + 0.25 * pitch)
         .min_by(|a, b| (a.0 - major).abs().total_cmp(&(b.0 - major).abs()))
-        .map(|(dn, _)| format!("M{}x{}", trim(*dn), trim(pitch)))
+        .map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), trim(pitch))))
 }
 
 fn trim(v: f64) -> String {
@@ -497,5 +544,29 @@ mod tests {
         let mut sizes: Vec<String> = along(&mesh(&soup), [0.0, 0.0, 1.0], 0.05).into_iter().filter_map(|t| t.designation).collect();
         sizes.sort();
         assert_eq!(sizes, ["M6x1", "M8x1.25"]);
+    }
+
+    #[test]
+    fn a_thread_pressed_to_its_nominal_cylinder_leaves_a_plain_shaft() {
+        let mesh = mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false));
+        let found = threads(&mesh, 0.05);
+        let plain = nominal(&mesh, &found, 0.05);
+        let off = plain.vertices.iter().filter(|v| v[0].hypot(v[1]) > 1e-9).map(|v| (v[0].hypot(v[1]) - 5.0).abs()).fold(0.0, f64::max);
+        // Within the axis's own fit (a few ten-thousandths of a millimetre).
+        assert!(off < 1e-3, "{off}");
+        assert!(threads(&plain, 0.05).is_empty());
+    }
+
+    #[test]
+    fn a_threaded_rod_is_a_cylinder_and_a_thread() {
+        let (tree, _, _) = crate::assemble::tree(&mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false)), 0.05, u64::MAX, "Rod");
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds.last(), Some(&"thread"));
+        let Some(crate::program::Op::Thread(t)) = tree.program.features.last().map(|f| &f.op) else { panic!("{:?}", tree.program.features) };
+        assert_eq!(t.size, "M10x1.5");
+        assert!((t.length - 20.0).abs() < 0.1 && !t.left, "{t:?}");
+        assert!(tree.program.check().is_ok(), "{:?}", tree.program.check());
+        // The shaft first (a 72-sided test mesh reads as a prism with a chamfer or two).
+        assert_eq!(kinds.first(), Some(&"extrude"), "{kinds:?}");
     }
 }
