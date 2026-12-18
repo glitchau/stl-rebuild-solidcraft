@@ -43,6 +43,18 @@ fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
     inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
 }
 
+/// Whether face `f` lies wholly inside `lp` seen along the frame: every vertex inside it or on its
+/// edge (within `tol`). A prism's own bottom does; a larger face it stands flush with does not
+/// (decision 240).
+fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> bool {
+    part.verts.get(f as usize).is_some_and(|vs| {
+        vs.iter().all(|p| {
+            let q = frame.to2(*p);
+            lp.contains(q) || lp.boundary_distance(q) <= tol
+        })
+    })
+}
+
 /// The runs of `l` (a loop of the cap at level `cap`) to trace in `frame` at level `at`, the walls
 /// they lie on, and the lean those walls share (radians; 0 for walls along the frame's normal):
 /// `None` when a run's face is not a wall or the walls lean by different angles. `keep(kind)`:
@@ -194,8 +206,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         // A rib or spoke spanning between walls of the part joins it there, even where it stands
         // on nothing (a spoke flush with the part's bottom, between two rings).
         let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
-        let spans_walls = stood.is_empty() && bottoms.is_empty() && !met.is_empty();
-        let boss = (!stood.is_empty() && bottoms.is_empty()) || spans_walls;
+        // Its own bottom lies wholly inside its profile: a larger face it is flush with (a rib
+        // flush with the flange it stands on) doesn't make it a solid of its own (decision 240).
+        let own_bottom = bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
+        let spans_walls = stood.is_empty() && !own_bottom && !met.is_empty();
+        let boss = (!stood.is_empty() && !own_bottom) || spans_walls;
         let stood = if spans_walls { met } else { stood };
         let (sketch, to, face_point) = if spans_walls {
             (he, h, None)
