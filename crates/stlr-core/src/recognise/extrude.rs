@@ -416,6 +416,95 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
     })
 }
 
+/// Cuts through a curved wall (decision 9-p3c.1): a window in a turned body's wall. An inner loop
+/// of convex runs on a cylinder or cone, whose walls are planes that all contain one direction
+/// `d` and that make an inner loop on another face too (the wall's other side), is a cut along
+/// `d`. Its walls have no cap square to `d`, so [`along`] never sees it, and `d` is no plane's
+/// normal or cylinder's axis, so it is not among the directions. The sketch is on a plane square
+/// to `d` where the walls reach furthest out, and the cut goes in to a little past where they
+/// end.
+pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let mut out = Vec::new();
+    let mut seen: Vec<Vec<u32>> = Vec::new();
+    for c in 0..part.model.faces.len() as u32 {
+        if !part.sharp.kept(c) {
+            continue;
+        }
+        let (o, axis) = match part.surface(c) {
+            Some(crate::surface::Surface::Cylinder { origin, axis, .. }) => (*origin, *axis),
+            Some(crate::surface::Surface::Cone { apex, axis, .. }) => (*apex, *axis),
+            _ => continue,
+        };
+        let Some(loops) = part.sharp.loops.get(c as usize) else { continue };
+        // Any loop: a curved face's loops are not told apart as outer and inner reliably (a
+        // tube's wall has two rims), and a rim's walls are caps, which no direction lies in.
+        for l in loops.iter().filter(|l| l.edges.iter().all(|e| e.kind == EdgeKind::Convex)) {
+            let mut walls: Vec<u32> = l.edges.iter().map(|e| e.other).collect();
+            walls.sort_unstable();
+            walls.dedup();
+            if walls.len() < 3 || seen.contains(&walls) || walls.iter().any(|&w| w == u32::MAX || !part.sharp.kept(w)) {
+                continue;
+            }
+            // The walls' normals: all planes, all square to one direction.
+            let normals: Option<Vec<V3>> = walls.iter().map(|&w| match part.surface(w) {
+                Some(crate::surface::Surface::Plane { normal, .. }) => Some(*normal),
+                _ => None,
+            }).collect();
+            let Some(normals) = normals else { continue };
+            let Some(d) = normals.iter().flat_map(|a| normals.iter().map(move |b| geom::cross(*a, *b))).filter(|x| geom::norm(*x) > 0.1).find_map(geom::unit) else { continue };
+            if normals.iter().any(|n| geom::dot(*n, d).abs() > super::WALL_SIN) {
+                continue;
+            }
+            // Out of the curved face: away from its axis at the loop.
+            let pts: Vec<V3> = l.edges.iter().flat_map(|e| e.points.iter().copied()).collect();
+            let mid = geom::scale(pts.iter().fold([0.0; 3], |s, p| geom::add(s, *p)), 1.0 / pts.len().max(1) as f64);
+            let w = geom::sub(mid, o);
+            let radial = geom::sub(w, geom::scale(axis, geom::dot(w, axis)));
+            let d = if geom::dot(d, radial) < 0.0 { geom::scale(d, -1.0) } else { d };
+            // Through the wall: the same walls round a hole in another face.
+            let through = (0..part.model.faces.len() as u32).any(|g| {
+                g != c && part.sharp.loops.get(g as usize).is_some_and(|ls| ls.iter().any(|x| {
+                    let mut o: Vec<u32> = x.edges.iter().map(|e| e.other).collect();
+                    o.sort_unstable();
+                    o.dedup();
+                    o == walls
+                }))
+            });
+            if !through {
+                continue;
+            }
+            seen.push(walls.clone());
+            let frame = Frame::along(d);
+            let e = frame.normal;
+            let (lo, hi) = walls.iter().map(|&w| part.sharp_span(w, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+            let Some((rs, _, lean)) = runs(part, &frame, l, &|_| true, &|_| 0.0, hi, hi) else { continue };
+            if lean > 0.0 {
+                continue;
+            }
+            let Some(profile) = trace_loop(&rs, tol, reach(part)) else { continue };
+            // The sketch on the plane where the walls reach furthest out; the cut along -e, to a
+            // little past their inner end.
+            let (sketch, inward) = if geom::dot(e, d) > 0.0 { (hi, -1.0) } else { (lo, 1.0) };
+            let end = if inward < 0.0 { lo } else { hi };
+            let spans: Vec<WallSpan> = walls.iter().map(|&w| {
+                let (a, b) = part.sharp_span(w, e);
+                WallSpan { face: w, dir: e, lo: a, hi: b }
+            }).collect();
+            out.push(Candidate {
+                kind: Kind::Through,
+                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * 0.5 * past(part)), towards: inward, adds: false, face_point: None, taper: 0.0 }),
+                faces: Vec::new(),
+                walls: spans,
+                needs: Vec::new(),
+                short: Vec::new(),
+                confidence: 1.0,
+            });
+        }
+    }
+    out
+}
+
 /// A convex prism read from its walls (T6, decision 9-p5c.1): the planar walls along `d` that the
 /// whole part lies behind, as a hex nut's six flats are, cut each other into a convex polygon,
 /// extruded over the walls' span. Its caps need not show that outline: a nut's corners chamfered
