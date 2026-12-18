@@ -43,6 +43,8 @@ merge two revolves afterwards, but that loses the profile's named sizes.
 Part 3 reads the ports as cuts.
 
 Changes a default: no
+
+Version: minor
 """
 
 
@@ -97,6 +99,7 @@ class DiffChecks(unittest.TestCase):
         self.write("stl-rebuild/tests/help.json", '{\n  "expect": "help"\n}\n')
         self.write("golden/holds.json", '{\n "holds": {}\n}\n')
         self.write("golden/reports/results.json", "[]\n")
+        self.write("stl-rebuild/plugin.json", '{\n  "name": "stl-rebuild",\n  "version": "0.27.0"\n}\n')
         self.write("tools/old_name.py", "".join(f"line {i}\n" for i in range(200)))
         self.commit("base")
         self.git("checkout", "-q", "-b", "part")
@@ -198,9 +201,43 @@ class DiffChecks(unittest.TestCase):
         self.edit("crates/core/src/lib.rs", "    1\n}", "    2 - 1\n}")
         self.commit("code")
         results = pr_check.run_checks(GOOD_BODY, "master", "HEAD", self.repo)
-        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests"])
+        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests", "release"])
         for result in results:
             self.assertTrue(result.ok, f"{result.name}: {result.message}")
+
+    def bump(self) -> None:
+        self.edit("stl-rebuild/plugin.json", '"0.27.0"', '"0.28.0"')
+        self.commit("bump")
+
+    def test_a_version_bump_outside_a_release_fails(self) -> None:
+        self.bump()
+        facts = self.facts()
+        self.assertEqual(facts.version_change, ("0.27.0", "0.28.0"))
+        result = pr_check.check_release("Revolve: bends", "Version: minor", facts)
+        self.assertFalse(result.ok)
+        self.assertIn("only a release PR", result.message)
+
+    def test_a_release_pr_bumps_the_version(self) -> None:
+        self.bump()
+        self.assertTrue(pr_check.check_release("Release 0.28.0", "", self.facts()).ok)
+        self.assertTrue(pr_check.check_release("release 0.28.0: bends and spokes", "", self.facts()).ok)
+
+    def test_a_release_pr_without_a_bump_fails(self) -> None:
+        self.edit("crates/core/src/lib.rs", "    1\n}", "    2 - 1\n}")
+        self.commit("code")
+        self.assertFalse(pr_check.check_release("Release 0.28.0", "", self.facts()).ok)
+
+    def test_an_ordinary_pr_says_what_the_release_does(self) -> None:
+        self.edit("crates/core/src/lib.rs", "    1\n}", "    2 - 1\n}")
+        self.commit("code")
+        facts = self.facts()
+        self.assertIsNone(facts.version_change)
+        for line in ("Version: minor", "Version: patch", "version: none — tooling only"):
+            self.assertTrue(pr_check.check_release("Revolve: bends", line, facts).ok, line)
+        for line in ("", "Version:", "Version: 0.28.0", "Version: major"):
+            self.assertFalse(pr_check.check_release("Revolve: bends", line, facts).ok, line)
+        self.assertTrue(pr_check.check_release("Released parts keep their trees", "Version: minor", facts).ok,
+                        '"Released" is not a release title')
 
 
 if __name__ == "__main__":
