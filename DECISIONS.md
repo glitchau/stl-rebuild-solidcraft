@@ -682,7 +682,15 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
     - **Not yet:** the elbow's socket and spigot join a bend base as branches. Offline the elbow now keeps the bend as its base, at 36.6% off, but reads its socket and spigot as cuts.
     -
 
-245. **A sketch whose level was only typed off its face still picks the face (issue #13; plugin 0.24.2).** *(2026-12-17)*
+240. **T3, part 6: a rib flush with the face it stands on is a rib, and a short arc goes the short way (plugin 0.25.0).** *(2026-12-17)*
+    - **Why:** the golden end cap has twelve grip ribs round its flange. Only the eight off the world axes were found as ribs; the four at 0°, 90°, 180° and 270° were missed. Two things went wrong with those four.
+    - **A prism's own bottom lies wholly inside its profile** (`wholly_within` in `extrude.rs`). The ribs stand flush with the flange's underside, one large face. Whether a face was a prism's bottom was judged by one point: the middle of its largest triangle. On the end cap that point lay under the rib at 0°, so the whole underside counted as that rib's own bottom, and the rib was read as a solid of its own, not one standing on the part. Now a bottom must lie wholly inside the profile for the boss-or-solid choice. The faces a prism explains are found as before.
+      - *Else:* use the stricter test for the faces a prism explains too. Tried: it changed many other candidates, and the end cap's tree took a tilted extrude for its base (7.8% off, from 3.2%).
+    - **The way round an arc is judged by the run's points between its ends** (`trace_loop`). A run's points at an arc's own ends are fitted a micron or so off the corners, which can put them on the long way round. On the rib at 0° both ends did, against its one middle point, and the rib's inner end became an arc of nearly the whole circle.
+    - **The end cap, offline:** its twelve ribs are one boss and a circular pattern of 12, and its tree has 10 features, from 16; its surface off goes from 3.18% to 2.29%.
+    - **The flange's underside is left a gap** (1115 mm²). The misread rib used to claim it. The revolve and the ribs make it together, and no one feature does.
+
+245. **A sketch whose level was only typed off its face still picks the face (issue #13; plugin 0.25.2).** *(2026-12-17)*
     - **Why:** the golden boss-on-slope's rebuild had a sheet of no thickness. Its boss's level along the slope's normal, 37.9473, was typed to 37.95 (decision 226), and the face pick was moved onto that plane with it, 2.7 µm off the slope. The builder found no face there and sketched on the plane, so the boss floated over the slope as a second shell, its bottom disc a sheet 6 mm from the STL. The two-sided check cannot see a sheet, and both pipelines scored 0% off.
     - **The pick stays on the face** when typing the level moved it by no more than typing may move a size (`move_tol`, half the tolerance). The builder then sketches on the face, so what the sketch adds or cuts starts on the body.
     - **A pick farther off still moves onto the plane:** such a sketch is meant to be on a plane of its own.
