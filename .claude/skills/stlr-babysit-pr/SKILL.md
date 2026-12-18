@@ -31,7 +31,7 @@ Adapted from SolidCraft's `solidcraft-babysit-pr`, which adapts tstack's babysit
 ## Conflicts
 
 - On a conflict with `master`, merge `origin/master` in and resolve it. Or rebase your own branch and push with `--force-with-lease`. Never force-push a branch someone else works on.
-- In `golden/reports/`, take `master`'s files, then run the goldens again on the merged branch. The reports must come from the PR's own head.
+- `golden/reports/` and `STATUS.md` change only in a release PR. If your branch still changes them from before that rule, take `master`'s files. Run the goldens again on the merged branch only when `master` brought a change that moves your numbers, and update the Validation section.
 - Decisions never conflict: each is a file named by its part. A decision your branch still appends to DECISIONS.md from before that rule moves into its own file under `decisions/`.
 - The plugin's version never conflicts: only a release PR changes it. If your branch still changes it from before that rule, take `master`'s version.
 - After resolving, run `./build.sh` again before you push.

@@ -32,7 +32,7 @@ Nobody is watching. You own the work until each part's pull request is ready for
 6. **Review it yourself.** Read the whole diff against its base once more, with this list:
    - DESIGN.md §2: no slices; every feature explains faces; alternatives tested, not guessed; both ways; designer conventions; no question without need; key sizes named; the check never loosened; no SolidCraft workarounds; the plugin's tree complete on its own;
    - one thing, within the size budget, no stray files, nothing the part doesn't need. Cut what grew;
-   - a file in `decisions/` for each decision, and STATUS.md moved if the part changes numbers; the version left alone, with a `Version:` line in the description.
+   - a file in `decisions/` for each decision; the version, `golden/reports/` and STATUS.md left alone, with a `Version:` line and the numbers in the description.
 7. **File it** with `.claude/skills/stlr-file-pr/SKILL.md`, and put its link in the issue's plan.
 8. **Watch it** with `.claude/skills/stlr-babysit-pr/SKILL.md` until the checks pass and no review waits on you.
 9. **Go on.** Return to step 2. Stop when every part is in review or merged, when three parts wait in one stack and no other part is free, or when you are blocked.

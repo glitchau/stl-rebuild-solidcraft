@@ -411,7 +411,7 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, 
 - all tiers of goldens, and the held parts;
 - the user board;
 - a decision;
-- STATUS.md and the shared status doc updated.
+- its numbers in the description; the next release PR updates STATUS.md and the shared status doc.
 
 ## 9. Code map
 

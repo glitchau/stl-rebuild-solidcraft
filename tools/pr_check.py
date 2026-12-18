@@ -11,7 +11,7 @@ Seven checks, on the pull request's title, description and diff:
   tests     a "Test change: <reason>" line when the diff changes or deletes a line of an existing
             test, a plugin test case or golden/holds.json;
   release   only a release PR (its title starts with "Release") changes the plugin's version, and it
-            must; every other PR says on a "Version: minor|patch|none" line what the next release does;
+            must; only a release PR changes golden/reports/ or STATUS.md; every other PR says on a "Version: minor|patch|none" line what the next release does;
   decisions a new decision is a file decisions/<issue>-p<part>.<n>.md, never a numbered entry added
             to DECISIONS.md (decisions/README.md).
 
@@ -48,6 +48,8 @@ MANIFEST = "stl-rebuild/plugin.json"
 OLD_DECISIONS = "DECISIONS.md"
 DECISION_ENTRY = re.compile(r"^\+\d+\.[ \t]", re.M)
 DECISION_FILE = re.compile(r"^decisions/(?:README\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
+# Files only a release PR changes: the golden run's reports and STATUS.md describe `master`.
+RELEASE_ONLY = (re.compile(r"^golden/reports/"), re.compile(r"^STATUS\.md$"))
 RELEASE_TITLE = re.compile(r"^[ \t]*release\b", re.I)
 # The crates keep their unit tests in one module at the end of each source file, after #[cfg(test)].
 RUST_SOURCE = re.compile(r"^crates/[^/]+/src/.+\.rs$")
@@ -93,6 +95,8 @@ class DiffFacts:
     version_change: tuple[str, str] | None = None
     # Numbered entries added to DECISIONS.md, and added files in decisions/ whose names don't fit.
     old_log_entries: int = 0
+    # Changed files only a release PR may change.
+    release_only: list[str] = field(default_factory=list)
     misnamed_decisions: list[str] = field(default_factory=list)
 
 
@@ -206,6 +210,10 @@ def check_release(title: str, text: str, facts: DiffFacts) -> Result:
             return Result("release", True, f"a release PR: the version goes from {change[0]} to {change[1]}")
         return Result("release", False, f'the title says "Release", but {MANIFEST}\'s version doesn\'t change: '
                                         "a release PR bumps it")
+    if facts.release_only:
+        return Result("release", False, ", ".join(facts.release_only) + " change, but only a release PR commits the "
+                                        "golden reports and STATUS.md: put them back (git checkout origin/master -- "
+                                        "golden/reports STATUS.md) and give the numbers in the Validation section")
     if change:
         return Result("release", False, f"{MANIFEST}'s version goes from {change[0]} to {change[1]}: only a release PR "
                                         '(title "Release 0.N.M") moves it. Put back the version and say what the '
@@ -288,6 +296,8 @@ def diff_facts(base: str, head: str, cwd: Path | None = None) -> DiffFacts:
             facts.binary.append(new)
             continue
         lines = int(added) + int(deleted)
+        if any(rule.match(new) or rule.match(old) for rule in RELEASE_ONLY):
+            facts.release_only.append(new)
         if any(rule.match(new) or rule.match(old) for rule in GENERATED):
             facts.generated += lines
         elif lines:

@@ -16,7 +16,7 @@ A pull request here is one part of one issue. It is small, and its description i
   - it does one thing;
   - no `target/`, `dist/`, `out/`, `golden/out/`, STLs, logs or scratch files;
   - no reformatting of lines it doesn't change (never run `cargo fmt`).
-- Check the size. Aim for about 300 changed lines of code and tests. 500 is the limit. Files a tool writes don't count: `golden/reports/` and `Cargo.lock`. Over 500, split the part and update the issue's plan. Only when it truly can't be split, say why on a `Large because:` line.
+- Check the size. Aim for about 300 changed lines of code and tests. 500 is the limit. `Cargo.lock` doesn't count. `golden/reports/` is never in an ordinary PR: only a release PR commits it. Over 500, split the part and update the issue's plan. Only when it truly can't be split, say why on a `Large because:` line.
 - `./build.sh` passed on this commit.
 - `python -I tools/pr_check.py --body <body file> --title "<title>"` passes. It runs the same checks as GitHub, against `origin/master` (`--base <branch>` for a stacked part).
 
