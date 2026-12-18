@@ -62,7 +62,7 @@ impl Seg {
         }
     }
     /// Signed sweep of an arc, radians: positive counter-clockwise, in (0, 2π].
-    fn sweep(&self) -> f64 {
+    pub fn sweep(&self) -> f64 {
         match self {
             Seg::Arc { c, a, b, ccw, .. } => {
                 let ta = (a[1] - c[1]).atan2(a[0] - c[0]);

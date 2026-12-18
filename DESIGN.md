@@ -198,9 +198,10 @@ Region fits are tested like any other proposal, and are never stacks.
   - a revolve: the point's radius and height in the profile, its angle in the span;
   - a hole stack;
   - a pattern or mirror: the point mapped back through each copy;
-  - a taper, and a shell by its walls' offset.
+  - a taper, and a shell by its walls' offset;
+  - a loft through parallel sections: ruled walls between points of the sections paired corner to corner (decision 9-p7a.1).
 
-  Blends get a band around their sharp edges (1.5 times the radius or distance, which each blend feature's `explains.sharp_edges` records), drafts a wedge round each drafted face, and a shell's walls a band at the thickness. There the tester answers "unknown", and SolidCraft checks them (§4.7).
+  Blends get a band around their sharp edges (1.5 times the radius or distance, which each blend feature's `explains.sharp_edges` records), drafts a wedge round each drafted face, a shell's walls a band at the thickness, and a loft's walls a band where its sections don't pair corner to corner. There the tester answers "unknown", and SolidCraft checks them (§4.7).
 - **Checked against SolidCraft** with `golden/tester_check.py`: the same points classified by the tester and by `inspect.classify_points` on the rebuilt body.
 - **A tree's error** is the points it classifies differently from the STL, weighted by the area or volume each stands for. Uncut slots and missing bosses both count, which is what the old one-sided measure missed (decision 216).
 - **Cost.** A tree is about 10^7–10^8 point-feature tests, under a second. Thousands of trees fit within the fuel.
@@ -267,7 +268,7 @@ Each change is kept only if the test still passes:
 
 ### 4.10 Builder (`builder.rs`)
 
-- **Kinds it builds:** extrudes of every extent and taper, revolves full and partial about any axis, holes and their stacks, patterns of any feature, shell, draft, mirror, threads, fillets and chamfers. Lofts and sweeps come with T6.
+- **Kinds it builds:** extrudes of every extent and taper, revolves full and partial about any axis, holes and their stacks, patterns of any feature, shell, draft, mirror, threads, lofts, fillets and chamfers. Sweeps come with T6.
 - **Kept:**
   - features tried through `timeline.add`;
   - sketches on faces;
