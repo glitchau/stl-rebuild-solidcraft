@@ -1492,7 +1492,10 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
 /// Facets sampled for the two-sided comparison (two points each), volume points, and the most
 /// point-facet winding tests the volume points may cost.
 const BOTH_WAYS_FACETS: usize = 1500;
-const BOTH_WAYS_VOLUME: usize = 1000;
+/// Eight times the tester's: its volume share at 1,000 points moved by several percent when the
+/// points moved, on parts that fill little of their box, and chose between trees by it (#10,
+/// decision 243). SolidCraft classifies the points, so they cost little guest time.
+const BOTH_WAYS_VOLUME: usize = 8000;
 const BOTH_WAYS_BUDGET: f64 = 1.5e8;
 
 /// The STL's test points (`stlr_core::sample`) classified against the body's exact faces: the
