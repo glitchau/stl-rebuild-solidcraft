@@ -8,7 +8,7 @@
 //! stops when two steps bring no tree nearer. Its tree is kept only where it is nearer than
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
-use super::{Ctx, FITS, TESTED_BRANCHED, TESTED_STARTS, Tree, addable, axis_of, build, choose, clean_up, cover_of, gain, starts, valid};
+use super::{Ctx, FITS, TESTED_BRANCHED, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
 use crate::recognise::{Candidate, Part};
 
 /// The trees kept from one step to the next.
@@ -28,9 +28,13 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
     let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted };
     let (pts, volume) = (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs());
+    // The tester's answers after the steps the trees share (the same scores, sooner).
+    let prefixes = std::cell::RefCell::new(crate::evaluate::Prefixes::default());
+    // The candidates' prisms typed, and their regions' points, once for every tree built.
+    let typed = std::cell::RefCell::new(super::Typed::default());
     let score = |chosen: &[usize]| -> f64 {
-        let tree = build(part, all, body_name, chosen.to_vec());
-        crate::evaluate::score_at(&tree.program, &pts, volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
+        crate::evaluate::score_with(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     };
     // Trees met already, as sorted sets: one reached in two orders is grown once.
     let mut seen: Vec<Vec<usize>> = Vec::new();
@@ -112,13 +116,13 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
         beam = next;
     }
     let found = best.map(|(chosen, off)| {
-        let tree = build(part, all, body_name, chosen);
-        if off > FITS { clean_up(part, tree, off, &pts, volume, ctx.total) } else { (tree, off) }
+        let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
+        if off > FITS { clean_up(part, tree, off, &pts, volume, ctx.total, &mut prefixes.borrow_mut()) } else { (tree, off) }
     });
     // `assemble`'s tree, unless the search's is nearer: its trees from a solid base under a shell
     // (decision 234) are not among the search's moves.
     let greedy = super::assemble(part, all, body_name);
-    let greedy_off = crate::evaluate::score_at(&greedy.program, &pts, volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+    let greedy_off = crate::evaluate::score_with(&greedy.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
     match found {
         Some((tree, off)) if off < greedy_off - FITS => (tree, off),
         _ => (greedy, greedy_off),
