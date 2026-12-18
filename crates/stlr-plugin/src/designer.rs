@@ -348,7 +348,7 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64) -> Result<()
 
 /// Whether `f` makes the body (the first feature).
 fn first_makes(f: &Feature) -> bool {
-    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. }) || matches!(&f.op, Op::Loft(l) if l.operation == Operation::New)
+    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. }) || matches!(&f.op, Op::Loft(l) if l.operation == Operation::New) || matches!(&f.op, Op::Sweep(sw) if sw.operation == Operation::New)
 }
 
 /// A made SolidCraft feature's kind, for the reply: a cut extrude is a cut, a patterned hole's
@@ -367,6 +367,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Shell(_) => "shell",
         Op::Draft(_) => "draft",
         Op::Loft(_) => "loft",
+        Op::Sweep(_) => "sweep",
     }
 }
 
