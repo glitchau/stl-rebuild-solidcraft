@@ -1674,6 +1674,7 @@ fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
         adds: p.adds,
         face_point: p.face_point,
         taper: p.taper,
+        draft: p.draft.clone(),
     }
 }
 
@@ -2266,6 +2267,7 @@ mod tests {
             adds: false,
             face_point: None,
             taper: 0.0,
+            draft: None,
         }
     }
 
