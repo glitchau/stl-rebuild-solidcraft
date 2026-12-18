@@ -621,8 +621,8 @@ type TurnedSize = (String, DimensionKind, usize, f64, bool);
 /// The sizes a designer gives a turned profile of lines along and across its axis (issue #9,
 /// part 4a; decision 9-p4a.1): each line along the axis off it is a diameter, dimensioned as its
 /// distance from the axis (half the diameter), the lines at one radius sharing it, largest first;
-/// then the lines along the axis set its lengths, longest first, each kept only when it sets a
-/// length the ones before don't. The shoulders are left to auto-constrain.
+/// then the lines along the axis set its lengths, the longest first and then the shortest up,
+/// each kept only when it sets a length the ones before don't. The shoulders are left to auto-constrain.
 ///
 /// `at` and `dir`: the axis in the sketch's coordinates, a point on it and its direction. The
 /// distance is measured from the sketch's origin, so `None` when the axis misses the origin, and
@@ -675,8 +675,14 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
         }
     }
     // Lengths: a line is kept when its two ends' places along the axis aren't yet tied by the
-    // lines kept before it (union-find over the places, rounded).
-    along.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // lines kept before it (union-find over the places, rounded). The longest first (the overall
+    // length), then the shortest up, as a designer dimensions a groove and a step: the length
+    // left to follow is then a long one, which a changed size moves least (a circlip groove's
+    // width followed from the shaft's lengths, and a longer shaft closed it).
+    along.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(longest) = along.pop() {
+        along.insert(0, longest);
+    }
     let mut parent: HashMap<i64, i64> = HashMap::new();
     fn root(p: &mut HashMap<i64, i64>, x: i64) -> i64 {
         let mut r = x;
@@ -2336,10 +2342,10 @@ mod tests {
         let shaft = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 30.0], [8.0, 30.0], [8.0, 70.0], [6.0, 70.0], [6.0, 95.0], [0.0, 95.0]]);
         let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
         let got: Vec<(&str, usize, f64, bool)> = sizes.iter().map(|s| (s.0.as_str(), s.2, s.3, s.4)).collect();
-        // The diameters, halved from the axis; then the overall length and the steps that set a
-        // length it doesn't (the last step follows from the others).
+        // The diameters, halved from the axis; then the overall length and the shortest steps
+        // (the longest step follows from the others).
         assert_eq!(got, vec![("diameter", 1, 20.0, true), ("diameter_2", 3, 16.0, true), ("diameter_3", 5, 12.0, true),
-                             ("length", 7, 95.0, false), ("length_2", 3, 40.0, false), ("length_3", 1, 30.0, false)]);
+                             ("length", 7, 95.0, false), ("length_2", 5, 25.0, false), ("length_3", 1, 30.0, false)]);
         assert!(sizes[..3].iter().all(|s| s.1 == DimensionKind::Distance));
     }
 
@@ -2357,6 +2363,11 @@ mod tests {
         let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
         let diameters: Vec<(&str, usize, f64)> = sizes.iter().filter(|s| s.4).map(|s| (s.0.as_str(), s.2, s.3)).collect();
         assert_eq!(diameters, vec![("diameter", 1, 10.0), ("diameter", 5, 10.0), ("diameter_2", 3, 9.0)]);
+        // The overall length, the groove's width and the shaft past it; the shaft before it follows.
+        let lengths: Vec<(usize, f64)> = sizes.iter().filter(|s| !s.4).map(|s| (s.2, s.3)).collect();
+        let want = [(7, 60.0), (3, 1.3), (5, 13.7)];
+        assert_eq!(lengths.len(), want.len());
+        assert!(lengths.iter().zip(want).all(|(l, w)| l.0 == w.0 && (l.1 - w.1).abs() < 1e-9), "{lengths:?}");
     }
 
     #[test]
