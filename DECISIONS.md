@@ -2,6 +2,8 @@
 
 Every design decision, numbered, with what was chosen, the alternatives (*Else:*) and why. The design these decisions serve is [DESIGN.md](DESIGN.md).
 
+**This file holds decisions 169 to 250 and takes no new entries.** From issue #54 on, each decision is a file of its own in [decisions/](decisions/README.md), named by the issue and part that make it (decision 54-p2.1).
+
 **Decisions 1 to 168 belonged to the slice-based design, retired on 2026-12-08 (decision 169).** They are not in this file and are not to be followed. They stay in git history at the tag `legacy-slice-design`, where code comments citing them can be looked up. The platform facts learned under them that still hold are in [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## The redesign (2026-12-08)
@@ -723,14 +725,19 @@ Every design decision, numbered, with what was chosen, the alternatives (*Else:*
       - *Else:* not refitting turned faces whose axes are more than 10° apart. On the rod that held (joined faces were 5.8° apart at most), but on the golden funnel small cone pieces with axes 20° and more out were joined to its cone by a refit. Without them the funnel lost its revolve (0% → 86% off offline).
     - **Not yet:** reading the thread as a thread (T6, #9), which would leave its faces whole.
 
-254. **SolidCraft 0.67.0 is the default CLI, and the five shelled goldens come off hold.** *(2026-12-18)*
-    - Downloaded from the release (17 Dec), its checksum checked against SHA256SUMS.txt (e46aecc1…), and unpacked to `C:\dev-ai\solidcraft-0.67.0\cli`. The defaults are switched in `build.sh`, `golden/run.py`, `golden/tester_check.py`, `tools/rebuild.py` and `tools/probe/run_probe.py`. `./build.sh` passes on it, with all 69 plugin test cases.
-    - **Holds:** SolidCraft #28744 is fixed in it. Open-box, rect-tube and the three shelled boxes pass every flex step, so `golden/holds.json` is empty.
-    - **Goldens, all 110 against a fresh run of master on 0.59.0 the same morning:** 93 match on both. The runner re-exports each original, and 0.67.0's mesh export changes the STL of 46 of them; most read the same. What moves:
-      - sensor-lid: designer 14.5% off → the side route, 54.5% beyond tolerance. Its new mesh puts a corner of its tapped thread off its faces, and the base revolve is refused. With threads pressed to their cylinders (#47, decision 253) it reads as on 0.59.0 (12.1% off), so this switch merges after #47.
-      - bulkhead-fitting: its 0.59.0 run failed to load the design; on 0.67.0 it runs (sections).
-      - small moves within tolerance on hex-cone-chamfer, reducer-coupler, strainer-perforated and tower-segment-ports.
-      - the run takes 10 min instead of 15.
-    - **User board, against 0.59.0's (runs-11p2):** nine parts unchanged. The Dyson wall mount 2.55% → 1.38% off; 18 DP 6.06% → 6.37%; second_box 7.34% → 13.82%. On second_box one outline trim that 0.59.0 made would leave four bodies where there are two on 0.67.0, so it is left out, and the side steps after it no longer help. The cause is SolidCraft's (SolidCraft #34571, reproduced from scratch): from 0.60–0.67 Fit Curves to Section returns a filleted solid's corner arcs about 0.000125 mm short of its lines, and here the gaps reach 0.00016 mm, over the 1e-4 mm the routes chain curves at. Nothing works around it; #48's part 2 reruns the board on the release that fixes it.
-    - **Parallel runs are slower:** from 0.66.0 SolidCraft's kernel uses every core, so 14 runs at once contend. Under `--jobs 14` second_box reached the run's 600 s deadline; alone it takes 493 s.
-      - *Else:* stay on 0.59.0 until part 2 is done. The rule is always the newest release (decision 214), and 0.67.0 frees five goldens from holds.
+243. **The final check's volume share uses 8,000 points, and a closed mesh's point budget bounds its columns (issue #10; plugin 0.27.1).** *(2026-12-17)*
+    - **Why:** the volume that the STL and the solid don't share was measured with about 1,000 points on a grid through the STL's box. On a part that fills little of its box, few land in the material, and the share moved by several percent when the points moved. The golden funnel-spoked's offline share went from 0.8% to 2.5% when the grid changed, with the same tree, and in SolidCraft the routes then won.
+    - **Measured on the funnel's tree,** shifting the points four ways: at 1,000 points its volume share ranged 0.0–2.5%, at 4,000 0.0–1.8%, at 16,000 0.3–1.1%.
+    - **The final check** (`both_ways` in the plugin), which keeps the designer tree or the routes, now samples 8,000 volume points. SolidCraft classifies them against the rebuilt body, and the STL's side is labelled a column at a time, so they cost little guest time.
+    - **The tester's own points stay at 1,000.** It scores every tree it builds; at 4,000 points the golden hub's analysis took 22% longer (18.6 s against 15.2 s natively), and #11 already has parts near the 30 s guest limit.
+      - *Else:* 4,000 points everywhere. It would also steady the tester's choices, at that cost.
+    - **A closed mesh's budget bounds columns, not points.** The budget (1.5e8 point-facet passes) was written for a winding number per point; on a closed mesh one pass labels a whole column, about the cube root of the points. Without this, 8,000 points would have been cut to 4,285 on a 35,000-facet STL. The tester's 1,000 points are unchanged on every golden.
+    - **Result:** the golden funnel-spoked keeps its designer tree again (3 revolves, 2 patterns and a chamfer, against the routes' outline trim and bridge); G1, G3 and G4 now pass on it. No other golden changed its tree or route. On the user's 13 parts every route stayed the same; HYDRO_6_1's volume share went from 4.9% to 4.0%, and the final check took about 5% longer.
+
+245. **A sketch whose level was only typed off its face still picks the face (issue #13, part 1).** *(2026-12-17)*
+    - **Why:** the golden boss-on-slope's rebuild had a sheet of no thickness. Its boss's level along the slope's normal, 37.9473, was typed to 37.95 (decision 226), and the face pick was moved onto that plane with it, 2.7 µm off the slope. The builder found no face there and sketched on the plane, so the boss floated over the slope as a second shell, its bottom disc a sheet 6 mm from the STL. The two-sided check cannot see a sheet, and both pipelines scored 0% off.
+    - **The pick stays on the face** when typing the level moved it by no more than typing may move a size (`move_tol`, half the tolerance). The builder then sketches on the face, so what the sketch adds or cuts starts on the body.
+    - **A pick farther off still moves onto the plane:** such a sketch is meant to be on a plane of its own.
+      - *Else:* leave the level untyped when it lies on a face. The Program would then show 37.9473 where a person types 37.95, and the face is where the person sketched anyway.
+    - **Result:** boss-on-slope's boss is sketched on the slope and joins it: one shell, 7 plane faces where there were 8, 0.012 mm off at most where it was 6 mm, within tolerance and a match. No other golden and none of the user's 13 parts changed.
+    - **Not yet:** the plugin's choice between the designer tree and the routes still can't see a sheet (#13's second part).

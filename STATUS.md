@@ -2,7 +2,7 @@
 
 As of 2026-12-13 (plugin 0.17.6, SolidCraft 0.59.0). This is a copy of the shared status doc, kept in step with it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
-- the decisions: [DECISIONS.md](DECISIONS.md);
+- the decisions: [DECISIONS.md](DECISIONS.md) (169–250) and [decisions/](decisions/README.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary

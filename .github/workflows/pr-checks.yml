@@ -1,5 +1,6 @@
 # The pull request checks of CONTRIBUTING.md ("Sending a pull request"): the issue line, the
-# description's sections, the "Changes a default:" line, the size budget and the "Test change:" line.
+# description's sections, the "Changes a default:" line, the size budget, the "Test change:" line and
+# the version, which moves only in a release PR.
 # The logic is in tools/pr_check.py, tested by tools/tests/test_pr_check.py. Not a required check:
 # a maintainer reads a failure and decides.
 name: PR checks
@@ -38,6 +39,7 @@ jobs:
         # The description reaches the script through the environment, never through the shell's text.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 -I tools/pr_check.py --base "$BASE_SHA" --head "$HEAD_SHA" --body-env PR_BODY --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 -I tools/pr_check.py --base "$BASE_SHA" --head "$HEAD_SHA" --body-env PR_BODY --title-env PR_TITLE --summary "$GITHUB_STEP_SUMMARY"

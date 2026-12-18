@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a pull request against the routine in CONTRIBUTING.md ("Sending a pull request").
 
-Five checks, on the pull request's description and its diff:
+Seven checks, on the pull request's title, description and diff:
   issue     a line "Part of #N", or "Fixes #N" on an issue's last part, or "No issue: <why>" for a
             change too small for an issue;
   sections  "What this is", "Change" and "Validation" are written, not left as the template's
@@ -9,11 +9,15 @@ Five checks, on the pull request's description and its diff:
   default   a "Changes a default: no" or "Changes a default: yes - <what>" line;
   size      at most 500 changed lines, generated files aside, or a "Large because: <reason>" line;
   tests     a "Test change: <reason>" line when the diff changes or deletes a line of an existing
-            test, a plugin test case or golden/holds.json.
+            test, a plugin test case or golden/holds.json;
+  release   only a release PR (its title starts with "Release") changes the plugin's version, and it
+            must; only a release PR changes golden/reports/ or STATUS.md; every other PR says on a "Version: minor|patch|none" line what the next release does;
+  decisions a new decision is a file decisions/<issue>-p<part>.<n>.md, never a numbered entry added
+            to DECISIONS.md (decisions/README.md).
 
     python -I tools/pr_check.py --body pr-body.md                     # against origin/master
     python -I tools/pr_check.py --base 41-p1-score --body pr-body.md   # a stacked part
-    python -I tools/pr_check.py --base <sha> --head <sha> --body-env PR_BODY --summary <file>
+    python -I tools/pr_check.py --base <sha> --head <sha> --body-env PR_BODY --title-env PR_TITLE --summary <file>
 
 Exit status: 0 when every check passes, 1 when one fails, 2 for bad arguments or a git error.
 .github/workflows/pr-checks.yml runs it on each pull request that is not a draft, and
@@ -23,6 +27,7 @@ tools/tests/test_pr_check.py tests it.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -37,6 +42,15 @@ GENERATED = (re.compile(r"^golden/reports/"), re.compile(r"^Cargo\.lock$"))
 TEST_FILES = (re.compile(r"^crates/[^/]+/tests/"), re.compile(r"^stl-rebuild/tests/"))
 # Any change here takes a golden out of the gates, or puts one back.
 HOLDS = "golden/holds.json"
+# The plugin's manifest: its "version" moves only in a release PR.
+MANIFEST = "stl-rebuild/plugin.json"
+# Decisions 169-250 live in DECISIONS.md; later ones are one file each in decisions/.
+OLD_DECISIONS = "DECISIONS.md"
+DECISION_ENTRY = re.compile(r"^\+\d+\.[ \t]", re.M)
+DECISION_FILE = re.compile(r"^decisions/(?:README\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
+# Files only a release PR changes: the golden run's reports and STATUS.md describe `master`.
+RELEASE_ONLY = (re.compile(r"^golden/reports/"), re.compile(r"^STATUS\.md$"))
+RELEASE_TITLE = re.compile(r"^[ \t]*release\b", re.I)
 # The crates keep their unit tests in one module at the end of each source file, after #[cfg(test)].
 RUST_SOURCE = re.compile(r"^crates/[^/]+/src/.+\.rs$")
 TEST_MODULE = re.compile(r"^\s*#\[cfg\(test\)\]")
@@ -51,6 +65,7 @@ ISSUE_LINE = re.compile(r"^[-*_> \t]*(?:part of|fix(?:e[sd])?|close[sd]?|resolve
 NO_ISSUE_LINE = re.compile(r"^[ \t]*no issue:[ \t]*(?P<reason>.*)$", re.I | re.M)
 DEFAULT_LINE = re.compile(r"^[ \t]*changes a default:[ \t]*(?P<answer>.*)$", re.I | re.M)
 TEST_LINE = re.compile(r"^[ \t]*test change:[ \t]*(?P<reason>.*)$", re.I | re.M)
+VERSION_LINE = re.compile(r"^[ \t]*version:[ \t]*(?P<answer>\S.*)$", re.I | re.M)
 LARGE_LINE = re.compile(r"^[ \t]*large because:[ \t]*(?P<reason>.*)$", re.I | re.M)
 HEADING = re.compile(r"^ {0,3}#{2,3}[ \t]+(?P<title>.+?)[ \t#]*$", re.M)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -76,6 +91,13 @@ class DiffFacts:
     files: list[tuple[str, int]] = field(default_factory=list)
     binary: list[str] = field(default_factory=list)
     test_changes: list[str] = field(default_factory=list)
+    # The manifest's version before and after, when the diff changes it.
+    version_change: tuple[str, str] | None = None
+    # Numbered entries added to DECISIONS.md, and added files in decisions/ whose names don't fit.
+    old_log_entries: int = 0
+    # Changed files only a release PR may change.
+    release_only: list[str] = field(default_factory=list)
+    misnamed_decisions: list[str] = field(default_factory=list)
 
 
 def git(cwd: Path | None, *args: str) -> str:
@@ -100,7 +122,7 @@ def sections(text: str) -> dict[str, str]:
 
     The issue line and the template's own lines are taken out first, so they don't count as a
     section's words."""
-    for line in (ISSUE_LINE, NO_ISSUE_LINE, DEFAULT_LINE, TEST_LINE, LARGE_LINE):
+    for line in (ISSUE_LINE, NO_ISSUE_LINE, DEFAULT_LINE, TEST_LINE, LARGE_LINE, VERSION_LINE):
         text = line.sub("", text)
     marks = list(HEADING.finditer(text))
     found: dict[str, str] = {}
@@ -181,6 +203,54 @@ def check_tests(text: str, facts: DiffFacts) -> Result:
                                   'wrong on a "Test change: <reason>" line')
 
 
+def check_release(title: str, text: str, facts: DiffFacts) -> Result:
+    change = facts.version_change
+    if RELEASE_TITLE.match(title):
+        if change:
+            return Result("release", True, f"a release PR: the version goes from {change[0]} to {change[1]}")
+        return Result("release", False, f'the title says "Release", but {MANIFEST}\'s version doesn\'t change: '
+                                        "a release PR bumps it")
+    if facts.release_only:
+        return Result("release", False, ", ".join(facts.release_only) + " change, but only a release PR commits the "
+                                        "golden reports and STATUS.md: put them back (git checkout origin/master -- "
+                                        "golden/reports STATUS.md) and give the numbers in the Validation section")
+    if change:
+        return Result("release", False, f"{MANIFEST}'s version goes from {change[0]} to {change[1]}: only a release PR "
+                                        '(title "Release 0.N.M") moves it. Put back the version and say what the '
+                                        'release should do on a "Version: minor|patch|none" line')
+    match = VERSION_LINE.search(text)
+    if match and re.fullmatch(r"(minor|patch|none)\b.*", match["answer"].strip(), re.I):
+        return Result("release", True, f"the version stays; {match.group(0).strip()}")
+    return Result("release", False, 'no "Version: minor|patch|none" line: minor when the PR adds an ability, patch when '
+                                    "it fixes what the plugin builds or replies, none for tooling and documents")
+
+
+def check_decisions(facts: DiffFacts) -> Result:
+    problems = []
+    if facts.old_log_entries:
+        problems.append(f"{facts.old_log_entries} numbered entries added to {OLD_DECISIONS}, which takes no new ones: "
+                        "write each decision to decisions/<issue>-p<part>.<n>.md instead")
+    if facts.misnamed_decisions:
+        problems.append(", ".join(facts.misnamed_decisions) + " don't fit decisions/<issue>-p<part>.<n>.md "
+                        "(such as decisions/9-p3a.1.md)")
+    if problems:
+        return Result("decisions", False, "; ".join(problems))
+    return Result("decisions", True, "no numbered entry added to DECISIONS.md; decision files well named")
+
+
+def manifest_version(cwd: Path | None, commit: str) -> str | None:
+    """The plugin's version in the manifest at `commit`, or None when there's no manifest or no version."""
+    try:
+        text = git(cwd, "show", f"{commit}:{MANIFEST}")
+    except GitError:
+        return None
+    try:
+        version = json.loads(text).get("version")
+    except (ValueError, AttributeError):
+        return None
+    return str(version) if version is not None else None
+
+
 def numstat(cwd: Path | None, *args: str) -> list[tuple[str, str, str, str]]:
     """(added, deleted, old path, new path) for each file of `git diff --numstat -z <args>`."""
     parts = git(cwd, "diff", "--numstat", "-z", *args).split("\0")
@@ -226,6 +296,8 @@ def diff_facts(base: str, head: str, cwd: Path | None = None) -> DiffFacts:
             facts.binary.append(new)
             continue
         lines = int(added) + int(deleted)
+        if any(rule.match(new) or rule.match(old) for rule in RELEASE_ONLY):
+            facts.release_only.append(new)
         if any(rule.match(new) or rule.match(old) for rule in GENERATED):
             facts.generated += lines
         elif lines:
@@ -246,14 +318,23 @@ def diff_facts(base: str, head: str, cwd: Path | None = None) -> DiffFacts:
             changed = False
         if changed:
             facts.test_changes.append(path)
+    # Decisions: numbered entries added to the old log, and the names of new files.
+    log = git(cwd, "diff", "-U0", "--no-renames", fork, head, "--", OLD_DECISIONS)
+    facts.old_log_entries = len(DECISION_ENTRY.findall(log))
+    added = git(cwd, "diff", "--name-only", "--diff-filter=AR", "-M", fork, head, "--", "decisions/").split()
+    facts.misnamed_decisions = [path for path in added if not DECISION_FILE.match(path)]
+    old, new = manifest_version(cwd, fork), manifest_version(cwd, head)
+    if old != new:
+        facts.version_change = (old or "none", new or "none")
     return facts
 
 
-def run_checks(body: str, base: str, head: str, cwd: Path | None = None) -> list[Result]:
+def run_checks(body: str, base: str, head: str, cwd: Path | None = None, title: str = "") -> list[Result]:
     text = visible(body)
     facts = diff_facts(base, head, cwd)
     return [check_issue(text), check_sections(text), check_default(text),
-            check_size(text, facts), check_tests(text, facts)]
+            check_size(text, facts), check_tests(text, facts), check_release(title, text, facts),
+            check_decisions(facts)]
 
 
 def summary_table(results: list[Result]) -> str:
@@ -273,6 +354,9 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--body", type=Path, help="a file holding the PR's description")
     source.add_argument("--body-env", metavar="NAME", help="an environment variable holding the PR's description")
+    title = parser.add_mutually_exclusive_group()
+    title.add_argument("--title", default="", help="the PR's title (a release PR's starts with \"Release\")")
+    title.add_argument("--title-env", metavar="NAME", help="an environment variable holding the PR's title")
     parser.add_argument("--summary", type=Path, help="append a Markdown table of the results to this file")
     args = parser.parse_args()
 
@@ -282,7 +366,8 @@ def main() -> int:
         print(f"pr_check: can't read the description: {error}", file=sys.stderr)
         return 2
     try:
-        results = run_checks(body, args.base, args.head)
+        title_text = os.environ.get(args.title_env, "") if args.title_env else args.title
+        results = run_checks(body, args.base, args.head, title=title_text)
     except GitError as error:
         print(f"pr_check: {error}", file=sys.stderr)
         return 2
