@@ -766,6 +766,13 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
     Some(out)
 }
 
+/// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
+fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
+    let off = geom::sub(p, o);
+    let across = geom::sub(off, geom::scale(d, geom::dot(off, d)));
+    geom::dot(d, e).abs() > 1.0 - 1e-9 && geom::norm(across) <= 1e-6
+}
+
 /// Builds the Program of the tree for `part` from `all` candidates.
 /// The tree: the starting bases' trees, best covers first, are built and tested both ways in the
 /// plugin's own geometry (`evaluate::score`), and the one nearest the STL is kept; on a near tie,
@@ -1199,6 +1206,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let mut prog = Program::new(body_name);
     let mut kinds: Vec<(String, &'static str)> = Vec::new();
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    // The diameters revolves have named: their axis (a point, a direction), value and parameter.
+    let mut turned_diameters: Vec<(V3, V3, f64, String)> = Vec::new();
     let mut params: Vec<Parameter> = Vec::new();
     let explains = |c: &Candidate| -> Explains {
         let mut faces = c.faces.clone();
@@ -1453,11 +1462,26 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let turned = loops.first().and_then(|lp| turned_sizes(lp, at, [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)]));
                 if let Some(sizes) = turned {
                     let mut named: HashMap<String, String> = HashMap::new();
+                    let mut new_diameters = 0;
                     for (name, kind, curve, value, half) in sizes {
+                        let typed = profile::typed(value, snap_tol);
                         let n = match named.get(&name) {
                             Some(n) => n.clone(),
                             None => {
-                                let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
+                                // A diameter an earlier revolve about this axis named is its
+                                // (decision 9-p4b.1): a lug's root is the body's spigot.
+                                let shared = half.then(|| turned_diameters.iter().find(|d| same_axis(d.0, d.1, rv.origin, rv.dir) && (d.2 - typed).abs() <= 1e-9)).flatten();
+                                let n = match shared {
+                                    Some(d) => d.3.clone(),
+                                    None if half => {
+                                        new_diameters += 1;
+                                        let end = if new_diameters == 1 { "diameter".to_string() } else { format!("diameter_{new_diameters}") };
+                                        let n = add_param(&mut params, format!("{key}_{end}"), typed, "profile.size", Unit::Mm);
+                                        turned_diameters.push((rv.origin, rv.dir, typed, n.clone()));
+                                        n
+                                    }
+                                    None => add_param(&mut params, format!("{key}_{name}"), typed, "profile.size", Unit::Mm),
+                                };
                                 named.insert(name, n.clone());
                                 n
                             }
@@ -2508,6 +2532,14 @@ mod tests {
         // A sketch on another level (a step's, sketched past the edge) picks on its own plane.
         let p = face_pick(q, n, 40.0, 0.025);
         assert!((geom::dot(p, n) - 40.0).abs() < 1e-5, "{p:?}");
+    }
+
+    #[test]
+    fn an_axis_is_the_same_from_any_point_on_it_either_way_round() {
+        let (o, d) = ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        assert!(same_axis(o, d, [0.0, 40.0, 0.0], [0.0, -1.0, 0.0]));
+        assert!(!same_axis(o, d, [0.5, 40.0, 0.0], d), "a parallel axis");
+        assert!(!same_axis(o, d, o, [1.0, 0.0, 0.0]), "a crossing axis");
     }
 
     #[test]
