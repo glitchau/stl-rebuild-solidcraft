@@ -143,7 +143,24 @@ struct Ctx<'a> {
     apart: std::cell::RefCell<HashSet<u64>>,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn new(mesh: &'a Mesh) -> Self {
+        Ctx {
+            mesh,
+            axes: std::cell::RefCell::new(Vec::new()),
+            neighbours: mesh.neighbours(),
+            facets: (0..mesh.triangles.len())
+                .map(|t| {
+                    let (n, a) = mesh.normal_area(t)?;
+                    let c = mesh.corners(t)?;
+                    Some((geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0), n, a))
+                })
+                .collect(),
+            eps: eps(mesh),
+            apart: std::cell::RefCell::new(HashSet::new()),
+        }
+    }
+
     fn vertices(&self, tris: &[u32]) -> Vec<V3> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -281,20 +298,7 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
 pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     let start = fit3d::work();
     let spent = || fit3d::work().saturating_sub(start) > budget;
-    let ctx = Ctx {
-        mesh,
-        axes: std::cell::RefCell::new(Vec::new()),
-        neighbours: mesh.neighbours(),
-        facets: (0..mesh.triangles.len())
-            .map(|t| {
-                let (n, a) = mesh.normal_area(t)?;
-                let c = mesh.corners(t)?;
-                Some((geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0), n, a))
-            })
-            .collect(),
-        eps: eps(mesh),
-        apart: std::cell::RefCell::new(HashSet::new()),
-    };
+    let ctx = Ctx::new(mesh);
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     // Largest first: their axes are then known when the small patches round them are fitted
     // (golden pocket-floor-and-rim's rim chamfer turns round the pocket's R5 corners on cones about
@@ -1210,6 +1214,22 @@ fn within_reach(big: &Surface, small: &[V3], eps: f64) -> bool {
     small.iter().all(|p| big.distance(*p) <= REFIT_REACH * eps)
 }
 
+/// Whether the groups of faces rooted at `ra` and `rb` (each joined pair found on one surface) are
+/// one face together: two lone faces always, a bigger group only when the biggest face's surface,
+/// as it is or refitted, goes through all of it, as the joined face's surface must. Pairs alone chain: a
+/// sliver of a triangle where a hex's side touches the circle of its top lies on both planes, and
+/// joined the side to the top through it (golden hex-cone-chamfer).
+fn joins(ctx: &Ctx, model: &FaceModel, members: &[Vec<usize>], ra: usize, rb: usize) -> bool {
+    if members[ra].len() + members[rb].len() <= 2 {
+        return true;
+    }
+    let ids: Vec<usize> = members[ra].iter().chain(&members[rb]).copied().collect();
+    let biggest = ids.iter().copied().max_by(|&a, &b| model.faces[a].area.total_cmp(&model.faces[b].area)).unwrap_or(ra);
+    let Some(s) = &model.faces[biggest].surface else { return true };
+    let tris: Vec<u32> = ids.iter().flat_map(|&i| model.faces[i].triangles.iter().copied()).collect();
+    ctx.vertices(&tris).iter().all(|p| s.distance(*p) <= ctx.eps) || ctx.refit(s, &tris).is_some()
+}
+
 fn merge(ctx: &Ctx, model: &mut FaceModel) {
     let n = model.faces.len();
     let mut parent: Vec<usize> = (0..n).collect();
@@ -1233,6 +1253,8 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
     }
     let mut pairs: Vec<(u32, u32)> = pairs.into_iter().collect();
     pairs.sort_unstable();
+    // Each group's faces, by its root.
+    let mut members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
     // Each face's vertices, found once: a big face borders many small ones (#11).
     let mut known: HashMap<u32, std::rc::Rc<Vec<V3>>> = HashMap::new();
     for (a, b) in pairs {
@@ -1261,8 +1283,10 @@ fn merge(ctx: &Ctx, model: &mut FaceModel) {
         }
         if same {
             let (ra, rb) = (root(&mut parent, a as usize), root(&mut parent, b as usize));
-            if ra != rb {
+            if ra != rb && joins(ctx, model, &members, ra, rb) {
                 parent[rb] = ra;
+                let moved = std::mem::take(&mut members[rb]);
+                members[ra].extend(moved);
             }
         }
     }
@@ -1302,6 +1326,29 @@ mod tests {
         assert!(!within_reach(&shaft, &[[5.002, 0.0, 1.0], [5.5, 0.0, 2.0]], eps));
     }
     use crate::stl::Soup;
+
+    #[test]
+    fn a_sliver_on_two_planes_never_joins_them() {
+        // A top (z = 1) and a wall (x = 1) meet at P; the sliver X lies on both within ε, beside
+        // each, as where a hex's side touches the circle of its top (golden hex-cone-chamfer).
+        let d = 1e-5;
+        let (p, q, r) = ([1.0, 0.4, 1.0], [1.0, 0.6, 1.0], [1.0 + d, 0.5, 1.0 - d]);
+        let (u, s) = ([2.0, 0.5, 1.0], [1.0, 0.5, 0.0]);
+        let top = [[p, q, u], [q, [2.0, 1.0, 1.0], u]];
+        let wall = [[p, r, s], [p, s, [1.0, 0.0, 0.0]]];
+        let soup = Soup { triangles: vec![top[0], top[1], [q, p, r], wall[0], wall[1]], ascii: false };
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: vec![0, 0, 1, 2, 2], ..FaceModel::default() };
+        for tris in [vec![0, 1], vec![2], vec![3, 4]] {
+            let area = tris.iter().map(|&t: &u32| ctx.facets[t as usize].map_or(0.0, |f| f.2)).sum();
+            model.faces.push(Face { surface: ctx.fit(&tris), triangles: tris, area });
+        }
+        merge(&ctx, &mut model);
+        // The wall stays apart from the top.
+        let faces: Vec<Vec<u32>> = model.faces.iter().map(|f| { let mut t = f.triangles.clone(); t.sort_unstable(); t }).collect();
+        assert!(faces.iter().all(|f| !(f.contains(&0) && f.contains(&3))), "{faces:?}");
+    }
 
     /// A closed cylinder (radius r, height h, n facets round) with flat caps.
     fn cylinder_soup(r: f64, h: f64, n: usize) -> Soup {
