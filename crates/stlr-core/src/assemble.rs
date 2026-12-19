@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+pub mod search;
+
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
@@ -96,11 +98,9 @@ impl Cover {
             return 1.0;
         }
         let mut best: f64 = 0.0;
-        for ((g, k), v) in &self.spans {
-            if *g != f {
-                continue;
-            }
-            let (lo, hi) = ctx.part.sharp_span(f, ctx.dirs[*k]);
+        // The face's spans, by direction: looked up, not searched for among every face's.
+        for (k, v) in (0..ctx.dirs.len()).filter_map(|k| self.spans.get(&(f, k)).map(|v| (k, v))) {
+            let (lo, hi) = ctx.part.sharp_span(f, ctx.dirs[k]);
             let len = (hi - lo).max(1e-12);
             let covered: f64 = v.iter().map(|(a, b)| (b.min(hi) - a.max(lo)).max(0.0)).sum();
             let slack = 2.0 * ctx.part.same_level();
@@ -184,6 +184,33 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
+/// Whether candidate `i` may join the tree `chosen` (its cover `cover`) after its base: with
+/// `branch_from`, the base's direction, a solid prism or a branch revolve on another axis joins
+/// as a branch (decision 233).
+fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
+    let c = &all[i];
+    if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
+        return false;
+    }
+    // Another solid prism along the base's axis is a second body: bases only. On another axis it
+    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
+    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    let joins = match &c.shape {
+        Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
+        Shape::Revolve(r) => r.branch,
+        _ => false,
+    };
+    let branch = joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
+        return false;
+    }
+    // A cut whose floor is the shell's inside carves the cavity the shell made.
+    if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
+        return false;
+    }
+    c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f))
+}
+
 fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Vec<usize> {
     let mut chosen = start.to_vec();
     // The base's direction: a solid prism on another axis is a branch or a port standing on the
@@ -194,27 +221,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
-            if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
-                continue;
-            }
-            // Another solid prism along the base's axis is a second body: bases only. On another
-            // axis it is a branch, joined (the tester and the clean-up judge it). A shell is tried
-            // from the start or not at all.
-            // A revolve proposed as a branch, closed at its root, joins too (decision 236).
-            let joins = match &c.shape {
-                Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
-                Shape::Revolve(r) => r.branch,
-                _ => false,
-            };
-            let branch = branches && joins && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
-            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
-                continue;
-            }
-            // A cut whose floor is the shell's inside carves the cavity the shell made.
-            if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
-                continue;
-            }
-            if !c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f)) {
+            if !addable(ctx, all, &chosen, &cover, i, branches.then_some(base_dir).flatten()) {
                 continue;
             }
             let g = gain(ctx, &cover, c);
@@ -302,8 +309,8 @@ type Score = (i64, u8, usize, i64, usize);
 /// Blends made by one feature: level, kind, sizes.
 type BlendKey = (usize, u8, i64, i64);
 
-/// The best tree of `all` candidates: the indices chosen, base first.
-fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
+/// The trees' starts: the eight bases that explain the most, each alone and with each shell.
+fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
@@ -318,15 +325,19 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
     let step = 0.002 * ctx.total;
     bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
+    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
+    bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
+}
+
+/// The best tree of `all` candidates: the indices chosen, base first.
+fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let mut ranked: Vec<(Vec<usize>, Score)> = Vec::new();
     let bucket = 0.002 * ctx.total;
     // The area a tree's sketches draw, past its base.
     let drawn = |chosen: &[usize]| -> f64 {
         chosen.iter().skip(1).filter_map(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.outer.area() - p.islands.iter().map(Loop::area).sum::<f64>()) } else { None }).sum()
     };
-    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
-    let starts: Vec<Vec<usize>> = bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect();
-    for start in &starts {
+    for start in &starts(ctx, all) {
         let chosen = grow(ctx, all, start, branches);
         if !valid(ctx, all, &chosen) {
             continue;
@@ -455,6 +466,30 @@ fn typed_prism(p: &crate::recognise::Prism, tol: f64, move_tol: f64) -> crate::r
     p.sketch = profile::typed(p.sketch, tol);
     p.to = p.to.map(|t| profile::typed(t, tol));
     p
+}
+
+/// The candidates' prisms with their sizes typed, and the points that pick their sketches'
+/// regions, each made once for every tree built from one part's candidates. The search builds
+/// hundreds of trees from the same candidates, and a region's point (the deepest of a 32 by 32
+/// grid) costs more than the rest of a tree's build.
+#[derive(Default)]
+struct Typed {
+    prisms: HashMap<usize, crate::recognise::Prism>,
+    /// By candidate, and whether its islands are left out.
+    regions: HashMap<(usize, bool), Option<profile::P2>>,
+}
+
+impl Typed {
+    /// Candidate `i`'s prism, typed (`typed_prism`); None for another shape.
+    fn prism(&mut self, all: &[Candidate], i: usize, tol: f64, move_tol: f64) -> Option<crate::recognise::Prism> {
+        let Shape::Prism(p) = &all[i].shape else { return None };
+        Some(self.prisms.entry(i).or_insert_with(|| typed_prism(p, tol, move_tol)).clone())
+    }
+
+    /// A point in the region of candidate `i`'s typed prism `p`, its islands left out with `bare`.
+    fn region(&mut self, i: usize, p: &crate::recognise::Prism, bare: bool) -> Option<profile::P2> {
+        *self.regions.entry((i, bare)).or_insert_with(|| p.outer.region_point(if bare { &[] } else { &p.islands }))
+    }
 }
 
 /// Points sketched square to `into`, a world axis: their two coordinates in the sketch typed.
@@ -742,10 +777,13 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     // The STL's test points, sampled once for every tree tried (the winding numbers are most of
     // the cost).
     let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
+    // The tester's answers after the steps the trees share (the same scores, sooner).
+    let mut prefixes = crate::evaluate::Prefixes::default();
     let mut tested: Vec<(Tree, f64, bool)> = Vec::new();
+    let mut typed = Typed::default();
     // Each tree, and its solid-base reading where it has one (decision 234).
     let trees = ranked.into_iter().flat_map(|(chosen, with_branches)| {
-        let tree = build(part, all, body_name, chosen);
+        let tree = build_with(part, all, body_name, chosen, &mut typed);
         let solid = solid_base(&tree);
         std::iter::once((tree, with_branches)).chain(solid.map(|t| (t, with_branches)))
     });
@@ -767,7 +805,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             continue;
         }
         let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
-        let off = crate::evaluate::score_at(&tree.program, pts, *volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let off = crate::evaluate::score_with(&tree.program, pts, *volume, part.tol, &mut prefixes).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
@@ -790,7 +828,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let tested: Vec<(Tree, f64)> = tested.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, (t, o, _))| (t, o)).collect();
     let mut best: Option<(Tree, f64)> = None;
     for (tree, off) in tested {
-        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total) } else { (tree, off) };
+        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total, &mut prefixes) } else { (tree, off) };
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("cleaned tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
@@ -808,12 +846,13 @@ const CLEAN_UP_TRIES: usize = 30;
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
 /// "step" cuts through the top plate). Blends are left: their bands are unknown to the tester.
-fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64) -> (Tree, f64) {
+/// `prefixes` holds the tester's answers after steps scored before, at `pts`.
+fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64, prefixes: &mut crate::evaluate::Prefixes) -> (Tree, f64) {
     let mut tries = 0;
     // The current tree's surface share and unknown points: a removal must not make the surface
     // worse, nor leave more points unknown (a blend's corner the tester can no longer read widens
     // its band, and fewer known points can look like a better fit: the user's 18 DP).
-    let Ok((now, mut unknown)) = crate::evaluate::score_at(&tree.program, pts, volume, part.tol) else { return (tree, off) };
+    let Ok((now, mut unknown)) = crate::evaluate::score_with(&tree.program, pts, volume, part.tol, prefixes) else { return (tree, off) };
     let mut surface = now.surface_share;
     'again: while tries < CLEAN_UP_TRIES {
         let features = &tree.program.features;
@@ -845,7 +884,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 continue;
             }
             tries += 1;
-            let Ok((c, u)) = crate::evaluate::score_at(&without, pts, volume, part.tol) else { continue };
+            let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
             let o = c.surface_share.max(c.volume_share);
             if o < off - FITS && c.surface_share <= surface + FITS && u <= unknown + 0.01 {
                 surface = c.surface_share;
@@ -874,6 +913,12 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
 
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.
 fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) -> Tree {
+    build_with(part, all, body_name, chosen, &mut Typed::default())
+}
+
+/// [`build`], with the prisms typed, and their regions' points, kept for earlier trees of the
+/// same candidates.
+fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>, typed: &mut Typed) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
@@ -1198,8 +1243,8 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
         let pair = pairs.iter().find(|&&(a, _)| a == i).map(|&(_, b)| b);
         match &c.shape {
-            Shape::Prism(p) => {
-                let p = &typed_prism(p, snap_tol, move_tol);
+            Shape::Prism(_) => {
+                let Some(p) = &typed.prism(all, i, snap_tol, move_tol) else { continue };
                 let role = match c.kind {
                     Kind::Prism if !prog.features.is_empty() => "branch",
                     Kind::Prism => "base",
@@ -1216,7 +1261,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 let sketch_level = p.sketch;
                 let mut loops = vec![curves(&p.outer)];
                 loops.extend(p.islands.iter().map(curves));
-                let twin = pair.and_then(|b| if let Shape::Prism(q) = &all[b].shape { Some(typed_prism(q, snap_tol, move_tol)) } else { None });
+                let twin = pair.and_then(|b| typed.prism(all, b, snap_tol, move_tol));
                 if let Some(q) = &twin {
                     loops.push(curves(&q.outer));
                 }
@@ -1229,10 +1274,10 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 }
                 if !p.islands.is_empty() || !p.adds {
                     // The region drawn, by a point in it (a face's sketch holds its outline too).
-                    if let Some(q) = p.outer.region_point(&p.islands) {
+                    if let Some(q) = typed.region(i, p, false) {
                         sk.regions = vec![[round6(q[0]), round6(q[1])]];
                     }
-                    if let Some(q) = twin.as_ref().and_then(|q| q.outer.region_point(&[])) {
+                    if let Some(q) = pair.zip(twin.as_ref()).and_then(|(b, q)| typed.region(b, q, true)) {
                         sk.regions.push([round6(q[0]), round6(q[1])]);
                     }
                 }
