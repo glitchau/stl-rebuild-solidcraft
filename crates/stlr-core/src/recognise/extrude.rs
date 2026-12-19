@@ -499,7 +499,7 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
     let segs = (0..poly.len()).map(|i| Seg::Line { a: poly[i], b: poly[(i + 1) % poly.len()] }).collect();
     Some(Candidate {
         kind: Kind::Prism,
-        shape: Shape::Prism(Prism { frame, outer: Loop { segs }, islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0 }),
+        shape: Shape::Prism(Prism { frame, outer: Loop { segs }, islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None }),
         faces: walls.iter().map(|w| w.0).collect(),
         walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
         needs: Vec::new(),
@@ -581,7 +581,7 @@ mod walled_tests {
         let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
         let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hex");
         let blends = crate::blends::blends(&mesh, &model);
-        let sharp = crate::sharp::sharp(&model, &blends);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
     }

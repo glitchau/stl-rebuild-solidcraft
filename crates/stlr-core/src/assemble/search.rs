@@ -148,7 +148,7 @@ fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
 pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, f64) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
-    let sharp = crate::sharp::sharp(&model, &blends);
+    let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
     search(&part, &cands, body_name)
