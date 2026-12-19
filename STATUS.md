@@ -20,7 +20,7 @@ As of 2026-12-19 (plugin 0.28.0, SolidCraft 0.67.1). Only a release PR updates t
 - **The measure:** the designer/routes choice now also counts area the rebuild adds beyond tolerance (#40). The routes' off shares on the board rose for that reason only: their solids are the same as on 0.67.1 before.
 - **Goldens:** 96 of 112 match (93 of 110 at 0.17.6). G2 0.930, G5 72.9% (target met), G9 90 long dimensions, from 179. Tier D keeps 11 designer trees of 12, from 7.
 - **Your STLs:** HYDRO_4 now keeps a designer tree at 0.5% off (routes 1.6%), and HYDRO_1 one at 22% (routes 67%). The rest keep the routes with the same solids.
-- **Known, SolidCraft's:** end-cap-drain fails on 0.67 (the design's re-evaluation refuses a section; no repro yet, #48); second_box is 13.8% off, from 7.3% on 0.59.0 (SolidCraft #34571).
+- **Known:** end-cap-drain fails on 0.67: the routes' check sections the rebuilt body on a tilted plane that misses it, and SolidCraft refuses an empty section, which ends the run (the plugin's guard, #48). second_box is 13.8% off, from 7.3% on 0.59.0 (SolidCraft #34571).
 - **Next:** lofts and sweeps recognised from the mesh (#9 parts 7c and 8b, in progress); the search used by the plugin (#7 part 2).
 
 ### Earlier (to 0.17.6)
@@ -107,7 +107,7 @@ By tier:
 
 **Not matching yet:** the two loft goldens (the plugin doesn't recognise lofts yet: #9 part 7c), sensor-lid (120 mm² missing at its tapped thread), net-cup (no STL area beyond tolerance, but the rebuild reaches 0.48 mm past the STL in one place), and most of tier D.
 
-**Failed to run:** end-cap-drain. On SolidCraft 0.67.0 and 0.67.1 the run ends with "Fit Curves to Section … projects to nothing on this sketch plane", raised while SolidCraft re-evaluates the design, not by a command the plugin sends. It builds on 0.59.0. To be reproduced and posted, then held (#48).
+**Failed to run:** end-cap-drain. On SolidCraft 0.67 the run ends with "Fit Curves to Section … projects to nothing on this sketch plane". The routes' check sections the rebuilt body on a plane tilted 30° about Y; the plugin decides whether the plane crosses the body from the body's axis-aligned box, which a tilted plane can pass while missing the body. SolidCraft refuses the empty section, and a refused command ends a plugin's run (SolidCraft #25682). On 0.59.0 the body built at that point reached the plane. The fix is the plugin's: #48.
 
 **On hold for SolidCraft fixes:** none.
 
