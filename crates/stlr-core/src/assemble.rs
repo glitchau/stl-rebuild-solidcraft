@@ -1339,6 +1339,26 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     });
                     kinds.push((plabel, "pattern"));
                 }
+                // Steep sides: one Draft of the sides of this feature and its copies (decision 6-p8b.1).
+                if let Some(d) = &p.draft {
+                    let mut faces = d.faces.clone();
+                    let copies: Vec<usize> = patterns.iter().find(|(seed, _, _)| *seed == i).map(|(_, m, _)| m.clone()).into_iter().flatten().chain(pair).collect();
+                    {
+                        for &j in copies.iter().filter(|&&j| j != i) {
+                            if let Shape::Prism(q) = &all[j].shape
+                                && let Some(e) = &q.draft
+                            {
+                                faces.extend(e.faces.iter().copied());
+                            }
+                        }
+                    }
+                    let a = profile::snap_steps(d.angle, 0.05, &[1.0, 0.5, 0.25]);
+                    let name = add_param(&mut params, format!("{key}_draft_angle"), a, "draft.angle", Unit::Deg);
+                    let dlabel = format!("{label} draft");
+                    let draft = program::Drafted { faces, angle: Size::Expr(name), origin: d.origin, normal: d.pull };
+                    prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
+                    kinds.push((dlabel, "draft"));
+                }
             }
             Shape::Revolve(rv) => {
                 // A copy in a pattern of partial revolves is made by the pattern.
@@ -1642,6 +1662,15 @@ fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: 
         }
 }
 
+/// Whether two prisms' sides are drafted alike: neither, or both by one angle.
+fn same_draft(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    match (&a.draft, &b.draft) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x.angle - y.angle).abs() <= 0.01,
+        _ => false,
+    }
+}
+
 /// Whether two prisms are copies of each other: the same kind of feature, levels, extent and
 /// profile up to a move or a turn (the same curves, the same sizes).
 fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
@@ -1649,6 +1678,7 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
     geom::dot(a.frame.normal, b.frame.normal) > 1.0 - 1e-9
         && a.adds == b.adds
         && (a.taper - b.taper).abs() <= 1e-6
+        && same_draft(a, b)
         && close(a.sketch, b.sketch)
         && match (a.to, b.to) {
             (Some(x), Some(y)) => close(x, y),
@@ -1679,6 +1709,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
     let close = |x: f64, y: f64| (x - y).abs() <= eps;
     if p.adds != q.adds
         || (p.taper - q.taper).abs() > 1e-6
+        || !same_draft(p, q)
         || (p.towards - q.towards).abs() > 1e-9
         || !p.islands.is_empty()
         || !q.islands.is_empty()
@@ -1759,6 +1790,7 @@ fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
         adds: p.adds,
         face_point: p.face_point,
         taper: p.taper,
+        draft: p.draft.clone(),
     }
 }
 
@@ -2218,6 +2250,96 @@ mod tests {
         assert!((radii[0] - 27.5).abs() < 0.05 && (radii[1] - 30.0).abs() < 0.05, "{radii:?}");
     }
 
+    /// A frame (x 0 to 40, y -5 to 25, z 0 to 10) open over x 10 to 30, the opening's sides
+    /// slanting from y 0 and 20 at x 10 to y 2 and 22 at x 30, with a bar across it along x,
+    /// flush with the frame's bottom: 8 wide there (y 6 to 14) and 4 wide on top at z 2, its long
+    /// sides leaning 45°. Faces split on one grid, so they share their corners.
+    fn drafted_bar() -> crate::mesh::Mesh {
+        let xs = [0.0, 10.0, 30.0, 40.0];
+        // The grid's lines along x: y at `x`.
+        let ys = |k: usize, x: f64| {
+            let s = (0.1 * (x - 10.0)).clamp(0.0, 2.0);
+            [-5.0, s, 6.0, 14.0, 20.0 + s, 25.0][k]
+        };
+        // Triangles, each with the way out of the material.
+        let mut tris: Vec<([V3; 3], V3)> = Vec::new();
+        fn quad(tris: &mut Vec<([V3; 3], V3)>, a: V3, b: V3, c: V3, d: V3, out: V3) {
+            tris.push(([a, b, c], out));
+            tris.push(([a, c, d], out));
+        }
+        let opening = |i: usize, j: usize| i == 1 && (1..=3).contains(&j);
+        for i in 0..3 {
+            let (x0, x1) = (xs[i], xs[i + 1]);
+            for j in 0..5 {
+                let c = |x: f64, k: usize, z: f64| [x, ys(k, x), z];
+                if !opening(i, j) {
+                    quad(&mut tris, c(x0, j, 10.0), c(x1, j, 10.0), c(x1, j + 1, 10.0), c(x0, j + 1, 10.0), [0.0, 0.0, 1.0]);
+                }
+                // The bottom has the bar's foot in the opening's middle.
+                if !opening(i, j) || j == 2 {
+                    quad(&mut tris, c(x0, j, 0.0), c(x1, j, 0.0), c(x1, j + 1, 0.0), c(x0, j + 1, 0.0), [0.0, 0.0, -1.0]);
+                }
+            }
+            for (k, out) in [(0, -1.0), (5, 1.0)] {
+                quad(&mut tris, [x0, ys(k, x0), 0.0], [x1, ys(k, x1), 0.0], [x1, ys(k, x1), 10.0], [x0, ys(k, x0), 10.0], [0.0, out, 0.0]);
+            }
+        }
+        // The outside's ends, and the opening's slanted sides.
+        for j in 0..5 {
+            for (x, out) in [(0.0, -1.0), (40.0, 1.0)] {
+                quad(&mut tris, [x, ys(j, x), 0.0], [x, ys(j + 1, x), 0.0], [x, ys(j + 1, x), 10.0], [x, ys(j, x), 10.0], [out, 0.0, 0.0]);
+            }
+        }
+        for (k, out) in [(1, 1.0), (4, -1.0)] {
+            quad(&mut tris, [10.0, ys(k, 10.0), 0.0], [30.0, ys(k, 30.0), 0.0], [30.0, ys(k, 30.0), 10.0], [10.0, ys(k, 10.0), 10.0], [-0.1 * out, out, 0.0]);
+        }
+        // The opening's ends, round the bar's ends.
+        for (x, out) in [(10.0, 1.0), (30.0, -1.0)] {
+            let at = |(y, z): (f64, f64)| [x, y, z];
+            let n = [out, 0.0, 0.0];
+            let (lo, hi) = (ys(1, x), ys(4, x));
+            quad(&mut tris, at((lo, 0.0)), at((6.0, 0.0)), at((6.0, 10.0)), at((lo, 10.0)), n);
+            quad(&mut tris, at((14.0, 0.0)), at((hi, 0.0)), at((hi, 10.0)), at((14.0, 10.0)), n);
+            for t in [[(6.0, 0.0), (8.0, 2.0), (6.0, 10.0)], [(8.0, 2.0), (14.0, 10.0), (6.0, 10.0)], [(8.0, 2.0), (12.0, 2.0), (14.0, 10.0)], [(12.0, 2.0), (14.0, 0.0), (14.0, 10.0)]] {
+                tris.push((t.map(at), n));
+            }
+        }
+        quad(&mut tris, [10.0, 8.0, 2.0], [30.0, 8.0, 2.0], [30.0, 12.0, 2.0], [10.0, 12.0, 2.0], [0.0, 0.0, 1.0]);
+        quad(&mut tris, [10.0, 6.0, 0.0], [30.0, 6.0, 0.0], [30.0, 8.0, 2.0], [10.0, 8.0, 2.0], [0.0, -1.0, 1.0]);
+        quad(&mut tris, [10.0, 14.0, 0.0], [30.0, 14.0, 0.0], [30.0, 12.0, 2.0], [10.0, 12.0, 2.0], [0.0, 1.0, 1.0]);
+        let mut soup = crate::stl::Soup::default();
+        for (t, out) in tris {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bar_with_steep_sides_between_walls_is_an_extrude_and_a_draft() {
+        let (tree, _, cands) = tree_and_candidates(&drafted_bar(), 0.05, u64::MAX, "Bar");
+        let bar = cands.iter().find_map(|c| match &c.shape {
+            Shape::Prism(p) if p.draft.is_some() => Some(p),
+            _ => None,
+        });
+        let p = bar.expect("a drafted bar");
+        let d = p.draft.as_ref().expect("its draft");
+        // Drawn at its foot, 8 wide and 20 long, straight up 2, then its sides drafted 45°.
+        assert!((d.angle - 45.0).abs() < 0.01 && p.taper == 0.0, "{} {}", d.angle, p.taper);
+        assert!(p.adds && p.sketch.abs() < 1e-6 && p.to.is_some_and(|t| (t - 2.0).abs() < 1e-6), "{} {:?}", p.sketch, p.to);
+        assert!((p.outer.area() - 160.0).abs() < 1e-3, "{}", p.outer.area());
+        assert_eq!(d.faces.len(), 2);
+        assert!(geom::dot(d.pull, [0.0, 0.0, 1.0]) > 1.0 - 1e-9 && d.origin[2].abs() < 1e-6, "{d:?}");
+        // On the walls as the extrude makes them, before the draft: y 6 and 14.
+        for q in &d.faces {
+            assert!((q[1] - 6.0).abs() < 1e-6 || (q[1] - 14.0).abs() < 1e-6, "{q:?}");
+        }
+        // In the tree: the extrude, then its Draft.
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        let k = tree.program.features.iter().position(|f| matches!(&f.op, Op::Draft(_))).unwrap_or_else(|| panic!("no draft: {ids:?}"));
+        assert!(k > 0 && matches!(&tree.program.features[k - 1].op, Op::Extrude { operation: Operation::Join, .. }), "{ids:?}");
+    }
+
     /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),
     /// with a shell open at one point when `shelled`.
     fn tube_tree(shelled: bool) -> Tree {
@@ -2247,6 +2369,7 @@ mod tests {
             adds: true,
             face_point: None,
             taper: 0.0,
+            draft: None,
         }
     }
 
@@ -2332,6 +2455,7 @@ mod tests {
             adds: false,
             face_point: None,
             taper: 0.0,
+            draft: None,
         }
     }
 

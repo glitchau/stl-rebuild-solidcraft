@@ -20,7 +20,7 @@ use crate::profile::{Loop, P2};
 use crate::sharp::SharpLoop;
 
 use super::trace::{Run, Trace, trace_loop};
-use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
+use super::{Candidate, Draft, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// How far a step's sketch goes past the part's edge.
 fn past(part: &Part) -> f64 {
@@ -62,6 +62,17 @@ fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> boo
 /// pushed out. Leaning walls' points are moved onto their traces at `at`.
 #[allow(clippy::too_many_arguments)]
 fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
+    runs_with(part, frame, l, keep, push, cap, at, false)
+}
+
+/// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
+const STEEP: f64 = std::f64::consts::FRAC_PI_3;
+
+/// As `runs`; with `ends`, the concave runs are on walls the feature meets (a spoke's ends on
+/// the rings it spans): they keep their own lean, up to a draft's, and the others' shared lean
+/// may be steep, up to `STEEP`.
+#[allow(clippy::too_many_arguments)]
+fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, ends: bool) -> Option<(Vec<Run>, Vec<u32>, f64)> {
     let mut out = Vec::new();
     let mut walls = Vec::new();
     let mut lean: Option<f64> = None;
@@ -72,8 +83,10 @@ fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bo
         if e.other == u32::MAX || !part.sharp.kept(e.other) {
             return None;
         }
-        let a = part.lean(e.other, frame.normal)?;
+        let met = ends && e.kind == EdgeKind::Concave;
+        let a = if !ends || met { part.lean(e.other, frame.normal)? } else { part.lean_within(e.other, frame.normal, STEEP)? };
         match lean {
+            _ if met => {}
             None => lean = Some(a),
             Some(b) if (a - b).abs() > 1e-3 => return None,
             _ => {}
@@ -138,6 +151,24 @@ fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
     if (s > 0.0) == into { lo } else { hi }
 }
 
+/// The Draft that leans `walls` by `lean` (radians) from an extrude standing at level `foot`
+/// and rising to `to`: a point on each wall as the extrude makes it, straight up from the
+/// wall's foot (decision 6-p8b.1).
+fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: f64) -> Option<Draft> {
+    let e = frame.normal;
+    let mid = 0.5 * (foot + to);
+    let mut faces = Vec::new();
+    for &w in walls {
+        let p = inside_point(part, w)?;
+        let n = *part.outward.get(w as usize)?;
+        let across = geom::unit(geom::sub(n, geom::scale(e, geom::dot(n, e))))?;
+        let q = geom::add(p, geom::scale(across, (geom::dot(p, e) - foot).abs() * lean.tan()));
+        faces.push(geom::add(q, geom::scale(e, mid - geom::dot(q, e))));
+    }
+    let pull = geom::scale(e, (to - foot).signum());
+    Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
@@ -145,23 +176,27 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let bridge = |at: f64| runs(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
     // A rib between two walls: its concave runs along them can't be bridged, so they are its
     // profile's ends (the walls it meets, not its own).
-    let spanning = |at: f64| {
+    // With `steep`, its sides may lean further than a taper's, and a Draft makes them.
+    let spanning = |at: f64, steep: bool| {
         if !bridged {
             return None;
         }
-        let (rs, mut walls, lean) = runs(part, frame, outer, &|_| true, &|_| 0.0, h, at)?;
+        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, steep)?;
         let profile = trace_loop(&rs, tol, reach(part))?;
         let met: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span) = match bridge(h) {
-        Some(x) => (Some(x), false),
-        None => (spanning(h), true),
+    let (found, span, steep) = match bridge(h) {
+        Some(x) => (Some(x), false, false),
+        None => match spanning(h, false) {
+            Some(x) => (Some(x), true, false),
+            None => (spanning(h, true).filter(|x| x.2 > 15f64.to_radians() + 1e-6), true, true),
+        },
     };
     let Some((profile, walls, lean)) = found else { return Vec::new() };
     // The profile at another level (a drafted prism's changes with it).
-    let at = |lvl: f64| if span { spanning(lvl) } else { bridge(lvl) }.map(|x| x.0);
+    let at = |lvl: f64| if span { spanning(lvl, steep) } else { bridge(lvl) }.map(|x| x.0);
     if profile.area() < 1e-9 {
         return Vec::new();
     }
@@ -182,7 +217,12 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         }
         let ids = 0..part.model.faces.len() as u32;
         // Caps at the far end facing out the other way, inside the profile: the prism's bottom.
-        let bottoms: Vec<u32> = ids.clone().filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - he).abs() <= same && within(part, frame, g, &profile)).collect();
+        // A drafted spoke flush with the part's bottom: that bottom, wider than the spoke, is not its own.
+        let bottoms: Vec<u32> = ids
+            .clone()
+            .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - he).abs() <= same && within(part, frame, g, &profile))
+            .filter(|&g| !steep || part.area(g) <= 1.5 * profile.area())
+            .collect();
         // Faces at the far end the walls meet concave, facing out this cap's way: stood on.
         let stood: Vec<u32> = ids
             .clone()
@@ -220,8 +260,16 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             // A solid: sketched at its low end along the frame, going up.
             (lo, hi, None)
         };
-        // Drafted walls: the profile where the sketch is, tapering to the far end.
-        let (drawn, tp) = if lean > 0.0 {
+        // Steep sides: the profile at its foot, straight up, and its sides drafted from there.
+        let mut draft = None;
+        let (drawn, tp) = if steep {
+            let Some(foot) = at(sketch) else { continue };
+            draft = drafted(part, frame, &walls, lean, sketch, to);
+            if draft.is_none() {
+                continue;
+            }
+            (foot, 0.0)
+        } else if lean > 0.0 {
             let (Some(near), Some(far)) = (at(sketch), at(to)) else { continue };
             let tp = taper(lean, &near, &far);
             (near, tp)
@@ -230,7 +278,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         };
         out.push(Candidate {
             kind: if boss { Kind::Boss } else { Kind::Prism },
-            shape: Shape::Prism(Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp }),
+            shape: Shape::Prism(Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp, draft }),
             faces,
             walls: spans,
             needs: if boss { stood } else { Vec::new() },
@@ -301,7 +349,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
     Some(Candidate {
         kind: if open { Kind::Step } else { Kind::Pocket },
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp }),
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp, draft: None }),
         faces: vec![f],
         walls: spans,
         needs: Vec::new(),
@@ -359,7 +407,7 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
         .collect();
     Some(Candidate {
         kind: Kind::Through,
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to, towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0 }),
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to, towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0, draft: None }),
         faces: Vec::new(),
         walls: spans,
         needs: Vec::new(),

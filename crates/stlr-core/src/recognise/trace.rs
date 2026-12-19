@@ -61,7 +61,8 @@ impl Trace {
             Surface::Plane { point, normal } => {
                 let m = [crate::geom::dot(*normal, frame.x), crate::geom::dot(*normal, frame.y)];
                 let l = len(m);
-                if l < 0.9 {
+                // Up to a drafted side's steepest lean, 60° (decision 6-p8b.1).
+                if l < 0.45 {
                     return None;
                 }
                 // Points q of the plane at the level: m·q = n·p − (n·e)·level.

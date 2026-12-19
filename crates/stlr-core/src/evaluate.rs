@@ -408,7 +408,7 @@ impl Tester {
                 Step { tool: loft_tool(&frames, &loops).ok_or_else(|| format!("{}: a loft needs two sections or more, with as many loops in each", f.id))?, op: l.operation }
             }
             Op::Draft(dr) => {
-                let faces = dr.faces.iter().map(|q| (*q, self.normal_at(*q))).collect();
+                let faces = dr.faces.iter().map(|q| (*q, self.plane_normal_at(*q))).collect();
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
@@ -460,6 +460,44 @@ impl Tester {
         geom::unit(sum).unwrap_or([0.0, 0.0, 1.0])
     }
 
+    /// The normal of the plane face through `q`, from where the body's surface crosses three
+    /// lines near it; `normal_at`'s 26 directions place a slanted face's normal only to about
+    /// 20°, which a draft's foot on the plane can't take (decision 6-p8b.1).
+    fn plane_normal_at(&self, q: V3) -> V3 {
+        let n = self.normal_at(q);
+        // Lines `u` apart on the face, searched `s` either side: within the face's reach, and
+        // across it even where `n` is 20° out.
+        let u = (2.0 * self.band).max(1e-3);
+        let s = 2.0 * u;
+        let (t1, t2) = geom::frame(n);
+        // Where the line through `p` along `n` leaves what is surely the body, within `s` of
+        // `p`: the band inside the face, as deep on every line (they are parallel), so the
+        // plane through three such points lies along the face.
+        let cross = |p: V3| -> Option<V3> {
+            let at = |t: f64| self.at(geom::add(p, geom::scale(n, t)), self.steps.len());
+            let (mut lo, mut hi) = (-s, s);
+            if at(lo) != Tri::In || at(hi) != Tri::Out {
+                return None;
+            }
+            for _ in 0..40 {
+                let m = 0.5 * (lo + hi);
+                if at(m) == Tri::In {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            Some(geom::add(p, geom::scale(n, 0.5 * (lo + hi))))
+        };
+        let pts = [q, geom::add(q, geom::scale(t1, u)), geom::add(q, geom::scale(t2, u))].map(cross);
+        let [Some(a), Some(b), Some(c)] = pts else { return n };
+        match geom::unit(geom::cross(geom::sub(b, a), geom::sub(c, a))) {
+            Some(m) if geom::dot(m, n) < 0.0 => geom::scale(m, -1.0),
+            Some(m) => m,
+            None => n,
+        }
+    }
+
     /// Whether the finished solid holds `p`.
     pub fn classify(&self, p: V3) -> Tri {
         self.at(p, self.steps.len())
@@ -508,7 +546,19 @@ impl Tester {
             }
             Tool::Draft { faces, origin, pull, tan } => {
                 let h = geom::dot(geom::sub(p, *origin), *pull).abs();
-                let near = faces.iter().any(|(q, n)| geom::dot(geom::sub(p, *q), *n).abs() <= h * tan + self.band);
+                // In a face's wedge where that face is: its foot on the face's plane has the body on
+                // one side and none on the other. Elsewhere along the plane the draft moves nothing,
+                // which a steep draft's wedge would otherwise cover (decision 6-p8b.1).
+                let e = 2.0 * self.band.max(1e-3);
+                let near = faces.iter().any(|(q, n)| {
+                    let d = geom::dot(geom::sub(p, *q), *n);
+                    if d.abs() > h * tan + self.band {
+                        return false;
+                    }
+                    let foot = geom::sub(p, geom::scale(*n, d));
+                    let (a, b) = (self.at_with(geom::sub(foot, geom::scale(*n, e)), k, true), self.at_with(geom::add(foot, geom::scale(*n, e)), k, true));
+                    a != b || a == Tri::Unknown
+                });
                 if near { Tri::Unknown } else { state }
             }
             _ => combine(state, self.tool(k, p), step.op, self.trim_outside(k, p)),
@@ -1100,6 +1150,34 @@ mod tests {
         assert_eq!(t.classify([21.0, 0.0, 2.5]), Tri::Out);
         assert_eq!(t.classify([0.0, 0.0, 5.5]), Tri::Out);
         assert_eq!(t.classify([20.0, 0.0, 2.5]), Tri::Unknown, "on the wall");
+    }
+
+    #[test]
+    fn a_steep_drafts_wedge_is_only_where_its_face_is() {
+        // The plate's front wall drafted 45° from its foot, narrowing upwards.
+        let mut p = plate();
+        let draft = crate::program::Drafted { faces: vec![[0.0, -10.0, 2.5]], angle: 45.0.into(), origin: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+        p.features.push(feat("Draft", Op::Draft(draft)));
+        let t = Tester::new(&p, 0.01).unwrap();
+        // Between the wall and where the draft takes it (y -7.5 at this height): not placed.
+        assert_eq!(t.classify([0.0, -9.0, 2.5]), Tri::Unknown);
+        assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::In);
+        // Along the wall's plane past the plate's end the draft moves nothing.
+        assert_eq!(t.classify([30.0, -9.0, 2.5]), Tri::Out);
+    }
+
+    #[test]
+    fn a_slanted_walls_normal_is_found_exactly() {
+        // A wedge's slanted wall, from (30, 0) to (0, 10): its normal (1, 3) / √10.
+        let mut p = Program::new("Wedge");
+        let tri = vec![Curve::Line([[0.0, 0.0], [30.0, 0.0]]), Curve::Line([[30.0, 0.0], [0.0, 10.0]]), Curve::Line([[0.0, 10.0], [0.0, 0.0]])];
+        let sk = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 0.0.into() }, vec![tri]);
+        p.features.push(feat("Base", Op::Extrude { sketch: sk, extent: Extent { distance: Some(5.0.into()), ..Default::default() }, operation: Operation::New }));
+        let t = Tester::new(&p, 0.01).unwrap();
+        let n = t.plane_normal_at([15.0, 5.0, 2.5]);
+        let want = [1.0 / 10f64.sqrt(), 3.0 / 10f64.sqrt(), 0.0];
+        assert!(geom::norm(geom::sub(n, want)) < 1e-6, "{n:?}");
+        assert!(geom::norm(geom::sub(t.normal_at([15.0, 5.0, 2.5]), want)) > 1e-3, "the coarse normal is off");
     }
 
     #[test]
