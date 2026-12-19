@@ -351,6 +351,15 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
         // 172 and 187).
         let base_area = match &all[chosen[0]].shape {
             Shape::Prism(p) => p.outer.area().max(1e-9),
+            // A turned base's largest section square to its axis, as a prism's footprint is
+            // (decision 9-p3b.1): its faces' farthest point from the axis.
+            Shape::Revolve(r) => {
+                let reach = all[chosen[0]].faces.iter().flat_map(|&f| ctx.part.verts[f as usize].iter()).fold(0.0f64, |m, p| {
+                    let w = geom::sub(*p, r.origin);
+                    m.max(geom::norm(geom::sub(w, geom::scale(r.dir, geom::dot(w, r.dir)))))
+                });
+                (std::f64::consts::PI * reach * reach).max(1e-9)
+            }
             _ => 1.0,
         };
         // A shell that explains as much is how the part was made: it wins (decision 197).

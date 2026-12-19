@@ -1,0 +1,43 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "shaft-flats.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "revolve"
+          },
+          {
+            "feature": "Step 1",
+            "kind": "cut"
+          }
+        ],
+        "check": {
+          "volume_mm3": {
+            "rebuilt": 10869.2
+          }
+        }
+      }
+    },
+    "tolerance": 0.05
+  }
+}
