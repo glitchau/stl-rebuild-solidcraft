@@ -51,6 +51,7 @@
       "solid.pattern.rectangular",
       "solid.revolve",
       "solid.shell",
+      "solid.sweep",
       "storage.set",
       "timeline.add",
       "timeline.delete",
