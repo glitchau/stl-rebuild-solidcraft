@@ -9,7 +9,7 @@ use crate::geom::{self, V3};
 use crate::profile::Loop;
 use crate::surface::Surface;
 
-use super::{CAP_COS, Candidate, Frame, Kind, Part, Shape};
+use super::{Candidate, Frame, Kind, Part, Shape};
 
 /// The faces a mesh edge borders, each with the edge's way round in it: `(face, from, to)`.
 type EdgeUses = Vec<(u32, u32, u32)>;
@@ -74,12 +74,18 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     for ring in rings.into_values() {
         // The faces it explains: those the sharp model keeps.
         let faces: Vec<u32> = ring.iter().copied().filter(|&f| part.sharp.kept(f)).collect();
-        // Walls a prism makes, drafted or not, and surfaces a revolve makes, are theirs.
-        // A round about another axis, such as a hole across, is no wall of a loft along `d`.
+        // A cylinder across `d` and no wider than the ring is long, such as a hole or a round
+        // across the part, is no wall of a loft along it. The face model reads a loft's gently
+        // curved walls as patches of cylinders too, but those lean less from `d` or are far wider.
+        let length = faces.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &f| {
+            let (a, b) = part.span(f, d);
+            (lo.min(a), hi.max(b))
+        });
         let across = |f: u32| match part.surface(f) {
-            Some(Surface::Cylinder { axis, .. } | Surface::Cone { axis, .. }) => geom::dot(*axis, d).abs() < CAP_COS,
+            Some(Surface::Cylinder { axis, radius, .. }) => geom::dot(*axis, d).abs() < 0.5 && *radius < length.1 - length.0,
             _ => false,
         };
+        // Walls a prism makes, drafted or not, and surfaces a revolve makes, are theirs.
         if faces.is_empty() || faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }))) {
             continue;
         }
