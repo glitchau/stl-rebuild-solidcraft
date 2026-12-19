@@ -19,10 +19,16 @@ pub const BRANCH: usize = 4;
 pub const DEPTH: usize = 20;
 /// Steps without a nearer tree before the search stops.
 pub const PATIENCE: usize = 2;
+/// The tester's work the search may spend on its trees ([`crate::evaluate::Prefixes::work`]):
+/// counted, not timed, so the search ends at the same tree on every machine and in the plugin,
+/// which has no clock (decision 7-p2b.1).
+pub const WORK: u64 = 400_000_000;
 
-/// The tree the beam search finds among `all` candidates, and how far off the STL it is both
-/// ways (the larger of its surface and volume shares).
-pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
+/// The tree the beam search finds among `all` candidates, how far off the STL it is both ways
+/// (the larger of its surface and volume shares), and the tester's work its trees took. Once
+/// that work reaches `work`, no more trees are scored: the search goes on with the nearest found
+/// so far, and `assemble`'s tree is still the fallback.
+pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tree, f64, u64) {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
@@ -36,6 +42,8 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
         crate::evaluate::score_with(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     };
+    // The budget is spent: no more trees are scored.
+    let spent = || prefixes.borrow().work() >= work;
     // Trees met already, as sorted sets: one reached in two orders is grown once.
     let mut seen: Vec<Vec<usize>> = Vec::new();
     let mut key = |chosen: &[usize]| {
@@ -53,7 +61,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
     let mut first = starts(&mut ctx, all);
     first.extend(choose(&mut ctx, all, false).into_iter().take(TESTED_STARTS));
     first.extend(choose(&mut ctx, all, true).into_iter().take(TESTED_BRANCHED));
-    let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| key(s)).map(|s| {
+    let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| !spent() && key(s)).map(|s| {
         let off = score(&s);
         (s, off)
     }).collect();
@@ -69,6 +77,9 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
         }
         let mut next: Vec<(Vec<usize>, f64)> = Vec::new();
         for (chosen, off) in &beam {
+            if spent() {
+                break;
+            }
             let cover = cover_of(&mut ctx, all, chosen);
             let from = chosen.first().and_then(|&b| axis_of(&all[b]));
             let open: Vec<usize> = (0..all.len()).filter(|&i| addable(&ctx, all, chosen, &cover, i, from)).collect();
@@ -88,6 +99,9 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
             });
             let moves: Vec<Vec<usize>> = added.chain(taken).collect();
             for grown in moves {
+                if spent() {
+                    break;
+                }
                 if !key(&grown) || !valid(&mut ctx, all, &grown) {
                     continue;
                 }
@@ -114,7 +128,11 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
             }
         }
         beam = next;
+        if spent() {
+            break;
+        }
     }
+    let used = prefixes.borrow().work();
     let found = best.map(|(chosen, off)| {
         let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
         if off > FITS { clean_up(part, tree, off, &pts, volume, ctx.total, &mut prefixes.borrow_mut()) } else { (tree, off) }
@@ -124,8 +142,8 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str) -> (Tree, f64) {
     let greedy = super::assemble(part, all, body_name);
     let greedy_off = crate::evaluate::score_with(&greedy.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
     match found {
-        Some((tree, off)) if off < greedy_off - FITS => (tree, off),
-        _ => (greedy, greedy_off),
+        Some((tree, off)) if off < greedy_off - FITS => (tree, off, used),
+        _ => (greedy, greedy_off, used),
     }
 }
 
@@ -144,14 +162,15 @@ fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
     trees.clone_from_slice(&sorted);
 }
 
-/// [`search`] on `mesh`, from the face model up, as `assemble::tree_and_candidates` does.
-pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, f64) {
+/// [`search`] on `mesh`, from the face model up, as `assemble::tree_and_candidates` does:
+/// `budget` for the face model, `work` for the search.
+pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: u64, body_name: &str) -> (Tree, f64, u64) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
     let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
-    search(&part, &cands, body_name)
+    search(&part, &cands, body_name, work)
 }
 
 #[cfg(test)]
@@ -161,9 +180,21 @@ mod tests {
     #[test]
     fn a_block_is_searched_to_one_extrude_that_fits() {
         let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
-        let (tree, off) = search_tree(&mesh, 0.05, u64::MAX, "Block");
+        let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Block");
         assert!(off <= FITS, "{off}");
         assert_eq!(tree.program.features.len(), 1, "{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty());
+    }
+
+    #[test]
+    fn a_search_out_of_work_stops_at_the_same_place_and_keeps_a_tree_that_fits() {
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
+        let (_, _, all_work) = search_tree(&mesh, 0.05, u64::MAX, u64::MAX, "Block");
+        // One unit of work: the first tree is scored, and no other.
+        let (tree, off, used) = search_tree(&mesh, 0.05, u64::MAX, 1, "Block");
+        assert!(used > 0 && used < all_work, "{used} of {all_work}");
+        assert_eq!(search_tree(&mesh, 0.05, u64::MAX, 1, "Block").2, used, "counted, not timed");
+        assert!(off <= FITS, "{off}");
+        assert_eq!(tree.program.features.len(), 1);
     }
 }

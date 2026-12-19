@@ -123,6 +123,69 @@ impl Seg {
     }
 }
 
+/// Whether `p` is inside the closed polygon `poly` (even-odd rule).
+fn polygon_contains(poly: &[P2], p: P2) -> bool {
+    let mut inside = false;
+    for (i, a) in poly.iter().enumerate() {
+        let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(*a);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Distance from `p` to the closed polygon `poly`'s sides.
+fn polygon_distance(poly: &[P2], p: P2) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .filter_map(|i| Some((*poly.get(i)?, *poly.get((i + 1) % n)?)))
+        .map(|(a, b)| {
+            let d = sub(b, a);
+            let l2 = dot(d, d);
+            let t = if l2 > 0.0 { (dot(sub(p, a), d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            dist(p, add(a, mul(d, t)))
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A loop's polygons, drawn once ([`Loop::outline`]): a circle as itself.
+#[derive(Clone, Debug)]
+pub enum Outline {
+    Circle(P2, f64),
+    /// The polygon [`Loop::contains`] tests, and the finer one [`Loop::boundary_distance`] measures.
+    Polygons { coarse: Vec<P2>, fine: Vec<P2> },
+}
+
+impl Outline {
+    /// As [`Loop::contains`].
+    pub fn contains(&self, p: P2) -> bool {
+        match self {
+            Outline::Circle(c, r) => dist(p, *c) < *r,
+            Outline::Polygons { coarse, .. } => polygon_contains(coarse, p),
+        }
+    }
+
+    /// As [`Loop::boundary_distance`].
+    pub fn boundary_distance(&self, p: P2) -> f64 {
+        match self {
+            Outline::Circle(c, r) => (dist(p, *c) - r).abs(),
+            Outline::Polygons { fine, .. } => polygon_distance(fine, p),
+        }
+    }
+
+    /// The corners a test at one point goes round: a work count.
+    pub fn corners(&self) -> usize {
+        match self {
+            Outline::Circle(..) => 1,
+            Outline::Polygons { coarse, fine } => coarse.len() + fine.len(),
+        }
+    }
+}
+
 /// A closed loop: each segment ends where the next starts, the last where the first starts. A
 /// circle is a loop of one segment.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,18 +238,17 @@ impl Loop {
         if let Some((c, r)) = self.circle() {
             return dist(p, c) < r;
         }
-        let poly = self.polygon();
-        let mut inside = false;
-        for (i, a) in poly.iter().enumerate() {
-            let b = poly.get((i + 1) % poly.len()).copied().unwrap_or(*a);
-            if (a[1] > p[1]) != (b[1] > p[1]) {
-                let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-                if p[0] < x {
-                    inside = !inside;
-                }
-            }
+        polygon_contains(&self.polygon(), p)
+    }
+
+    /// The loop's polygons, made once for testing many points: [`Outline::contains`] and
+    /// [`Outline::boundary_distance`] answer as [`Loop::contains`] and
+    /// [`Loop::boundary_distance`] do, without drawing the polygons again for each point.
+    pub fn outline(&self) -> Outline {
+        match self.circle() {
+            Some((c, r)) => Outline::Circle(c, r),
+            None => Outline::Polygons { coarse: self.polygon(), fine: self.fine_polygon() },
         }
-        inside
     }
 
     /// The loop's size: the diagonal of its box.
@@ -268,6 +330,11 @@ impl Loop {
         if let Some((c, r)) = self.circle() {
             return (dist(p, c) - r).abs();
         }
+        polygon_distance(&self.fine_polygon(), p)
+    }
+
+    /// The fine polygon [`Loop::boundary_distance`] measures to: arcs in 1024 steps a turn.
+    fn fine_polygon(&self) -> Vec<P2> {
         let mut poly = Vec::new();
         for s in &self.segs {
             match s {
@@ -283,16 +350,7 @@ impl Loop {
                 _ => s.polyline(&mut poly),
             }
         }
-        let n = poly.len();
-        (0..n)
-            .filter_map(|i| Some((*poly.get(i)?, *poly.get((i + 1) % n)?)))
-            .map(|(a, b)| {
-                let d = sub(b, a);
-                let l2 = dot(d, d);
-                let t = if l2 > 0.0 { (dot(sub(p, a), d) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                dist(p, add(a, mul(d, t)))
-            })
-            .fold(f64::INFINITY, f64::min)
+        poly
     }
 
     /// A point just inside the loop's rim: what lies above or below an opening is judged there,
