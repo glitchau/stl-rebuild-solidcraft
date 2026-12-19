@@ -6,6 +6,8 @@
 //! - an extrude: the point in the sketch's regions and in the extent (a taper widens or narrows
 //!   the profile with the height);
 //! - a revolve: the point's radius and height in the profile, its angle in the span;
+//! - a sweep: the point's place across the path, beside each piece of the path that it lies along,
+//!   carried back to the profile at the path's start;
 //! - a hole: its bore, counterbore or countersink and drill point, at each start and copy;
 //! - a pattern or mirror: the point mapped back through each copy;
 //! - a shell: the walls within the thickness of the body's faces, the openings left open;
@@ -113,6 +115,9 @@ enum Tool {
     Loft(Lofted),
     /// Not known inside the box, out of the body outside it.
     Hull { lo: V3, hi: V3 },
+    /// The profile's plane, the path's pieces and its plane's normal `b`, and where the path starts
+    /// (`p0`) with the direction across it there in its plane (`n0`, `b` × the tangent).
+    Sweep { frame: Frame, region: Region, pieces: Vec<Piece>, b: V3, p0: V3, n0: V3 },
 }
 
 /// A loft through parallel sections, in the first section's frame (decision 9-p7a.1).
@@ -132,6 +137,45 @@ struct Span {
     /// How far SolidCraft's walls may stand from the ruled walls drawn here, halfway along: 0 where
     /// the pairing is SolidCraft's (as many segments in each loop, corner to corner).
     slack: f64,
+}
+
+/// A piece of a sweep's path, in the world.
+#[derive(Clone, Copy, Debug)]
+enum Piece {
+    /// From `a`, `len` along unit `t`.
+    Line { a: V3, t: V3, len: f64 },
+    /// Round `c` at radius `r`, from unit `u0` (centre to start), turning `phi` radians about the
+    /// path plane's normal (negative: the other way).
+    Arc { c: V3, r: f64, u0: V3, phi: f64 },
+}
+
+impl Piece {
+    /// Where `p` lies along the piece (from its start, in mm along the path at `p`'s distance) and
+    /// its length so measured, the path's point beside `p` and the path's direction there.
+    fn beside(&self, p: V3, b: V3) -> (f64, f64, V3, V3) {
+        match *self {
+            Piece::Line { a, t, len } => {
+                let s = geom::dot(geom::sub(p, a), t);
+                (s, len, geom::add(a, geom::scale(t, s)), t)
+            }
+            Piece::Arc { c, r, u0, phi } => {
+                let v = geom::sub(p, c);
+                let radial = geom::sub(v, geom::scale(b, geom::dot(v, b)));
+                let rho = geom::norm(radial);
+                // On the arc's axis every point of the arc is as far: any will do.
+                let u = geom::unit(radial).unwrap_or(u0);
+                let turn = phi.signum();
+                // The angle from the start, the arc's way round, measured from the middle of the gap
+                // the arc leaves.
+                let mut theta = turn * geom::dot(geom::cross(u0, u), b).atan2(geom::dot(u0, u));
+                let gap = std::f64::consts::TAU - phi.abs();
+                if theta < -0.5 * gap {
+                    theta += std::f64::consts::TAU;
+                }
+                (theta * rho, phi.abs() * rho, geom::add(c, geom::scale(u, r)), geom::scale(geom::cross(b, u), turn))
+            }
+        }
+    }
 }
 
 /// A copy's transform, applied to a point to find where it came from.
@@ -277,6 +321,35 @@ impl Tester {
                     }
                 };
                 Step { tool: Tool::Revolve { region, axis: Axis { origin: axis.origin, dir: d }, a0, ad, pd, e0, span }, op: *operation }
+            }
+            Op::Sweep(sw) => {
+                let frame = Self::frame(&sw.sketch.plane, size)?;
+                let pf = Self::frame(&sw.path.plane, size)?;
+                let w = |q: P2| geom::add(pf.o, geom::add(geom::scale(pf.x, q[0]), geom::scale(pf.y, q[1])));
+                let mut pieces = Vec::new();
+                for c in &sw.path.curves {
+                    pieces.push(match c {
+                        Curve::Line([a, e]) => {
+                            let (a, e) = (w(*a), w(*e));
+                            Piece::Line { a, t: geom::unit(geom::sub(e, a)).ok_or("a sweep's path has a line of no length")?, len: geom::norm(geom::sub(e, a)) }
+                        }
+                        Curve::Arc { center, radius, start, end, ccw } => {
+                            let angle = |q: &P2| (q[1] - center[1]).atan2(q[0] - center[0]);
+                            let sweep = (angle(end) - angle(start)).rem_euclid(std::f64::consts::TAU);
+                            let phi = if *ccw { sweep } else { sweep - std::f64::consts::TAU };
+                            let c = w(*center);
+                            Piece::Arc { c, r: *radius, u0: geom::unit(geom::sub(w(*start), c)).ok_or("a sweep's arc starts at its centre")?, phi }
+                        }
+                        Curve::Circle { .. } => return Err(format!("{}: a sweep's path has a circle", f.id)),
+                    });
+                }
+                let first = sw.path.curves.first().ok_or_else(|| format!("{}: a sweep with no path", f.id))?;
+                let p0 = w(first.start());
+                let (_, _, _, t0) = pieces[0].beside(p0, pf.n);
+                if geom::dot(t0, frame.n).abs() < 1.0 - 1e-6 || frame.local(p0).1.abs() > 1e-4 {
+                    return Err(format!("{}: a sweep's profile is not square to its path at the path's start", f.id));
+                }
+                Step { tool: Tool::Sweep { frame, region: Self::region(&sw.sketch), pieces, b: pf.n, p0, n0: geom::cross(pf.n, t0) }, op: sw.operation }
             }
             Op::Hole(h) => {
                 let d = h.direction.and_then(geom::unit).ok_or_else(|| format!("{}: a hole without a direction", f.id))?;
@@ -544,6 +617,32 @@ impl Tester {
             Tool::Hull { lo, hi } => {
                 let inside = (0..3).all(|k| p[k] >= lo[k] - band && p[k] <= hi[k] + band);
                 if inside { Tri::Unknown } else { Tri::Out }
+            }
+            Tool::Sweep { frame, region, pieces, b, p0, n0 } => {
+                if region.unknown {
+                    return Tri::Unknown;
+                }
+                let last = pieces.len() - 1;
+                let mut out = Tri::Out;
+                for (k, piece) in pieces.iter().enumerate() {
+                    let (s, len, on, t) = piece.beside(p, *b);
+                    // Across the path here, carried back to its start: up off the path's plane, and
+                    // sideways in it.
+                    let v = geom::sub(p, on);
+                    let back = geom::add(*p0, geom::add(geom::scale(*b, geom::dot(v, *b)), geom::scale(*n0, geom::dot(v, geom::cross(*b, t)))));
+                    let (q, _) = frame.local(back);
+                    let here = if region.edge(q) <= band { Tri::Unknown } else { Tri::of(region.holds(q)) };
+                    // The path's own ends are caps; between pieces the next piece takes over.
+                    let at_end = (k == 0 && s.abs() <= band) || (k == last && (s - len).abs() <= band);
+                    out = out.or(if at_end && here != Tri::Out {
+                        Tri::Unknown
+                    } else if (0.0..=len).contains(&s) {
+                        here
+                    } else {
+                        Tri::Out
+                    });
+                }
+                out
             }
             // Copies, shells, bands and drafts act on the body, not as a tool.
             _ => Tri::Unknown,
@@ -1111,5 +1210,54 @@ mod tests {
         let t = Tester::new(&p, 0.01).unwrap();
         assert_eq!(t.classify([0.0, 0.0, 10.0]), Tri::Unknown);
         assert_eq!(t.classify([0.0, 0.0, 40.0]), Tri::Out);
+    }
+
+    #[test]
+    fn a_sweep_holds_its_profile_along_the_whole_path() {
+        let p = Program::from_json(crate::program::BENT_ROD).unwrap();
+        let t = Tester::new(&p, 0.01).unwrap();
+        let cases = [
+            ([0.0, 0.0, 10.0], Tri::In, "first leg"),
+            ([3.5, 0.0, 10.0], Tri::In, "first leg, near its side"),
+            ([4.5, 0.0, 10.0], Tri::Out, "beside the first leg"),
+            ([0.0, 4.5, 10.0], Tri::Out, "beside the first leg, off the path's plane"),
+            ([0.0, 0.0, -0.5], Tri::Out, "before the start"),
+            ([0.0, 0.0, 0.0], Tri::Unknown, "on the start's cap"),
+            ([4.393, 0.0, 30.607], Tri::In, "the bend's middle"),
+            ([4.393, 3.5, 30.607], Tri::In, "the bend, off the path's plane"),
+            ([4.393, 4.5, 30.607], Tri::Out, "above the bend"),
+            ([1.211, 0.0, 33.789], Tri::Out, "outside the bend"),
+            ([7.929, 0.0, 27.071], Tri::Out, "inside the bend"),
+            ([15.0, 0.0, 20.0], Tri::Out, "the bend's centre"),
+            ([25.0, 0.0, 35.0], Tri::In, "last leg"),
+            ([25.0, 0.0, 39.5], Tri::Out, "above the last leg"),
+            ([36.0, 0.0, 35.0], Tri::Out, "past the end"),
+        ];
+        for (q, want, what) in cases {
+            assert_eq!(t.classify(q), want, "{what} at {q:?}");
+        }
+        // On a 0.5 mm grid, every point it knows agrees with the rod worked out by hand: two legs
+        // and a quarter torus.
+        let rod = |[x, y, z]: V3| {
+            let bend = ((x - 15.0).hypot(z - 20.0) - 15.0).powi(2) + y * y < 16.0 && x <= 15.0 && z >= 20.0;
+            ((0.0..=20.0).contains(&z) && x * x + y * y < 16.0) || ((15.0..=35.0).contains(&x) && (z - 35.0).powi(2) + y * y < 16.0) || bend
+        };
+        let (mut known, mut wrong) = (0, 0);
+        for i in 0..90 {
+            for j in 0..18 {
+                for k in 0..82 {
+                    let q = [-5.0 + 0.5 * i as f64 + 0.25, -4.5 + 0.5 * j as f64 + 0.25, -1.0 + 0.5 * k as f64 + 0.25];
+                    match t.classify(q) {
+                        Tri::Unknown => {}
+                        got => {
+                            known += 1;
+                            wrong += usize::from((got == Tri::In) != rod(q));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(wrong, 0, "of {known} points known");
+        assert!(known > 131_000, "only {known} points known");
     }
 }
