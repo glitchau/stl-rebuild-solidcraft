@@ -1,0 +1,111 @@
+---
+name: stlr-release
+description: "Use when the maintainer asks for a release of the STL Rebuild plugin, or to make the version, golden reports and STATUS.md current: the release issue, the version bump from the merged PRs' Version: lines, the full run on master's head, STATUS.md and the Release 0.N.M pull request. Never merges."
+---
+
+# Making a release
+
+A release gathers the pull requests merged into `master` since the last one. It is the only pull request that changes `version` in `stl-rebuild/plugin.json`, `golden/reports/` and `STATUS.md` (issue #54), so the other open pull requests never conflict on them. It changes no code. People read the short form in CONTRIBUTING.md, "Releases"; this is the whole procedure.
+
+The maintainer asks for a release when they want `master`'s numbers current: after a run of merges, at the end of a milestone, or before sharing the plugin. Don't start one unasked.
+
+## 1. Before you start
+
+- **Is there anything to release?** `python -I tools/release_plan.py` lists the pull requests merged since the last version change, each with its `Version:` answer, and prints the next version. It exits 1 when nothing has merged.
+- **Read every `unknown`.** A PR with no `Version:` line (from before #54, or merged with an edited message): read its description and decide minor (a new ability), patch (a fix to what the plugin builds or replies) or none (tooling, documents, refactors). Say what you decided in the release PR.
+- **The newest SolidCraft.** `gh release list --repo tangency-labs/solidcraft`. If a release is newer than the CLI `build.sh` uses, switching is its own issue and PR first (decision 214); a release measures what `master` uses, it doesn't switch.
+- **Nothing else heavy runs.** The release run takes the machine for about 40 minutes. Wrap it in the shared lock if the machine has one (one build or golden run at a time, AGENTS.md).
+
+## 2. The release issue
+
+Open an issue titled `Release 0.N.M` (the version `release_plan.py` printed):
+- **Goal:** the version, the golden reports and STATUS.md describe `master`'s head.
+- **Background:** the pull requests since the last release, from `python -I tools/release_plan.py --markdown`, and the SolidCraft CLI in use.
+- **Done when:** the version is 0.N.M; `golden/reports/` and STATUS.md come from a run of every tier, the held parts, the offline score, the tester check and the user board on `master`'s head.
+- **Parts:** the release PR. A problem the run finds becomes a part before it (see 5).
+
+Label it `in progress` once its PR is open.
+
+## 3. The branch and the bump
+
+```sh
+git fetch origin
+git worktree add ../stlr-<issue>-release -b <issue>-p1-release-0-N-M origin/master   # or reuse a merged worktree
+cd ../stlr-<issue>-release && git submodule update --init
+```
+
+Change only `"version"` in `stl-rebuild/plugin.json`. Nothing else is edited by hand except STATUS.md (step 6).
+
+## 4. The run, on this head
+
+Each step one at a time, `--jobs 14` on a 16-core machine (fewer elsewhere). In order:
+
+1. `./build.sh --zip`: the tests, clippy, the WASM build, `plugin check`, the plugin's test cases, and `dist/stl-rebuild-0.N.M.zip`, which the runners install.
+2. `python -I golden/run.py --jobs 14`: every tier. It writes `golden/reports/REPORT.md` and `results.json`, and compares with `origin/master`'s committed results.
+3. `python -I golden/run.py --held --jobs 5`: the parts in `golden/holds.json`. A held part that now passes comes off hold in a PR of its own, never in the release.
+4. `cargo build --release -p stlr-core --example tree`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`.
+5. `python -I golden/tester_check.py --jobs 14`: `golden/reports/tester.json`.
+6. The user board: `python -I tools/user_runs.py <the maintainer's STLs> --csv ../stlr-user-runs/runs-release-0NM.csv --label "release 0.N.M" --jobs 14`. The STLs and the CSV stay outside the repository; only summaries go into STATUS.md and the PR.
+
+Compare each with the last release's numbers (STATUS.md on `master`, and the previous board CSV).
+
+## 5. When the run finds a problem
+
+The release PR never fixes anything: it changes no code.
+
+- **`master` doesn't build** (two PRs that each built alone meet badly): open a small fix PR as part of the release issue, stack the release branch on it, and say so on both.
+- **A golden or board result got worse:** find the PR that moved it (its Validation section, or a run of the commit before it). Report it in the release PR's Validation with the PR's number, and open an issue for the fix unless one is open. Go on with the release: it records `master` as it is.
+- **A SolidCraft bug:** reproduce it from scratch, post it on SolidCraft's tracker with generic wording, and hold the golden in a PR of its own (DESIGN.md §2, rule 9).
+
+## 6. STATUS.md
+
+Update it from the run, and nothing else:
+- the summary's first lines: the version, the date, the SolidCraft CLI;
+- the milestone table, where a merged PR finished or started one;
+- the gates table: a column for 0.N.M (all tiers, the part count) beside the last release's;
+- the tier table, from REPORT.md;
+- the user board: each STL's kept tree, how far off, and its change since the last release, as summaries;
+- holds and the upstream SolidCraft issues still open.
+
+If the maintainer keeps a status document elsewhere, update it from STATUS.md once the release merges.
+
+## 7. The pull request
+
+Title `Release 0.N.M`. `tools/pr_check.py` accepts a version change only under that title. The description:
+
+```markdown
+Fixes #<release issue>
+
+## What this is
+The release of the pull requests merged since <last release or commit>: <count>.
+<release_plan.py --markdown list, and any unknown you decided, with why>
+
+## Change
+- `stl-rebuild/plugin.json`: 0.A.B → 0.N.M (the largest answer: minor | patch).
+- `golden/reports/`: the run on this head (<SolidCraft CLI>).
+- STATUS.md: from that run.
+
+## Validation
+- `./build.sh --zip`: … plugin test cases pass.
+- Goldens, by tier, last release → 0.N.M: the gates, and each golden whose match or route changed, with the PR that changed it.
+- Held parts: which still fail, on which SolidCraft issue.
+- Offline score and tester check: the means, before → after.
+- User board: each STL's kept tree and off share, before → after, as summaries.
+- Regressions found, with their PR and issue (step 5).
+
+## Decisions
+None (a release decides nothing; an unknown `Version:` answer is said under "What this is").
+
+## Next
+<what the run showed is worth doing next, as issues>
+
+Changes a default: no
+```
+
+Then `python -I tools/pr_check.py --body <file> --title "Release 0.N.M"` (with `--base <branch>` if stacked on a fix), push, open the PR, put its link on the issue's part line, and babysit it (`stlr-babysit-pr`). Never merge.
+
+## 8. After the merge
+
+- The maintainer merges with a squash, which closes the release issue.
+- Pull requests opened before the release need nothing: they never touched the version, the reports or STATUS.md.
+- Tagging `v0.N.M` and attaching `dist/stl-rebuild-0.N.M.zip` to a GitHub release is the maintainer's choice; don't do it unasked.

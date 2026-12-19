@@ -44,13 +44,15 @@ Write the title as `Area: what the plugin now does, in plain words`, such as `Te
 
 ## Releases
 
-A release gathers the pull requests merged since the last one. The maintainer asks for one when they want `master`'s numbers current, such as after a run of merges or at the end of a milestone. The release pull request:
-1. is titled `Release 0.N.M` and says `No issue: a release of the pull requests merged since <last release>`, with those pull requests listed;
+A release gathers the pull requests merged since the last one. The maintainer asks for one when they want `master`'s numbers current, such as after a run of merges or at the end of a milestone. `python -I tools/release_plan.py` lists those pull requests with their `Version:` lines and prints the next version. The whole procedure, for agents and people alike, is `.claude/skills/stlr-release/SKILL.md`.
+
+A release starts from an issue titled `Release 0.N.M`. Its pull request:
+1. is titled `Release 0.N.M`, says `Fixes #<the release issue>`, and lists the pull requests it releases;
 2. bumps `version` in `stl-rebuild/plugin.json` by the largest `Version:` line among them: `minor` over `patch` over `none`;
 3. runs `./build.sh`, every tier of goldens, the held parts and the user board on `master`'s head, and commits `golden/reports/`;
 4. updates STATUS.md from those numbers.
 
-It changes no code. `tools/pr_check.py` lets only a pull request titled `Release` change the version, `golden/reports/` or STATUS.md.
+It changes no code: if `master` doesn't build or a run shows a regression, the fix is a pull request of its own. `tools/pr_check.py` lets only a pull request titled `Release` change the version, `golden/reports/` or STATUS.md.
 
 ## How `master` is protected
 
