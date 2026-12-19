@@ -101,7 +101,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         if area < 0.1 * total {
             continue;
         }
-        let half = match crate::turn_faces::half_profile(part.mesh, part.model, o, d, part.tol) {
+        let (half, alternatives) = match crate::turn_faces::half_profile_and_alternatives(part.mesh, part.model, o, d, part.tol) {
             Ok(h) => h,
             Err(e) => {
                 if std::env::var("STLR_DEBUG").is_ok() {
@@ -120,6 +120,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         // makes the full ones.
         let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
         out.extend(partials(part, o, d, &turning));
+        out.extend(alternatives.iter().flat_map(|alt| spans_of(part, o, d, alt)));
     }
     out.extend(branch_revolves(part, &bases));
     out.extend(bends(part));
@@ -584,6 +585,105 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
                 opening: None,
             }),
             faces: group,
+            walls: Vec::new(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 0.85,
+        });
+    }
+    out
+}
+
+/// The widest gap round the axis within one span of a path's faces, in radians: wider is
+/// between two spans (a lug or a slot each).
+const SPAN_GAP: f64 = 5.0 * std::f64::consts::PI / 180.0;
+
+/// A path the profile left out (decision 6-p8.1), as partial revolves of the region between it and
+/// the profile, one over each span where its faces stand: a cut where the part has no material
+/// there (a bayonet's slots between its lugs), a join where it has (lugs on a wall). The tester
+/// chooses: a ramp or a step a span doesn't hold stays off.
+fn spans_of(part: &Part, o: V3, d: V3, alt: &crate::turn_faces::Alternative) -> Vec<Candidate> {
+    use std::f64::consts::TAU;
+    let tol = part.tol.max(1e-3);
+    let mut angles: Vec<(f64, u32)> = alt.middles.iter().map(|(a, f)| (a.rem_euclid(TAU), *f)).collect();
+    angles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = angles.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let gap = |k: usize| (angles[(k + 1) % n].0 - angles[k].0).rem_euclid(TAU);
+    // Spans start after each gap wider than SPAN_GAP; none means the path turns all the way.
+    let starts: Vec<usize> = (0..n).filter(|&k| gap(k) > SPAN_GAP).map(|k| (k + 1) % n).collect();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let Some(q) = alt.region.region_point(&[]) else { return Vec::new() };
+    // Angles are measured as the path's are.
+    let (ex, ey) = crate::prism::sketch_frame(d);
+    let dir = |a: f64| geom::add(geom::scale(ex, a.cos()), geom::scale(ey, a.sin()));
+    let material = |a: f64| part.mesh.contains(geom::add(o, geom::add(geom::scale(dir(a), q[0]), geom::scale(d, q[1]))));
+    let side = |f: u32| match part.surface(f) {
+        Some(Surface::Plane { point, normal }) => geom::dot(*normal, d).abs() <= super::WALL_SIN && geom::dot(geom::sub(*point, o), *normal).abs() <= tol,
+        _ => false,
+    };
+    let within = |a: f64, lo: f64, width: f64| (a - lo).rem_euclid(TAU) <= width;
+    let mut out = Vec::new();
+    for (i, &s) in starts.iter().enumerate() {
+        let end = (starts[(i + 1) % starts.len()] + n - 1) % n;
+        let (lo, hi) = (angles[s].0, angles[end].0);
+        let inner = (hi - lo).rem_euclid(TAU);
+        // Out to the corners of its triangles at the path's heights: a slot floor's ends are its
+        // walls'.
+        let slack = 0.5 * SPAN_GAP;
+        let from = lo - slack;
+        let offsets: Vec<f64> = alt.corners.iter().map(|&a| (a - from).rem_euclid(TAU)).filter(|&t| t <= inner + 2.0 * slack).collect();
+        let first = offsets.iter().copied().fold(slack, f64::min);
+        let last = offsets.iter().copied().fold(inner + slack, f64::max);
+        let (lo, width) = (from + first, last - first);
+        if width < 1e-2 || width > TAU - SPAN_GAP {
+            continue;
+        }
+        let mid = lo + 0.5 * width;
+        // What the part has in the region in the middle of the span, and just past its end.
+        let adds = material(mid);
+        if material(lo + width + 0.5 * SPAN_GAP) == adds {
+            continue;
+        }
+        let mid_dir = dir(mid);
+        let faces: Vec<u32> = {
+            let mut fs: Vec<u32> = angles.iter().filter(|(a, _)| within(*a, lo, width)).map(|(_, f)| *f).collect();
+            // Its walls: planes through the axis beside its faces, at its ends.
+            let walls: Vec<u32> = fs
+                .iter()
+                .flat_map(|&f| part.sharp.neighbours(f).into_iter().map(|(g, _)| g))
+                .filter(|&g| side(g) && part.sharp.kept(g))
+                .filter(|&g| part.verts[g as usize].iter().all(|p| within(geom::dot(geom::sub(*p, o), ey).atan2(geom::dot(geom::sub(*p, o), ex)).rem_euclid(TAU), lo - slack, width + 2.0 * slack)))
+                .collect();
+            fs.extend(walls);
+            fs.sort_unstable();
+            fs.dedup();
+            fs
+        };
+        if std::env::var("STLR_DEBUG").is_ok() {
+            eprintln!("alternative span at {:.2} width {:.2} adds {adds} faces {faces:?} region {:?}", mid.to_degrees(), width.to_degrees(), alt.region.segs.iter().map(|x| x.start()).collect::<Vec<_>>());
+        }
+        out.push(Candidate {
+            kind: if adds { Kind::Boss } else { Kind::Pocket },
+            shape: Shape::Revolve(RevolveShape {
+                plane: Plane::Frame { origin: o, x_dir: mid_dir, y_dir: d },
+                x: mid_dir,
+                y: d,
+                loops: vec![alt.region.clone()],
+                origin: o,
+                dir: d,
+                up: true,
+                angle: Some(profile::snap(width.to_degrees(), 0.01)),
+                adds,
+                radial: mid_dir,
+                branch: false,
+                opening: None,
+            }),
+            faces,
             walls: Vec::new(),
             needs: Vec::new(),
             short: Vec::new(),
