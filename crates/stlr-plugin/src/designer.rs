@@ -1,5 +1,5 @@
 //! The designer pipeline (DESIGN.md §4, M1a): the STL's faces, its blends taken out, designer
-//! features recognised and assembled into the shortest tree (`stlr_core::assemble`), built here
+//! features recognised and assembled into the tree that fits best (`stlr_core::assemble::search`), built here
 //! one Program feature at a time through the builder, checked against the STL, and replied with
 //! the tree, its parameters, the gaps and the Program.
 //!
@@ -26,6 +26,11 @@ use crate::rebuild::{self, Settings, Source, round3};
 /// (the user's request, decision 207): at up to 1,600 fuel a residual, 5 billion stay under
 /// about 8e12, leaving the rest for building. The user's largest STL so far needs 107 million.
 pub const FACE_WORK: u64 = 5_000_000_000;
+
+/// The beam search's work budget in this pipeline (`stlr_core::assemble::search`, counted tester
+/// work): every entry chooses its tree by the search, so `analyse` proposes the Program `rebuild`
+/// builds. Set so the slowest golden and user STL stay inside the plugin's 30 s (decision 7-p2c.1).
+pub const SEARCH_WORK: u64 = assemble::search::WORK;
 
 /// Whether the parameters ask for the retired routes (decision 173).
 pub fn legacy(params: &Value) -> bool {
@@ -110,7 +115,7 @@ pub fn outward(mesh: &mut Mesh) {
 pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str) -> Value {
     let mut mesh = mesh.clone();
     outward(&mut mesh);
-    let (tree, model, cands) = assemble::tree_and_candidates(&mesh, tolerance, FACE_WORK, body_name);
+    let (tree, model, cands, _) = assemble::chosen_tree(&mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), body_name);
     json!({
         "candidates": cands.iter().enumerate().map(|(i, c)| candidate_json(i, c)).collect::<Vec<_>>(),
         "program": serde_json::from_str::<Value>(&tree.program.to_json()).unwrap_or(Value::Null),
@@ -169,7 +174,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     }
     let tolerance = settings.tolerance;
     host::progress(0.05, "Finding the faces and the features");
-    let (tree, model, _) = assemble::tree_and_candidates(&mesh, tolerance, FACE_WORK, &settings.body_name);
+    let (tree, model, _, _) = assemble::chosen_tree(&mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), &settings.body_name);
     let mut notes: Vec<String> = Vec::new();
     if !model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());

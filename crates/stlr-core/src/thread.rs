@@ -569,4 +569,16 @@ mod tests {
         // The shaft first (a 72-sided test mesh reads as a prism with a chamfer or two).
         assert_eq!(kinds.first(), Some(&"extrude"), "{kinds:?}");
     }
+
+    #[test]
+    fn the_search_reads_a_threaded_rod_from_its_pressed_shaft() {
+        // The search starts from the part `assemble` reads (decision 7-p2c.1): the thread pressed
+        // to its cylinder first, then added as a feature, not its helix fitted as faces.
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false)), 0.05, u64::MAX, crate::assemble::search::WORK, "Rod");
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds.last(), Some(&"thread"), "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == "thread").count(), 1, "{kinds:?}");
+        assert!(off.is_finite(), "{off}");
+        assert!(tree.program.check().is_ok(), "{:?}", tree.program.check());
+    }
 }
