@@ -2103,7 +2103,7 @@ pub fn tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) ->
 pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
-    let sharp = crate::sharp::sharp(&model, &blends);
+    let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
     let t = assemble(&part, &cands, body_name);

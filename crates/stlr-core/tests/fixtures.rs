@@ -392,7 +392,7 @@ fn a_cross_hole_through_one_wall_of_a_tube_stops_in_the_bore() {
     let mesh = load("tube-cross-holes");
     let model = stlr_core::faces::faces(&mesh);
     let blends = stlr_core::blends::blends(&mesh, &model);
-    let sharp = stlr_core::sharp::sharp(&model, &blends);
+    let sharp = stlr_core::sharp::sharp(&model, &blends, 0.05);
     let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
     let mut got: Vec<(f64, Option<f64>, [i64; 3])> = hole::holes(&part)
         .iter()
