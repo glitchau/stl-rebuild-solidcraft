@@ -112,6 +112,8 @@ enum Tool {
     /// Not known within these zones; elsewhere the body is as before.
     Bands { edges: Vec<Vec<V3>>, reaches: Vec<f64>, balls: Vec<V3>, reach: f64 },
     Draft { faces: Vec<(V3, V3)>, origin: V3, pull: V3, tan: f64 },
+    /// Not known within a thread's band, whose teeth start where SolidCraft starts them.
+    Thread(crate::thread::Thread),
     Loft(Lofted),
     /// Not known inside the box, out of the body outside it.
     Hull { lo: V3, hi: V3 },
@@ -412,6 +414,26 @@ impl Tester {
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
+            Op::Thread(t) => {
+                let dir = geom::unit(t.dir).ok_or("a thread's direction is zero")?;
+                let depth = 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0;
+                let band = crate::thread::Thread {
+                    origin: t.from,
+                    dir,
+                    pitch: t.pitch,
+                    right_hand: !t.left,
+                    internal: false,
+                    major: t.diameter,
+                    minor: t.diameter - depth,
+                    start: 0.0,
+                    end: t.length,
+                    designation: None,
+                    diameter: t.diameter,
+                    residual: 0.0,
+                    triangles: Vec::new(),
+                };
+                Step { tool: Tool::Thread(band), op: Operation::Intersect }
+            }
         })
     }
 
@@ -513,7 +535,7 @@ impl Tester {
     fn at_with(&self, p: V3, upto: usize, sharp: bool) -> Tri {
         let mut state = Tri::Out;
         for k in 0..upto {
-            if sharp && matches!(self.steps[k].tool, Tool::Bands { .. } | Tool::Draft { .. }) {
+            if sharp && matches!(self.steps[k].tool, Tool::Bands { .. } | Tool::Draft { .. } | Tool::Thread(_)) {
                 continue;
             }
             state = self.apply(state, k, p);
@@ -543,6 +565,9 @@ impl Tester {
             Tool::Bands { edges, reaches, balls, reach } => {
                 let near = edges.iter().zip(reaches).any(|(e, r)| polyline_distance(p, e) <= *r) || balls.iter().any(|b| geom::norm(geom::sub(p, *b)) <= *reach);
                 if near { Tri::Unknown } else { state }
+            }
+            Tool::Thread(t) => {
+                if t.holds(p, self.band) { Tri::Unknown } else { state }
             }
             Tool::Draft { faces, origin, pull, tan } => {
                 let h = geom::dot(geom::sub(p, *origin), *pull).abs();

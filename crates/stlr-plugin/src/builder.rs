@@ -297,6 +297,16 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                              "neutral": {"type": "custom", "plane": {"origin": round3(d.origin), "x_dir": x, "y_dir": y}}, "pull": d.normal});
             tried(def, &name)?
         }
+        Op::Thread(t) => {
+            // A modelled thread on the face's cylinder, from its end at `from`; SolidCraft sets
+            // the face to the thread's size first (decision 9-p5b.1).
+            let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "designation": t.size, "modeled": true, "from": round3(t.from),
+                                 "extent": "length", "length": format!("{}", (t.length * 1000.0).round() / 1000.0)});
+            if t.left {
+                def["hand"] = json!("left");
+            }
+            tried(def, &name)?
+        }
         Op::Mirror(m) => {
             let mut copied = Vec::new();
             for of in &m.features {
