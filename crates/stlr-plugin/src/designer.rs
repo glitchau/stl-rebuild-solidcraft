@@ -72,6 +72,12 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
             "axis_direction": round3(rv.dir),
             "profile_curves": rv.loops.iter().map(|l| l.segs.len()).sum::<usize>(),
         }),
+        Shape::Loft(lf) => json!({
+            "direction": round3(lf.frame.normal),
+            "section_levels_mm": lf.levels.map(r2),
+            "adds": lf.adds,
+            "section_curves": lf.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>(),
+        }),
         Shape::Shell(sh) => json!({
             "thickness_mm": r2(sh.thickness),
             "openings": sh.open.iter().map(|q| round3(*q)).collect::<Vec<_>>(),

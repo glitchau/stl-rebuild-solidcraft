@@ -315,7 +315,8 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
-        if c.kind == Kind::Prism && c.adds() || c.kind == Kind::Revolve && !branch {
+        // A loft that adds can be the base too (decision 9-p7c.1).
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
@@ -576,6 +577,39 @@ fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, 
     }
     params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
     unique
+}
+
+/// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
+/// a circle's diameter, else what [`profile_sizes`] dimensions. `up`: as there.
+fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
+    if let Some((w, h)) = rectangle(lp) {
+        let (wn, hn) = (format!("{key}_length"), format!("{key}_width"));
+        let wn = add_param(params, wn, profile::typed(w, snap_tol), "profile.length", Unit::Mm);
+        let hn = add_param(params, hn, profile::typed(h, snap_tol), "profile.width", Unit::Mm);
+        // The first side along x and the first along y.
+        let xi = lp.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-6)).unwrap_or(0);
+        let yi = lp.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-6)).unwrap_or(1);
+        sk.dimensions.push(Dimension { name: wn, kind: DimensionKind::Length, curve: xi, to: None });
+        sk.dimensions.push(Dimension { name: hn, kind: DimensionKind::Length, curve: yi, to: None });
+        // Centred on the sketch's origin: its sides symmetric about the axes, so it
+        // stays centred as its sizes change (decision 199).
+        let along = |k: usize| -> Vec<usize> { lp.segs.iter().enumerate().filter(|(_, s)| matches!(s, Seg::Line { a, b } if (a[k] - b[k]).abs() <= 1e-6)).map(|(i, _)| i).collect() };
+        let mid = |k: usize| lp.segs.iter().map(|s| s.start()[k]).fold(f64::INFINITY, f64::min) + 0.5 * if k == 0 { w } else { h };
+        for (k, about) in [(0, SketchAxis::YAxis), (1, SketchAxis::XAxis)] {
+            let sides = along(k);
+            if mid(k).abs() <= snap_tol.max(1e-6) && sides.len() == 2 {
+                sk.constraints.push(Constraint::Symmetric { curves: [sides[0], sides[1]], about });
+            }
+        }
+    } else if let Some((_, r)) = lp.circle() {
+        let dn = add_param(params, format!("{key}_diameter"), profile::typed(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
+        sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None });
+    } else {
+        for (name, kind, curve, to, value) in profile_sizes(lp, up) {
+            let n = add_param(params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
+            sk.dimensions.push(Dimension { name: n, kind, curve, to });
+        }
+    }
 }
 
 /// The sizes a designer gives a profile that is not a rectangle or a circle, each once and none
@@ -949,7 +983,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let rank = |k: Kind| match k {
         Kind::Prism | Kind::Revolve => 0,
         Kind::Shell => 1,
-        Kind::Boss => 2,
+        Kind::Boss | Kind::Loft => 2,
         Kind::Pocket | Kind::Step | Kind::Through => 3,
         Kind::Hole => 4,
     };
@@ -1300,35 +1334,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     }
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
-                if let Some((w, h)) = rectangle(&p.outer) {
-                    let (wn, hn) = if first { ("base_length".to_string(), "base_width".to_string()) } else { (format!("{key}_length"), format!("{key}_width")) };
-                    let wn = add_param(&mut params, wn, profile::typed(w, snap_tol), "profile.length", Unit::Mm);
-                    let hn = add_param(&mut params, hn, profile::typed(h, snap_tol), "profile.width", Unit::Mm);
-                    // The first side along x and the first along y.
-                    let xi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-6)).unwrap_or(0);
-                    let yi = p.outer.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-6)).unwrap_or(1);
-                    sk.dimensions.push(Dimension { name: wn, kind: DimensionKind::Length, curve: xi, to: None });
-                    sk.dimensions.push(Dimension { name: hn, kind: DimensionKind::Length, curve: yi, to: None });
-                    // Centred on the sketch's origin: its sides symmetric about the axes, so it
-                    // stays centred as its sizes change (decision 199).
-                    let along = |k: usize| -> Vec<usize> { p.outer.segs.iter().enumerate().filter(|(_, s)| matches!(s, Seg::Line { a, b } if (a[k] - b[k]).abs() <= 1e-6)).map(|(i, _)| i).collect() };
-                    let mid = |k: usize| p.outer.segs.iter().map(|s| s.start()[k]).fold(f64::INFINITY, f64::min) + 0.5 * if k == 0 { w } else { h };
-                    for (k, about) in [(0, SketchAxis::YAxis), (1, SketchAxis::XAxis)] {
-                        let sides = along(k);
-                        if mid(k).abs() <= snap_tol.max(1e-6) && sides.len() == 2 {
-                            sk.constraints.push(Constraint::Symmetric { curves: [sides[0], sides[1]], about });
-                        }
-                    }
-                } else if let Some((_, r)) = p.outer.circle() {
-                    let dn = add_param(&mut params, if first { "base_diameter".to_string() } else { format!("{key}_diameter") }, profile::typed(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
-                    sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None });
-                } else {
-                    let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
-                    for (name, kind, curve, to, value) in profile_sizes(&p.outer, up) {
-                        let n = add_param(&mut params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
-                        sk.dimensions.push(Dimension { name: n, kind, curve, to });
-                    }
-                }
+                let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
+                name_sizes(&mut sk, &p.outer, &key, up, &mut params, snap_tol);
                 let mut extent = match p.to {
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
@@ -1531,6 +1538,37 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     });
                     kinds.push((plabel, "pattern"));
                 }
+            }
+            Shape::Loft(lf) => {
+                let first = prog.features.is_empty();
+                let k = counts.entry("loft").or_default();
+                *k += 1;
+                let label = if first { "Base".to_string() } else { format!("Loft {k}") };
+                let key = if first { "base".to_string() } else { format!("loft_{k}") };
+                let mut sections = Vec::new();
+                for (end, (lp, level)) in ["start", "end"].into_iter().zip(lf.loops.iter().zip(lf.levels)) {
+                    let lp = profile::typed_loop(lp, snap_tol, move_tol);
+                    let mut sk = program::Sketch::new(plane(lf.frame.normal, lf.frame.x, lf.frame.y, profile::typed(level, snap_tol)), vec![curves(&lp)]);
+                    sk.name = Some(format!("{label} {end} sketch"));
+                    name_sizes(&mut sk, &lp, &format!("{key}_{end}"), false, &mut params, snap_tol);
+                    sections.push(sk);
+                }
+                let operation = if first {
+                    Operation::New
+                } else if lf.adds {
+                    Operation::Join
+                } else {
+                    Operation::Cut
+                };
+                prog.features.push(Feature {
+                    id: label.clone(),
+                    name: Some(label.clone()),
+                    after: Vec::new(),
+                    op: Op::Loft(program::Lofted { sections, operation }),
+                    explains: Some(explains(c)),
+                    confidence: c.confidence,
+                });
+                kinds.push((label, "loft"));
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.
@@ -2454,6 +2492,24 @@ mod tests {
         let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
         let k = tree.program.features.iter().position(|f| matches!(&f.op, Op::Draft(_))).unwrap_or_else(|| panic!("no draft: {ids:?}"));
         assert!(k > 0 && matches!(&tree.program.features[k - 1].op, Op::Extrude { operation: Operation::Join, .. }), "{ids:?}");
+    }
+
+    #[test]
+    fn a_block_between_two_unlike_rectangles_is_one_loft() {
+        let (tree, _, _) = tree_and_candidates(&crate::recognise::loft::tests::lofted_block(), 0.05, u64::MAX, "Transition");
+        let f = &tree.program.features;
+        assert_eq!(f.len(), 1, "{:#?}", f.iter().map(|x| &x.id).collect::<Vec<_>>());
+        let Op::Loft(l) = &f[0].op else { panic!("{:?}", f[0].op) };
+        assert_eq!(l.operation, Operation::New);
+        let level = |sk: &program::Sketch| match &sk.plane {
+            Plane::World { world: WorldPlane::XY, offset: Size::Number(v) } => *v,
+            p => panic!("{p:?}"),
+        };
+        assert_eq!((level(&l.sections[0]), level(&l.sections[1])), (0.0, 25.0));
+        assert!(l.sections.iter().all(|sk| sk.loops.len() == 1 && sk.loops[0].len() == 4));
+        assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained", tree.explained);
+        // Each section's width and height are named.
+        assert_eq!(tree.program.parameters.len(), 4, "{:?}", tree.program.parameters);
     }
 
     /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),

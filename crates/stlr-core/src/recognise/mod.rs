@@ -1,6 +1,6 @@
 //! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
 //! with the faces it explains. Extrusions ([`extrude`]), holes ([`hole`]) and shells
-//! ([`shell`]).
+//! ([`shell`]), revolves ([`revolve`]) and lofts ([`loft`]).
 //!
 //! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
@@ -8,6 +8,7 @@
 
 pub mod extrude;
 pub mod hole;
+pub mod loft;
 pub mod region;
 pub mod revolve;
 pub mod shell;
@@ -39,6 +40,8 @@ pub enum Kind {
     Shell,
     /// A turned base: a half profile revolved about an axis.
     Revolve,
+    /// A loft between two sections: a base, or joined to or cut from the part.
+    Loft,
 }
 
 impl Kind {
@@ -50,6 +53,7 @@ impl Kind {
             Kind::Hole => "hole",
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
+            Kind::Loft => "loft",
         }
     }
 
@@ -63,6 +67,7 @@ impl Kind {
             Kind::Hole => "hole",
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
+            Kind::Loft => "loft",
         }
     }
 }
@@ -165,6 +170,7 @@ pub enum Shape {
     Hole(HoleShape),
     Shell(shell::ShellShape),
     Revolve(revolve::RevolveShape),
+    Loft(loft::LoftShape),
 }
 
 /// A wall explained over a range of heights along a direction.
@@ -193,7 +199,7 @@ pub struct Candidate {
 
 impl Candidate {
     pub fn adds(&self) -> bool {
-        matches!(&self.shape, Shape::Prism(p) if p.adds)
+        matches!(&self.shape, Shape::Prism(p) if p.adds) || matches!(&self.shape, Shape::Loft(l) if l.adds)
     }
 }
 
@@ -368,6 +374,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let mut out = Vec::new();
     for d in directions(part).into_iter().take(max_dirs) {
         out.extend(extrude::along(part, d));
+        out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
     }
     out.extend(hole::holes(part));
