@@ -260,7 +260,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The parameter that drives it."
+          "description": "The parameter that drives it, or an expression over the parameters (base_diameter / 2)."
         },
         "type": {
           "enum": [
@@ -278,7 +278,8 @@
         },
         "to": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "For a distance: the other curve (or none: from the sketch's origin)."
         }
       }
     },
@@ -559,7 +560,9 @@
             "pattern",
             "mirror",
             "shell",
-            "draft"
+            "draft",
+            "loft",
+            "sweep"
           ]
         },
         "explains": {
@@ -683,6 +686,52 @@
                 "type": "boolean",
                 "default": false,
                 "description": "The angle split evenly either side of the sketch's plane."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "sweep"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sketch",
+              "path",
+              "operation"
+            ],
+            "properties": {
+              "sketch": {
+                "$ref": "#/$defs/sketch",
+                "description": "The profile, on a plane square to the path at its start, through that start; every region of its loops."
+              },
+              "path": {
+                "type": "object",
+                "required": [
+                  "plane",
+                  "curves"
+                ],
+                "additionalProperties": false,
+                "description": "Lines and arcs in one plane, in its coordinates, each starting where the one before ends and tangent to it there.",
+                "properties": {
+                  "plane": {
+                    "$ref": "#/$defs/plane"
+                  },
+                  "curves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/curve"
+                    }
+                  }
+                }
+              },
+              "operation": {
+                "$ref": "#/$defs/operation"
               }
             }
           }
@@ -988,6 +1037,35 @@
               "normal": {
                 "$ref": "#/$defs/p3",
                 "description": "The neutral plane's normal: the pull direction."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "loft"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sections",
+              "operation"
+            ],
+            "properties": {
+              "sections": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 50,
+                "items": {
+                  "$ref": "#/$defs/sketch"
+                },
+                "description": "The sections in order, each closed loops on its plane, with the same number of loops in each; ruled between two."
+              },
+              "operation": {
+                "$ref": "#/$defs/operation"
               }
             }
           }
