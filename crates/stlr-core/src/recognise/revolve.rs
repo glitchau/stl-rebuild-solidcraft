@@ -878,7 +878,7 @@ mod corner_tests {
         let mesh = turned(&[[0.0, 0.0], [20.0, 0.0], [20.0, 12.0 - rise], [18.0, 12.0], [0.0, 12.0]]);
         let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Disc");
         let blends = crate::blends::blends(&mesh, &model);
-        let sharp = crate::sharp::sharp(&model, &blends);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         let cuts = corner_cuts(&part);
         let c = cuts.first().expect("a corner cut");
