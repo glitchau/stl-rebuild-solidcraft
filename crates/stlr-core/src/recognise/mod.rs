@@ -12,6 +12,7 @@ pub mod loft;
 pub mod region;
 pub mod revolve;
 pub mod shell;
+pub mod sweep;
 pub mod trace;
 
 use crate::blends::Blends;
@@ -42,6 +43,8 @@ pub enum Kind {
     Revolve,
     /// A loft between two sections: a base, or joined to or cut from the part.
     Loft,
+    /// A base swept along a path of legs and bends (a bent tube or rod).
+    Sweep,
 }
 
 impl Kind {
@@ -54,6 +57,7 @@ impl Kind {
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
             Kind::Loft => "loft",
+            Kind::Sweep => "sweep",
         }
     }
 
@@ -68,6 +72,7 @@ impl Kind {
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
             Kind::Loft => "loft",
+            Kind::Sweep => "sweep",
         }
     }
 }
@@ -171,6 +176,7 @@ pub enum Shape {
     Shell(shell::ShellShape),
     Revolve(revolve::RevolveShape),
     Loft(loft::LoftShape),
+    Sweep(sweep::SweepShape),
 }
 
 /// A wall explained over a range of heights along a direction.
@@ -380,6 +386,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
