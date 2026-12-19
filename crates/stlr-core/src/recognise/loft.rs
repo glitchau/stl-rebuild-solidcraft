@@ -166,6 +166,12 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     if (0..4).all(|k| (b0[k] - b1[k]).abs() <= tol) && (loops[0].area() - loops[1].area()).abs() <= tol * (loops[0].area().sqrt() + loops[1].area().sqrt()) {
         return None;
     }
+    // Two circles on one axis make a cone: a revolve's or a tapered extrude's (decision 200).
+    if let (Some((c0, _)), Some((c1, _))) = (loops[0].circle(), loops[1].circle())
+        && (c0[0] - c1[0]).hypot(c0[1] - c1[1]) <= tol
+    {
+        return None;
+    }
     // It adds when its faces look away from the middle of its sections.
     let mid = p0.iter().chain(&p1).fold([0.0, 0.0], |s, q| [s[0] + q[0], s[1] + q[1]]);
     let mid = [mid[0] / (p0.len() + p1.len()) as f64, mid[1] / (p0.len() + p1.len()) as f64];
@@ -265,6 +271,22 @@ pub(crate) mod tests {
     fn a_tapered_block_is_left_to_the_tapered_extrude() {
         // Every side leans about 11°, inside a taper's 15°.
         assert!(lofts(&stacked(&[(20.0, 10.0, 0.0), (18.0, 8.0, 10.0)])).is_empty());
+    }
+
+    #[test]
+    fn a_cone_between_two_circles_is_no_loft() {
+        // A frustum from 20 across to 10 across, 20 high, its wall in 48 flat strips.
+        let ring = |r: f64, z: f64| (0..48).map(|k| { let a = k as f64 * std::f64::consts::TAU / 48.0; [r * a.cos(), r * a.sin(), z] }).collect::<Vec<V3>>();
+        let (low, high) = (ring(10.0, 0.0), ring(5.0, 20.0));
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..48 {
+            let j = (i + 1) % 48;
+            soup.triangles.push([[0.0, 0.0, 0.0], low[j], low[i]]);
+            soup.triangles.push([[0.0, 0.0, 20.0], high[i], high[j]]);
+            soup.triangles.push([low[i], low[j], high[j]]);
+            soup.triangles.push([low[i], high[j], high[i]]);
+        }
+        assert!(lofts(&crate::mesh::Mesh::weld(&soup, 1e-9)).is_empty());
     }
 
     #[test]
