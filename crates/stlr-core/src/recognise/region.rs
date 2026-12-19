@@ -151,6 +151,7 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
                     adds: false,
                     face_point: None,
                     taper: 0.0,
+                    draft: None,
                 }),
                 faces: vec![a, b],
                 walls: Vec::new(),

@@ -392,7 +392,7 @@ fn a_cross_hole_through_one_wall_of_a_tube_stops_in_the_bore() {
     let mesh = load("tube-cross-holes");
     let model = stlr_core::faces::faces(&mesh);
     let blends = stlr_core::blends::blends(&mesh, &model);
-    let sharp = stlr_core::sharp::sharp(&model, &blends);
+    let sharp = stlr_core::sharp::sharp(&model, &blends, 0.05);
     let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
     let mut got: Vec<(f64, Option<f64>, [i64; 3])> = hole::holes(&part)
         .iter()
@@ -404,4 +404,17 @@ fn a_cross_hole_through_one_wall_of_a_tube_stops_in_the_bore() {
         .collect();
     got.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(got, [(2.0, Some(6.0), [0, 0, 1]), (3.0, Some(8.0), [-1, 0, 0])]);
+}
+
+#[test]
+fn a_turned_shaft_with_two_flats_is_a_revolve_and_one_cut() {
+    // A stepped shaft turned about Y (20 across, then 12) with two flats 16 apart along most of
+    // its wider part, exported at a chord of 0.02 mm. A designer turns it and mills the flats; the
+    // extrude reading (a disc, a flatted boss and a round boss) has more features, and weighed
+    // against no footprint the turned base lost the tie before (decision 9-p3b.1).
+    let mesh = load("shaft-flats");
+    let (tree, _, _) = stlr_core::assemble::tree(&mesh, 0.05, u64::MAX, "Part");
+    let kinds: Vec<(&str, &str)> = tree.kinds.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+    assert_eq!(kinds, [("Base", "revolve"), ("Step 1", "cut")]);
+    assert!(tree.gaps.is_empty());
 }

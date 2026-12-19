@@ -128,6 +128,21 @@ pub struct Prism {
     pub face_point: Option<V3>,
     /// Degrees the walls lean, positive when the far end is the wider (a drafted extrude).
     pub taper: f64,
+    /// Sides leaning too far for a taper, or where the ends it meets stand straight: a Draft
+    /// after the extrude (decision 6-p8b.1).
+    pub draft: Option<Draft>,
+}
+
+/// A Draft of an extrude's sides.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    /// Degrees, narrowing along `pull`.
+    pub angle: f64,
+    /// A point on each side as the extrude makes it, before the draft.
+    pub faces: Vec<V3>,
+    /// On the neutral plane, where the sides stay.
+    pub origin: V3,
+    pub pull: V3,
 }
 
 #[derive(Debug, Clone)]
@@ -291,10 +306,14 @@ impl<'a> Part<'a> {
     /// How far wall `f` leans from `d`, in radians: 0 for a wall along it, up to 15° for a
     /// drafted plane or a cone round `d`; `None` for a face that is no wall of `d`.
     pub fn lean(&self, f: u32, d: V3) -> Option<f64> {
+        self.lean_within(f, d, 15f64.to_radians())
+    }
+
+    /// How far `f` leans from `d` (radians), where it leans `max` at most: a wall's lean.
+    pub fn lean_within(&self, f: u32, d: V3, max: f64) -> Option<f64> {
         if self.is_wall(f, d) {
             return Some(0.0);
         }
-        let max = 15f64.to_radians();
         match self.surface(f)? {
             Surface::Plane { normal, .. } => {
                 let s = geom::dot(*normal, d).abs();
@@ -356,10 +375,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     for d in directions(part).into_iter().take(max_dirs) {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
+        out.extend(extrude::walled(part, d));
     }
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     out

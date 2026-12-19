@@ -47,7 +47,7 @@ The accommodations in the code today:
 | The check's mesh refined in steps of at most 15% | #25864 | Staying under the documented 16,384-triangle cap of `model.mesh`, whose count jumps between close chords; no feature changes | Keep (decision 221: one coarse mesh made the check fail parts that match) |
 
 Removed in T1 (decision 221), with the parts that need them on hold in `golden/holds.json`:
-- a shell tried on the timeline, deleted, then made with `solid.shell` (#28744, fixed 9 Dec, after 0.59.0): the timeline's shell is kept, and its flex test fails until the release;
+- a shell tried on the timeline, deleted, then made with `solid.shell` (#28744, fixed 9 Dec and released by 0.67.0): the timeline's shell is kept, and its face picks follow the faces;
 - joins and cuts tried "parked" through `inspect.parameter_variants` (#25682): now tried in place on the timeline;
 - cut sides pushed 0.05 mm past a face (#2963): cuts are drawn as read;
 - unconstrained sketches (`loose_sketches`, #22139): the option is gone, and a recipe asking for it is refused.

@@ -37,6 +37,9 @@ pub struct SharpModel {
     pub corner_patch: Vec<bool>,
     /// Rounds no blend explains (decision 190): out of the sharp model, and gaps in the tree.
     pub unsized_round: Vec<bool>,
+    /// Slivers (decision 6-p9.1): faces narrower than the tolerance, which other exporters' meshes
+    /// leave along edges. Out of the loops, as corner patches are, so they never break one.
+    pub sliver: Vec<bool>,
     /// Each face's loops with the blends taken out (empty for a blend).
     pub loops: Vec<Vec<SharpLoop>>,
 }
@@ -44,7 +47,10 @@ pub struct SharpModel {
 impl SharpModel {
     /// Whether the face is part of the sharp model (not a blend or a corner patch).
     pub fn kept(&self, f: u32) -> bool {
-        self.blend_of.get(f as usize).is_some_and(Option::is_none) && !self.corner_patch.get(f as usize).copied().unwrap_or(false) && !self.unsized_round.get(f as usize).copied().unwrap_or(false)
+        self.blend_of.get(f as usize).is_some_and(Option::is_none)
+            && !self.corner_patch.get(f as usize).copied().unwrap_or(false)
+            && !self.unsized_round.get(f as usize).copied().unwrap_or(false)
+            && !self.sliver.get(f as usize).copied().unwrap_or(false)
     }
 
     /// The faces next to `f` in the sharp model, with the edge's kind (each once).
@@ -61,8 +67,8 @@ impl SharpModel {
     }
 }
 
-/// The sharp model of `model` with `blends` taken out.
-pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
+/// The sharp model of `model` with `blends` taken out, and faces narrower than `tol`.
+pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
     let n = model.faces.len();
     let mut blend_of = vec![None; n];
     let area = |f: u32| model.faces.get(f as usize).map_or(0.0, |x| x.area);
@@ -132,7 +138,14 @@ pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
         }
     }
     let unsized_round: Vec<bool> = (0..n).map(|f| round[f] && !corner_patch[f]).collect();
-    let aside: Vec<bool> = (0..n).map(|f| corner_patch[f] || unsized_round[f]).collect();
+    // A sliver: twice its area over its boundary's length (a strip's width) under the tolerance.
+    let sliver: Vec<bool> = (0..n)
+        .map(|f| {
+            let rim: f64 = model.loops.get(f).map_or(0.0, |ls| ls.iter().flat_map(|l| l.edges.iter()).flat_map(|e| e.points.windows(2)).map(|w| crate::geom::norm(crate::geom::sub(w[1], w[0]))).sum());
+            blend_of[f].is_none() && rim > 0.0 && 2.0 * model.faces[f].area / rim < tol
+        })
+        .collect();
+    let aside: Vec<bool> = (0..n).map(|f| corner_patch[f] || unsized_round[f] || sliver[f]).collect();
     let mut loops = Vec::with_capacity(n);
     for f in 0..n {
         if blend_of[f].is_some() || aside[f] {
@@ -172,7 +185,7 @@ pub fn sharp(model: &FaceModel, blends: &Blends) -> SharpModel {
         }
         loops.push(out);
     }
-    SharpModel { blend_of, corner_patch, unsized_round, loops }
+    SharpModel { blend_of, corner_patch, unsized_round, sliver, loops }
 }
 
 /// What `f`'s run along `other` becomes with the blends out: the face across it, the kind and
@@ -228,5 +241,52 @@ pub fn plane_of(model: &FaceModel, f: u32) -> Option<(V3, V3)> {
     match model.faces.get(f as usize)?.surface.as_ref()? {
         Surface::Plane { point, normal } => Some((*point, *normal)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom;
+
+    /// A block (x 0 to 20, y 0 to 10) whose top steps up 0.01 at x 10: z 10 to its right and
+    /// 10.01 to its left, the riser between them a strip 0.01 tall.
+    fn stepped() -> crate::mesh::Mesh {
+        let pts = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 10.01], [0.0, 10.01]];
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        let at = |p: [f64; 2], y: f64| [p[0], y, p[1]];
+        // The two ends: a fan from the first corner (the profile is star-shaped from it).
+        for k in 1..pts.len() - 1 {
+            push([at(pts[0], 0.0), at(pts[k], 0.0), at(pts[k + 1], 0.0)], [0.0, -1.0, 0.0]);
+            push([at(pts[0], 10.0), at(pts[k], 10.0), at(pts[k + 1], 10.0)], [0.0, 1.0, 0.0]);
+        }
+        // The sides along y, each facing out of the profile (it runs counter-clockwise).
+        for k in 0..pts.len() {
+            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+            let out = [b[1] - a[1], 0.0, -(b[0] - a[0])];
+            push([at(a, 0.0), at(b, 0.0), at(b, 10.0)], out);
+            push([at(a, 0.0), at(b, 10.0), at(a, 10.0)], out);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_strip_narrower_than_the_tolerance_never_breaks_a_loop() {
+        let mesh = stepped();
+        let model = crate::faces::faces(&mesh);
+        let blends = crate::blends::blends(&mesh, &model);
+        let riser = model.faces.iter().position(|f| matches!(f.surface, Some(Surface::Plane { normal, .. }) if normal[0].abs() > 0.99) && f.area < 1.0).expect("the riser") as u32;
+        // At a tolerance wider than the strip it is set aside, and no loop runs along it.
+        let coarse = sharp(&model, &blends, 0.05);
+        assert!(coarse.sliver[riser as usize] && !coarse.kept(riser));
+        assert!(coarse.loops.iter().flatten().flat_map(|l| l.edges.iter()).all(|e| e.other != riser));
+        // At a finer one it is a face of the part.
+        let fine = sharp(&model, &blends, 0.005);
+        assert!(!fine.sliver[riser as usize] && fine.kept(riser));
+        assert!(fine.loops.iter().flatten().flat_map(|l| l.edges.iter()).any(|e| e.other == riser));
     }
 }

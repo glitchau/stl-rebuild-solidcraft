@@ -1,0 +1,36 @@
+{
+  "entry": "build",
+  "params": {
+    "file": "bent-rod.stl",
+    "tolerance": 0.05,
+    "program": "{\"schema\": \"stl-rebuild.program/1\", \"units\": \"mm\", \"body_name\": \"bent-rod\", \"parameters\": [{\"name\": \"rod_diameter\", \"value\": 8, \"role\": \"sweep.diameter\"}], \"features\": [{\"id\": \"Rod\", \"name\": \"Rod\", \"kind\": \"sweep\", \"operation\": \"new\", \"sketch\": {\"name\": \"Rod sketch\", \"plane\": {\"world\": \"XY\", \"offset\": 0}, \"loops\": [[{\"circle\": {\"center\": [0, 0], \"radius\": 4}}]], \"dimensions\": [{\"name\": \"rod_diameter\", \"type\": \"diameter\", \"curve\": 0}]}, \"path\": {\"plane\": {\"world\": \"XZ\", \"offset\": 0}, \"curves\": [{\"line\": [[0, 0], [0, -20]]}, {\"arc\": {\"center\": [15, -20], \"radius\": 15, \"start\": [0, -20], \"end\": [15, -35], \"ccw\": true}}, {\"line\": [[15, -35], [35, -35]]}]}}]}"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "proposed": false,
+        "features": [
+          {
+            "feature": "Rod",
+            "kind": "sweep"
+          }
+        ]
+      }
+    },
+    "tolerance": 0.05
+  }
+}

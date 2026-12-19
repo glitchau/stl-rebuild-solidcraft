@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 EXE = os.path.join(ROOT, "target", "release", "examples", "tester.exe" if os.name == "nt" else "tester")
-CLI = os.environ.get("SOLIDCRAFT_CLI") or os.path.normpath(os.path.join(ROOT, "..", "solidcraft-0.59.0", "cli", "solidcraft-cli-0.59.0-windows-x64", "solidcraft-cli.exe"))
+CLI = os.environ.get("SOLIDCRAFT_CLI") or os.path.normpath(os.path.join(ROOT, "..", "solidcraft-0.67.1", "cli", "solidcraft-cli-0.67.1-windows-x64", "solidcraft-cli.exe"))
 TOL = 0.05
 
 

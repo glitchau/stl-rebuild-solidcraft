@@ -34,7 +34,15 @@ fn main() {
     }
     let budget = std::env::var("STLR_WORK").ok().and_then(|w| w.parse().ok()).unwrap_or(u64::MAX);
     let t0 = std::time::Instant::now();
-    let (tree, model, ncand) = assemble::tree(&mesh, tol, budget, "Part");
+    // STLR_SEARCH: the beam search's tree (T4 part 1) in place of `assemble`'s.
+    let (tree, model, ncand) = if std::env::var("STLR_SEARCH").is_ok() {
+        let model = stlr_core::faces::faces_within(&mesh, budget);
+        let (tree, off) = assemble::search::search_tree(&mesh, tol, budget, "Part");
+        eprintln!("search: {off:.4} off by its own points");
+        (tree, model, 0)
+    } else {
+        assemble::tree(&mesh, tol, budget, "Part")
+    };
     if explain_turn {
         for l in stlr_core::turn_faces::explain(&mesh, &model, [0.0; 3], [0.0, 1.0, 0.0], tol) {
             println!("{l}");
@@ -42,7 +50,7 @@ fn main() {
     }
     if std::env::var("STLR_DEBUG").is_ok() {
         let blends = stlr_core::blends::blends(&mesh, &model);
-        let sharp = stlr_core::sharp::sharp(&model, &blends);
+        let sharp = stlr_core::sharp::sharp(&model, &blends, tol);
         let part = stlr_core::recognise::Part::new(&mesh, &model, &sharp, &blends, tol);
         println!("directions {:?}", stlr_core::recognise::directions(&part));
         for (i, f) in model.faces.iter().enumerate() {

@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+pub mod search;
+
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
@@ -96,11 +98,9 @@ impl Cover {
             return 1.0;
         }
         let mut best: f64 = 0.0;
-        for ((g, k), v) in &self.spans {
-            if *g != f {
-                continue;
-            }
-            let (lo, hi) = ctx.part.sharp_span(f, ctx.dirs[*k]);
+        // The face's spans, by direction: looked up, not searched for among every face's.
+        for (k, v) in (0..ctx.dirs.len()).filter_map(|k| self.spans.get(&(f, k)).map(|v| (k, v))) {
+            let (lo, hi) = ctx.part.sharp_span(f, ctx.dirs[k]);
             let len = (hi - lo).max(1e-12);
             let covered: f64 = v.iter().map(|(a, b)| (b.min(hi) - a.max(lo)).max(0.0)).sum();
             let slack = 2.0 * ctx.part.same_level();
@@ -184,6 +184,33 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
+/// Whether candidate `i` may join the tree `chosen` (its cover `cover`) after its base: with
+/// `branch_from`, the base's direction, a solid prism or a branch revolve on another axis joins
+/// as a branch (decision 233).
+fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
+    let c = &all[i];
+    if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
+        return false;
+    }
+    // Another solid prism along the base's axis is a second body: bases only. On another axis it
+    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
+    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    let joins = match &c.shape {
+        Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
+        Shape::Revolve(r) => r.branch,
+        _ => false,
+    };
+    let branch = joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
+        return false;
+    }
+    // A cut whose floor is the shell's inside carves the cavity the shell made.
+    if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
+        return false;
+    }
+    c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f))
+}
+
 fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Vec<usize> {
     let mut chosen = start.to_vec();
     // The base's direction: a solid prism on another axis is a branch or a port standing on the
@@ -194,27 +221,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
-            if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
-                continue;
-            }
-            // Another solid prism along the base's axis is a second body: bases only. On another
-            // axis it is a branch, joined (the tester and the clean-up judge it). A shell is tried
-            // from the start or not at all.
-            // A revolve proposed as a branch, closed at its root, joins too (decision 236).
-            let joins = match &c.shape {
-                Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
-                Shape::Revolve(r) => r.branch,
-                _ => false,
-            };
-            let branch = branches && joins && base_dir.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
-            if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
-                continue;
-            }
-            // A cut whose floor is the shell's inside carves the cavity the shell made.
-            if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
-                continue;
-            }
-            if !c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f)) {
+            if !addable(ctx, all, &chosen, &cover, i, branches.then_some(base_dir).flatten()) {
                 continue;
             }
             let g = gain(ctx, &cover, c);
@@ -302,8 +309,8 @@ type Score = (i64, u8, usize, i64, usize);
 /// Blends made by one feature: level, kind, sizes.
 type BlendKey = (usize, u8, i64, i64);
 
-/// The best tree of `all` candidates: the indices chosen, base first.
-fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
+/// The trees' starts: the eight bases that explain the most, each alone and with each shell.
+fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let mut bases: Vec<(usize, f64)> = Vec::new();
     let empty = Cover::new(ctx.wanted.len());
     for (i, c) in all.iter().enumerate() {
@@ -319,15 +326,19 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
     let step = 0.002 * ctx.total;
     bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
+    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
+    bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
+}
+
+/// The best tree of `all` candidates: the indices chosen, base first.
+fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
     let mut ranked: Vec<(Vec<usize>, Score)> = Vec::new();
     let bucket = 0.002 * ctx.total;
     // The area a tree's sketches draw, past its base.
     let drawn = |chosen: &[usize]| -> f64 {
         chosen.iter().skip(1).filter_map(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.outer.area() - p.islands.iter().map(Loop::area).sum::<f64>()) } else { None }).sum()
     };
-    let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
-    let starts: Vec<Vec<usize>> = bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect();
-    for start in &starts {
+    for start in &starts(ctx, all) {
         let chosen = grow(ctx, all, start, branches);
         if !valid(ctx, all, &chosen) {
             continue;
@@ -341,6 +352,15 @@ fn choose(ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
         // 172 and 187).
         let base_area = match &all[chosen[0]].shape {
             Shape::Prism(p) => p.outer.area().max(1e-9),
+            // A turned base's largest section square to its axis, as a prism's footprint is
+            // (decision 9-p3b.1): its faces' farthest point from the axis.
+            Shape::Revolve(r) => {
+                let reach = all[chosen[0]].faces.iter().flat_map(|&f| ctx.part.verts[f as usize].iter()).fold(0.0f64, |m, p| {
+                    let w = geom::sub(*p, r.origin);
+                    m.max(geom::norm(geom::sub(w, geom::scale(r.dir, geom::dot(w, r.dir)))))
+                });
+                (std::f64::consts::PI * reach * reach).max(1e-9)
+            }
             _ => 1.0,
         };
         // A shell that explains as much is how the part was made: it wins (decision 197).
@@ -456,6 +476,30 @@ fn typed_prism(p: &crate::recognise::Prism, tol: f64, move_tol: f64) -> crate::r
     p.sketch = profile::typed(p.sketch, tol);
     p.to = p.to.map(|t| profile::typed(t, tol));
     p
+}
+
+/// The candidates' prisms with their sizes typed, and the points that pick their sketches'
+/// regions, each made once for every tree built from one part's candidates. The search builds
+/// hundreds of trees from the same candidates, and a region's point (the deepest of a 32 by 32
+/// grid) costs more than the rest of a tree's build.
+#[derive(Default)]
+struct Typed {
+    prisms: HashMap<usize, crate::recognise::Prism>,
+    /// By candidate, and whether its islands are left out.
+    regions: HashMap<(usize, bool), Option<profile::P2>>,
+}
+
+impl Typed {
+    /// Candidate `i`'s prism, typed (`typed_prism`); None for another shape.
+    fn prism(&mut self, all: &[Candidate], i: usize, tol: f64, move_tol: f64) -> Option<crate::recognise::Prism> {
+        let Shape::Prism(p) = &all[i].shape else { return None };
+        Some(self.prisms.entry(i).or_insert_with(|| typed_prism(p, tol, move_tol)).clone())
+    }
+
+    /// A point in the region of candidate `i`'s typed prism `p`, its islands left out with `bare`.
+    fn region(&mut self, i: usize, p: &crate::recognise::Prism, bare: bool) -> Option<profile::P2> {
+        *self.regions.entry((i, bare)).or_insert_with(|| p.outer.region_point(if bare { &[] } else { &p.islands }))
+    }
 }
 
 /// Points sketched square to `into`, a world axis: their two coordinates in the sketch typed.
@@ -626,6 +670,103 @@ fn profile_sizes(lp: &Loop, up: bool) -> Vec<(String, DimensionKind, usize, Opti
     out
 }
 
+/// A size of a turned profile ([`turned_sizes`]): its name's end, kind, curve, value, and whether
+/// the dimension takes half the value (a diameter dimensioned as its radius from the axis).
+type TurnedSize = (String, DimensionKind, usize, f64, bool);
+
+/// The sizes a designer gives a turned profile of lines along and across its axis (issue #9,
+/// part 4a; decision 9-p4a.1): each line along the axis off it is a diameter, dimensioned as its
+/// distance from the axis (half the diameter), the lines at one radius sharing it, largest first;
+/// then the lines along the axis set its lengths, the longest first and then the shortest up,
+/// each kept only when it sets a length the ones before don't. The shoulders are left to auto-constrain.
+///
+/// `at` and `dir`: the axis in the sketch's coordinates, a point on it and its direction. The
+/// distance is measured from the sketch's origin, so `None` when the axis misses the origin, and
+/// `None` for a profile with a slanted line or an arc.
+fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize>> {
+    let n = dir[0].hypot(dir[1]);
+    if n < 1e-9 {
+        return None;
+    }
+    let dir = [dir[0] / n, dir[1] / n];
+    let cross = |u: [f64; 2]| u[0] * dir[1] - u[1] * dir[0];
+    if cross(at).abs() > 1e-6 {
+        return None;
+    }
+    // Square profiles only: past a cone or an arc, auto-constrain closes the chain of sizes
+    // with lengths that refuse a changed diameter (a V pulley's groove refused its rim's).
+    let square = |s: &Seg| match s {
+        Seg::Line { a, b } => {
+            let u = [b[0] - a[0], b[1] - a[1]];
+            let len = u[0].hypot(u[1]);
+            len > 1e-6 && (cross(u).abs() <= 1e-6 * len || (u[0] * dir[0] + u[1] * dir[1]).abs() <= 1e-6 * len)
+        }
+        _ => false,
+    };
+    if !lp.segs.iter().all(square) {
+        return None;
+    }
+    // The lines along the axis: (curve, length, radius, where along the axis each end is).
+    let mut along = Vec::new();
+    for (i, s) in lp.segs.iter().enumerate() {
+        let Seg::Line { a, b } = s else { continue };
+        let u = [b[0] - a[0], b[1] - a[1]];
+        let len = u[0].hypot(u[1]);
+        if len <= 1e-6 || cross([u[0] / len, u[1] / len]).abs() > 1e-6 {
+            continue;
+        }
+        let t = |p: [f64; 2]| (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
+        along.push((i, len, cross([a[0] - at[0], a[1] - at[1]]).abs(), t(*a), t(*b)));
+    }
+    let key = |v: f64| (v * 1e4).round() as i64;
+    let mut out = Vec::new();
+    // Diameters: each radius once, largest first; every line at it dimensioned by it.
+    let mut radii: Vec<f64> = along.iter().map(|l| l.2).filter(|&r| r > 1e-6).collect();
+    radii.sort_by(|a, b| b.total_cmp(a));
+    radii.dedup_by(|a, b| key(*a) == key(*b));
+    for (k, r) in radii.iter().enumerate() {
+        let name = if k == 0 { "diameter".to_string() } else { format!("diameter_{}", k + 1) };
+        for l in along.iter().filter(|l| key(l.2) == key(*r)) {
+            out.push((name.clone(), DimensionKind::Distance, l.0, 2.0 * r, true));
+        }
+    }
+    // Lengths: a line is kept when its two ends' places along the axis aren't yet tied by the
+    // lines kept before it (union-find over the places, rounded). The longest first (the overall
+    // length), then the shortest up, as a designer dimensions a groove and a step: the length
+    // left to follow is then a long one, which a changed size moves least (a circlip groove's
+    // width followed from the shaft's lengths, and a longer shaft closed it).
+    along.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(longest) = along.pop() {
+        along.insert(0, longest);
+    }
+    let mut parent: HashMap<i64, i64> = HashMap::new();
+    fn root(p: &mut HashMap<i64, i64>, x: i64) -> i64 {
+        let mut r = x;
+        while let Some(&q) = p.get(&r) {
+            if q == r {
+                break;
+            }
+            r = q;
+        }
+        p.insert(x, r);
+        r
+    }
+    let mut k = 0;
+    for &(i, len, _, ta, tb) in &along {
+        let (x, y) = (key(ta), key(tb));
+        parent.entry(x).or_insert(x);
+        parent.entry(y).or_insert(y);
+        let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+        if rx == ry {
+            continue;
+        }
+        parent.insert(rx, ry);
+        k += 1;
+        out.push((if k == 1 { "length".to_string() } else { format!("length_{k}") }, DimensionKind::Length, i, len, false));
+    }
+    Some(out)
+}
+
 /// Builds the Program of the tree for `part` from `all` candidates.
 /// The tree: the starting bases' trees, best covers first, are built and tested both ways in the
 /// plugin's own geometry (`evaluate::score`), and the one nearest the STL is kept; on a near tie,
@@ -646,10 +787,13 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     // The STL's test points, sampled once for every tree tried (the winding numbers are most of
     // the cost).
     let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
+    // The tester's answers after the steps the trees share (the same scores, sooner).
+    let mut prefixes = crate::evaluate::Prefixes::default();
     let mut tested: Vec<(Tree, f64, bool)> = Vec::new();
+    let mut typed = Typed::default();
     // Each tree, and its solid-base reading where it has one (decision 234).
     let trees = ranked.into_iter().flat_map(|(chosen, with_branches)| {
-        let tree = build(part, all, body_name, chosen);
+        let tree = build_with(part, all, body_name, chosen, &mut typed);
         let solid = solid_base(&tree);
         std::iter::once((tree, with_branches)).chain(solid.map(|t| (t, with_branches)))
     });
@@ -671,7 +815,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             continue;
         }
         let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
-        let off = crate::evaluate::score_at(&tree.program, pts, *volume, part.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let off = crate::evaluate::score_with(&tree.program, pts, *volume, part.tol, &mut prefixes).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
@@ -694,7 +838,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let tested: Vec<(Tree, f64)> = tested.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, (t, o, _))| (t, o)).collect();
     let mut best: Option<(Tree, f64)> = None;
     for (tree, off) in tested {
-        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total) } else { (tree, off) };
+        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total, &mut prefixes) } else { (tree, off) };
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("cleaned tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
@@ -712,12 +856,13 @@ const CLEAN_UP_TRIES: usize = 30;
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
 /// "step" cuts through the top plate). Blends are left: their bands are unknown to the tester.
-fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64) -> (Tree, f64) {
+/// `prefixes` holds the tester's answers after steps scored before, at `pts`.
+fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Point], volume: f64, total: f64, prefixes: &mut crate::evaluate::Prefixes) -> (Tree, f64) {
     let mut tries = 0;
     // The current tree's surface share and unknown points: a removal must not make the surface
     // worse, nor leave more points unknown (a blend's corner the tester can no longer read widens
     // its band, and fewer known points can look like a better fit: the user's 18 DP).
-    let Ok((now, mut unknown)) = crate::evaluate::score_at(&tree.program, pts, volume, part.tol) else { return (tree, off) };
+    let Ok((now, mut unknown)) = crate::evaluate::score_with(&tree.program, pts, volume, part.tol, prefixes) else { return (tree, off) };
     let mut surface = now.surface_share;
     'again: while tries < CLEAN_UP_TRIES {
         let features = &tree.program.features;
@@ -749,7 +894,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 continue;
             }
             tries += 1;
-            let Ok((c, u)) = crate::evaluate::score_at(&without, pts, volume, part.tol) else { continue };
+            let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
             let o = c.surface_share.max(c.volume_share);
             if o < off - FITS && c.surface_share <= surface + FITS && u <= unknown + 0.01 {
                 surface = c.surface_share;
@@ -778,6 +923,12 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
 
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.
 fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) -> Tree {
+    build_with(part, all, body_name, chosen, &mut Typed::default())
+}
+
+/// [`build`], with the prisms typed, and their regions' points, kept for earlier trees of the
+/// same candidates.
+fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>, typed: &mut Typed) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
@@ -1102,8 +1253,8 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
         }
         let pair = pairs.iter().find(|&&(a, _)| a == i).map(|&(_, b)| b);
         match &c.shape {
-            Shape::Prism(p) => {
-                let p = &typed_prism(p, snap_tol, move_tol);
+            Shape::Prism(_) => {
+                let Some(p) = &typed.prism(all, i, snap_tol, move_tol) else { continue };
                 let role = match c.kind {
                     Kind::Prism if !prog.features.is_empty() => "branch",
                     Kind::Prism => "base",
@@ -1120,7 +1271,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 let sketch_level = p.sketch;
                 let mut loops = vec![curves(&p.outer)];
                 loops.extend(p.islands.iter().map(curves));
-                let twin = pair.and_then(|b| if let Shape::Prism(q) = &all[b].shape { Some(typed_prism(q, snap_tol, move_tol)) } else { None });
+                let twin = pair.and_then(|b| typed.prism(all, b, snap_tol, move_tol));
                 if let Some(q) = &twin {
                     loops.push(curves(&q.outer));
                 }
@@ -1133,10 +1284,10 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 }
                 if !p.islands.is_empty() || !p.adds {
                     // The region drawn, by a point in it (a face's sketch holds its outline too).
-                    if let Some(q) = p.outer.region_point(&p.islands) {
+                    if let Some(q) = typed.region(i, p, false) {
                         sk.regions = vec![[round6(q[0]), round6(q[1])]];
                     }
-                    if let Some(q) = twin.as_ref().and_then(|q| q.outer.region_point(&[])) {
+                    if let Some(q) = pair.zip(twin.as_ref()).and_then(|(b, q)| typed.region(b, q, true)) {
                         sk.regions.push([round6(q[0]), round6(q[1])]);
                     }
                 }
@@ -1243,6 +1394,26 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                     });
                     kinds.push((plabel, "pattern"));
                 }
+                // Steep sides: one Draft of the sides of this feature and its copies (decision 6-p8b.1).
+                if let Some(d) = &p.draft {
+                    let mut faces = d.faces.clone();
+                    let copies: Vec<usize> = patterns.iter().find(|(seed, _, _)| *seed == i).map(|(_, m, _)| m.clone()).into_iter().flatten().chain(pair).collect();
+                    {
+                        for &j in copies.iter().filter(|&&j| j != i) {
+                            if let Shape::Prism(q) = &all[j].shape
+                                && let Some(e) = &q.draft
+                            {
+                                faces.extend(e.faces.iter().copied());
+                            }
+                        }
+                    }
+                    let a = profile::snap_steps(d.angle, 0.05, &[1.0, 0.5, 0.25]);
+                    let name = add_param(&mut params, format!("{key}_draft_angle"), a, "draft.angle", Unit::Deg);
+                    let dlabel = format!("{label} draft");
+                    let draft = program::Drafted { faces, angle: Size::Expr(name), origin: d.origin, normal: d.pull };
+                    prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
+                    kinds.push((dlabel, "draft"));
+                }
             }
             Shape::Revolve(rv) => {
                 // A copy in a pattern of partial revolves is made by the pattern.
@@ -1274,8 +1445,27 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
                 };
                 let mut sk = program::Sketch::new(plane, loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
-                // Its lengths along and across the axis, where the profile is square.
-                if let Some(lp) = loops.first() {
+                // A square profile's diameters and lengths along the axis (decision 9-p4a.1); where
+                // the axis misses the sketch's origin, its lengths along and across the axis.
+                // The axis in the sketch's coordinates: a world plane's are (p·x, p·y), a frame
+                // plane's are from its origin.
+                let from = if let Plane::Frame { origin, .. } = &rv.plane { geom::sub(rv.origin, *origin) } else { rv.origin };
+                let at = [geom::dot(from, rv.x), geom::dot(from, rv.y)];
+                let turned = loops.first().and_then(|lp| turned_sizes(lp, at, [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)]));
+                if let Some(sizes) = turned {
+                    let mut named: HashMap<String, String> = HashMap::new();
+                    for (name, kind, curve, value, half) in sizes {
+                        let n = match named.get(&name) {
+                            Some(n) => n.clone(),
+                            None => {
+                                let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
+                                named.insert(name, n.clone());
+                                n
+                            }
+                        };
+                        sk.dimensions.push(Dimension { name: if half { format!("{n} / 2") } else { n }, kind, curve, to: None });
+                    }
+                } else if let Some(lp) = loops.first() {
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
                         let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
                         sk.dimensions.push(Dimension { name: n, kind, curve, to });
@@ -1561,6 +1751,15 @@ fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: 
         }
 }
 
+/// Whether two prisms' sides are drafted alike: neither, or both by one angle.
+fn same_draft(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    match (&a.draft, &b.draft) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x.angle - y.angle).abs() <= 0.01,
+        _ => false,
+    }
+}
+
 /// Whether two prisms are copies of each other: the same kind of feature, levels, extent and
 /// profile up to a move or a turn (the same curves, the same sizes).
 fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
@@ -1568,6 +1767,7 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
     geom::dot(a.frame.normal, b.frame.normal) > 1.0 - 1e-9
         && a.adds == b.adds
         && (a.taper - b.taper).abs() <= 1e-6
+        && same_draft(a, b)
         && close(a.sketch, b.sketch)
         && match (a.to, b.to) {
             (Some(x), Some(y)) => close(x, y),
@@ -1598,6 +1798,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
     let close = |x: f64, y: f64| (x - y).abs() <= eps;
     if p.adds != q.adds
         || (p.taper - q.taper).abs() > 1e-6
+        || !same_draft(p, q)
         || (p.towards - q.towards).abs() > 1e-9
         || !p.islands.is_empty()
         || !q.islands.is_empty()
@@ -1678,6 +1879,7 @@ fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
         adds: p.adds,
         face_point: p.face_point,
         taper: p.taper,
+        draft: p.draft.clone(),
     }
 }
 
@@ -1988,9 +2190,47 @@ pub fn tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) ->
 
 /// [`tree`], with the candidates it chose from.
 pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
+    // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they are cut
+    // into, and each thread then follows as a feature on its cylinder.
+    let threads = crate::thread::threads(mesh, tol);
+    if threads.is_empty() {
+        return plain_tree(mesh, tol, budget, body_name);
+    }
+    let (mut t, model, cands) = plain_tree(&crate::thread::nominal(mesh, &threads, tol), tol, budget, body_name);
+    // A thread is cut into a body: none without one.
+    let threads = if t.program.features.is_empty() { &[][..] } else { &threads[..] };
+    for (k, th) in threads.iter().enumerate() {
+        let id = format!("Thread {}", k + 1);
+        let from = geom::add(th.origin, geom::scale(th.dir, th.start));
+        let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
+        let (x, _) = geom::frame(th.dir);
+        t.program.features.push(Feature {
+            id: id.clone(),
+            name: Some(id.clone()),
+            after: Vec::new(),
+            op: Op::Thread(program::Threaded {
+                face: geom::add(mid, geom::scale(x, 0.5 * th.diameter)).map(round6),
+                from: from.map(round6),
+                dir: th.dir,
+                length: round6(th.end - th.start),
+                size: th.spec(),
+                diameter: th.diameter,
+                pitch: th.pitch,
+                left: !th.right_hand,
+            }),
+            explains: None,
+            confidence: 1.0,
+        });
+        t.kinds.push((id, "thread"));
+    }
+    (t, model, cands)
+}
+
+/// [`tree_and_candidates`] on a mesh with no threads left in it.
+fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
-    let sharp = crate::sharp::sharp(&model, &blends);
+    let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
     let t = assemble(&part, &cands, body_name);
@@ -2045,6 +2285,78 @@ mod tests {
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
+    /// A bayonet ring about Z: a tube (radii 10 and 12, height 10) with three teeth (radius 12 to
+    /// 14, height 0 to 4), each 90° wide, from 0°, 120° and 240°: slots 30° wide between them.
+    fn bayonet() -> crate::mesh::Mesh {
+        let n = 120;
+        let step = std::f64::consts::TAU / n as f64;
+        let at = |r: f64, i: usize, z: f64| [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z];
+        let tooth = |i: usize| (i % 40) < 30;
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let nrm = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(nrm, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        // A quad between angles i and i + 1 of corners (r0, z0) and (r1, z1) in (radius, height).
+        let mut quad = |i: usize, a: [f64; 2], b: [f64; 2], out: &dyn Fn(f64) -> V3| {
+            let j = i + 1;
+            let mid = step * (i as f64 + 0.5);
+            let o = out(mid);
+            push([at(a[0], i, a[1]), at(b[0], i, b[1]), at(b[0], j, b[1])], o);
+            push([at(a[0], i, a[1]), at(b[0], j, b[1]), at(a[0], j, a[1])], o);
+        };
+        let radial = |t: f64| [t.cos(), t.sin(), 0.0];
+        for i in 0..n {
+            quad(i, [10.0, 0.0], [10.0, 10.0], &|t| geom::scale(radial(t), -1.0));
+            quad(i, [10.0, 10.0], [12.0, 10.0], &|_| [0.0, 0.0, 1.0]);
+            quad(i, [10.0, 0.0], [12.0, 0.0], &|_| [0.0, 0.0, -1.0]);
+            quad(i, [12.0, 4.0], [12.0, 10.0], &radial);
+            if tooth(i) {
+                quad(i, [12.0, 0.0], [14.0, 0.0], &|_| [0.0, 0.0, -1.0]);
+                quad(i, [14.0, 0.0], [14.0, 4.0], &radial);
+                quad(i, [12.0, 4.0], [14.0, 4.0], &|_| [0.0, 0.0, 1.0]);
+            } else {
+                quad(i, [12.0, 0.0], [12.0, 4.0], &radial);
+            }
+        }
+        // The teeth's sides: planes through the axis where a tooth starts or ends.
+        for i in 0..n {
+            let (was, is) = (tooth((i + n - 1) % n), tooth(i));
+            if was == is {
+                continue;
+            }
+            let t = step * i as f64;
+            let out = if is { [t.sin(), -t.cos(), 0.0] } else { [-t.sin(), t.cos(), 0.0] };
+            push([at(12.0, i, 0.0), at(14.0, i, 0.0), at(14.0, i, 4.0)], out);
+            push([at(12.0, i, 0.0), at(14.0, i, 4.0), at(12.0, i, 4.0)], out);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bayonets_slots_are_cuts_of_its_tooth_between_its_lugs() {
+        let mesh = bayonet();
+        let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Bayonet");
+        // Three cuts of the tooth, each over a slot's 30°.
+        let slots: Vec<&crate::recognise::revolve::RevolveShape> = cands
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Revolve(r) if !r.adds && r.angle.is_some() => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(slots.len(), 3, "{slots:?}");
+        for r in &slots {
+            assert!((r.angle.unwrap_or(0.0) - 30.0).abs() < 0.05, "{:?}", r.angle);
+            let mut pts: Vec<[f64; 2]> = r.loops[0].segs.iter().map(|s| s.start().map(|v| (v * 1e3).round() / 1e3)).collect();
+            pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            assert_eq!(pts, vec![[12.0, 0.0], [12.0, 4.0], [14.0, 0.0], [14.0, 4.0]]);
+        }
+        // The tree: the tube with its teeth turned all the way round, and the slots cut, fits.
+        let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_bent_tube_is_proposed_as_its_ring_revolved_part_of_a_turn() {
         let (_, _, cands) = tree_and_candidates(&bent_tube(), 0.05, u64::MAX, "Elbow");
@@ -2063,6 +2375,96 @@ mod tests {
         radii.sort_by(f64::total_cmp);
         assert_eq!(radii.len(), 2, "{:?}", r.loops);
         assert!((radii[0] - 27.5).abs() < 0.05 && (radii[1] - 30.0).abs() < 0.05, "{radii:?}");
+    }
+
+    /// A frame (x 0 to 40, y -5 to 25, z 0 to 10) open over x 10 to 30, the opening's sides
+    /// slanting from y 0 and 20 at x 10 to y 2 and 22 at x 30, with a bar across it along x,
+    /// flush with the frame's bottom: 8 wide there (y 6 to 14) and 4 wide on top at z 2, its long
+    /// sides leaning 45°. Faces split on one grid, so they share their corners.
+    fn drafted_bar() -> crate::mesh::Mesh {
+        let xs = [0.0, 10.0, 30.0, 40.0];
+        // The grid's lines along x: y at `x`.
+        let ys = |k: usize, x: f64| {
+            let s = (0.1 * (x - 10.0)).clamp(0.0, 2.0);
+            [-5.0, s, 6.0, 14.0, 20.0 + s, 25.0][k]
+        };
+        // Triangles, each with the way out of the material.
+        let mut tris: Vec<([V3; 3], V3)> = Vec::new();
+        fn quad(tris: &mut Vec<([V3; 3], V3)>, a: V3, b: V3, c: V3, d: V3, out: V3) {
+            tris.push(([a, b, c], out));
+            tris.push(([a, c, d], out));
+        }
+        let opening = |i: usize, j: usize| i == 1 && (1..=3).contains(&j);
+        for i in 0..3 {
+            let (x0, x1) = (xs[i], xs[i + 1]);
+            for j in 0..5 {
+                let c = |x: f64, k: usize, z: f64| [x, ys(k, x), z];
+                if !opening(i, j) {
+                    quad(&mut tris, c(x0, j, 10.0), c(x1, j, 10.0), c(x1, j + 1, 10.0), c(x0, j + 1, 10.0), [0.0, 0.0, 1.0]);
+                }
+                // The bottom has the bar's foot in the opening's middle.
+                if !opening(i, j) || j == 2 {
+                    quad(&mut tris, c(x0, j, 0.0), c(x1, j, 0.0), c(x1, j + 1, 0.0), c(x0, j + 1, 0.0), [0.0, 0.0, -1.0]);
+                }
+            }
+            for (k, out) in [(0, -1.0), (5, 1.0)] {
+                quad(&mut tris, [x0, ys(k, x0), 0.0], [x1, ys(k, x1), 0.0], [x1, ys(k, x1), 10.0], [x0, ys(k, x0), 10.0], [0.0, out, 0.0]);
+            }
+        }
+        // The outside's ends, and the opening's slanted sides.
+        for j in 0..5 {
+            for (x, out) in [(0.0, -1.0), (40.0, 1.0)] {
+                quad(&mut tris, [x, ys(j, x), 0.0], [x, ys(j + 1, x), 0.0], [x, ys(j + 1, x), 10.0], [x, ys(j, x), 10.0], [out, 0.0, 0.0]);
+            }
+        }
+        for (k, out) in [(1, 1.0), (4, -1.0)] {
+            quad(&mut tris, [10.0, ys(k, 10.0), 0.0], [30.0, ys(k, 30.0), 0.0], [30.0, ys(k, 30.0), 10.0], [10.0, ys(k, 10.0), 10.0], [-0.1 * out, out, 0.0]);
+        }
+        // The opening's ends, round the bar's ends.
+        for (x, out) in [(10.0, 1.0), (30.0, -1.0)] {
+            let at = |(y, z): (f64, f64)| [x, y, z];
+            let n = [out, 0.0, 0.0];
+            let (lo, hi) = (ys(1, x), ys(4, x));
+            quad(&mut tris, at((lo, 0.0)), at((6.0, 0.0)), at((6.0, 10.0)), at((lo, 10.0)), n);
+            quad(&mut tris, at((14.0, 0.0)), at((hi, 0.0)), at((hi, 10.0)), at((14.0, 10.0)), n);
+            for t in [[(6.0, 0.0), (8.0, 2.0), (6.0, 10.0)], [(8.0, 2.0), (14.0, 10.0), (6.0, 10.0)], [(8.0, 2.0), (12.0, 2.0), (14.0, 10.0)], [(12.0, 2.0), (14.0, 0.0), (14.0, 10.0)]] {
+                tris.push((t.map(at), n));
+            }
+        }
+        quad(&mut tris, [10.0, 8.0, 2.0], [30.0, 8.0, 2.0], [30.0, 12.0, 2.0], [10.0, 12.0, 2.0], [0.0, 0.0, 1.0]);
+        quad(&mut tris, [10.0, 6.0, 0.0], [30.0, 6.0, 0.0], [30.0, 8.0, 2.0], [10.0, 8.0, 2.0], [0.0, -1.0, 1.0]);
+        quad(&mut tris, [10.0, 14.0, 0.0], [30.0, 14.0, 0.0], [30.0, 12.0, 2.0], [10.0, 12.0, 2.0], [0.0, 1.0, 1.0]);
+        let mut soup = crate::stl::Soup::default();
+        for (t, out) in tris {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bar_with_steep_sides_between_walls_is_an_extrude_and_a_draft() {
+        let (tree, _, cands) = tree_and_candidates(&drafted_bar(), 0.05, u64::MAX, "Bar");
+        let bar = cands.iter().find_map(|c| match &c.shape {
+            Shape::Prism(p) if p.draft.is_some() => Some(p),
+            _ => None,
+        });
+        let p = bar.expect("a drafted bar");
+        let d = p.draft.as_ref().expect("its draft");
+        // Drawn at its foot, 8 wide and 20 long, straight up 2, then its sides drafted 45°.
+        assert!((d.angle - 45.0).abs() < 0.01 && p.taper == 0.0, "{} {}", d.angle, p.taper);
+        assert!(p.adds && p.sketch.abs() < 1e-6 && p.to.is_some_and(|t| (t - 2.0).abs() < 1e-6), "{} {:?}", p.sketch, p.to);
+        assert!((p.outer.area() - 160.0).abs() < 1e-3, "{}", p.outer.area());
+        assert_eq!(d.faces.len(), 2);
+        assert!(geom::dot(d.pull, [0.0, 0.0, 1.0]) > 1.0 - 1e-9 && d.origin[2].abs() < 1e-6, "{d:?}");
+        // On the walls as the extrude makes them, before the draft: y 6 and 14.
+        for q in &d.faces {
+            assert!((q[1] - 6.0).abs() < 1e-6 || (q[1] - 14.0).abs() < 1e-6, "{q:?}");
+        }
+        // In the tree: the extrude, then its Draft.
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        let k = tree.program.features.iter().position(|f| matches!(&f.op, Op::Draft(_))).unwrap_or_else(|| panic!("no draft: {ids:?}"));
+        assert!(k > 0 && matches!(&tree.program.features[k - 1].op, Op::Extrude { operation: Operation::Join, .. }), "{ids:?}");
     }
 
     /// A block lofted 25 high from a 40 x 20 rectangle to a 20 x 30 one, both centred on Z: its
@@ -2132,6 +2534,7 @@ mod tests {
             adds: true,
             face_point: None,
             taper: 0.0,
+            draft: None,
         }
     }
 
@@ -2217,6 +2620,7 @@ mod tests {
             adds: false,
             face_point: None,
             taper: 0.0,
+            draft: None,
         }
     }
 
@@ -2313,6 +2717,50 @@ mod tests {
         assert_eq!(sizes.len(), 2);
         assert!(sizes.iter().any(|s| s.0 == "width" && s.1 == DimensionKind::Diameter && s.4 == 6.0));
         assert!(sizes.iter().any(|s| s.0 == "length" && s.4 == 10.0));
+    }
+
+    #[test]
+    fn a_stepped_shafts_sizes_are_its_diameters_and_lengths() {
+        // Golden stepped-shaft: 20 for 30, 16 for 40, 12 for 25, about the sketch's y axis.
+        let shaft = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 30.0], [8.0, 30.0], [8.0, 70.0], [6.0, 70.0], [6.0, 95.0], [0.0, 95.0]]);
+        let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let got: Vec<(&str, usize, f64, bool)> = sizes.iter().map(|s| (s.0.as_str(), s.2, s.3, s.4)).collect();
+        // The diameters, halved from the axis; then the overall length and the shortest steps
+        // (the longest step follows from the others).
+        assert_eq!(got, vec![("diameter", 1, 20.0, true), ("diameter_2", 3, 16.0, true), ("diameter_3", 5, 12.0, true),
+                             ("length", 7, 95.0, false), ("length_2", 5, 25.0, false), ("length_3", 1, 30.0, false)]);
+        assert!(sizes[..3].iter().all(|s| s.1 == DimensionKind::Distance));
+    }
+
+    #[test]
+    fn a_turned_profile_with_slopes_is_left_to_auto_constrain() {
+        // A V pulley's half: bore 8, rim 50 with a sloped groove, hub 20, about the sketch's y.
+        let pulley = poly(&[[4.0, 0.0], [25.0, 0.0], [25.0, 2.0], [17.0, 4.912], [17.0, 9.088], [25.0, 12.0], [25.0, 14.0], [10.0, 14.0], [10.0, 22.0], [4.0, 22.0]]);
+        assert!(turned_sizes(&pulley, [0.0, 0.0], [0.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn a_shaft_on_both_sides_of_a_groove_shares_its_diameter() {
+        // A 10 mm shaft with a circlip groove 9 mm across, 1.3 wide.
+        let shaft = poly(&[[0.0, 0.0], [5.0, 0.0], [5.0, 45.0], [4.5, 45.0], [4.5, 46.3], [5.0, 46.3], [5.0, 60.0], [0.0, 60.0]]);
+        let sizes = turned_sizes(&shaft, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let diameters: Vec<(&str, usize, f64)> = sizes.iter().filter(|s| s.4).map(|s| (s.0.as_str(), s.2, s.3)).collect();
+        assert_eq!(diameters, vec![("diameter", 1, 10.0), ("diameter", 5, 10.0), ("diameter_2", 3, 9.0)]);
+        // The overall length, the groove's width and the shaft past it; the shaft before it follows.
+        let lengths: Vec<(usize, f64)> = sizes.iter().filter(|s| !s.4).map(|s| (s.2, s.3)).collect();
+        let want = [(7, 60.0), (3, 1.3), (5, 13.7)];
+        assert_eq!(lengths.len(), want.len());
+        assert!(lengths.iter().zip(want).all(|(l, w)| l.0 == w.0 && (l.1 - w.1).abs() < 1e-9), "{lengths:?}");
+    }
+
+    #[test]
+    fn a_turned_profile_about_an_axis_off_the_origin_is_not_named_by_diameters() {
+        let shaft = poly(&[[5.0, 0.0], [15.0, 0.0], [15.0, 30.0], [5.0, 30.0]]);
+        assert!(turned_sizes(&shaft, [5.0, 0.0], [0.0, 1.0]).is_none());
+        // About the sketch's x axis, the same.
+        let along_x = poly(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [0.0, 10.0]]);
+        let sizes = turned_sizes(&along_x, [0.0, 0.0], [1.0, 0.0]).unwrap();
+        assert_eq!(sizes.iter().map(|s| (s.0.as_str(), s.3)).collect::<Vec<_>>(), vec![("diameter", 20.0), ("length", 30.0)]);
     }
 
     #[test]

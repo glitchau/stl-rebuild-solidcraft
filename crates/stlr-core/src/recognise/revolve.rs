@@ -101,7 +101,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         if area < 0.1 * total {
             continue;
         }
-        let half = match crate::turn_faces::half_profile(part.mesh, part.model, o, d, part.tol) {
+        let (half, alternatives) = match crate::turn_faces::half_profile_and_alternatives(part.mesh, part.model, o, d, part.tol) {
             Ok(h) => h,
             Err(e) => {
                 if std::env::var("STLR_DEBUG").is_ok() {
@@ -120,6 +120,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         // makes the full ones.
         let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
         out.extend(partials(part, o, d, &turning));
+        out.extend(alternatives.iter().flat_map(|alt| spans_of(part, o, d, alt)));
     }
     out.extend(branch_revolves(part, &bases));
     out.extend(bends(part));
@@ -593,6 +594,105 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
     out
 }
 
+/// The widest gap round the axis within one span of a path's faces, in radians: wider is
+/// between two spans (a lug or a slot each).
+const SPAN_GAP: f64 = 5.0 * std::f64::consts::PI / 180.0;
+
+/// A path the profile left out (decision 6-p8.1), as partial revolves of the region between it and
+/// the profile, one over each span where its faces stand: a cut where the part has no material
+/// there (a bayonet's slots between its lugs), a join where it has (lugs on a wall). The tester
+/// chooses: a ramp or a step a span doesn't hold stays off.
+fn spans_of(part: &Part, o: V3, d: V3, alt: &crate::turn_faces::Alternative) -> Vec<Candidate> {
+    use std::f64::consts::TAU;
+    let tol = part.tol.max(1e-3);
+    let mut angles: Vec<(f64, u32)> = alt.middles.iter().map(|(a, f)| (a.rem_euclid(TAU), *f)).collect();
+    angles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = angles.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let gap = |k: usize| (angles[(k + 1) % n].0 - angles[k].0).rem_euclid(TAU);
+    // Spans start after each gap wider than SPAN_GAP; none means the path turns all the way.
+    let starts: Vec<usize> = (0..n).filter(|&k| gap(k) > SPAN_GAP).map(|k| (k + 1) % n).collect();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let Some(q) = alt.region.region_point(&[]) else { return Vec::new() };
+    // Angles are measured as the path's are.
+    let (ex, ey) = crate::prism::sketch_frame(d);
+    let dir = |a: f64| geom::add(geom::scale(ex, a.cos()), geom::scale(ey, a.sin()));
+    let material = |a: f64| part.mesh.contains(geom::add(o, geom::add(geom::scale(dir(a), q[0]), geom::scale(d, q[1]))));
+    let side = |f: u32| match part.surface(f) {
+        Some(Surface::Plane { point, normal }) => geom::dot(*normal, d).abs() <= super::WALL_SIN && geom::dot(geom::sub(*point, o), *normal).abs() <= tol,
+        _ => false,
+    };
+    let within = |a: f64, lo: f64, width: f64| (a - lo).rem_euclid(TAU) <= width;
+    let mut out = Vec::new();
+    for (i, &s) in starts.iter().enumerate() {
+        let end = (starts[(i + 1) % starts.len()] + n - 1) % n;
+        let (lo, hi) = (angles[s].0, angles[end].0);
+        let inner = (hi - lo).rem_euclid(TAU);
+        // Out to the corners of its triangles at the path's heights: a slot floor's ends are its
+        // walls'.
+        let slack = 0.5 * SPAN_GAP;
+        let from = lo - slack;
+        let offsets: Vec<f64> = alt.corners.iter().map(|&a| (a - from).rem_euclid(TAU)).filter(|&t| t <= inner + 2.0 * slack).collect();
+        let first = offsets.iter().copied().fold(slack, f64::min);
+        let last = offsets.iter().copied().fold(inner + slack, f64::max);
+        let (lo, width) = (from + first, last - first);
+        if width < 1e-2 || width > TAU - SPAN_GAP {
+            continue;
+        }
+        let mid = lo + 0.5 * width;
+        // What the part has in the region in the middle of the span, and just past its end.
+        let adds = material(mid);
+        if material(lo + width + 0.5 * SPAN_GAP) == adds {
+            continue;
+        }
+        let mid_dir = dir(mid);
+        let faces: Vec<u32> = {
+            let mut fs: Vec<u32> = angles.iter().filter(|(a, _)| within(*a, lo, width)).map(|(_, f)| *f).collect();
+            // Its walls: planes through the axis beside its faces, at its ends.
+            let walls: Vec<u32> = fs
+                .iter()
+                .flat_map(|&f| part.sharp.neighbours(f).into_iter().map(|(g, _)| g))
+                .filter(|&g| side(g) && part.sharp.kept(g))
+                .filter(|&g| part.verts[g as usize].iter().all(|p| within(geom::dot(geom::sub(*p, o), ey).atan2(geom::dot(geom::sub(*p, o), ex)).rem_euclid(TAU), lo - slack, width + 2.0 * slack)))
+                .collect();
+            fs.extend(walls);
+            fs.sort_unstable();
+            fs.dedup();
+            fs
+        };
+        if std::env::var("STLR_DEBUG").is_ok() {
+            eprintln!("alternative span at {:.2} width {:.2} adds {adds} faces {faces:?} region {:?}", mid.to_degrees(), width.to_degrees(), alt.region.segs.iter().map(|x| x.start()).collect::<Vec<_>>());
+        }
+        out.push(Candidate {
+            kind: if adds { Kind::Boss } else { Kind::Pocket },
+            shape: Shape::Revolve(RevolveShape {
+                plane: Plane::Frame { origin: o, x_dir: mid_dir, y_dir: d },
+                x: mid_dir,
+                y: d,
+                loops: vec![alt.region.clone()],
+                origin: o,
+                dir: d,
+                up: true,
+                angle: Some(profile::snap(width.to_degrees(), 0.01)),
+                adds,
+                radial: mid_dir,
+                branch: false,
+                opening: None,
+            }),
+            faces,
+            walls: Vec::new(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 0.85,
+        });
+    }
+    out
+}
+
 /// `lp` through `map` (a rigid map: arcs keep their radius; a mirror flips their sense).
 fn mapped(lp: &Loop, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Loop {
     // Whether the map mirrors: the sense of the unit square's corners.
@@ -649,5 +749,148 @@ mod tests {
         let pts = [[0.0, 17.7], [25.0, 17.7], [25.0, 107.7], [0.0, 107.7]];
         let lp = Loop { segs: (0..4).map(|k| line(pts[k], pts[(k + 1) % 4])).collect() };
         assert!(solid_branch(&[lp], 17.7).is_none());
+    }
+}
+
+/// A prism's corners turned off at its ends (T6, decision 9-p5d.1): about each axis, the cones that
+/// widen from an end of the part out to its widest, as a hex nut's 30-degree corner chamfers do.
+/// Each is a triangle beyond its cone's line, from the end out past the part, and an axis's
+/// triangles are one revolve cut.
+pub fn corner_cuts(part: &Part) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let mut out = Vec::new();
+    for (o, d, _) in axes(part).into_iter().take(3) {
+        let (plane, x, y, ex) = sketch_plane(o, d);
+        let framed = matches!(plane, Plane::Frame { .. });
+        let to2 = |p: V3| if framed { [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)] } else { [geom::dot(p, x), geom::dot(p, y)] };
+        let rh = |p: V3| {
+            let w = geom::sub(p, o);
+            let h = geom::dot(w, d);
+            (geom::norm(geom::sub(w, geom::scale(d, h))), h)
+        };
+        let widest = part.mesh.vertices.iter().map(|v| rh(*v).0).fold(0.0, f64::max);
+        // The cones about this axis, one group per apex and angle.
+        let mut cones: Vec<(V3, f64, Vec<u32>)> = Vec::new();
+        for (f, face) in part.model.faces.iter().enumerate() {
+            let Some(Surface::Cone { apex, axis, half_angle }) = &face.surface else { continue };
+            let off = geom::sub(*apex, o);
+            if geom::dot(*axis, d).abs() < 1.0 - 1e-6 || geom::norm(geom::sub(off, geom::scale(d, geom::dot(off, d)))) > 10.0 * tol {
+                continue;
+            }
+            match cones.iter_mut().find(|c| geom::norm(geom::sub(c.0, *apex)) <= 10.0 * tol && (c.1 - half_angle).abs() < 1e-4) {
+                Some(c) => c.2.push(f as u32),
+                None => cones.push((*apex, *half_angle, vec![f as u32])),
+            }
+        }
+        let mut loops = Vec::new();
+        let mut faces = Vec::new();
+        for (_, _, group) in &cones {
+            let pts: Vec<V3> = group.iter().flat_map(|&f| part.verts[f as usize].iter().copied()).collect();
+            let (Some(inner), Some(outer)) = (pts.iter().min_by(|a, b| rh(**a).0.total_cmp(&rh(**b).0)), pts.iter().max_by(|a, b| rh(**a).0.total_cmp(&rh(**b).0))) else { continue };
+            let ((r0, h0), (r1, h1)) = (rh(*inner), rh(*outer));
+            // From an end of the part out to its widest.
+            if r1 < widest - 10.0 * tol || r1 - r0 <= tol || (h1 - h0).abs() <= tol {
+                continue;
+            }
+            let reach = (widest + (0.1 * widest).max(1.0)).ceil();
+            // The inner edge snapped to the round numbers a designer typed, as the axes are; the
+            // slope as fitted.
+            let slope = (h1 - h0) / (r1 - r0);
+            let snap = |v: f64| profile::snap(v, (0.2 * tol).min(0.01));
+            let (r0, h0) = (snap(r0), snap(h0));
+            let line = |r: f64| h0 + (r - r0) * slope;
+            // Round the axis where the cones are, the triangle is empty and the cone's other side is
+            // material.
+            // (One face's: a nut's six corners sum to nothing.)
+            let mut sum = [0.0; 3];
+            for p in group.first().and_then(|&f| part.verts.get(f as usize)).map_or(&[][..], |v| &v[..]) {
+                let w = geom::sub(*p, o);
+                sum = geom::add(sum, geom::sub(w, geom::scale(d, geom::dot(w, d))));
+            }
+            let Some(u) = geom::unit(sum) else { continue };
+            let at = |r: f64, h: f64| geom::add(o, geom::add(geom::scale(u, r), geom::scale(d, h)));
+            let rm = 0.5 * (r0 + r1);
+            let (cut, kept) = (at(rm, h0 + 0.5 * (line(rm) - h0)), at(rm, line(rm) + 0.5 * (line(rm) - h0)));
+            if part.mesh.contains(cut) || !part.mesh.contains(kept) {
+                continue;
+            }
+            let world = |r: f64, h: f64| to2(geom::add(o, geom::add(geom::scale(ex, r), geom::scale(d, h))));
+            let tri = [world(r0, h0), world(reach, h0), world(reach, line(reach))];
+            faces.extend_from_slice(group);
+            // One triangle each: a cone the face model split in two gives the same one twice, and
+            // two loops on each other would cancel.
+            let same = |l: &Loop| l.segs.iter().any(|sg| { let q = sg.start(); (q[0] - tri[1][0]).abs() < 1e-6 && (q[1] - tri[1][1]).abs() < 1e-6 });
+            if loops.iter().any(same) {
+                continue;
+            }
+            let lp = Loop { segs: (0..3).map(|k| Seg::Line { a: tri[k], b: tri[(k + 1) % 3] }).collect() };
+            loops.push(if lp.signed_area() < 0.0 { lp.reversed() } else { lp });
+        }
+        if loops.is_empty() {
+            continue;
+        }
+        out.push(Candidate {
+            kind: Kind::Pocket,
+            shape: Shape::Revolve(RevolveShape { plane, x, y, loops, origin: o, dir: d, up: true, angle: None, adds: false, radial: ex, branch: false, opening: None }),
+            faces,
+            walls: Vec::new(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 0.85,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod corner_tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// The profile `rh` (radius, height; from the axis at the bottom round to the axis at the
+    /// top) turned about Z in 120 steps.
+    fn turned(rh: &[[f64; 2]]) -> crate::mesh::Mesh {
+        let n = 120;
+        let at = |k: usize, p: [f64; 2]| {
+            let t = std::f64::consts::TAU * (k % n) as f64 / n as f64;
+            [p[0] * t.cos(), p[0] * t.sin(), p[1]]
+        };
+        let mut soup = Soup::default();
+        for k in 0..n {
+            for w in rh.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (p, q, r, s) = (at(k, a), at(k + 1, a), at(k + 1, b), at(k, b));
+                if a[0] > 0.0 {
+                    soup.triangles.push([p, q, r]);
+                }
+                if b[0] > 0.0 {
+                    soup.triangles.push([p, r, s]);
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_cone_from_an_end_out_to_the_widest_is_a_corner_cut() {
+        // A 40 mm cylinder 12 high, its top corner turned off at 30 degrees from 36 mm across.
+        let rise = 2.0 * (30f64).to_radians().tan();
+        let mesh = turned(&[[0.0, 0.0], [20.0, 0.0], [20.0, 12.0 - rise], [18.0, 12.0], [0.0, 12.0]]);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Disc");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let cuts = corner_cuts(&part);
+        let c = cuts.first().expect("a corner cut");
+        let Shape::Revolve(r) = &c.shape else { panic!() };
+        assert!(!r.adds && r.angle.is_none());
+        assert_eq!(r.loops.len(), 1);
+        // The triangle: from the cone's inner edge on the top, out past the part (23), down the
+        // cone's line.
+        let pts: Vec<[f64; 2]> = r.loops[0].segs.iter().map(Seg::start).collect();
+        // (The sketch is on XZ, whose y runs down Z.)
+        let has = |p: [f64; 2]| pts.iter().any(|q| (q[0] - p[0]).abs() < 1e-3 && (q[1].abs() - p[1]).abs() < 1e-3);
+        assert!(has([18.0, 12.0]) && has([23.0, 12.0]), "{pts:?}");
+        assert!(has([23.0, 12.0 - 5.0 * (30f64).to_radians().tan()]), "{pts:?}");
     }
 }

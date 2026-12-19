@@ -89,7 +89,7 @@ pub fn sketch_frame(d: V3) -> (V3, V3) {
 }
 
 /// Candidate directions: the normals carrying the most area, grouped up to sign.
-fn candidates(mesh: &Mesh, max: usize) -> Vec<V3> {
+pub(crate) fn candidates(mesh: &Mesh, max: usize) -> Vec<V3> {
     // Each group: the normal it was started with, its area, and the distinct normals in it with
     // their areas. A group is named by the normal with the most area, not the one met first: a
     // fillet's facet 4.6 degrees off a face's normal can start the group the face joins (golden

@@ -16,11 +16,11 @@
 
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
-use crate::profile::{Loop, P2};
+use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
 
 use super::trace::{Run, Trace, trace_loop};
-use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
+use super::{Candidate, Draft, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// How far a step's sketch goes past the part's edge.
 fn past(part: &Part) -> f64 {
@@ -62,6 +62,17 @@ fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> boo
 /// pushed out. Leaning walls' points are moved onto their traces at `at`.
 #[allow(clippy::too_many_arguments)]
 fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
+    runs_with(part, frame, l, keep, push, cap, at, false)
+}
+
+/// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
+const STEEP: f64 = std::f64::consts::FRAC_PI_3;
+
+/// As `runs`; with `ends`, the concave runs are on walls the feature meets (a spoke's ends on
+/// the rings it spans): they keep their own lean, up to a draft's, and the others' shared lean
+/// may be steep, up to `STEEP`.
+#[allow(clippy::too_many_arguments)]
+fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, ends: bool) -> Option<(Vec<Run>, Vec<u32>, f64)> {
     let mut out = Vec::new();
     let mut walls = Vec::new();
     let mut lean: Option<f64> = None;
@@ -72,8 +83,10 @@ fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bo
         if e.other == u32::MAX || !part.sharp.kept(e.other) {
             return None;
         }
-        let a = part.lean(e.other, frame.normal)?;
+        let met = ends && e.kind == EdgeKind::Concave;
+        let a = if !ends || met { part.lean(e.other, frame.normal)? } else { part.lean_within(e.other, frame.normal, STEEP)? };
         match lean {
+            _ if met => {}
             None => lean = Some(a),
             Some(b) if (a - b).abs() > 1e-3 => return None,
             _ => {}
@@ -138,6 +151,24 @@ fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
     if (s > 0.0) == into { lo } else { hi }
 }
 
+/// The Draft that leans `walls` by `lean` (radians) from an extrude standing at level `foot`
+/// and rising to `to`: a point on each wall as the extrude makes it, straight up from the
+/// wall's foot (decision 6-p8b.1).
+fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: f64) -> Option<Draft> {
+    let e = frame.normal;
+    let mid = 0.5 * (foot + to);
+    let mut faces = Vec::new();
+    for &w in walls {
+        let p = inside_point(part, w)?;
+        let n = *part.outward.get(w as usize)?;
+        let across = geom::unit(geom::sub(n, geom::scale(e, geom::dot(n, e))))?;
+        let q = geom::add(p, geom::scale(across, (geom::dot(p, e) - foot).abs() * lean.tan()));
+        faces.push(geom::add(q, geom::scale(e, mid - geom::dot(q, e))));
+    }
+    let pull = geom::scale(e, (to - foot).signum());
+    Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
@@ -145,23 +176,27 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let bridge = |at: f64| runs(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
     // A rib between two walls: its concave runs along them can't be bridged, so they are its
     // profile's ends (the walls it meets, not its own).
-    let spanning = |at: f64| {
+    // With `steep`, its sides may lean further than a taper's, and a Draft makes them.
+    let spanning = |at: f64, steep: bool| {
         if !bridged {
             return None;
         }
-        let (rs, mut walls, lean) = runs(part, frame, outer, &|_| true, &|_| 0.0, h, at)?;
+        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, steep)?;
         let profile = trace_loop(&rs, tol, reach(part))?;
         let met: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span) = match bridge(h) {
-        Some(x) => (Some(x), false),
-        None => (spanning(h), true),
+    let (found, span, steep) = match bridge(h) {
+        Some(x) => (Some(x), false, false),
+        None => match spanning(h, false) {
+            Some(x) => (Some(x), true, false),
+            None => (spanning(h, true).filter(|x| x.2 > 15f64.to_radians() + 1e-6), true, true),
+        },
     };
     let Some((profile, walls, lean)) = found else { return Vec::new() };
     // The profile at another level (a drafted prism's changes with it).
-    let at = |lvl: f64| if span { spanning(lvl) } else { bridge(lvl) }.map(|x| x.0);
+    let at = |lvl: f64| if span { spanning(lvl, steep) } else { bridge(lvl) }.map(|x| x.0);
     if profile.area() < 1e-9 {
         return Vec::new();
     }
@@ -182,7 +217,12 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         }
         let ids = 0..part.model.faces.len() as u32;
         // Caps at the far end facing out the other way, inside the profile: the prism's bottom.
-        let bottoms: Vec<u32> = ids.clone().filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - he).abs() <= same && within(part, frame, g, &profile)).collect();
+        // A drafted spoke flush with the part's bottom: that bottom, wider than the spoke, is not its own.
+        let bottoms: Vec<u32> = ids
+            .clone()
+            .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - he).abs() <= same && within(part, frame, g, &profile))
+            .filter(|&g| !steep || part.area(g) <= 1.5 * profile.area())
+            .collect();
         // Faces at the far end the walls meet concave, facing out this cap's way: stood on.
         let stood: Vec<u32> = ids
             .clone()
@@ -220,8 +260,16 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             // A solid: sketched at its low end along the frame, going up.
             (lo, hi, None)
         };
-        // Drafted walls: the profile where the sketch is, tapering to the far end.
-        let (drawn, tp) = if lean > 0.0 {
+        // Steep sides: the profile at its foot, straight up, and its sides drafted from there.
+        let mut draft = None;
+        let (drawn, tp) = if steep {
+            let Some(foot) = at(sketch) else { continue };
+            draft = drafted(part, frame, &walls, lean, sketch, to);
+            if draft.is_none() {
+                continue;
+            }
+            (foot, 0.0)
+        } else if lean > 0.0 {
             let (Some(near), Some(far)) = (at(sketch), at(to)) else { continue };
             let tp = taper(lean, &near, &far);
             (near, tp)
@@ -230,7 +278,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         };
         out.push(Candidate {
             kind: if boss { Kind::Boss } else { Kind::Prism },
-            shape: Shape::Prism(Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp }),
+            shape: Shape::Prism(Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp, draft }),
             faces,
             walls: spans,
             needs: if boss { stood } else { Vec::new() },
@@ -301,7 +349,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
     Some(Candidate {
         kind: if open { Kind::Step } else { Kind::Pocket },
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp }),
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp, draft: None }),
         faces: vec![f],
         walls: spans,
         needs: Vec::new(),
@@ -359,11 +407,182 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
         .collect();
     Some(Candidate {
         kind: Kind::Through,
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to, towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0 }),
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to, towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0, draft: None }),
         faces: Vec::new(),
         walls: spans,
         needs: Vec::new(),
         short: Vec::new(),
         confidence: 1.0,
     })
+}
+
+/// A convex prism read from its walls (T6, decision 9-p5c.1): the planar walls along `d` that the
+/// whole part lies behind, as a hex nut's six flats are, cut each other into a convex polygon,
+/// extruded over the walls' span. Its caps need not show that outline: a nut's corners chamfered
+/// both ways leave each cap a circle. Proposed only where a corner is missing at both ends, as a
+/// cap gives the same prism otherwise.
+pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
+    let frame = Frame::along(d);
+    let e = frame.normal;
+    let tol = part.tol.max(1e-3);
+    let at = |p: V3| [geom::dot(p, frame.x), geom::dot(p, frame.y)];
+    // Each supporting wall: its face, a point on it and its outward normal, in the sketch plane.
+    let mut walls: Vec<(u32, P2, P2)> = Vec::new();
+    for (f, face) in part.model.faces.iter().enumerate() {
+        let f = f as u32;
+        let Some(crate::surface::Surface::Plane { point, normal }) = &face.surface else { continue };
+        if !part.sharp.kept(f) || geom::dot(*normal, e).abs() > 1e-3 {
+            continue;
+        }
+        let n2 = at(*normal);
+        let len = n2[0].hypot(n2[1]);
+        if len < 0.5 {
+            continue;
+        }
+        let n2 = [n2[0] / len, n2[1] / len];
+        let q = at(*point);
+        let side = |v: &V3| (at(*v)[0] - q[0]) * n2[0] + (at(*v)[1] - q[1]) * n2[1];
+        let (lo, hi) = part.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(side(v)), hi.max(side(v))));
+        let n2 = if hi <= tol {
+            n2
+        } else if lo >= -tol {
+            [-n2[0], -n2[1]]
+        } else {
+            continue;
+        };
+        if !walls.iter().any(|w| w.2[0] * n2[0] + w.2[1] * n2[1] > 1.0 - 1e-6) {
+            walls.push((f, q, n2));
+        }
+    }
+    // Five walls or more: four (a rectangle) are as often a turned part's flats and its two ends
+    // seen from the side (golden sensor lid), which a turned base explains.
+    if walls.len() < 5 {
+        return None;
+    }
+    // The polygon: a big square clipped by each wall's half-plane.
+    let big = 4.0 * part.size + 1.0;
+    let mut poly: Vec<P2> = vec![[-big, -big], [big, -big], [big, big], [-big, big]];
+    for (_, q, n) in &walls {
+        let s = |p: P2| (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1];
+        let mut next = Vec::new();
+        for (i, &a) in poly.iter().enumerate() {
+            let b = poly[(i + 1) % poly.len()];
+            let (sa, sb) = (s(a), s(b));
+            if sa <= 0.0 {
+                next.push(a);
+            }
+            if (sa < 0.0) != (sb < 0.0) && (sa - sb).abs() > 1e-12 {
+                let t = sa / (sa - sb);
+                next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+        poly = next;
+    }
+    // Closed by the walls alone, every side one of them, and some corner cut away.
+    if poly.len() < 3 || poly.len() != walls.len() || poly.iter().any(|p| p[0].abs() >= big - 1.0 || p[1].abs() >= big - 1.0) {
+        return None;
+    }
+    let (lo, hi) = walls.iter().map(|w| part.sharp_span(w.0, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s.0), hi.max(s.1)));
+    if hi - lo <= tol {
+        return None;
+    }
+    // A corner the caps show: a vertex there at either end of the prism.
+    let shown = |p: &P2| {
+        part.mesh.vertices.iter().any(|v| {
+            let (w, h) = (at(*v), geom::dot(*v, e));
+            (w[0] - p[0]).hypot(w[1] - p[1]) <= 10.0 * tol && ((h - lo).abs() <= 10.0 * tol || (h - hi).abs() <= 10.0 * tol)
+        })
+    };
+    if poly.iter().all(shown) {
+        return None;
+    }
+    let segs = (0..poly.len()).map(|i| Seg::Line { a: poly[i], b: poly[(i + 1) % poly.len()] }).collect();
+    Some(Candidate {
+        kind: Kind::Prism,
+        shape: Shape::Prism(Prism { frame, outer: Loop { segs }, islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0 }),
+        faces: walls.iter().map(|w| w.0).collect(),
+        walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.8,
+    })
+}
+
+#[cfg(test)]
+mod walled_tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// A hex prism 36 across the flats and 12 high along Z, each corner cut by a small flat at
+    /// both ends, so no cap shows a corner of the hexagon.
+    fn cut_hex() -> crate::mesh::Mesh {
+        let (a, h, c) = (18.0f64, 12.0, 2.0);
+        let r = a / (std::f64::consts::PI / 6.0).cos();
+        let p: Vec<P2> = (0..6).map(|k| f64::from(k) * std::f64::consts::PI / 3.0 + std::f64::consts::PI / 6.0).map(|t| [r * t.cos(), r * t.sin()]).collect();
+        let towards = |k: usize, j: usize| {
+            let (s, t) = (p[k], p[j % 6]);
+            let l = (t[0] - s[0]).hypot(t[1] - s[1]);
+            [s[0] + c * (t[0] - s[0]) / l, s[1] + c * (t[1] - s[1]) / l]
+        };
+        let v = |q: P2, z: f64| [q[0], q[1], z];
+        let mut faces: Vec<Vec<V3>> = Vec::new();
+        for z in [0.0, h] {
+            faces.push((0..6).flat_map(|k| [v(towards(k, k + 5), z), v(towards(k, k + 1), z)]).collect());
+        }
+        for k in 0..6 {
+            let (j, top, bot) = ((k + 1) % 6, h - c, c);
+            for (z, zc) in [(h, top), (0.0, bot)] {
+                faces.push(vec![v(towards(k, k + 5), z), v(towards(k, k + 1), z), v(p[k], zc)]);
+            }
+            faces.push(vec![v(towards(k, k + 1), h), v(towards(j, j + 5), h), v(p[j], top), v(p[j], bot), v(towards(j, j + 5), 0.0), v(towards(k, k + 1), 0.0), v(p[k], bot), v(p[k], top)]);
+        }
+        let mut soup = Soup::default();
+        for f in faces {
+            let m = geom::scale(f.iter().fold([0.0; 3], |s, q| geom::add(s, *q)), 1.0 / f.len() as f64);
+            for i in 0..f.len() {
+                let (b, d) = (f[i], f[(i + 1) % f.len()]);
+                let n = geom::cross(geom::sub(b, m), geom::sub(d, m));
+                let out = geom::dot(n, geom::sub(m, [0.0, 0.0, 0.5 * h])) > 0.0;
+                soup.triangles.push(if out { [m, b, d] } else { [m, d, b] });
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_hex_whose_corners_are_cut_at_both_ends_is_read_from_its_flats() {
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&cut_hex(), 0.05, u64::MAX, "Hex");
+        let hex = cands.iter().find_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Prism && p.outer.segs.len() == 6 && c.faces.len() == 6 => Some((c, p)),
+            _ => None,
+        });
+        let (c, p) = hex.expect("a hexagonal prism");
+        assert_eq!(c.faces.len(), 6);
+        assert!((p.sketch - 0.0).abs() < 1e-6 && (p.to.unwrap_or(0.0) - 12.0).abs() < 1e-6, "{} {:?}", p.sketch, p.to);
+        // Each side of the hexagon 36 / √3 = 20.78 long.
+        for s in &p.outer.segs {
+            let Seg::Line { a, b } = s else { panic!("{s:?}") };
+            assert!(((b[0] - a[0]).hypot(b[1] - a[1]) - 36.0 / 3f64.sqrt()).abs() < 1e-3, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_hex_prism_is_left_to_its_caps() {
+        let mut soup = Soup::default();
+        let p: Vec<V3> = (0..6).map(|k| f64::from(k) * std::f64::consts::PI / 3.0).map(|t| [20.0 * t.cos(), 20.0 * t.sin(), 0.0]).collect();
+        for k in 0..6 {
+            let (a, b) = (p[k], p[(k + 1) % 6]);
+            let up = |q: V3| [q[0], q[1], 10.0];
+            soup.triangles.push([[0.0, 0.0, 0.0], b, a]);
+            soup.triangles.push([[0.0, 0.0, 10.0], up(a), up(b)]);
+            soup.triangles.push([a, b, up(b)]);
+            soup.triangles.push([a, up(b), up(a)]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hex");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
+    }
 }
