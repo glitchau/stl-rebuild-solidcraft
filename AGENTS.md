@@ -30,4 +30,5 @@ STL Rebuild is a SolidCraft plugin. It rebuilds an STL exported from CAD as the 
 | `.claude/skills/stlr-babysit-pr/SKILL.md` | after a push, until the merge |
 | `.claude/skills/stlr-full-stop/SKILL.md` | work taken to ready PRs with nobody watching |
 | `.claude/skills/stlr-old-pr/SKILL.md` | someone else's PR, or an old one |
+| `.claude/skills/stlr-release/SKILL.md` | a release: the version, the golden reports and STATUS.md |
 | `agent/skills/stl-rebuild/SKILL.md` | using the plugin to rebuild an STL |

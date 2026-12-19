@@ -155,7 +155,16 @@ pub fn mesh_body(params: &Value) -> Result<String, PluginError> {
 
 /// The mesh of a body in the design, welded as an STL's would be.
 pub fn load_body(name: &str) -> Result<Mesh, PluginError> {
-    let reply = host::run("model.mesh", &json!({"body": name}))?;
+    load_body_at(name, None)
+}
+
+/// As [`load_body`], at a chord in mm (SolidCraft's default, 0.05 mm, when `None`).
+pub fn load_body_at(name: &str, chord: Option<f64>) -> Result<Mesh, PluginError> {
+    let args = match chord {
+        Some(c) => json!({"body": name, "tolerance": c}),
+        None => json!({"body": name}),
+    };
+    let reply = host::run("model.mesh", &args)?;
     let positions: Vec<[f64; 3]> = reply["positions"]
         .as_array()
         .map(|a| a.iter().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect())

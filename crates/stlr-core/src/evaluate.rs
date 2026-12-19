@@ -76,18 +76,31 @@ impl Frame {
 }
 
 /// A sketch's material: its loops by even-odd, or the regions holding its region points.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Region {
     loops: Vec<Loop>,
+    /// The loops' polygons, drawn once for every point tested (decision 7-p2b.1).
+    outlines: Vec<crate::profile::Outline>,
     /// Each chosen region by which loops hold it; empty: every region of material.
     picks: Vec<Vec<bool>>,
     /// Loose curves or a section: not known here.
     unknown: bool,
 }
 
+/// Without the outlines, which the loops make: a step's printed form keys `Prefixes`.
+impl std::fmt::Debug for Region {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Region").field("loops", &self.loops).field("picks", &self.picks).field("unknown", &self.unknown).finish()
+    }
+}
+
 impl Region {
+    /// The work of testing one point: the corners of its loops' polygons.
+    fn work(&self) -> u64 {
+        self.outlines.iter().map(|o| o.corners() as u64).sum()
+    }
     fn holds(&self, q: P2) -> bool {
-        let inside: Vec<bool> = self.loops.iter().map(|l| l.contains(q)).collect();
+        let inside: Vec<bool> = self.outlines.iter().map(|l| l.contains(q)).collect();
         if self.picks.is_empty() {
             inside.iter().filter(|b| **b).count() % 2 == 1
         } else {
@@ -96,7 +109,7 @@ impl Region {
     }
     /// How far `q` is from the region's edge.
     fn edge(&self, q: P2) -> f64 {
-        self.loops.iter().map(|l| l.boundary_distance(q)).fold(f64::INFINITY, f64::min)
+        self.outlines.iter().map(|l| l.boundary_distance(q)).fold(f64::INFINITY, f64::min)
     }
 }
 
@@ -218,6 +231,10 @@ pub struct Tester {
     steps: Vec<Step>,
     /// The tolerance band: points this near a boundary the tester can't place exactly are Unknown.
     band: f64,
+    /// The work done so far: for each step applied at a point, one, and one more for each
+    /// corner of a sketch's polygons, each hole and each point of a band's edges it tests there
+    /// (each copy's too). A caller's budget, since the plugin has no clock (decision 7-p2b.1).
+    work: std::cell::Cell<u64>,
 }
 
 /// The 26 directions to the neighbours of a cube's centre, each of unit length.
@@ -245,7 +262,7 @@ impl Tester {
                 Size::Expr(e) => expression(e, &values),
             }
         };
-        let mut t = Tester { steps: Vec::new(), band };
+        let mut t = Tester { steps: Vec::new(), band, work: std::cell::Cell::new(0) };
         let mut index: HashMap<&str, usize> = HashMap::new();
         for f in &program.features {
             let step = t.step(f, &size, &index)?;
@@ -273,7 +290,8 @@ impl Tester {
         let loops: Vec<Loop> = sk.loops.iter().map(|c| to_loop(c)).collect();
         let unknown = sk.section || !sk.curves.is_empty();
         let picks = sk.regions.iter().map(|q| loops.iter().map(|l| l.contains(*q)).collect()).collect();
-        Region { loops, picks, unknown }
+        let outlines = loops.iter().map(Loop::outline).collect();
+        Region { loops, outlines, picks, unknown }
     }
 
     fn step(&self, f: &Feature, size: &dyn Fn(&Size) -> Result<f64, String>, index: &HashMap<&str, usize>) -> Result<Step, String> {
@@ -545,6 +563,13 @@ impl Tester {
 
     fn apply(&self, state: Tri, k: usize, p: V3) -> Tri {
         let step = &self.steps[k];
+        let work = match &step.tool {
+            Tool::Copies { seeds, maps } => 1 + maps.len() as u64 * seeds.iter().map(|&i| self.tool_work(i)).sum::<u64>(),
+            Tool::Bands { edges, balls, .. } => 1 + edges.iter().map(|e| e.len() as u64).sum::<u64>() + balls.len() as u64,
+            Tool::Draft { faces, .. } => 1 + faces.len() as u64,
+            _ => self.tool_work(k),
+        };
+        self.work.set(self.work.get() + work);
         match &step.tool {
             Tool::Copies { seeds, maps } => {
                 let mut s = state;
@@ -587,6 +612,16 @@ impl Tester {
                 if near { Tri::Unknown } else { state }
             }
             _ => combine(state, self.tool(k, p), step.op, self.trim_outside(k, p)),
+        }
+    }
+
+    /// The work of testing step `k`'s own solid at one point: one, and the corners of its
+    /// sketch's polygons or its holes.
+    fn tool_work(&self, k: usize) -> u64 {
+        1 + match &self.steps[k].tool {
+            Tool::Extrude { region, .. } | Tool::Revolve { region, .. } => region.work(),
+            Tool::Holes { starts, .. } => starts.len() as u64,
+            _ => 0,
         }
     }
 
@@ -805,6 +840,16 @@ pub struct Prefixes {
     steps: HashMap<String, u32>,
     /// Each prefix, by its steps' numbers, and the answers after it.
     kept: HashMap<Vec<u32>, Vec<Tri>>,
+    /// The tester's work in every score made with these prefixes ([`Tester`]'s count).
+    work: u64,
+}
+
+impl Prefixes {
+    /// The tester's work in every score made with these prefixes: the same on every machine, so
+    /// a budget in it ends a search at the same tree everywhere.
+    pub fn work(&self) -> u64 {
+        self.work
+    }
 }
 
 /// [`score_at`], starting from the longest beginning of `program` that `prefixes` holds, and
@@ -814,7 +859,7 @@ pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume
     let tester = Tester::new(program, 0.5 * tolerance)?;
     let of = Some((points.len(), tolerance.to_bits()));
     if prefixes.of != of {
-        *prefixes = Prefixes { of, ..Prefixes::default() };
+        *prefixes = Prefixes { of, work: prefixes.work, ..Prefixes::default() };
     }
     let ids: Vec<u32> = tester
         .steps
@@ -837,6 +882,7 @@ pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume
             prefixes.kept.insert(ids[..=k].to_vec(), state.clone());
         }
     }
+    prefixes.work += tester.work.get();
     let held: Vec<Option<Held>> = state
         .iter()
         .map(|t| match t {

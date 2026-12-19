@@ -71,6 +71,12 @@ pub fn plane_misses(mesh: &stlr_core::mesh::Mesh, origin: V3, x: V3, y: V3, marg
     !(h > lo + margin && h < hi - margin)
 }
 
+/// Whether a plane with normal `n` is square to none of the axes: its trace on a box is not one
+/// of the box's own faces, so the box doesn't bound where it meets what is inside.
+fn tilted(n: V3) -> bool {
+    n.iter().all(|c| c.abs() < 1.0 - 1e-9)
+}
+
 /// The section of `body` on the plane through `origin` spanned by `x` and `y`, as
 /// `sketch.inspect` reports it (the sketch is cancelled afterwards); `None` when the plane misses
 /// the STL or grazes it within half the tolerance ([`plane_misses`]).
@@ -91,6 +97,19 @@ pub fn section(ctx: &Context, origin: V3, x: V3, y: V3, name: &str, body: &str) 
         let (h, margin) = (geom::dot(origin, n), 0.5 * ctx.settings.tolerance);
         if !(h > a + margin && h < b - margin) {
             return Ok(None);
+        }
+        // A plane square to an axis meets the body wherever its box says. A tilted one can cross
+        // the box and miss the body; SolidCraft refuses that empty section, and the refusal ends
+        // the run (SolidCraft #25682; golden end-cap-drain on 0.67, issue #48). Its extent along
+        // the normal comes from its mesh, coarse enough to stay well inside `model.mesh`'s
+        // triangle budget: the vertices lie on the body, so a chord only shortens the extent.
+        if tilted(n) {
+            let size = geom::norm(geom::sub(hi, lo));
+            let chord = (size / 200.0).max(ctx.settings.tolerance);
+            let mesh = crate::entries::load_body_at(body, Some(chord)).map_err(|e| format!("model.mesh of `{body}`: {e:?}"))?;
+            if plane_misses(&mesh, origin, x, y, margin + chord) {
+                return Ok(None);
+            }
         }
     }
     step("sketch.create", json!({"plane": {"origin": round3(origin), "x_dir": x, "y_dir": y}, "name": name}))?;
@@ -1121,7 +1140,16 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
 
 #[cfg(test)]
 mod tests {
-    use super::param_name;
+    use super::{param_name, tilted};
+
+    #[test]
+    fn only_a_plane_square_to_no_axis_is_tilted() {
+        assert!(!tilted([0.0, 0.0, 1.0]));
+        assert!(!tilted([-1.0, 0.0, 0.0]));
+        // Square to Y but turned 30 degrees about it (golden end-cap-drain's refused section).
+        assert!(tilted([-0.5, 0.0, 0.866_025_403_784_438_6]));
+        assert!(tilted([0.577, 0.577, 0.577]));
+    }
 
     #[test]
     fn parameter_names_are_ones_solidcraft_takes() {
