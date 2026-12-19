@@ -16,7 +16,7 @@
 
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
-use crate::profile::{Loop, P2};
+use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
 
 use super::trace::{Run, Trace, trace_loop};
@@ -414,4 +414,175 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
         short: Vec::new(),
         confidence: 1.0,
     })
+}
+
+/// A convex prism read from its walls (T6, decision 9-p5c.1): the planar walls along `d` that the
+/// whole part lies behind, as a hex nut's six flats are, cut each other into a convex polygon,
+/// extruded over the walls' span. Its caps need not show that outline: a nut's corners chamfered
+/// both ways leave each cap a circle. Proposed only where a corner is missing at both ends, as a
+/// cap gives the same prism otherwise.
+pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
+    let frame = Frame::along(d);
+    let e = frame.normal;
+    let tol = part.tol.max(1e-3);
+    let at = |p: V3| [geom::dot(p, frame.x), geom::dot(p, frame.y)];
+    // Each supporting wall: its face, a point on it and its outward normal, in the sketch plane.
+    let mut walls: Vec<(u32, P2, P2)> = Vec::new();
+    for (f, face) in part.model.faces.iter().enumerate() {
+        let f = f as u32;
+        let Some(crate::surface::Surface::Plane { point, normal }) = &face.surface else { continue };
+        if !part.sharp.kept(f) || geom::dot(*normal, e).abs() > 1e-3 {
+            continue;
+        }
+        let n2 = at(*normal);
+        let len = n2[0].hypot(n2[1]);
+        if len < 0.5 {
+            continue;
+        }
+        let n2 = [n2[0] / len, n2[1] / len];
+        let q = at(*point);
+        let side = |v: &V3| (at(*v)[0] - q[0]) * n2[0] + (at(*v)[1] - q[1]) * n2[1];
+        let (lo, hi) = part.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(side(v)), hi.max(side(v))));
+        let n2 = if hi <= tol {
+            n2
+        } else if lo >= -tol {
+            [-n2[0], -n2[1]]
+        } else {
+            continue;
+        };
+        if !walls.iter().any(|w| w.2[0] * n2[0] + w.2[1] * n2[1] > 1.0 - 1e-6) {
+            walls.push((f, q, n2));
+        }
+    }
+    // Five walls or more: four (a rectangle) are as often a turned part's flats and its two ends
+    // seen from the side (golden sensor lid), which a turned base explains.
+    if walls.len() < 5 {
+        return None;
+    }
+    // The polygon: a big square clipped by each wall's half-plane.
+    let big = 4.0 * part.size + 1.0;
+    let mut poly: Vec<P2> = vec![[-big, -big], [big, -big], [big, big], [-big, big]];
+    for (_, q, n) in &walls {
+        let s = |p: P2| (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1];
+        let mut next = Vec::new();
+        for (i, &a) in poly.iter().enumerate() {
+            let b = poly[(i + 1) % poly.len()];
+            let (sa, sb) = (s(a), s(b));
+            if sa <= 0.0 {
+                next.push(a);
+            }
+            if (sa < 0.0) != (sb < 0.0) && (sa - sb).abs() > 1e-12 {
+                let t = sa / (sa - sb);
+                next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+        poly = next;
+    }
+    // Closed by the walls alone, every side one of them, and some corner cut away.
+    if poly.len() < 3 || poly.len() != walls.len() || poly.iter().any(|p| p[0].abs() >= big - 1.0 || p[1].abs() >= big - 1.0) {
+        return None;
+    }
+    let (lo, hi) = walls.iter().map(|w| part.sharp_span(w.0, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s.0), hi.max(s.1)));
+    if hi - lo <= tol {
+        return None;
+    }
+    // A corner the caps show: a vertex there at either end of the prism.
+    let shown = |p: &P2| {
+        part.mesh.vertices.iter().any(|v| {
+            let (w, h) = (at(*v), geom::dot(*v, e));
+            (w[0] - p[0]).hypot(w[1] - p[1]) <= 10.0 * tol && ((h - lo).abs() <= 10.0 * tol || (h - hi).abs() <= 10.0 * tol)
+        })
+    };
+    if poly.iter().all(shown) {
+        return None;
+    }
+    let segs = (0..poly.len()).map(|i| Seg::Line { a: poly[i], b: poly[(i + 1) % poly.len()] }).collect();
+    Some(Candidate {
+        kind: Kind::Prism,
+        shape: Shape::Prism(Prism { frame, outer: Loop { segs }, islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0 }),
+        faces: walls.iter().map(|w| w.0).collect(),
+        walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.8,
+    })
+}
+
+#[cfg(test)]
+mod walled_tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// A hex prism 36 across the flats and 12 high along Z, each corner cut by a small flat at
+    /// both ends, so no cap shows a corner of the hexagon.
+    fn cut_hex() -> crate::mesh::Mesh {
+        let (a, h, c) = (18.0f64, 12.0, 2.0);
+        let r = a / (std::f64::consts::PI / 6.0).cos();
+        let p: Vec<P2> = (0..6).map(|k| f64::from(k) * std::f64::consts::PI / 3.0 + std::f64::consts::PI / 6.0).map(|t| [r * t.cos(), r * t.sin()]).collect();
+        let towards = |k: usize, j: usize| {
+            let (s, t) = (p[k], p[j % 6]);
+            let l = (t[0] - s[0]).hypot(t[1] - s[1]);
+            [s[0] + c * (t[0] - s[0]) / l, s[1] + c * (t[1] - s[1]) / l]
+        };
+        let v = |q: P2, z: f64| [q[0], q[1], z];
+        let mut faces: Vec<Vec<V3>> = Vec::new();
+        for z in [0.0, h] {
+            faces.push((0..6).flat_map(|k| [v(towards(k, k + 5), z), v(towards(k, k + 1), z)]).collect());
+        }
+        for k in 0..6 {
+            let (j, top, bot) = ((k + 1) % 6, h - c, c);
+            for (z, zc) in [(h, top), (0.0, bot)] {
+                faces.push(vec![v(towards(k, k + 5), z), v(towards(k, k + 1), z), v(p[k], zc)]);
+            }
+            faces.push(vec![v(towards(k, k + 1), h), v(towards(j, j + 5), h), v(p[j], top), v(p[j], bot), v(towards(j, j + 5), 0.0), v(towards(k, k + 1), 0.0), v(p[k], bot), v(p[k], top)]);
+        }
+        let mut soup = Soup::default();
+        for f in faces {
+            let m = geom::scale(f.iter().fold([0.0; 3], |s, q| geom::add(s, *q)), 1.0 / f.len() as f64);
+            for i in 0..f.len() {
+                let (b, d) = (f[i], f[(i + 1) % f.len()]);
+                let n = geom::cross(geom::sub(b, m), geom::sub(d, m));
+                let out = geom::dot(n, geom::sub(m, [0.0, 0.0, 0.5 * h])) > 0.0;
+                soup.triangles.push(if out { [m, b, d] } else { [m, d, b] });
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_hex_whose_corners_are_cut_at_both_ends_is_read_from_its_flats() {
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&cut_hex(), 0.05, u64::MAX, "Hex");
+        let hex = cands.iter().find_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Prism && p.outer.segs.len() == 6 && c.faces.len() == 6 => Some((c, p)),
+            _ => None,
+        });
+        let (c, p) = hex.expect("a hexagonal prism");
+        assert_eq!(c.faces.len(), 6);
+        assert!((p.sketch - 0.0).abs() < 1e-6 && (p.to.unwrap_or(0.0) - 12.0).abs() < 1e-6, "{} {:?}", p.sketch, p.to);
+        // Each side of the hexagon 36 / √3 = 20.78 long.
+        for s in &p.outer.segs {
+            let Seg::Line { a, b } = s else { panic!("{s:?}") };
+            assert!(((b[0] - a[0]).hypot(b[1] - a[1]) - 36.0 / 3f64.sqrt()).abs() < 1e-3, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_hex_prism_is_left_to_its_caps() {
+        let mut soup = Soup::default();
+        let p: Vec<V3> = (0..6).map(|k| f64::from(k) * std::f64::consts::PI / 3.0).map(|t| [20.0 * t.cos(), 20.0 * t.sin(), 0.0]).collect();
+        for k in 0..6 {
+            let (a, b) = (p[k], p[(k + 1) % 6]);
+            let up = |q: V3| [q[0], q[1], 10.0];
+            soup.triangles.push([[0.0, 0.0, 0.0], b, a]);
+            soup.triangles.push([[0.0, 0.0, 10.0], up(a), up(b)]);
+            soup.triangles.push([a, b, up(b)]);
+            soup.triangles.push([a, up(b), up(a)]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hex");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
+    }
 }

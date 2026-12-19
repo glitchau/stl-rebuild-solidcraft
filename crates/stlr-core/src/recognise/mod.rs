@@ -368,10 +368,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let mut out = Vec::new();
     for d in directions(part).into_iter().take(max_dirs) {
         out.extend(extrude::along(part, d));
+        out.extend(extrude::walled(part, d));
     }
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     out
