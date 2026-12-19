@@ -201,7 +201,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
         _ => false,
     };
     let branch = joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
-    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve) && !branch {
+    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
     // A cut whose floor is the shell's inside carves the cavity the shell made.
@@ -316,7 +316,7 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
         // A loft that adds can be the base too (decision 9-p7c.1).
-        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch {
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
@@ -981,7 +981,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     // The shell straight after the base: what stands on its outside comes after it too, or the
     // shell would hollow it.
     let rank = |k: Kind| match k {
-        Kind::Prism | Kind::Revolve => 0,
+        Kind::Prism | Kind::Revolve | Kind::Sweep => 0,
         Kind::Shell => 1,
         Kind::Boss | Kind::Loft => 2,
         Kind::Pocket | Kind::Step | Kind::Through => 3,
@@ -1569,6 +1569,24 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     confidence: c.confidence,
                 });
                 kinds.push((label, "loft"));
+            }
+            Shape::Sweep(sw) => {
+                // A bent tube or rod: the section's circles swept along the path's legs and bends
+                // (decision 9-p8b2.1).
+                let first = prog.features.is_empty();
+                let k = counts.entry("sweep").or_default();
+                *k += 1;
+                let (label, key) = if first { ("Base".to_string(), "base".to_string()) } else { (format!("Sweep {k}"), format!("sweep_{k}")) };
+                let mut sk = program::Sketch::new(sw.section_plane(), sw.radii.iter().map(|&r| vec![Curve::Circle { center: [0.0, 0.0], radius: r }]).collect());
+                sk.name = Some(format!("{label} sketch"));
+                for (j, &r) in sw.radii.iter().enumerate() {
+                    let n = add_param(&mut params, format!("{key}_{}diameter", if j == 0 { "" } else { "bore_" }), snap(2.0 * r, snap_tol), "sweep.diameter", Unit::Mm);
+                    sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None });
+                }
+                let path = program::SweepPath { plane: sw.path_plane(), curves: sw.path.clone() };
+                let op = Op::Sweep(program::Swept { sketch: sk, path, operation: if first { Operation::New } else { Operation::Join } });
+                prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op, explains: Some(explains(c)), confidence: c.confidence });
+                kinds.push((label, "sweep"));
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.

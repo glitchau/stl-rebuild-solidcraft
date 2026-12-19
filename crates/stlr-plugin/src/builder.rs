@@ -613,7 +613,9 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
                     (Some(s), Some(e)) => (near(s, at(*a)) && near(e, at(*b))) || (near(s, at(*b)) && near(e, at(*a))),
                     _ => false,
                 },
-                (Curve::Circle { center, .. }, Some("circle")) => p2(&x["center_at"]).is_some_and(|q| near(q, at(*center))),
+                // Concentric circles (a tube's section) share a centre: a circle is found by its
+                // radius too.
+                (Curve::Circle { center, radius }, Some("circle")) => p2(&x["center_at"]).is_some_and(|q| near(q, at(*center))) && x["radius"].as_f64().is_none_or(|r| (r - radius).abs() <= 1e-4),
                 // Concentric arcs share a centre: an arc is also found by its ends.
                 (Curve::Arc { center, start, end, .. }, Some("arc")) => {
                     p2(&x["center_at"]).is_some_and(|q| near(q, at(*center)))
