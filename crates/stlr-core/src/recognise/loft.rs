@@ -9,7 +9,10 @@ use crate::geom::{self, V3};
 use crate::profile::Loop;
 use crate::surface::Surface;
 
-use super::{Candidate, Frame, Kind, Part, Shape};
+use super::{CAP_COS, Candidate, Frame, Kind, Part, Shape};
+
+/// The faces a mesh edge borders, each with the edge's way round in it: `(face, from, to)`.
+type EdgeUses = Vec<(u32, u32, u32)>;
 
 /// A loft through two sections on planes square to the frame's normal.
 #[derive(Debug, Clone)]
@@ -37,7 +40,7 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
             face_of[t as usize] = f as u32;
         }
     }
-    let mut edges: HashMap<(u32, u32), Vec<(u32, u32, u32)>> = HashMap::new();
+    let mut edges: HashMap<(u32, u32), EdgeUses> = HashMap::new();
     for (t, tri) in mesh.triangles.iter().enumerate() {
         let f = face_of[t];
         if f == u32::MAX || !side[f as usize] {
@@ -72,7 +75,12 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         // The faces it explains: those the sharp model keeps.
         let faces: Vec<u32> = ring.iter().copied().filter(|&f| part.sharp.kept(f)).collect();
         // Walls a prism makes, drafted or not, and surfaces a revolve makes, are theirs.
-        if faces.is_empty() || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }))) {
+        // A round about another axis, such as a hole across, is no wall of a loft along `d`.
+        let across = |f: u32| match part.surface(f) {
+            Some(Surface::Cylinder { axis, .. } | Surface::Cone { axis, .. }) => geom::dot(*axis, d).abs() < CAP_COS,
+            _ => false,
+        };
+        if faces.is_empty() || faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }))) {
             continue;
         }
         let root_f = root(&mut parent, ring[0]);
@@ -144,6 +152,12 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     let (p0, p1) = (flat(&c0), flat(&c1));
     let loops = [crate::slice::read_loop(&p0, tol), crate::slice::read_loop(&p1, tol)];
     if loops.iter().any(|l| l.segs.is_empty() || l.area() <= tol * tol) {
+        return None;
+    }
+    // Two sections alike, one over the other, make an extrude, not a loft.
+    let bounds = |ps: &[[f64; 2]]| ps.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]);
+    let (b0, b1) = (bounds(&p0), bounds(&p1));
+    if (0..4).all(|k| (b0[k] - b1[k]).abs() <= tol) && (loops[0].area() - loops[1].area()).abs() <= tol * (loops[0].area().sqrt() + loops[1].area().sqrt()) {
         return None;
     }
     // It adds when its faces look away from the middle of its sections.
