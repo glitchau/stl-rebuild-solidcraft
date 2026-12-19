@@ -14,6 +14,9 @@ use super::{Candidate, Frame, Kind, Part, Shape};
 /// The faces a mesh edge borders, each with the edge's way round in it: `(face, from, to)`.
 type EdgeUses = Vec<(u32, u32, u32)>;
 
+/// The most curves a loft's section has.
+const MAX_CURVES: usize = 32;
+
 /// A loft through two sections on planes square to the frame's normal.
 #[derive(Debug, Clone)]
 pub struct LoftShape {
@@ -157,13 +160,21 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     let flat = |chain: &[u32]| -> Vec<[f64; 2]> { chain.iter().map(|&v| frame.to2(part.mesh.vertices[v as usize])).collect() };
     let (p0, p1) = (flat(&c0), flat(&c1));
     let loops = [crate::slice::read_loop(&p0, tol), crate::slice::read_loop(&p1, tol)];
-    if loops.iter().any(|l| l.segs.is_empty() || l.area() <= tol * tol) {
+    // A section is a profile a designer draws: a few lines and arcs. Read as many short lines,
+    // its shape wasn't found.
+    if loops.iter().any(|l| l.segs.is_empty() || l.segs.len() > MAX_CURVES || l.area() <= tol * tol) {
         return None;
     }
     // Two sections alike, one over the other, make an extrude, not a loft.
     let bounds = |ps: &[[f64; 2]]| ps.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]);
     let (b0, b1) = (bounds(&p0), bounds(&p1));
     if (0..4).all(|k| (b0[k] - b1[k]).abs() <= tol) && (loops[0].area() - loops[1].area()).abs() <= tol * (loops[0].area().sqrt() + loops[1].area().sqrt()) {
+        return None;
+    }
+    // Flat walls that all lean the same way, in or out, make a tapered extrude, or an extrude
+    // and a Draft (decision 6-p8b.1); a loft between polygons has walls leaning both ways.
+    let leans: Vec<f64> = faces.iter().filter(|&&f| matches!(part.surface(f), Some(Surface::Plane { .. }))).map(|&f| geom::dot(part.outward[f as usize], frame.normal)).collect();
+    if leans.len() == faces.len() && !(leans.iter().any(|&s| s > 1e-3) && leans.iter().any(|&s| s < -1e-3)) {
         return None;
     }
     // Two circles on one axis make a cone: a revolve's or a tapered extrude's (decision 200).
@@ -287,6 +298,12 @@ pub(crate) mod tests {
             soup.triangles.push([low[i], high[j], high[i]]);
         }
         assert!(lofts(&crate::mesh::Mesh::weld(&soup, 1e-9)).is_empty());
+    }
+
+    #[test]
+    fn a_block_whose_walls_all_lean_in_is_no_loft() {
+        // From 40 x 20 to 20 x 10 in 5: every wall leans in 45° or more, as a drafted extrude's do.
+        assert!(lofts(&stacked(&[(20.0, 10.0, 0.0), (10.0, 5.0, 5.0)])).is_empty());
     }
 
     #[test]
