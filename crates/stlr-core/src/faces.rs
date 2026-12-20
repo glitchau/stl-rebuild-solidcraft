@@ -334,6 +334,9 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     merge(&ctx, &mut model);
     simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
+    if alike_pieces(&ctx, &mut model) {
+        swallow(&ctx, &mut model);
+    }
     edges_and_corners(&ctx, &mut model);
     boundary_loops(&ctx, &mut model);
     model
@@ -1172,6 +1175,94 @@ fn neighbourhood(ctx: &Ctx, seed: u32, free: &[bool], want: usize) -> Vec<u32> {
     out
 }
 
+/// Alike pieces' areas differ by at most this share of the bigger.
+const ALIKE_AREA: f64 = 0.1;
+
+/// Pieces of one surface of revolution cut apart, each too narrow to fix the surface on its own,
+/// are fitted together. A piece is a connected set of curved faces. Pieces of about one area (a
+/// chamfer cone's corners on a hex, or a pattern's equal rounds) are fitted as one, and when one
+/// surface goes through every vertex of all of them, each piece becomes one face on it (decision
+/// 6-p9b2.1). Golden hex-cone-chamfer's six corner pieces are each a band over 60° of turn under
+/// a millimetre wide: many cones fit one within ε, and the faces grown in it were tilted cylinders
+/// and cones; the six together fix the cone. Whether anything changed.
+fn alike_pieces(ctx: &Ctx, model: &mut FaceModel) -> bool {
+    let curved = |f: &Face| f.surface.as_ref().is_some_and(|s| !matches!(s, Surface::Plane { .. }));
+    // The pieces: curved faces joined by mesh edges.
+    let n = model.faces.len();
+    let mut piece_of = vec![usize::MAX; n];
+    let mut pieces: Vec<Vec<usize>> = Vec::new();
+    for start in 0..n {
+        if piece_of[start] != usize::MAX || !curved(&model.faces[start]) {
+            continue;
+        }
+        let id = pieces.len();
+        piece_of[start] = id;
+        let mut piece = vec![start];
+        let mut k = 0;
+        while let Some(&f) = piece.get(k) {
+            k += 1;
+            for &t in &model.faces[f].triangles {
+                for &u in ctx.neighbours.get(t as usize).map(|n| n.as_slice()).unwrap_or(&[]).iter().flatten() {
+                    let g = model.of.get(u as usize).copied().unwrap_or(u32::MAX) as usize;
+                    if g < n && piece_of[g] == usize::MAX && curved(&model.faces[g]) {
+                        piece_of[g] = id;
+                        piece.push(g);
+                    }
+                }
+            }
+        }
+        pieces.push(piece);
+    }
+    let area = |p: &[usize]| p.iter().map(|&f| model.faces[f].area).sum::<f64>();
+    let mut order: Vec<usize> = (0..pieces.len()).collect();
+    order.sort_by(|&a, &b| area(&pieces[a]).total_cmp(&area(&pieces[b])));
+    // Runs of pieces of about one area, each run fitted as one.
+    let mut found: Vec<(Vec<usize>, Surface)> = Vec::new();
+    let mut i = 0;
+    while i < order.len() {
+        let lo = area(&pieces[order[i]]);
+        let mut j = i + 1;
+        while j < order.len() && area(&pieces[order[j]]) <= lo / (1.0 - ALIKE_AREA) {
+            j += 1;
+        }
+        if j - i >= 2 {
+            let run: Vec<usize> = order[i..j].to_vec();
+            let tris: Vec<u32> = run.iter().flat_map(|&p| pieces[p].iter().flat_map(|&f| model.faces[f].triangles.iter().copied())).collect();
+            if let Some(s) = ctx.fit(&tris).filter(|s| !matches!(s, Surface::Plane { .. })) {
+                found.push((run, s));
+            }
+        }
+        i = j;
+    }
+    if found.is_empty() {
+        return false;
+    }
+    // Each piece of a fitted run: one face on the run's surface.
+    for (run, s) in found {
+        for p in run {
+            let first = pieces[p][0];
+            let mut tris = Vec::new();
+            let mut total = 0.0;
+            for &f in &pieces[p] {
+                tris.append(&mut model.faces[f].triangles);
+                total += model.faces[f].area;
+                model.faces[f].area = 0.0;
+            }
+            model.faces[first] = Face { surface: Some(s.clone()), triangles: tris, area: total };
+        }
+    }
+    let old = std::mem::take(&mut model.faces);
+    model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
+    for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
+        let id = model.faces.len() as u32;
+        for &t in &f.triangles {
+            model.of[t as usize] = id;
+        }
+        model.faces.push(f);
+    }
+    true
+}
+
 /// Joins adjacent faces on one surface (an exporter or the growing can split one face), and
 /// adjacent freeform faces.
 /// Two known axes are copies of one when parallel within about 0.6° ...
@@ -1348,6 +1439,42 @@ mod tests {
         // The wall stays apart from the top.
         let faces: Vec<Vec<u32>> = model.faces.iter().map(|f| { let mut t = f.triangles.clone(); t.sort_unstable(); t }).collect();
         assert!(faces.iter().all(|f| !(f.contains(&0) && f.contains(&3))), "{faces:?}");
+    }
+
+    #[test]
+    fn alike_bands_apart_on_one_cone_get_that_cone() {
+        // Three bands of a cone (apex 20 mm up the z axis, half angle 60°), each over 60° of turn
+        // and 1 mm of height in three rings (two circles alone lie on a sphere too), 120° apart: a
+        // hex's chamfer corners. Each is fitted alone first.
+        let k = 3f64.sqrt();
+        let at = |deg: f64, z: f64| {
+            let (r, t) = ((20.0 - z) * k, deg.to_radians());
+            [r * t.cos(), r * t.sin(), z]
+        };
+        let mut soup = Soup::default();
+        for band in 0..3 {
+            for i in 0..12 {
+                let (a, b) = (120.0 * band as f64 + 5.0 * i as f64, 120.0 * band as f64 + 5.0 * (i + 1) as f64);
+                for (lo, hi) in [(14.0, 14.5), (14.5, 15.0)] {
+                    soup.triangles.push([at(a, lo), at(b, lo), at(b, hi)]);
+                    soup.triangles.push([at(a, lo), at(b, hi), at(a, hi)]);
+                }
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: (0..144).map(|t| t / 48).collect(), ..FaceModel::default() };
+        for band in 0..3u32 {
+            let tris: Vec<u32> = (48 * band..48 * (band + 1)).collect();
+            let area = tris.iter().map(|&t| ctx.facets[t as usize].map_or(0.0, |f| f.2)).sum();
+            model.faces.push(Face { surface: Some(Surface::Cylinder { origin: [0.0; 3], axis: [1.0, 0.0, 0.0], radius: 1.0 }), triangles: tris, area });
+        }
+        assert!(alike_pieces(&ctx, &mut model));
+        assert_eq!(model.faces.len(), 3);
+        for f in &model.faces {
+            let Some(Surface::Cone { apex, axis, half_angle }) = f.surface else { panic!("{:?}", f.surface) };
+            assert!(axis[2].abs() > 1.0 - 1e-6 && geom::norm(geom::sub(apex, [0.0, 0.0, 20.0])) < 1e-3 && (half_angle - 60f64.to_radians()).abs() < 1e-4, "{:?}", f.surface);
+        }
     }
 
     /// A closed cylinder (radius r, height h, n facets round) with flat caps.
