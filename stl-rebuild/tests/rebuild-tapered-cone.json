@@ -19,8 +19,15 @@
   "expect": {
     "reply": {
       "result": {
-        "route": "routes",
-        "body": "tapered"
+        "route": "designer",
+        "body": "tapered",
+        "verdict": "within tolerance",
+        "features": [
+          {
+            "feature": "Base",
+            "kind": "extrude"
+          }
+        ]
       }
     }
   }
