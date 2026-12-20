@@ -2276,8 +2276,37 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
             confidence: 1.0,
         });
         t.kinds.push((id, "thread"));
+        // The thread names its cylinder's size (decision 9-p5e.1): a diameter of the thread's own
+        // is no parameter. The thread can't follow it, 10% larger, to no ISO size.
+        let names: Vec<String> = t.program.parameters.iter().filter(|p| p.name.contains("diameter") && (p.value - th.diameter).abs() <= 1e-6).map(|p| p.name.clone()).collect();
+        for name in names {
+            unname(&mut t.program, &name);
+        }
     }
     (t, model, cands, searched)
+}
+
+/// `program` without the parameter `name`: its value in each size that names it, and each sketch
+/// dimension that names it left to auto-constrain.
+fn unname(program: &mut Program, name: &str) {
+    let Some(at) = program.parameters.iter().position(|p| p.name == name) else { return };
+    let value = format!("{}", program.parameters.remove(at).value);
+    for f in &mut program.features {
+        for size in f.sizes_mut() {
+            if let Size::Expr(e) = size {
+                *e = program::rename(e, name, &value);
+            }
+        }
+        let sketches: Vec<&mut program::Sketch> = match &mut f.op {
+            Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => vec![sketch],
+            Op::Sweep(sw) => vec![&mut sw.sketch],
+            Op::Loft(l) => l.sections.iter_mut().collect(),
+            _ => Vec::new(),
+        };
+        for sk in sketches {
+            sk.dimensions.retain(|d| !program::words(&d.name).contains(&name));
+        }
+    }
 }
 
 /// [`chosen_tree`] on a mesh with no threads left in it.
@@ -2799,6 +2828,17 @@ mod tests {
         let want = [(7, 60.0), (3, 1.3), (5, 13.7)];
         assert_eq!(lengths.len(), want.len());
         assert!(lengths.iter().zip(want).all(|(l, w)| l.0 == w.0 && (l.1 - w.1).abs() < 1e-9), "{lengths:?}");
+    }
+
+    #[test]
+    fn a_threads_diameter_is_no_parameter() {
+        // The rod's 8 mm as an M8 thread's: the parameter goes, and the dimension with it.
+        let mut p = Program::from_json(crate::program::BENT_ROD).unwrap();
+        unname(&mut p, "rod_diameter");
+        assert!(p.parameters.is_empty());
+        let Op::Sweep(sw) = &p.features[0].op else { panic!() };
+        assert!(sw.sketch.dimensions.is_empty());
+        assert_eq!(p.check(), Ok(()));
     }
 
     #[test]
