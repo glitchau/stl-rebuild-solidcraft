@@ -437,7 +437,8 @@ impl Curve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dimension {
-    /// The parameter that drives it, or an expression over the parameters (`base_diameter / 2`).
+    /// The parameter that drives it, an expression over the parameters (`base_diameter / 2`), or a
+    /// number: a size held where it is (a turned profile's point that nothing names).
     pub name: String,
     #[serde(rename = "type")]
     pub kind: DimensionKind,
@@ -446,6 +447,11 @@ pub struct Dimension {
     /// For a distance: the other curve (or none: from the sketch's origin).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<usize>,
+    /// Along one of the sketch's axes: a distance's run along it, from the end of `to` (or the
+    /// sketch's origin) to the end of `curve`; an angle's from it to `curve` (a turned profile's
+    /// point and slope, decision 9-p4c.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub along: Option<SketchAxis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1061,9 +1067,10 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     }
     let count: usize = s.loops.iter().map(Vec::len).sum();
     for d in &s.dimensions {
-        // A parameter, or an expression over them (a diameter dimensioned as its radius).
+        // A parameter, or an expression over them (a diameter dimensioned as its radius), or a
+        // number (a point held where it is).
         let used = words(&d.name);
-        if used.is_empty() || used.iter().any(|w| !names.contains(w)) {
+        if (used.is_empty() && d.name.trim().parse::<f64>().is_err()) || used.iter().any(|w| !names.contains(w)) {
             bad.push(format!("{at}: a dimension names {:?}, which is no parameter", d.name));
         }
         if d.curve >= count || d.to.is_some_and(|t| t >= count) {
@@ -1180,7 +1187,7 @@ mod tests {
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),

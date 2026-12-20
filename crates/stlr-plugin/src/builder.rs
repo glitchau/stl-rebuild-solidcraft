@@ -564,7 +564,8 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
 /// A revolve's sketch: each line drawn on the revolve's axis is held on it, when the axis is one
 /// of the sketch's own (decision 237). Auto-constrain placed such a line by the lengths of the
 /// lines that meet it, so a size that moved them moved it off the axis, and SolidCraft refused
-/// the revolve: "the profile crosses the revolve axis".
+/// the revolve: "the profile crosses the revolve axis". An arc's centre on the axis is held on it
+/// too (decision 9-p4c.1): a dome stays a sphere when the knob's diameter changes.
 fn hold_on_axis(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
     let o = sketch.at(axis.origin);
     let e = sketch.at(geom::add(axis.origin, axis.dir));
@@ -578,6 +579,12 @@ fn hold_on_axis(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
     let inspected = step("sketch.inspect", json!({}))?;
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     for c in inspected["curves"].as_array().into_iter().flatten() {
+        if c["type"].as_str() == Some("arc")
+            && let (Some(m), Some(point)) = (p2(&c["center_at"]), c["center"].as_str())
+            && m[1 - k].abs() <= ON
+        {
+            step("sketch.constraint.coincident", json!({"a": point, "b": name, "if_redundant": "skip"}))?;
+        }
         if c["type"].as_str() != Some("line") {
             continue;
         }
@@ -630,9 +637,34 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
     };
     // Whether the drawn sketch's axes are the Program's: on its plane, not moved onto a face's own.
     let same_axes = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].iter().all(|q| near(at(*q), *q));
+    // The drawn point at the Program's `q`: its id.
+    let point_of = |q: [f64; 2]| -> Option<String> {
+        drawn.iter().flat_map(|x| [("start", "start_at"), ("end", "end_at")].map(|(id, at_)| (x[id].as_str(), p2(&x[at_])))).find(|(_, p)| p.is_some_and(|p| near(p, at(q)))).and_then(|(id, _)| id.map(str::to_string))
+    };
     for d in &sk.dimensions {
         let Some(c) = curves.get(d.curve) else { continue };
         let Some(id) = id_of(c) else { continue };
+        // Along one of the sketch's axes (a turned profile's point and slope, decision 9-p4c.1): an
+        // angle from it, or the run along it to the curve's end from `to`'s end or the origin.
+        if let Some(axis) = d.along {
+            if !same_axes {
+                continue;
+            }
+            let line = if axis == program::SketchAxis::XAxis { "x" } else { "y" };
+            let (entities, kind) = if d.kind == program::DimensionKind::Angle {
+                (vec![id, line.to_string()], "angle")
+            } else {
+                let from = match d.to {
+                    Some(t) => curves.get(t).and_then(|c| point_of(c.end())),
+                    None => Some("origin".to_string()),
+                };
+                let (Some(from), Some(to)) = (from, point_of(c.end())) else { continue };
+                (vec![from, to], if axis == program::SketchAxis::XAxis { "horizontal" } else { "vertical" })
+            };
+            let value = sizes.get(params, &Size::Expr(d.name.clone()))?;
+            step("sketch.dimension", json!({"entities": entities, "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false}))?;
+            continue;
+        }
         // A distance between two curves (across a hexagon's flats), or from the sketch's origin
         // (a turned profile's line from the axis through it, decision 9-p4a.1).
         let mut entities = vec![id];

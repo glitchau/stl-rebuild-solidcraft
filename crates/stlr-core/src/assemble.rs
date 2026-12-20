@@ -592,8 +592,8 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         // The first side along x and the first along y.
         let xi = lp.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= 1e-6)).unwrap_or(0);
         let yi = lp.segs.iter().position(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-6)).unwrap_or(1);
-        sk.dimensions.push(Dimension { name: wn, kind: DimensionKind::Length, curve: xi, to: None });
-        sk.dimensions.push(Dimension { name: hn, kind: DimensionKind::Length, curve: yi, to: None });
+        sk.dimensions.push(Dimension { name: wn, kind: DimensionKind::Length, curve: xi, to: None, along: None });
+        sk.dimensions.push(Dimension { name: hn, kind: DimensionKind::Length, curve: yi, to: None, along: None });
         // Centred on the sketch's origin: its sides symmetric about the axes, so it
         // stays centred as its sizes change (decision 199).
         let along = |k: usize| -> Vec<usize> { lp.segs.iter().enumerate().filter(|(_, s)| matches!(s, Seg::Line { a, b } if (a[k] - b[k]).abs() <= 1e-6)).map(|(i, _)| i).collect() };
@@ -606,11 +606,11 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         }
     } else if let Some((_, r)) = lp.circle() {
         let dn = add_param(params, format!("{key}_diameter"), profile::typed(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
-        sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None });
+        sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None, along: None });
     } else {
         for (name, kind, curve, to, value) in profile_sizes(lp, up) {
             let n = add_param(params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
-            sk.dimensions.push(Dimension { name: n, kind, curve, to });
+            sk.dimensions.push(Dimension { name: n, kind, curve, to, along: None });
         }
     }
 }
@@ -706,9 +706,10 @@ fn profile_sizes(lp: &Loop, up: bool) -> Vec<(String, DimensionKind, usize, Opti
     out
 }
 
-/// A size of a turned profile ([`turned_sizes`]): its name's end, kind, curve, value, and whether
-/// the dimension takes half the value (a diameter dimensioned as its radius from the axis).
-type TurnedSize = (String, DimensionKind, usize, f64, bool);
+/// A size of a turned profile ([`turned_sizes`]): its name's end, kind, curve, value, whether
+/// the dimension takes half the value (a diameter dimensioned as its radius from the axis), and
+/// the dimension's `to` and `along`.
+type TurnedSize = (String, DimensionKind, usize, f64, bool, (Option<usize>, Option<SketchAxis>));
 
 /// The sizes a designer gives a turned profile of lines along and across its axis (issue #9,
 /// part 4a; decision 9-p4a.1): each line along the axis off it is a diameter, dimensioned as its
@@ -717,9 +718,9 @@ type TurnedSize = (String, DimensionKind, usize, f64, bool);
 /// each kept only when it sets a length the ones before don't. The shoulders are left to auto-constrain.
 ///
 /// `at` and `dir`: the axis in the sketch's coordinates, a point on it and its direction. The
-/// distance is measured from the sketch's origin, so `None` when the axis misses the origin, and
-/// `None` for a profile with a slanted line or an arc.
-fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize>> {
+/// distance is measured from the sketch's origin, so `None` when the axis misses the origin. A
+/// profile with a slanted line or an arc: [`sloped_sizes`].
+fn turned_profile(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSize>, Loop)> {
     let n = dir[0].hypot(dir[1]);
     if n < 1e-9 {
         return None;
@@ -729,8 +730,8 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
     if cross(at).abs() > 1e-6 {
         return None;
     }
-    // Square profiles only: past a cone or an arc, auto-constrain closes the chain of sizes
-    // with lengths that refuse a changed diameter (a V pulley's groove refused its rim's).
+    // Past a cone or an arc, auto-constrain closed the chain of sizes with lengths that refused a
+    // changed diameter (a V pulley's groove refused its rim's): such a profile names its slopes too.
     let square = |s: &Seg| match s {
         Seg::Line { a, b } => {
             let u = [b[0] - a[0], b[1] - a[1]];
@@ -740,7 +741,7 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
         _ => false,
     };
     if !lp.segs.iter().all(square) {
-        return None;
+        return sloped_sizes(lp, at, dir);
     }
     // The lines along the axis: (curve, length, radius, where along the axis each end is).
     let mut along = Vec::new();
@@ -763,7 +764,7 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
     for (k, r) in radii.iter().enumerate() {
         let name = if k == 0 { "diameter".to_string() } else { format!("diameter_{}", k + 1) };
         for l in along.iter().filter(|l| key(l.2) == key(*r)) {
-            out.push((name.clone(), DimensionKind::Distance, l.0, 2.0 * r, true));
+            out.push((name.clone(), DimensionKind::Distance, l.0, 2.0 * r, true, (None, None)));
         }
     }
     // Lengths: a line is kept when its two ends' places along the axis aren't yet tied by the
@@ -798,9 +799,393 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
         }
         parent.insert(rx, ry);
         k += 1;
-        out.push((if k == 1 { "length".to_string() } else { format!("length_{k}") }, DimensionKind::Length, i, len, false));
+        out.push((if k == 1 { "length".to_string() } else { format!("length_{k}") }, DimensionKind::Length, i, len, false, (None, None)));
     }
-    Some(out)
+    Some((out, lp.clone()))
+}
+
+/// [`turned_profile`]'s sizes alone.
+#[cfg(test)]
+fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize>> {
+    turned_profile(lp, at, dir).map(|t| t.0)
+}
+
+/// The sizes a designer gives a turned profile with slopes or arcs (issue #9, part 4c; decision
+/// 9-p4c.1), each once and none following from the others, so a changed size still solves. Each
+/// point of the profile has a radius and a place along the axis; a size ties two of them (or a
+/// radius to the axis), and one that ties nothing new is left out. In order:
+/// - the diameters of the lines along the axis, as a square profile's ([`turned_sizes`]);
+/// - each arc's radius (an arc's centre must lie on the axis, where the builder holds it);
+/// - the longest round line along the axis (the overall length);
+/// - each slope at a round angle (a whole or half degree), from the axis or from across it,
+///   whichever is smaller: a chamfer's 45°, a V groove's flank;
+/// - the other round lengths along the axis, shortest first;
+/// - a point's diameter where no line gives it (a cone's mouth), largest first, and a line across
+///   the axis from it (the wall at the mouth);
+/// - a slope's run along the axis where nothing else sets it (a funnel's cone).
+///
+/// A round size is a whole number of hundredths: what follows from the others is left to
+/// auto-constrain. `None` for a full circle or an arc whose centre is off the axis, a loop whose
+/// curves don't join end to end, or an axis not along the sketch's x or y.
+fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSize>, Loop)> {
+    let segs = &lp.segs;
+    let n = segs.len();
+    // The profile's points, the start of each curve: a slope named by its angle moves its far end
+    // onto that angle.
+    let mut pts: Vec<profile::P2> = segs.iter().map(Seg::start).collect();
+    // The axis along the sketch's y (radii along x) or x (radii along y).
+    let (along_axis, across_axis) = match (dir[0].abs() < 1e-9, dir[1].abs() < 1e-9) {
+        (true, false) => (SketchAxis::YAxis, SketchAxis::XAxis),
+        (false, true) => (SketchAxis::XAxis, SketchAxis::YAxis),
+        _ => return None,
+    };
+    let rt = |p: profile::P2| {
+        let q = [p[0] - at[0], p[1] - at[1]];
+        ((q[0] * dir[1] - q[1] * dir[0]).abs(), q[0] * dir[0] + q[1] * dir[1])
+    };
+    let joined = |a: profile::P2, b: profile::P2| (a[0] - b[0]).hypot(a[1] - b[1]) <= 1e-6;
+    if (0..n).any(|i| !joined(segs[i].end(), segs[(i + 1) % n].start())) {
+        return None;
+    }
+    // Within a millionth of a mm: a profile read from faces carries rounding noise.
+    let round = |v: f64| (v * 100.0 - (v * 100.0).round()).abs() <= 1e-4;
+    // Nodes: point i's radius is i, its place along the axis n + i; arc k's centre 2n + 2k (radius)
+    // and 2n + 2k + 1 (place); the axis last.
+    let arcs: Vec<usize> = (0..n).filter(|&i| matches!(segs[i], Seg::Arc { .. })).collect();
+    let axis = 2 * n + 2 * arcs.len();
+    let mut uf: Vec<usize> = (0..=axis).collect();
+    fn root(p: &mut [usize], x: usize) -> usize {
+        let mut r = x;
+        while p[r] != r {
+            r = p[r];
+        }
+        p[x] = r;
+        r
+    }
+    // Ties two nodes: whether they were apart.
+    let tie = |p: &mut Vec<usize>, a: usize, b: usize| {
+        let (ra, rb) = (root(p, a), root(p, b));
+        p[ra] = rb;
+        ra != rb
+    };
+    let same = |p: &mut Vec<usize>, a: usize, b: usize| root(p, a) == root(p, b);
+    let next = |i: usize| (i + 1) % n;
+    // What each curve is: a line along the axis, across it, a slope, or an arc (its node pair).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Piece {
+        Along,
+        Across,
+        Slope,
+        Arc(usize),
+    }
+    let mut kinds = Vec::with_capacity(n);
+    for (i, s) in segs.iter().enumerate() {
+        kinds.push(match s {
+            Seg::Line { a, b } => {
+                let ((ra, ta), (rb, tb)) = (rt(*a), rt(*b));
+                if (ra - rb).abs() <= 1e-6 && (ta - tb).abs() > 1e-6 {
+                    Piece::Along
+                } else if (ta - tb).abs() <= 1e-6 && (ra - rb).abs() > 1e-6 {
+                    Piece::Across
+                } else {
+                    Piece::Slope
+                }
+            }
+            Seg::Arc { c, .. } if rt(*c).0 <= 1e-6 => Piece::Arc(2 * n + 2 * arcs.iter().position(|&k| k == i).unwrap_or(0)),
+            _ => return None,
+        });
+    }
+    // What the sketch's lines hold: a line along the axis keeps its radius, one across it its
+    // place; a line on the axis and an arc's centre are held on the axis.
+    for (i, kind) in kinds.iter().enumerate() {
+        match *kind {
+            Piece::Along => {
+                tie(&mut uf, i, next(i));
+                if rt(pts[i]).0 <= 1e-6 {
+                    tie(&mut uf, i, axis);
+                }
+            }
+            Piece::Across => {
+                tie(&mut uf, n + i, n + next(i));
+            }
+            Piece::Arc(c) => {
+                tie(&mut uf, c, axis);
+            }
+            Piece::Slope => {}
+        }
+    }
+    let mut out: Vec<TurnedSize> = Vec::new();
+    let named = |out: &[TurnedSize], base: &str| {
+        let k = out.iter().filter(|s| s.0 == base || s.0.starts_with(&format!("{base}_"))).map(|s| s.0.clone()).collect::<std::collections::BTreeSet<_>>().len();
+        if k == 0 { base.to_string() } else { format!("{base}_{}", k + 1) }
+    };
+    // Sizes of one value share a name (the lines at one radius, a V groove's two flanks).
+    let name_of = |out: &[TurnedSize], base: &str, kind: DimensionKind, value: f64| {
+        out.iter().find(|s| s.1 == kind && (s.0 == base || s.0.starts_with(&format!("{base}_"))) && (s.3 - value).abs() <= 1e-9).map(|s| s.0.clone()).unwrap_or_else(|| named(out, base))
+    };
+    let key = |v: f64| (v * 1e4).round() as i64;
+    // A thin wall's bore: a line along the axis that faces one further out, over a common stretch
+    // of the axis, by less than a tenth of that one's diameter. The designer names the wall (the
+    // line across that joins them, below), not the bore: golden reducer-coupler's 55 mm bore in a
+    // 60 mm tube can't grow 10% (decision 9-p4c.1). So too a spigot that one slope joins to such a
+    // line: golden strainer's 54.6 spigot, 10% larger, turned its 45° shoulder round.
+    let span = |i: usize| {
+        let (a, b) = (rt(pts[i]).1, rt(pts[(i + 1) % n]).1);
+        (a.min(b), a.max(b))
+    };
+    let bore = |i: usize| {
+        let (r, (lo, hi)) = (rt(pts[i]).0, span(i));
+        (0..n).any(|j| {
+            let (rj, (lj, hj)) = (rt(pts[j]).0, span(j));
+            let shoulder = (next(next(i)) == j && kinds[next(i)] == Piece::Slope) || (next(next(j)) == i && kinds[next(j)] == Piece::Slope);
+            kinds[j] == Piece::Along && rj > r + 1e-6 && rj - r < 0.2 * rj && (lo.max(lj) < hi.min(hj) - 1e-6 || shoulder)
+        })
+    };
+    // The points on a bore: their diameter is never named, by a line or by the point.
+    let on_bore: Vec<usize> = (0..n).filter(|&i| kinds[i] == Piece::Along && bore(i)).flat_map(|i| [i, next(i)]).collect();
+    // Diameters of the lines along the axis, largest first.
+    let mut radii: Vec<f64> = (0..n).filter(|&i| kinds[i] == Piece::Along && !bore(i)).map(|i| rt(pts[i]).0).filter(|&r| r > 1e-6).collect();
+    radii.sort_by(|a, b| b.total_cmp(a));
+    radii.dedup_by(|a, b| key(*a) == key(*b));
+    for r in &radii {
+        let name = named(&out, "diameter");
+        for i in (0..n).filter(|&i| kinds[i] == Piece::Along && key(rt(pts[i]).0) == key(*r)) {
+            tie(&mut uf, i, axis);
+            out.push((name.clone(), DimensionKind::Distance, i, 2.0 * r, true, (None, None)));
+        }
+    }
+    // Each bore's wall: its distance from the nearest line it faces, so the bore follows its tube.
+    // Through a chain of other sizes it went its own way: golden reducer-coupler's 60 mm end 10%
+    // larger, through its wall and a 45° slope, put the 35 mm bore past the 40 mm tube round it.
+    for i in (0..n).filter(|&i| kinds[i] == Piece::Along && bore(i)) {
+        let (r, (lo, hi)) = (rt(pts[i]).0, span(i));
+        let facing = (0..n)
+            .filter(|&j| {
+                let (rj, (lj, hj)) = (rt(pts[j]).0, span(j));
+                kinds[j] == Piece::Along && rj > r + 1e-6 && rj - r < 0.2 * rj && lo.max(lj) < hi.min(hj) - 1e-6
+            })
+            .min_by(|&j, &k| rt(pts[j]).0.total_cmp(&rt(pts[k]).0));
+        let Some(j) = facing else { continue };
+        let wall = rt(pts[j]).0 - r;
+        if round(wall) && tie(&mut uf, i, j) {
+            let name = name_of(&out, "wall", DimensionKind::Distance, wall);
+            // Across the axis from the facing line's end to the bore's (two lines would be an angle).
+            out.push((name, DimensionKind::Distance, i, wall, false, (Some(j), Some(across_axis))));
+        }
+    }
+    // Each arc's radius.
+    for &i in &arcs {
+        let Seg::Arc { r, .. } = segs[i] else { continue };
+        let name = name_of(&out, "radius", DimensionKind::Radius, r);
+        out.push((name, DimensionKind::Radius, i, r, false, (None, None)));
+    }
+    // What the slopes at round angles and the arcs then fix, until nothing more.
+    let slope = |pts: &[profile::P2], i: usize| {
+        let ((ra, ta), (rb, tb)) = (rt(pts[i]), rt(pts[(i + 1) % n]));
+        let from_axis = (ra - rb).abs().atan2((ta - tb).abs()).to_degrees();
+        // From the axis or from across it, whichever is smaller; with the axis to measure from.
+        if from_axis <= 45.0 { (from_axis, along_axis) } else { (90.0 - from_axis, across_axis) }
+    };
+    // The ends of arcs: a slope's angle never moves them.
+    let arc_ends: Vec<usize> = arcs.iter().flat_map(|&i| [i, next(i)]).collect();
+    // The points whose radius (`off` 0) or place (`off` n) is tied to point `p`'s, moved by `by`
+    // along the radius or the axis: how many, and the points after. `None` where that would move
+    // an arc's end, or make a round line long (a rim's 2 mm).
+    let shifted = |uf: &mut Vec<usize>, pts: &[profile::P2], off: usize, p: usize, by: f64| -> Option<(usize, Vec<profile::P2>)> {
+        let group: Vec<usize> = (0..n).filter(|&v| same(uf, off + v, off + p)).collect();
+        if group.iter().any(|v| arc_ends.contains(v)) || (0..arcs.len()).any(|k| same(uf, 2 * n + 2 * k + usize::from(off > 0), off + p)) {
+            return None;
+        }
+        let mut moved = pts.to_vec();
+        for &v in &group {
+            let q = [pts[v][0] - at[0], pts[v][1] - at[1]];
+            let t = q[0] * dir[0] + q[1] * dir[1];
+            let (x, y) = (q[0] - t * dir[0], q[1] - t * dir[1]);
+            let r = x.hypot(y);
+            let u = if off > 0 { dir } else if r > 1e-9 { [x / r, y / r] } else { return None };
+            moved[v] = [pts[v][0] + by * u[0], pts[v][1] + by * u[1]];
+        }
+        let len = |q: &[profile::P2], i: usize| (q[i][0] - q[next(i)][0]).hypot(q[i][1] - q[next(i)][1]);
+        let kept = (0..n).all(|i| matches!(segs[i], Seg::Arc { .. }) || !round(len(pts, i)) || round(len(&moved, i)));
+        kept.then_some((group.len(), moved))
+    };
+    let settle = |uf: &mut Vec<usize>, pts: &mut Vec<profile::P2>, out: &mut Vec<TurnedSize>| loop {
+        let mut moved = false;
+        for (i, kind) in kinds.iter().enumerate() {
+            let (a, b) = (i, next(i));
+            match *kind {
+                Piece::Slope => {
+                    let (deg, from) = slope(pts, i);
+                    let whole = (deg * 2.0).round() / 2.0;
+                    if (deg - whole).abs() > 0.01 || whole < 0.5 {
+                        continue;
+                    }
+                    let (r, t) = (same(uf, a, b), same(uf, n + a, n + b));
+                    if r == t {
+                        continue;
+                    }
+                    // The far end onto the angle: the run along the axis follows the rise across it,
+                    // or the rise the run.
+                    let tan = (if from == along_axis { whole } else { 90.0 - whole }).to_radians().tan();
+                    let ((ra, ta), (rb, tb)) = (rt(pts[a]), rt(pts[b]));
+                    // The end whose tied points are fewer moves, the far one on a tie.
+                    let (off, by) = if r { (n, (tb - ta).signum() * (rb - ra).abs() / tan - (tb - ta)) } else { (0, (rb - ra).signum() * (tb - ta).abs() * tan - (rb - ra)) };
+                    let ends = [(b, by), (a, -by)].map(|(p, by)| if off == 0 && same(uf, p, axis) { None } else { shifted(uf, pts, off, p, by) });
+                    let best = ends.into_iter().flatten().min_by_key(|e| e.0);
+                    if let Some((_, onto)) = best.filter(|_| by.abs() <= 0.01) {
+                        *pts = onto;
+                        tie(uf, a, b);
+                        tie(uf, n + a, n + b);
+                        let name = name_of(out, "angle", DimensionKind::Angle, whole);
+                        out.push((name, DimensionKind::Angle, i, whole, false, (None, Some(from))));
+                        moved = true;
+                    }
+                }
+                Piece::Arc(c) => {
+                    // A point on the arc: its radius and its place from the centre's, each from the other.
+                    for p in [a, b] {
+                        if same(uf, p, axis) != same(uf, n + p, c + 1) {
+                            tie(uf, p, axis);
+                            tie(uf, n + p, c + 1);
+                            moved = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !moved {
+            break;
+        }
+    };
+    // The slopes and arcs, then the lengths: the overall first, then the shortest up.
+    let mut along: Vec<(usize, f64)> = (0..n).filter(|&i| kinds[i] == Piece::Along).map(|i| (i, (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs())).filter(|l| round(l.1)).collect();
+    along.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(longest) = along.pop() {
+        along.insert(0, longest);
+    }
+    settle(&mut uf, &mut pts, &mut out);
+    for &(i, len) in &along {
+        if tie(&mut uf, n + i, n + next(i)) {
+            let name = named(&out, "length");
+            out.push((name, DimensionKind::Length, i, len, false, (None, None)));
+            settle(&mut uf, &mut pts, &mut out);
+        }
+    }
+    // Radii no line along the axis gives, until nothing more:
+    // - a line across from a known radius (a wall): a thin one, less than a fifth of its outer
+    //   radius, one that meets a bore first, then the thinnest (golden end-cap-drain's 2.5 mm tube
+    //   wall, not the 21.3 mm floor beside it, which 10% longer went through the wall);
+    // - else the point's own diameter, largest first;
+    // - else a slope's run along the axis, from the end of the curve before it to its own end, when
+    //   both its ends' radii are set, or one is and the slope is at a round angle, which then sets
+    //   the other (golden strainer's 45° shoulder to its spigot). Not otherwise: auto-constrain
+    //   then sets the slope by its length, and a longer run than that length can't solve (golden
+    //   net-cup's walls, decision 9-p4c.1).
+    let across = |pts: &[profile::P2], i: usize| (rt(pts[i]).0 - rt(pts[(i + 1) % n]).0).abs();
+    let thin = |pts: &[profile::P2], i: usize| across(pts, i) < 0.2 * rt(pts[i]).0.max(rt(pts[(i + 1) % n]).0);
+    loop {
+        let wall = (0..n)
+            .filter(|&i| kinds[i] == Piece::Across && round(across(&pts, i)) && thin(&pts, i) && same(&mut uf, i, axis) != same(&mut uf, next(i), axis))
+            .min_by(|&i, &j| (!on_bore.contains(&i) && !on_bore.contains(&next(i))).cmp(&(!on_bore.contains(&j) && !on_bore.contains(&next(j)))).then(across(&pts, i).total_cmp(&across(&pts, j))));
+        if let Some(i) = wall {
+            tie(&mut uf, i, next(i));
+            let name = named(&out, "wall");
+            out.push((name, DimensionKind::Length, i, across(&pts, i), false, (None, None)));
+            settle(&mut uf, &mut pts, &mut out);
+            continue;
+        }
+        let mut open: Vec<usize> = (0..n).filter(|&p| rt(pts[p]).0 > 1e-6 && round(2.0 * rt(pts[p]).0) && !same(&mut uf, p, axis) && !on_bore.contains(&p)).collect();
+        open.sort_by(|&p, &q| rt(pts[q]).0.total_cmp(&rt(pts[p]).0));
+        if let Some(&p) = open.first() {
+            tie(&mut uf, p, axis);
+            let name = named(&out, "diameter");
+            // The point is the end of the curve before it.
+            out.push((name, DimensionKind::Distance, (p + n - 1) % n, 2.0 * rt(pts[p]).0, true, (None, Some(across_axis))));
+            settle(&mut uf, &mut pts, &mut out);
+            continue;
+        }
+        let run = |pts: &[profile::P2], i: usize| (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs();
+        let at_angle = |pts: &[profile::P2], i: usize| {
+            let deg = slope(pts, i).0;
+            let whole = (deg * 2.0).round() / 2.0;
+            (deg - whole).abs() <= 0.01 && whole >= 0.5
+        };
+        let Some(i) = (0..n).find(|&i| {
+            let (ra, rb) = (same(&mut uf, i, axis), same(&mut uf, next(i), axis));
+            kinds[i] == Piece::Slope && round(run(&pts, i)) && !same(&mut uf, n + i, n + next(i)) && ((ra && rb) || ((ra || rb) && at_angle(&pts, i)))
+        }) else {
+            break;
+        };
+        tie(&mut uf, n + i, n + next(i));
+        let name = named(&out, "length");
+        out.push((name, DimensionKind::Distance, i, run(&pts, i), false, (Some((i + n - 1) % n), Some(along_axis))));
+        settle(&mut uf, &mut pts, &mut out);
+    }
+    // A point whose radius nothing names is held where it is, by its distance from the axis (no
+    // parameter: the name is the number). Auto-constrain held it by a line's length instead, and a
+    // changed size then dragged it: golden net-cup's 66 mm flange pulled the cup's inner rim 3.3 mm
+    // out, through its 1.6 mm wall.
+    for (p, &q) in pts.iter().enumerate() {
+        let r = rt(q).0;
+        if r > 1e-6 && tie(&mut uf, p, axis) {
+            out.push((format!("{}", (r * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
+        }
+    }
+    // The profile through the points as they now are (arcs never move).
+    let segs = (0..n).map(|i| match segs[i] {
+        Seg::Line { .. } => Seg::Line { a: pts[i], b: pts[next(i)] },
+        ref arc => arc.clone(),
+    });
+    Some((out, Loop { segs: segs.collect() }))
+}
+
+/// Names a turned profile's sizes in `sk` under `key` ([`turned_sizes`]): `false` when it names
+/// none that way. `axis` (the revolve's, in the world) and `diameters` (each diameter a revolve
+/// named, with its axis): a diameter an earlier revolve about this axis named is its (decision
+/// 9-p4b.1), so a lug's root is the body's spigot.
+#[allow(clippy::too_many_arguments)]
+pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f64; 2]), key: &str, snap_tol: f64, params: &mut Vec<Parameter>, diameters: &mut Vec<(V3, V3, f64, String)>, axis: (V3, V3)) -> bool {
+    let Some((sizes, typed_lp)) = turned_profile(lp, at, dir) else { return false };
+    // A slope named by its angle has its far end moved onto it, by less than 0.01 mm.
+    if typed_lp != *lp
+        && let Some(first) = sk.loops.first_mut()
+    {
+        *first = curves(&typed_lp);
+    }
+    let mut named: HashMap<String, String> = HashMap::new();
+    let mut new_diameters = 0;
+    for (name, kind, curve, value, half, (to, along)) in sizes {
+        // A point held where it is: no parameter.
+        if name.parse::<f64>().is_ok() {
+            sk.dimensions.push(Dimension { name, kind, curve, to, along });
+            continue;
+        }
+        let typed = profile::typed(value, snap_tol);
+        let n = match named.get(&name) {
+            Some(n) => n.clone(),
+            None => {
+                let shared = half.then(|| diameters.iter().find(|d| same_axis(d.0, d.1, axis.0, axis.1) && (d.2 - typed).abs() <= 1e-9)).flatten();
+                let n = match shared {
+                    Some(d) => d.3.clone(),
+                    None if half => {
+                        new_diameters += 1;
+                        let end = if new_diameters == 1 { "diameter".to_string() } else { format!("diameter_{new_diameters}") };
+                        let n = add_param(params, format!("{key}_{end}"), typed, "profile.size", Unit::Mm);
+                        diameters.push((axis.0, axis.1, typed, n.clone()));
+                        n
+                    }
+                    // A slope's angle is a whole or half degree already.
+                    None if kind == DimensionKind::Angle => add_param(params, format!("{key}_{name}"), value, "profile.angle", Unit::Deg),
+                    None => add_param(params, format!("{key}_{name}"), typed, "profile.size", Unit::Mm),
+                };
+                named.insert(name, n.clone());
+                n
+            }
+        };
+        sk.dimensions.push(Dimension { name: if half { format!("{n} / 2") } else { n }, kind, curve, to, along });
+    }
+    true
 }
 
 /// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
@@ -1465,45 +1850,19 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 };
                 let mut sk = program::Sketch::new(plane, loops.iter().map(curves).collect());
                 sk.name = Some(format!("{label} sketch"));
-                // A square profile's diameters and lengths along the axis (decision 9-p4a.1); where
+                // A turned profile's diameters, slopes and lengths along the axis (decisions 9-p4a.1 and 9-p4c.1); where
                 // the axis misses the sketch's origin, its lengths along and across the axis.
                 // The axis in the sketch's coordinates: a world plane's are (p·x, p·y), a frame
                 // plane's are from its origin.
                 let from = if let Plane::Frame { origin, .. } = &rv.plane { geom::sub(rv.origin, *origin) } else { rv.origin };
                 let at = [geom::dot(from, rv.x), geom::dot(from, rv.y)];
-                let turned = loops.first().and_then(|lp| turned_sizes(lp, at, [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)]));
-                if let Some(sizes) = turned {
-                    let mut named: HashMap<String, String> = HashMap::new();
-                    let mut new_diameters = 0;
-                    for (name, kind, curve, value, half) in sizes {
-                        let typed = profile::typed(value, snap_tol);
-                        let n = match named.get(&name) {
-                            Some(n) => n.clone(),
-                            None => {
-                                // A diameter an earlier revolve about this axis named is its
-                                // (decision 9-p4b.1): a lug's root is the body's spigot.
-                                let shared = half.then(|| turned_diameters.iter().find(|d| same_axis(d.0, d.1, rv.origin, rv.dir) && (d.2 - typed).abs() <= 1e-9)).flatten();
-                                let n = match shared {
-                                    Some(d) => d.3.clone(),
-                                    None if half => {
-                                        new_diameters += 1;
-                                        let end = if new_diameters == 1 { "diameter".to_string() } else { format!("diameter_{new_diameters}") };
-                                        let n = add_param(&mut params, format!("{key}_{end}"), typed, "profile.size", Unit::Mm);
-                                        turned_diameters.push((rv.origin, rv.dir, typed, n.clone()));
-                                        n
-                                    }
-                                    None => add_param(&mut params, format!("{key}_{name}"), typed, "profile.size", Unit::Mm),
-                                };
-                                named.insert(name, n.clone());
-                                n
-                            }
-                        };
-                        sk.dimensions.push(Dimension { name: if half { format!("{n} / 2") } else { n }, kind, curve, to: None });
-                    }
-                } else if let Some(lp) = loops.first() {
+                let dir = [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)];
+                if let Some(lp) = loops.first()
+                    && !name_turned(&mut sk, lp, (at, dir), &key, snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir))
+                {
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
                         let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
-                        sk.dimensions.push(Dimension { name: n, kind, curve, to });
+                        sk.dimensions.push(Dimension { name: n, kind, curve, to, along: None });
                     }
                 }
                 prog.features.push(Feature {
@@ -2327,7 +2686,7 @@ fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>
     let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
-    let (t, searched) = match work {
+    let (mut t, searched) = match work {
         Some(work) => {
             let (t, off, used) = search::search(&part, &cands, body_name, work);
             (t, Some((off, used)))
@@ -2335,7 +2694,71 @@ fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>
         None => (assemble(&part, &cands, body_name), None),
     };
     drop(part);
+    cut_from(&mut t.program);
     (t, model, cands, searched)
+}
+
+/// A point of `plane` in the world: `None` where its offset is a parameter.
+fn world_of(plane: &program::Plane, q: profile::P2) -> Option<V3> {
+    match plane {
+        program::Plane::World { world, offset: Size::Number(o) } => {
+            let (n, x, y) = world.axes();
+            Some(geom::add(geom::scale(n, *o), geom::add(geom::scale(x, q[0]), geom::scale(y, q[1]))))
+        }
+        program::Plane::World { .. } => None,
+        program::Plane::Frame { origin, x_dir, y_dir } => Some(geom::add(*origin, geom::add(geom::scale(*x_dir, q[0]), geom::scale(*y_dir, q[1])))),
+    }
+}
+
+/// A revolve's sizes a later cut is drawn from are no parameters (decision 9-p4c.1): a radius one
+/// of the cut's arcs about the revolve's axis lies on, and a length whose line ends where the
+/// cut's sketch plane, square to the axis, lies. The cut stays where it was drawn when the size
+/// changes: golden end-cap-drain's L-grooves, drawn on its spigot, no longer reached the spigot
+/// 10% larger, and the chamfer on the edge they split lost it.
+fn cut_from(program: &mut Program) {
+    let mut names: Vec<String> = Vec::new();
+    for (k, f) in program.features.iter().enumerate() {
+        let Op::Revolve { sketch: rs, axis, .. } = &f.op else { continue };
+        let off = |p: V3| {
+            let q = geom::sub(p, axis.origin);
+            let t = geom::dot(q, axis.dir);
+            (geom::norm(geom::sub(q, geom::scale(axis.dir, t))), t)
+        };
+        // What the later cuts are drawn from: radii about the axis, and places along it.
+        let (mut radii, mut places) = (Vec::new(), Vec::new());
+        for g in &program.features[k + 1..] {
+            let Op::Extrude { sketch, operation: program::Operation::Cut, .. } = &g.op else { continue };
+            if let Some(o) = world_of(&sketch.plane, [0.0, 0.0])
+                && let (Some(x), Some(y)) = (world_of(&sketch.plane, [1.0, 0.0]), world_of(&sketch.plane, [0.0, 1.0]))
+                && geom::dot(geom::cross(geom::sub(x, o), geom::sub(y, o)), axis.dir).abs() > 1.0 - 1e-9
+            {
+                places.push(off(o).1);
+            }
+            for c in sketch.loops.iter().flatten() {
+                if let program::Curve::Arc { center, radius, .. } | program::Curve::Circle { center, radius } = c
+                    && let Some(w) = world_of(&sketch.plane, *center)
+                    && off(w).0 <= 1e-6
+                {
+                    radii.push(*radius);
+                }
+            }
+        }
+        let curves: Vec<&program::Curve> = rs.loops.iter().flatten().collect();
+        let value = |n: &str| program.parameters.iter().find(|p| p.name == n).map(|p| p.value);
+        for d in &rs.dimensions {
+            let Some(&n) = program::words(&d.name).first() else { continue };
+            let Some(v) = value(n) else { continue };
+            let on_radius = d.name.ends_with("/ 2") && radii.iter().any(|r| (r - v / 2.0).abs() <= 1e-4);
+            let at_place = d.kind == DimensionKind::Length
+                && curves.get(d.curve).is_some_and(|c| [c.start(), c.end()].iter().any(|&q| world_of(&rs.plane, q).is_some_and(|w| places.iter().any(|t| (t - off(w).1).abs() <= 1e-4))));
+            if (on_radius || at_place) && !names.iter().any(|m| m == n) {
+                names.push(n.to_string());
+            }
+        }
+    }
+    for n in names {
+        unname(program, &n);
+    }
 }
 
 #[cfg(test)]
@@ -2820,11 +3243,99 @@ mod tests {
         assert!(sizes[..3].iter().all(|s| s.1 == DimensionKind::Distance));
     }
 
+    /// (name, curve, value, along) of each size, the value to 0.001.
+    fn sized(sizes: &[TurnedSize]) -> Vec<(&str, usize, f64, Option<SketchAxis>)> {
+        sizes.iter().map(|s| (s.0.as_str(), s.2, (s.3 * 1e3).round() / 1e3, s.5.1)).collect()
+    }
+
     #[test]
-    fn a_turned_profile_with_slopes_is_left_to_auto_constrain() {
-        // A V pulley's half: bore 8, rim 50 with a sloped groove, hub 20, about the sketch's y.
+    fn a_v_pulleys_groove_is_named_by_its_depth_and_its_angle() {
+        // Golden v-pulley's half: bore 8, rim 50 with a 40° groove 34 across at the bottom, hub 20.
         let pulley = poly(&[[4.0, 0.0], [25.0, 0.0], [25.0, 2.0], [17.0, 4.912], [17.0, 9.088], [25.0, 12.0], [25.0, 14.0], [10.0, 14.0], [10.0, 22.0], [4.0, 22.0]]);
-        assert!(turned_sizes(&pulley, [0.0, 0.0], [0.0, 1.0]).is_none());
+        let sizes = turned_sizes(&pulley, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let x = Some(SketchAxis::XAxis);
+        // Both flanks share one angle from across the axis; the groove's flat (4.176) follows.
+        assert_eq!(sized(&sizes), vec![("diameter", 1, 50.0, None), ("diameter", 5, 50.0, None), ("diameter_2", 3, 34.0, None), ("diameter_3", 7, 20.0, None), ("diameter_4", 9, 8.0, None),
+                                       ("angle", 2, 20.0, x), ("angle", 4, 20.0, x), ("length", 9, 22.0, None), ("length_2", 1, 2.0, None), ("length_3", 5, 2.0, None), ("length_4", 7, 8.0, None)]);
+        assert!(sizes.iter().filter(|s| s.0 == "angle").all(|s| s.1 == DimensionKind::Angle && !s.4));
+        // The flanks' far ends move onto 20°, the bottom's ends 0.00024 mm along the axis.
+        let typed = turned_profile(&pulley, [0.0, 0.0], [0.0, 1.0]).unwrap().1;
+        let rise = |k: usize| typed.segs[k].end()[1] - typed.segs[k].start()[1];
+        assert!((rise(2) - 8.0 * 20f64.to_radians().tan()).abs() < 1e-9 && (rise(4) - 8.0 * 20f64.to_radians().tan()).abs() < 1e-9, "{typed:?}");
+        assert!(typed.segs.iter().zip(&pulley.segs).all(|(a, b)| (a.start()[0] - b.start()[0]).abs() < 1e-12 && (a.start()[1] - b.start()[1]).abs() < 3e-4));
+    }
+
+    #[test]
+    fn a_domed_knobs_dome_is_named_by_its_radius_and_its_top_follows() {
+        // Golden domed-knob: a 16 stem 6 long, a 30 grip 12 long, a dome of radius 20 centred on the axis.
+        let mut knob = poly(&[[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [15.0, 6.0], [15.0, 18.0], [0.0, 24.771243]]);
+        knob.segs[4] = Seg::Arc { c: [0.0, 4.771243], r: 20.0, a: [15.0, 18.0], b: [0.0, 24.771243], ccw: true };
+        let sizes = turned_sizes(&knob, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert_eq!(sized(&sizes), vec![("diameter", 3, 30.0, None), ("diameter_2", 1, 16.0, None), ("radius", 4, 20.0, None), ("length", 3, 12.0, None), ("length_2", 1, 6.0, None)]);
+        // An arc centred off the axis (a round left drawn) leaves the profile as it was.
+        knob.segs[4] = Seg::Arc { c: [5.0, 18.0], r: 10.0, a: [15.0, 18.0], b: [0.0, 24.771243], ccw: true };
+        assert!(turned_sizes(&knob, [0.0, 0.0], [0.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn a_funnels_mouth_is_a_diameter_at_a_point_and_its_cone_a_run_along_the_axis() {
+        // Golden funnel: a spout 12 across, 20 long, a 2 mm wall and a cone 30 long to a 60 mouth.
+        let funnel = poly(&[[4.0, 20.0], [4.0, 0.0], [6.0, 0.0], [6.0, 20.0], [30.0, 50.0], [28.0, 50.0]]);
+        let sizes = turned_sizes(&funnel, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert_eq!(sized(&sizes), vec![("diameter", 2, 12.0, None), ("diameter_2", 0, 8.0, None), ("length", 2, 20.0, None), ("length_2", 0, 20.0, None),
+                                       ("diameter_3", 3, 60.0, Some(SketchAxis::XAxis)), ("wall", 4, 2.0, None), ("length_3", 3, 30.0, Some(SketchAxis::YAxis))]);
+        // The mouth from the sketch's origin to the cone's end, halved; the cone from its start.
+        assert!(sizes[4].4 && sizes[4].5.0.is_none());
+        assert_eq!(sizes[6].5.0, Some(2));
+    }
+
+    #[test]
+    fn a_thin_walls_bore_is_left_and_the_wall_named() {
+        // Golden reducer-coupler's socket: a 60 mm tube 40 long with a 2.5 mm wall and a 45°
+        // chamfer inside its mouth. The 55 bore can't grow 10% in it; the wall is named instead.
+        let tube = poly(&[[27.5, 0.0], [30.0, 0.0], [30.0, 40.0], [28.5, 40.0], [27.5, 39.0]]);
+        let sizes = turned_sizes(&tube, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 55.0).abs() < 1e-9)), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.0.starts_with("wall") && (s.3 - 2.5).abs() < 1e-9), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_spigot_a_slope_joins_to_its_tube_is_left_and_the_walls_named() {
+        // Golden strainer's socket: a 54.6 spigot under a 60 tube, a 45° shoulder between them. The
+        // spigot 10% larger is past the tube, and the shoulder can't turn round. Each bore is named
+        // by its 2.5 mm wall to the line it faces, the spigot's too.
+        let p = poly(&[[27.5, 20.0], [27.5, 16.7], [24.8, 14.0], [24.8, 0.0], [27.3, 0.0], [27.3, 14.0], [30.0, 16.7], [30.0, 50.0], [27.5, 50.0], [27.5, 22.0],
+                       [18.0, 22.0], [18.0, 30.0], [16.0, 30.0], [16.0, 22.0], [1.75, 22.0], [1.75, 20.0]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 54.6).abs() < 1e-9)), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.0 == "wall" && s.2 == 2 && s.5.0 == Some(4) && (s.3 - 2.5).abs() < 1e-9), "{:?}", sized(&sizes));
+        // Nothing is held: every point's radius is named or follows.
+        assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_point_nothing_names_is_held_where_it_is() {
+        // Golden net-cup: the cup's inner side follows no size. Each of its points is held by its
+        // radius, so the 66 mm flange grown 10% doesn't drag the inner rim through the 1.6 mm wall.
+        let cup = poly(&[[30.0, 58.0], [33.0, 58.0], [33.0, 60.0], [28.660714025, 60.0], [27.281403636, 50.0], [21.488299563, 8.0], [20.605540973, 1.6],
+                         [4.0, 1.6], [4.0, 0.0], [22.0, 0.0], [23.103448496, 8.0], [28.896551803, 50.0]]);
+        let sizes = turned_sizes(&cup, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let held: Vec<(usize, f64)> = sizes.iter().filter(|s| s.0.parse::<f64>().is_ok()).map(|s| (s.2, s.3)).collect();
+        // The ends of curves 2 to 5 and 9 and 10: the inner rim and side, and the outer side.
+        assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 3, 4, 5, 9, 10], "{:?}", sized(&sizes));
+        assert!(held.iter().all(|h| sizes.iter().any(|s| s.2 == h.0 && s.5.1 == Some(SketchAxis::XAxis) && !s.4)));
+        assert!((held[0].1 - 28.660714025).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_slopes_run_waits_for_both_its_radii() {
+        // Golden net-cup's wall: two sloped sides of no round angle, whose radii nothing names. Naming
+        // their runs along the axis left auto-constrain their lengths, and a run 10% longer than its
+        // slope couldn't solve.
+        let cup = poly(&[[30.0, 58.0], [33.0, 58.0], [33.0, 60.0], [28.660714025, 60.0], [27.281403636, 50.0], [21.488299563, 8.0], [20.605540973, 1.6],
+                         [4.0, 1.6], [4.0, 0.0], [22.0, 0.0], [23.103448496, 8.0], [28.896551803, 50.0]]);
+        let sizes = turned_sizes(&cup, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().all(|s| s.5.1 != Some(SketchAxis::YAxis)), "{:?}", sized(&sizes));
     }
 
     #[test]
@@ -2849,6 +3360,27 @@ mod tests {
         assert!(p.parameters.is_empty());
         let Op::Sweep(sw) = &p.features[0].op else { panic!() };
         assert!(sw.sketch.dimensions.is_empty());
+        assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_revolves_sizes_a_later_cut_is_drawn_from_are_no_parameters() {
+        // A 20 mm rod 30 long about Y, and a cut drawn on its end (y 0) with an arc on its surface.
+        let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "rod",
+          "parameters": [{"name": "d", "value": 20}, {"name": "h", "value": 30}, {"name": "e", "value": 10}],
+          "features": [{"id": "Base", "kind": "revolve", "operation": "new", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]},
+            "sketch": {"plane": {"world": "XY", "offset": 0},
+                       "loops": [[{"line": [[0, 0], [10, 0]]}, {"line": [[10, 0], [10, 30]]}, {"line": [[10, 30], [0, 30]]}, {"line": [[0, 30], [0, 0]]}]],
+                       "dimensions": [{"name": "d / 2", "type": "distance", "curve": 1}, {"name": "h", "type": "length", "curve": 1}, {"name": "e", "type": "length", "curve": 2}]}},
+           {"id": "Groove", "kind": "extrude", "operation": "cut",
+            "sketch": {"plane": {"world": "XZ", "offset": 0},
+                       "loops": [[{"arc": {"center": [0, 0], "radius": 10, "start": [10, 0], "end": [0, -10], "ccw": false}}, {"line": [[0, -10], [0, -8]]},
+                                  {"arc": {"center": [0, 0], "radius": 8, "start": [0, -8], "end": [8, 0], "ccw": true}}, {"line": [[8, 0], [10, 0]]}]]},
+            "extent": {"distance": 2, "direction": "positive"}}]}"#;
+        let mut p = Program::from_json(json).unwrap();
+        cut_from(&mut p);
+        // The diameter its arc lies on and the length ending on its plane go; the cap's width stays.
+        assert_eq!(p.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e"]);
         assert_eq!(p.check(), Ok(()));
     }
 
