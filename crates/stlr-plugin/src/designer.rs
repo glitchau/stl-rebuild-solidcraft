@@ -83,6 +83,7 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
             "adds": lf.adds,
             "section_curves": lf.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>(),
         }),
+        Shape::Sweep(sw) => json!({"start": round3(sw.start), "direction": round3(sw.dir), "path_curves": sw.path.len(), "diameters_mm": sw.radii.iter().map(|r| r2(2.0 * r)).collect::<Vec<_>>()}),
         Shape::Shell(sh) => json!({
             "thickness_mm": r2(sh.thickness),
             "openings": sh.open.iter().map(|q| round3(*q)).collect::<Vec<_>>(),
