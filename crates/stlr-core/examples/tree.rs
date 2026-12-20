@@ -36,12 +36,12 @@ fn main() {
     let t0 = std::time::Instant::now();
     // STLR_SEARCH: the beam search's tree (T4 part 1) in place of `assemble`'s.
     let (tree, model, ncand) = if std::env::var("STLR_SEARCH").is_ok() {
-        let model = stlr_core::faces::faces_within(&mesh, budget);
         // STLR_SEARCH_WORK: the search's work budget (default `search::WORK`; 0: none).
         let work = std::env::var("STLR_SEARCH_WORK").ok().and_then(|w| w.parse().ok()).map_or(assemble::search::WORK, |w: u64| if w == 0 { u64::MAX } else { w });
-        let (tree, off, used) = assemble::search::search_tree(&mesh, tol, budget, work, "Part");
+        let (tree, model, cands, searched) = assemble::chosen_tree(&mesh, tol, budget, Some(work), "Part");
+        let (off, used) = searched.unwrap_or((f64::INFINITY, 0));
         eprintln!("search: {off:.4} off by its own points, {used} work");
-        (tree, model, 0)
+        (tree, model, cands.len())
     } else {
         assemble::tree(&mesh, tol, budget, "Part")
     };

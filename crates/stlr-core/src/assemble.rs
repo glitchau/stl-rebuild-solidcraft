@@ -2217,13 +2217,22 @@ pub fn tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) ->
 
 /// [`tree`], with the candidates it chose from.
 pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
+    let (t, model, cands, _) = chosen_tree(mesh, tol, budget, None, body_name);
+    (t, model, cands)
+}
+
+/// [`tree_and_candidates`], with the tree chosen by the beam search ([`search::search`]) within
+/// `work` when it is given, else by [`assemble`]; with the search's, how far off its tree is and
+/// the tester's work it took. The search starts from the same part: the threads pressed to their
+/// nominal cylinders first, so it neither fits their helices again nor misses them (decision 7-p2c.1).
+pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>, Option<(f64, u64)>) {
     // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they are cut
     // into, and each thread then follows as a feature on its cylinder.
     let threads = crate::thread::threads(mesh, tol);
     if threads.is_empty() {
-        return plain_tree(mesh, tol, budget, body_name);
+        return plain_tree(mesh, tol, budget, work, body_name);
     }
-    let (mut t, model, cands) = plain_tree(&crate::thread::nominal(mesh, &threads, tol), tol, budget, body_name);
+    let (mut t, model, cands, searched) = plain_tree(&crate::thread::nominal(mesh, &threads, tol), tol, budget, work, body_name);
     // A thread is cut into a body: none without one.
     let threads = if t.program.features.is_empty() { &[][..] } else { &threads[..] };
     for (k, th) in threads.iter().enumerate() {
@@ -2250,19 +2259,25 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
         });
         t.kinds.push((id, "thread"));
     }
-    (t, model, cands)
+    (t, model, cands, searched)
 }
 
-/// [`tree_and_candidates`] on a mesh with no threads left in it.
-fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>) {
+/// [`chosen_tree`] on a mesh with no threads left in it.
+fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>, Option<(f64, u64)>) {
     let model = crate::faces::faces_within(mesh, budget);
     let blends = crate::blends::blends(mesh, &model);
     let sharp = crate::sharp::sharp(&model, &blends, tol);
     let part = Part::new(mesh, &model, &sharp, &blends, tol);
     let cands = crate::recognise::candidates(&part, 6);
-    let t = assemble(&part, &cands, body_name);
+    let (t, searched) = match work {
+        Some(work) => {
+            let (t, off, used) = search::search(&part, &cands, body_name, work);
+            (t, Some((off, used)))
+        }
+        None => (assemble(&part, &cands, body_name), None),
+    };
     drop(part);
-    (t, model, cands)
+    (t, model, cands, searched)
 }
 
 #[cfg(test)]

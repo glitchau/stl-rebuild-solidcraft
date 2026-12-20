@@ -1,5 +1,6 @@
 //! The beam search (T4 part 1, #7; DESIGN.md §4.6, decision 7-p1.1): trees chosen by how well they
-//! fit, not by the faces they explain. `assemble` does not use it yet.
+//! fit, not by the faces they explain. The plugin's entries choose their tree by it, through
+//! `assemble::chosen_tree` (decision 7-p2c.1).
 //!
 //! The search starts where the greedy cover does: each of the bases that explain the most, alone
 //! and with each shell. At each step every tree in the beam is grown by one more proposal, of the
@@ -162,15 +163,12 @@ fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
     trees.clone_from_slice(&sorted);
 }
 
-/// [`search`] on `mesh`, from the face model up, as `assemble::tree_and_candidates` does:
-/// `budget` for the face model, `work` for the search.
+/// [`search`] on `mesh`, from the face model up, through [`super::chosen_tree`] (threads pressed
+/// first and added after): `budget` for the face model, `work` for the search.
 pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: u64, body_name: &str) -> (Tree, f64, u64) {
-    let model = crate::faces::faces_within(mesh, budget);
-    let blends = crate::blends::blends(mesh, &model);
-    let sharp = crate::sharp::sharp(&model, &blends, tol);
-    let part = Part::new(mesh, &model, &sharp, &blends, tol);
-    let cands = crate::recognise::candidates(&part, 6);
-    search(&part, &cands, body_name, work)
+    let (tree, _, _, searched) = super::chosen_tree(mesh, tol, budget, Some(work), body_name);
+    let (off, used) = searched.unwrap_or((f64::INFINITY, 0));
+    (tree, off, used)
 }
 
 #[cfg(test)]
