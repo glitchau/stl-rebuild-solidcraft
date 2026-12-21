@@ -376,6 +376,11 @@ impl Sketch {
                     if run.is_empty() {
                         run.push(at(*a));
                     }
+                    // A line SolidCraft would refuse as of no length, which ends the run, is left
+                    // out: it takes ends that close for one point anyway.
+                    if run.last().is_some_and(|p| too_short(*p, at(*b))) {
+                        continue;
+                    }
                     run.push(at(*b));
                 }
                 Seg::Arc { c, a, b, ccw, .. } => {
@@ -401,6 +406,12 @@ impl Sketch {
         let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
         Ok((self.id, dof, profiles))
     }
+}
+
+/// Whether a line between two points of a sketch is too short for SolidCraft: its ends are nearer
+/// than the distance at which it makes them one point (0.67.1: 1e-6 mm).
+fn too_short(a: P2, b: P2) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6
 }
 
 fn round9(v: f64) -> f64 {
@@ -1217,5 +1228,12 @@ mod tests {
         assert_eq!(param_name("(0.98, 0.00, 0.17)_pocket_1_depth"), "p_0_98_0_00_0_17_pocket_1_depth");
         assert_eq!(param_name("pocket_1_depth"), "pocket_1_depth");
         assert_eq!(param_name("Side pocket 2"), "Side_pocket_2");
+    }
+
+    #[test]
+    fn a_line_between_one_point_and_itself_is_too_short() {
+        assert!(super::too_short([12.5, 3.0], [12.5, 3.0]));
+        assert!(super::too_short([12.5, 3.0], [12.5, 3.0000005]));
+        assert!(!super::too_short([12.5, 3.0], [12.5, 3.00001]));
     }
 }
