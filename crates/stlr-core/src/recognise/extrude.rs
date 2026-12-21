@@ -475,7 +475,13 @@ pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
                 continue;
             }
             seen.push(walls.clone());
-            let frame = Frame::along(d);
+            // One way round for a direction and its opposite, as `directions` has them: the cover
+            // keeps the walls' spans by the direction, and took a window opposite another for one
+            // it couldn't explain. Square to the axis exactly where it is within the wall angle.
+            let lean = geom::dot(d, axis);
+            let square = if lean.abs() <= super::WALL_SIN { geom::unit(geom::sub(d, geom::scale(axis, lean))).unwrap_or(d) } else { d };
+            let k = (0..3).max_by(|&a, &b| square[a].abs().total_cmp(&square[b].abs())).unwrap_or(0);
+            let frame = Frame::along(if square[k] < 0.0 { geom::scale(square, -1.0) } else { square });
             let e = frame.normal;
             let (lo, hi) = walls.iter().map(|&w| part.sharp_span(w, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
             let Some((rs, _, lean)) = runs(part, &frame, l, &|_| true, &|_| 0.0, hi, hi) else { continue };
