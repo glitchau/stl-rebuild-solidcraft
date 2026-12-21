@@ -1183,7 +1183,7 @@ pub fn round_len(v: f64) -> f64 {
 }
 
 /// What tells one mesh from another: its counts and first vertex.
-type MeshKey = (usize, usize, [u64; 3]);
+pub type MeshKey = (usize, usize, [u64; 3]);
 
 thread_local! {
     /// The STL's search tree, kept for the run: one run checks many builds of the same STL, and
@@ -1267,7 +1267,7 @@ thread_local! {
     static BLEND_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-fn mesh_key(mesh: &Mesh) -> MeshKey {
+pub fn mesh_key(mesh: &Mesh) -> MeshKey {
     let first = mesh.vertices.first().copied().unwrap_or([0.0; 3]).map(f64::to_bits);
     (mesh.vertices.len(), mesh.triangles.len(), first)
 }

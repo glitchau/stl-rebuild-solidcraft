@@ -145,6 +145,29 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
     run(params, &source, Some(program))
 }
 
+/// The tree and the face model read from a mesh at a tolerance, for a body's name.
+type Read = std::rc::Rc<(assemble::Tree, stlr_core::faces::FaceModel)>;
+/// What a [`Read`] was read from: the mesh, the tolerance and the body's name.
+type ReadKey = (rebuild::MeshKey, u64, String);
+
+thread_local! {
+    /// The last mesh's reading, kept for the run: when the designer tree beats the routes it is
+    /// made again, and reading it was most of a big part's time (decision 77-p2.2).
+    static READ: std::cell::RefCell<Option<(ReadKey, Read)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The tree chosen for `mesh`, read once per run.
+fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) -> Read {
+    let key = (rebuild::mesh_key(mesh), tolerance.to_bits(), body_name.to_string());
+    if let Some(kept) = READ.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, r)| r.clone())) {
+        return kept;
+    }
+    let (tree, model, _, _) = assemble::chosen_tree(mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), body_name);
+    let read = std::rc::Rc::new((tree, model));
+    READ.with(|c| *c.borrow_mut() = Some((key, read.clone())));
+    read
+}
+
 fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value, PluginError> {
     let file = match source {
         Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
@@ -175,7 +198,8 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     }
     let tolerance = settings.tolerance;
     host::progress(0.05, "Finding the faces and the features");
-    let (tree, model, _, _) = assemble::chosen_tree(&mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), &settings.body_name);
+    let read = read_once(&mesh, tolerance, &settings.body_name);
+    let (tree, model) = (&read.0, &read.1);
     let mut notes: Vec<String> = Vec::new();
     if !model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
