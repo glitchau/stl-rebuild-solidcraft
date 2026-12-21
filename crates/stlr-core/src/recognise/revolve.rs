@@ -273,7 +273,13 @@ fn branch_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             eprintln!("branch revolve about {o:?} {d:?} from {root:.3}: {} pieces, solid reading {}", half.iter().map(|l| l.segs.len()).sum::<usize>(), solid.is_some());
         }
         let tube = revolve_of(part, o, d, &half).map(|c| (c, None));
-        let solid = solid.and_then(|(lp, _)| revolve_of(part, o, d, &[lp])).map(|c| (c, opening));
+        // The grooves round it are cut after the shell (decision 9-p2e.1): drawn in the solid, the
+        // shell's inside bulged in behind each.
+        let solid = solid.and_then(|(lp, _)| {
+            let (plain, grooves) = without_grooves(&lp);
+            out.extend(grooves.iter().filter_map(|g| groove_cut(part, o, d, g)));
+            revolve_shape(part, o, d, &[plain], !grooves.is_empty())
+        }).map(|c| (c, opening));
         for (mut c, opening) in tube.into_iter().chain(solid) {
             if let Shape::Revolve(r) = &mut c.shape {
                 r.branch = true;
@@ -387,10 +393,85 @@ fn solid_branch(half: &[Loop], root: f64) -> Option<(Loop, [f64; 2])> {
     None
 }
 
+/// A half profile without the square grooves in its outer walls, and each groove's section: its
+/// floor's radius, the wall's and its two heights. A groove is a line in across the axis, its floor
+/// along it, and a line out again to the wall it left.
+fn without_grooves(lp: &Loop) -> (Loop, Vec<[f64; 4]>) {
+    const EPS: f64 = 1e-3;
+    let across = |s: &Seg| matches!(s, Seg::Line { a, b } if (a[1] - b[1]).abs() <= EPS && (a[0] - b[0]).abs() > EPS);
+    let along = |s: &Seg| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= EPS && (a[1] - b[1]).abs() > EPS);
+    let mut segs = lp.segs.clone();
+    let mut grooves = Vec::new();
+    let mut k = 0;
+    while k < segs.len() && segs.len() >= 8 {
+        let n = segs.len();
+        let at = |j: usize| &segs[(k + j) % n];
+        let (before, into, floor, out_of, after) = (at(0), at(1), at(2), at(3), at(4));
+        let (wall, r) = (before.end()[0], floor.start()[0]);
+        let is = along(before) && across(into) && along(floor) && across(out_of) && along(after) && r < wall - EPS && r > EPS && (after.start()[0] - wall).abs() <= EPS
+            // The wall goes on the same way past the groove.
+            && (before.end()[1] - before.start()[1]) * (after.end()[1] - after.start()[1]) > 0.0;
+        if !is {
+            k += 1;
+            continue;
+        }
+        grooves.push([r, wall, floor.start()[1], floor.end()[1]]);
+        let joined = Seg::Line { a: before.start(), b: after.end() };
+        let gone: Vec<usize> = (0..5).map(|j| (k + j) % n).collect();
+        let first = gone[0];
+        segs[first] = joined;
+        let mut rest: Vec<usize> = gone[1..].to_vec();
+        rest.sort_unstable_by(|a, b| b.cmp(a));
+        for j in rest {
+            segs.remove(j);
+        }
+        k = 0;
+    }
+    (Loop { segs }, grooves)
+}
+
+/// The cut of a groove round the axis through `o` along `d`, `[floor radius, wall radius, height,
+/// height]`: from its floor out past the wall.
+fn groove_cut(part: &Part, o: V3, d: V3, &[r, wall, h0, h1]: &[f64; 4]) -> Option<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let (lo, hi) = (h0.min(h1), h0.max(h1));
+    // The floor and the two sides.
+    let faces: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| part.verts.get(f as usize).is_some_and(|vs| {
+        let rh = |p: &V3| {
+            let w = geom::sub(*p, o);
+            let h = geom::dot(w, d);
+            (geom::norm(geom::sub(w, geom::scale(d, h))), h)
+        };
+        let all = |on: &dyn Fn(f64, f64) -> bool| !vs.is_empty() && vs.iter().all(|p| { let (x, h) = rh(p); on(x, h) });
+        let within = |x: f64, h: f64| x > r - tol && x < wall + tol && h > lo - tol && h < hi + tol;
+        all(&|x, h| within(x, h) && (x - r).abs() <= tol) || all(&|x, h| within(x, h) && (h - lo).abs() <= tol) || all(&|x, h| within(x, h) && (h - hi).abs() <= tol)
+    })).collect();
+    if faces.is_empty() {
+        return None;
+    }
+    let out = 2.0 * wall - r;
+    let rect = [[r, lo], [out, lo], [out, hi], [r, hi]];
+    let lp = Loop { segs: (0..4).map(|k| Seg::Line { a: rect[k], b: rect[(k + 1) % 4] }).collect() };
+    let mut c = revolve_shape(part, o, d, &[lp], true)?;
+    if let Shape::Revolve(s) = &mut c.shape {
+        s.adds = false;
+        s.branch = true;
+    }
+    c.kind = Kind::Pocket;
+    c.faces = faces;
+    Some(c)
+}
+
 /// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
 /// `d`), with its corner rounds and square chamfers left to Fillet and Chamfer features, and the
 /// faces it makes. `None` for a plain disc or tube, or where it makes no face.
 fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
+    revolve_shape(part, o, d, half, false)
+}
+
+/// [`revolve_of`], a plain disc or tube too when `plain`: a branch whose groove is cut later, and
+/// the groove.
+fn revolve_shape(part: &Part, o: V3, d: V3, half: &[Loop], plain: bool) -> Option<Candidate> {
     // Sharp: corner rounds and square chamfers out, for Fillet and Chamfer features, but only
     // where the round or chamfer is a blend (one the blend finder doesn't take is a face of
     // the shape, which a Fillet or Chamfer feature would not bring back: it stays drawn).
@@ -420,7 +501,7 @@ fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
         })
         .collect();
     // A plain disc or tube is an extrude's.
-    if sharp.iter().all(|lp| lp.segs.len() <= 4) {
+    if !plain && sharp.iter().all(|lp| lp.segs.len() <= 4) {
         return None;
     }
     // The faces it makes: those that turn all the way round and lie on the sharp profile (a
@@ -853,6 +934,37 @@ mod tests {
             assert!(solid.signed_area() > 0.0);
             assert!((solid.area() - (tube_branch().area() + 22.5 * 90.0)).abs() < 1e-6, "{}", solid.area());
         }
+    }
+
+    fn closed(pts: &[[f64; 2]]) -> Loop {
+        Loop { segs: (0..pts.len()).map(|i| line(pts[i], pts[(i + 1) % pts.len()])).collect() }
+    }
+
+    #[test]
+    fn a_solid_branchs_grooves_are_taken_out_of_its_profile() {
+        // A solid branch 40 mm across and 60 long with two square grooves, 36 across, in its wall.
+        let pts = [[0.0, 0.0], [20.0, 0.0], [20.0, 40.0], [18.0, 40.0], [18.0, 43.0], [20.0, 43.0], [20.0, 50.0], [18.0, 50.0], [18.0, 53.0], [20.0, 53.0], [20.0, 60.0], [0.0, 60.0]];
+        // Whichever corner the profile starts at, and either way round.
+        for start in 0..pts.len() {
+            let turned: Vec<[f64; 2]> = (0..pts.len()).map(|i| pts[(start + i) % pts.len()]).collect();
+            for lp in [closed(&turned), closed(&turned).reversed()] {
+                let (plain, mut grooves) = without_grooves(&lp);
+                assert_eq!(plain.segs.len(), 4, "from corner {start}");
+                assert!((plain.area() - 1200.0).abs() < 1e-9);
+                for g in &mut grooves {
+                    if g[2] > g[3] {
+                        g.swap(2, 3);
+                    }
+                }
+                grooves.sort_by(|a, b| a[2].total_cmp(&b[2]));
+                assert_eq!(grooves, vec![[18.0, 20.0, 40.0, 43.0], [18.0, 20.0, 50.0, 53.0]], "from corner {start}");
+            }
+        }
+        // A step is no groove, nor is a groove down to another wall.
+        let step = closed(&[[0.0, 0.0], [20.0, 0.0], [20.0, 40.0], [18.0, 40.0], [18.0, 60.0], [16.0, 60.0], [16.0, 70.0], [0.0, 70.0]]);
+        assert!(without_grooves(&step).1.is_empty());
+        let uneven = closed(&[[0.0, 0.0], [20.0, 0.0], [20.0, 40.0], [18.0, 40.0], [18.0, 43.0], [21.0, 43.0], [21.0, 60.0], [0.0, 60.0]]);
+        assert!(without_grooves(&uneven).1.is_empty());
     }
 
     #[test]
