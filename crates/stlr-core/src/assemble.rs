@@ -1076,7 +1076,7 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     // - a line across from a known radius (a wall): a thin one, less than a fifth of its outer
     //   radius, one that meets a bore first, then the thinnest (golden end-cap-drain's 2.5 mm tube
     //   wall, not the 21.3 mm floor beside it, which 10% longer went through the wall);
-    // - else the point's own diameter, largest first;
+    // - else the point's own diameter, largest first, but not a chamfer's end;
     // - else a slope's run along the axis, from the end of the curve before it to its own end, when
     //   both its ends' radii are set, or one is and the slope is at a round angle, which then sets
     //   the other (golden strainer's 45° shoulder to its spigot). Not otherwise: auto-constrain
@@ -1095,7 +1095,22 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             settle(&mut uf, &mut pts, &mut out);
             continue;
         }
-        let mut open: Vec<usize> = (0..n).filter(|&p| rt(pts[p]).0 > 1e-6 && round(2.0 * rt(pts[p]).0) && !same(&mut uf, p, axis) && !on_bore.contains(&p)).collect();
+        let run = |pts: &[profile::P2], i: usize| (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs();
+        let at_angle = |pts: &[profile::P2], i: usize| {
+            let deg = slope(pts, i).0;
+            let whole = (deg * 2.0).round() / 2.0;
+            (deg - whole).abs() <= 0.01 && whole >= 0.5
+        };
+        // A chamfer's end: a slope at a round angle joins it to a set radius less than a fifth away.
+        // The slope's run then sets it, below: golden end-cap-drain's 62 mm chamfer top, 10% larger,
+        // was past the 66 mm flange it is cut from.
+        let chamfered = |uf: &mut Vec<usize>, p: usize| {
+            [(p, next(p)), ((p + n - 1) % n, (p + n - 1) % n)].into_iter().any(|(i, q)| {
+                let (rp, rq) = (rt(pts[p]).0, rt(pts[q]).0);
+                kinds[i] == Piece::Slope && at_angle(&pts, i) && round(run(&pts, i)) && !same(uf, n + i, n + next(i)) && same(uf, q, axis) && (rp - rq).abs() < 0.2 * rp.max(rq)
+            })
+        };
+        let mut open: Vec<usize> = (0..n).filter(|&p| rt(pts[p]).0 > 1e-6 && round(2.0 * rt(pts[p]).0) && !same(&mut uf, p, axis) && !on_bore.contains(&p) && !chamfered(&mut uf, p)).collect();
         open.sort_by(|&p, &q| rt(pts[q]).0.total_cmp(&rt(pts[p]).0));
         if let Some(&p) = open.first() {
             tie(&mut uf, p, axis);
@@ -1105,12 +1120,6 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             settle(&mut uf, &mut pts, &mut out);
             continue;
         }
-        let run = |pts: &[profile::P2], i: usize| (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs();
-        let at_angle = |pts: &[profile::P2], i: usize| {
-            let deg = slope(pts, i).0;
-            let whole = (deg * 2.0).round() / 2.0;
-            (deg - whole).abs() <= 0.01 && whole >= 0.5
-        };
         let Some(i) = (0..n).find(|&i| {
             let (ra, rb) = (same(&mut uf, i, axis), same(&mut uf, next(i), axis));
             kinds[i] == Piece::Slope && round(run(&pts, i)) && !same(&mut uf, n + i, n + next(i)) && ((ra && rb) || ((ra || rb) && at_angle(&pts, i)))
@@ -3309,6 +3318,22 @@ mod tests {
         let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
         assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 54.6).abs() < 1e-9)), "{:?}", sized(&sizes));
         assert!(sizes.iter().any(|s| s.0 == "wall" && s.2 == 2 && s.5.0 == Some(4) && (s.3 - 2.5).abs() < 1e-9), "{:?}", sized(&sizes));
+        // Nothing is held: every point's radius is named or follows.
+        assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_chamfers_end_follows_the_flange_it_is_cut_from() {
+        // Golden end-cap-drain: a 66 mm flange whose top edge has a 2 mm 45° chamfer up to 62 mm, and
+        // a barbed 12 mm spout above it. The 62 named, 10% larger it was past the flange. The
+        // chamfer's run and its angle set it instead.
+        let cap = poly(&[[3.5, 20.0], [24.8, 20.0], [24.8, 0.0], [27.3, 0.0], [27.3, 14.0], [33.0, 14.0], [33.0, 20.0], [33.0, 21.0], [31.0, 23.0], [6.0, 23.0], [6.0, 30.0],
+                         [7.5, 30.0], [6.0, 36.0], [7.5, 36.0], [6.0, 42.0], [6.0, 45.0], [3.5, 45.0]]);
+        let sizes = turned_sizes(&cap, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().any(|s| s.4 && (s.3 - 66.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 62.0).abs() < 1e-9)), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 7 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.2 == 7 && s.5.1 == Some(SketchAxis::YAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
         // Nothing is held: every point's radius is named or follows.
         assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
     }
