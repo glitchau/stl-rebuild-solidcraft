@@ -1026,11 +1026,13 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let Some(p) = cut(i).filter(|_| !taken(i)) else { continue };
                 let others: Vec<(usize, &crate::recognise::Prism)> = order.iter().filter(|&&j| j != i && !taken(j)).filter_map(|&j| cut(j).map(|q| (j, q))).collect();
                 // A cut is the same either way round: the other may be the seed turned, or the
-                // seed turned and seen from its other side (the region fit picks a side, decision 241).
+                // seed turned and seen from its other side (the region fit picks a side, decision 241),
+                // or drawn on its own plane and seen from behind (a window opposite the seed,
+                // decision 9-p3c.1).
                 let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
                 let turn = |j: usize, o: V3, d: V3| {
                     let q = others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q)?;
-                    turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps))
+                    turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps)).or_else(|| turn_between(p, &from_behind(q), o, d, eps))
                 };
                 // Three or more: two cuts are drawn in one sketch where they can be (decision 189).
                 if let Some((members, axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
@@ -1926,6 +1928,12 @@ fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
         taper: p.taper,
         draft: p.draft.clone(),
     }
+}
+
+/// Prism `p` on the same sketch plane with its frame's normal turned round: the same solid, drawn
+/// and cut from the same side.
+fn from_behind(p: &crate::recognise::Prism) -> crate::recognise::Prism {
+    crate::recognise::Prism { sketch: -p.sketch, to: p.to.map(|t| -t), towards: -p.towards, ..flipped(p) }
 }
 
 /// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through

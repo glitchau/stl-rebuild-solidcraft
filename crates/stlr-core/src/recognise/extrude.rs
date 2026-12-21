@@ -416,6 +416,101 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
     })
 }
 
+/// Cuts through a curved wall (decision 9-p3c.1): a window in a turned body's wall. An inner loop
+/// of convex runs on a cylinder or cone, whose walls are planes that all contain one direction
+/// `d` and that make an inner loop on another face too (the wall's other side), is a cut along
+/// `d`. Its walls have no cap square to `d`, so [`along`] never sees it, and `d` is no plane's
+/// normal or cylinder's axis, so it is not among the directions. The sketch is on a plane square
+/// to `d` where the walls reach furthest out, and the cut goes in to a little past where they
+/// end.
+pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let mut out = Vec::new();
+    let mut seen: Vec<Vec<u32>> = Vec::new();
+    for c in 0..part.model.faces.len() as u32 {
+        if !part.sharp.kept(c) {
+            continue;
+        }
+        let (o, axis) = match part.surface(c) {
+            Some(crate::surface::Surface::Cylinder { origin, axis, .. }) => (*origin, *axis),
+            Some(crate::surface::Surface::Cone { apex, axis, .. }) => (*apex, *axis),
+            _ => continue,
+        };
+        let Some(loops) = part.sharp.loops.get(c as usize) else { continue };
+        // Any loop: a curved face's loops are not told apart as outer and inner reliably (a
+        // tube's wall has two rims), and a rim's walls are caps, which no direction lies in.
+        for l in loops.iter().filter(|l| l.edges.iter().all(|e| e.kind == EdgeKind::Convex)) {
+            let mut walls: Vec<u32> = l.edges.iter().map(|e| e.other).collect();
+            walls.sort_unstable();
+            walls.dedup();
+            if walls.len() < 3 || seen.contains(&walls) || walls.iter().any(|&w| w == u32::MAX || !part.sharp.kept(w)) {
+                continue;
+            }
+            // The walls' normals: all planes, all square to one direction.
+            let normals: Option<Vec<V3>> = walls.iter().map(|&w| match part.surface(w) {
+                Some(crate::surface::Surface::Plane { normal, .. }) => Some(*normal),
+                _ => None,
+            }).collect();
+            let Some(normals) = normals else { continue };
+            let Some(d) = normals.iter().flat_map(|a| normals.iter().map(move |b| geom::cross(*a, *b))).filter(|x| geom::norm(*x) > 0.1).find_map(geom::unit) else { continue };
+            if normals.iter().any(|n| geom::dot(*n, d).abs() > super::WALL_SIN) {
+                continue;
+            }
+            // Out of the curved face: away from its axis at the loop.
+            let pts: Vec<V3> = l.edges.iter().flat_map(|e| e.points.iter().copied()).collect();
+            let mid = geom::scale(pts.iter().fold([0.0; 3], |s, p| geom::add(s, *p)), 1.0 / pts.len().max(1) as f64);
+            let w = geom::sub(mid, o);
+            let radial = geom::sub(w, geom::scale(axis, geom::dot(w, axis)));
+            let d = if geom::dot(d, radial) < 0.0 { geom::scale(d, -1.0) } else { d };
+            // Through the wall: the same walls round a hole in another face.
+            let through = (0..part.model.faces.len() as u32).any(|g| {
+                g != c && part.sharp.loops.get(g as usize).is_some_and(|ls| ls.iter().any(|x| {
+                    let mut o: Vec<u32> = x.edges.iter().map(|e| e.other).collect();
+                    o.sort_unstable();
+                    o.dedup();
+                    o == walls
+                }))
+            });
+            if !through {
+                continue;
+            }
+            seen.push(walls.clone());
+            // One way round for a direction and its opposite, as `directions` has them: the cover
+            // keeps the walls' spans by the direction, and took a window opposite another for one
+            // it couldn't explain. Square to the axis exactly where it is within the wall angle.
+            let lean = geom::dot(d, axis);
+            let square = if lean.abs() <= super::WALL_SIN { geom::unit(geom::sub(d, geom::scale(axis, lean))).unwrap_or(d) } else { d };
+            let k = (0..3).max_by(|&a, &b| square[a].abs().total_cmp(&square[b].abs())).unwrap_or(0);
+            let frame = Frame::along(if square[k] < 0.0 { geom::scale(square, -1.0) } else { square });
+            let e = frame.normal;
+            let (lo, hi) = walls.iter().map(|&w| part.sharp_span(w, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (x, y)| (a.min(x), b.max(y)));
+            let Some((rs, _, lean)) = runs(part, &frame, l, &|_| true, &|_| 0.0, hi, hi) else { continue };
+            if lean > 0.0 {
+                continue;
+            }
+            let Some(profile) = trace_loop(&rs, tol, reach(part)) else { continue };
+            // The sketch on the plane where the walls reach furthest out; the cut along -e, to a
+            // little past their inner end.
+            let (sketch, inward) = if geom::dot(e, d) > 0.0 { (hi, -1.0) } else { (lo, 1.0) };
+            let end = if inward < 0.0 { lo } else { hi };
+            let spans: Vec<WallSpan> = walls.iter().map(|&w| {
+                let (a, b) = part.sharp_span(w, e);
+                WallSpan { face: w, dir: e, lo: a, hi: b }
+            }).collect();
+            out.push(Candidate {
+                kind: Kind::Through,
+                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * 0.5 * past(part)), towards: inward, adds: false, face_point: None, taper: 0.0, draft: None }),
+                faces: Vec::new(),
+                walls: spans,
+                needs: Vec::new(),
+                short: Vec::new(),
+                confidence: 1.0,
+            });
+        }
+    }
+    out
+}
+
 /// A convex prism read from its walls (T6, decision 9-p5c.1): the planar walls along `d` that the
 /// whole part lies behind, as a hex nut's six flats are, cut each other into a convex polygon,
 /// extruded over the walls' span. Its caps need not show that outline: a nut's corners chamfered
@@ -584,5 +679,80 @@ mod walled_tests {
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
+    }
+
+    /// A tube about Z, 40 across, 2 mm thick and 30 high, with four windows through its wall at
+    /// z 10 to 20, one on each side: 8 wide, their sides square to the wall's middle there.
+    fn windowed_tube() -> crate::mesh::Mesh {
+        let (ro, ri, half) = (20.0f64, 18.0f64, 4.0f64);
+        // Each quarter's columns, from the middle of one window's left side: 6 across the window,
+        // 18 to the next. The bore's stand behind the outside's, so the window's sides are flat.
+        let column = |j: usize, r: f64| {
+            let (q, k) = ((j / 24) as f64, j % 24);
+            let edge = (half / r).asin();
+            let a = if k <= 6 { ((k as f64 / 3.0 - 1.0) * half / r).asin() } else { edge + (std::f64::consts::FRAC_PI_2 - 2.0 * edge) * (k - 6) as f64 / 18.0 };
+            q * std::f64::consts::FRAC_PI_2 + a + 0.3
+        };
+        let at = |j: usize, i: usize, r: f64| {
+            let a = column(j % 96, r);
+            [r * a.cos(), r * a.sin(), 10.0 * i as f64 / 3.0]
+        };
+        let open = |j: usize, i: usize| j % 24 < 6 && (3..6).contains(&i);
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for j in 0..96 {
+            for i in 0..9 {
+                if !open(j, i) {
+                    quad(at(j, i, ro), at(j + 1, i, ro), at(j + 1, i + 1, ro), at(j, i + 1, ro));
+                    quad(at(j, i, ri), at(j, i + 1, ri), at(j + 1, i + 1, ri), at(j + 1, i, ri));
+                }
+            }
+            quad(at(j, 0, ri), at(j + 1, 0, ri), at(j + 1, 0, ro), at(j, 0, ro));
+            quad(at(j, 9, ro), at(j + 1, 9, ro), at(j + 1, 9, ri), at(j, 9, ri));
+            if j % 24 < 6 {
+                // The window's sill and head.
+                quad(at(j, 3, ro), at(j + 1, 3, ro), at(j + 1, 3, ri), at(j, 3, ri));
+                quad(at(j, 6, ri), at(j + 1, 6, ri), at(j + 1, 6, ro), at(j, 6, ro));
+            }
+            for i in 3..6 {
+                // Its two sides.
+                if j % 24 == 0 {
+                    quad(at(j, i, ro), at(j, i, ri), at(j, i + 1, ri), at(j, i + 1, ro));
+                }
+                if j % 24 == 6 {
+                    quad(at(j, i, ri), at(j, i, ro), at(j, i + 1, ro), at(j, i + 1, ri));
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn windows_round_a_tube_are_one_cut_and_a_pattern() {
+        let mesh = windowed_tube();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Tube");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // Two pairs, each window opposite another: both of a pair share one direction.
+        let cuts = wall_cuts(&part);
+        assert_eq!(cuts.len(), 4);
+        let dirs: Vec<V3> = cuts.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { Some(p.frame.normal) } else { None }).collect();
+        assert_eq!(dirs.iter().filter(|d| geom::dot(**d, dirs[0]) > 0.999).count(), 2, "{dirs:?}");
+        assert!(dirs.iter().all(|d| d[2].abs() < 1e-12), "square to the axis: {dirs:?}");
+        // The tree: the tube's outside, one window, four of it round the axis, and the bore.
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        let pattern = tree.program.features.iter().find_map(|f| match &f.op {
+            crate::program::Op::Pattern(c) => match &c.pattern {
+                crate::program::Pattern::Circular { count, .. } => Some(*count),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(pattern, Some(4), "{kinds:?}");
+        assert_eq!(kinds, ["extrude", "cut", "pattern", "hole"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 }
