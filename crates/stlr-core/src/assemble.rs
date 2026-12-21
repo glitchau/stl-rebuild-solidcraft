@@ -2771,6 +2771,13 @@ fn world_of(plane: &program::Plane, q: profile::P2) -> Option<V3> {
     }
 }
 
+/// `plane` with its offset as a number: a parameter's by its value.
+fn numbered(parameters: &[Parameter], plane: &program::Plane) -> program::Plane {
+    let program::Plane::World { world, offset: Size::Expr(e) } = plane else { return plane.clone() };
+    let values: HashMap<&str, f64> = parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    crate::evaluate::expression(e, &values).map_or_else(|_| plane.clone(), |v| program::Plane::World { world: *world, offset: Size::Number(v) })
+}
+
 /// A revolve's sizes a later cut is drawn from are no parameters (decision 9-p4c.1): a radius one
 /// of the cut's arcs about the revolve's axis lies on, and a length whose line ends where the
 /// cut's sketch plane, square to the axis, lies. The cut stays where it was drawn when the size
@@ -2789,15 +2796,17 @@ fn cut_from(program: &mut Program) {
         let (mut radii, mut places) = (Vec::new(), Vec::new());
         for g in &program.features[k + 1..] {
             let Op::Extrude { sketch, operation: program::Operation::Cut, .. } = &g.op else { continue };
-            if let Some(o) = world_of(&sketch.plane, [0.0, 0.0])
-                && let (Some(x), Some(y)) = (world_of(&sketch.plane, [1.0, 0.0]), world_of(&sketch.plane, [0.0, 1.0]))
+            // Where the cut is drawn, its plane's offset by its value when it is a parameter.
+            let plane = &numbered(&program.parameters, &sketch.plane);
+            if let Some(o) = world_of(plane, [0.0, 0.0])
+                && let (Some(x), Some(y)) = (world_of(plane, [1.0, 0.0]), world_of(plane, [0.0, 1.0]))
                 && geom::dot(geom::cross(geom::sub(x, o), geom::sub(y, o)), axis.dir).abs() > 1.0 - 1e-9
             {
                 places.push(off(o).1);
             }
             for c in sketch.loops.iter().flatten() {
                 if let program::Curve::Arc { center, radius, .. } | program::Curve::Circle { center, radius } = c
-                    && let Some(w) = world_of(&sketch.plane, *center)
+                    && let Some(w) = world_of(plane, *center)
                     && off(w).0 <= 1e-6
                 {
                     radii.push(*radius);
@@ -3488,6 +3497,10 @@ mod tests {
         // The diameter its arc lies on and the length ending on its plane go; the cap's width stays.
         assert_eq!(p.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e"]);
         assert_eq!(p.check(), Ok(()));
+        // The same where the cut's plane is at a parameter: here one of no length.
+        let mut at = Program::from_json(&json.replace(r#"{"world": "XZ", "offset": 0}"#, r#"{"world": "XZ", "offset": "z"}"#).replace(r#"{"name": "e", "value": 10}"#, r#"{"name": "e", "value": 10}, {"name": "z", "value": 0}"#)).unwrap();
+        cut_from(&mut at);
+        assert_eq!(at.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e", "z"]);
     }
 
     #[test]
