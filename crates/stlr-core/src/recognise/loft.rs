@@ -3,7 +3,7 @@
 //! faces that are not caps of the direction, connected through the mesh's edges; its two open
 //! ends are the sections, each read as lines, arcs or a circle.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::geom::{self, V3};
 use crate::profile::Loop;
@@ -73,8 +73,11 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     for f in (0..n as u32).filter(|&f| side[f as usize]) {
         rings.entry(root(&mut parent, f)).or_default().push(f);
     }
+    // By their first face: a map's own order changes from run to run.
+    let mut rings: Vec<Vec<u32>> = rings.into_values().collect();
+    rings.sort_unstable();
     let mut out = Vec::new();
-    for ring in rings.into_values() {
+    for ring in rings {
         // The faces it explains: those the sharp model keeps.
         let faces: Vec<u32> = ring.iter().copied().filter(|&f| part.sharp.kept(f)).collect();
         // A cylinder across `d` and no wider than the ring is long, such as a hole or a round
@@ -94,7 +97,7 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         }
         let root_f = root(&mut parent, ring[0]);
         // The ring's open ends: edges of its triangles used once, chained the way they run.
-        let mut next: HashMap<u32, u32> = HashMap::new();
+        let mut next: BTreeMap<u32, u32> = BTreeMap::new();
         for uses in edges.values() {
             if let [(f, a, b)] = uses.as_slice()
                 && root(&mut parent, *f) == root_f
@@ -111,7 +114,8 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
 }
 
 /// The closed chains of `next` (each vertex to the one after it), or `None` where one doesn't close.
-fn chains(mut next: HashMap<u32, u32>) -> Option<Vec<Vec<u32>>> {
+/// Each starts at its lowest vertex, so one mesh always gives one sketch.
+fn chains(mut next: BTreeMap<u32, u32>) -> Option<Vec<Vec<u32>>> {
     let mut out = Vec::new();
     while let Some(&start) = next.keys().next() {
         let mut chain = vec![start];
@@ -250,6 +254,14 @@ pub(crate) mod tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_loft_is_drawn_the_same_every_time() {
+        // Each run used to start the sections' loops at a corner of its own.
+        let program = || serde_json::to_string(&crate::assemble::tree_and_candidates(&lofted_block(), 0.05, u64::MAX, "Part").0.program).unwrap();
+        let first = program();
+        assert!((0..12).all(|_| program() == first));
     }
 
     /// A block lofted 25 high from a 40 x 20 rectangle to a 20 x 30 one: its side walls lean out
