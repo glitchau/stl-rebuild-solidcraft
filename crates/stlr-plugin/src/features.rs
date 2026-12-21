@@ -376,6 +376,11 @@ impl Sketch {
                     if run.is_empty() {
                         run.push(at(*a));
                     }
+                    // A line SolidCraft would refuse as of no length, which ends the run, is left
+                    // out: it takes ends that close for one point anyway.
+                    if run.last().is_some_and(|p| too_short(*p, at(*b))) {
+                        continue;
+                    }
                     run.push(at(*b));
                 }
                 Seg::Arc { c, a, b, ccw, .. } => {
@@ -401,6 +406,12 @@ impl Sketch {
         let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
         Ok((self.id, dof, profiles))
     }
+}
+
+/// Whether a line between two points of a sketch is too short for SolidCraft: its ends are nearer
+/// than the distance at which it makes them one point (0.67.1: 1e-6 mm).
+fn too_short(a: P2, b: P2) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6
 }
 
 fn round9(v: f64) -> f64 {
@@ -1140,7 +1151,14 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
 
 #[cfg(test)]
 mod tests {
-    use super::{param_name, tilted};
+    use super::{param_name, tilted, too_short};
+
+    #[test]
+    fn a_line_between_one_point_and_itself_is_too_short() {
+        assert!(too_short([12.5, 3.0], [12.5, 3.0]));
+        assert!(too_short([12.5, 3.0], [12.5, 3.0000005]));
+        assert!(!too_short([12.5, 3.0], [12.5, 3.00001]));
+    }
 
     #[test]
     fn only_a_plane_square_to_no_axis_is_tilted() {
