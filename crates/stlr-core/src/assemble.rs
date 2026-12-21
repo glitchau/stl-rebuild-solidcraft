@@ -1700,7 +1700,36 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let partial: f64 = (0..n as u32).filter(|&f| part.sharp.kept(f)).map(|f| part.area(f) * (1.0 - cover.share(&ctx, f))).sum::<f64>() - (0..n as u32).filter(|&f| part.sharp.kept(f) && !cover.explained(&ctx, f)).map(|f| part.area(f) * (1.0 - cover.share(&ctx, f))).sum::<f64>();
     let explained = (1.0 - (gap_area + partial.max(0.0)) / all_area).clamp(0.0, 1.0);
     let _ = EdgeKind::Convex;
+    share_floors(&mut prog);
     Tree { program: prog, gaps, explained, kinds }
+}
+
+/// A cut that starts on the floor of an earlier one and goes back towards its mouth starts at that
+/// cut's depth, not at a number (decision 9-p2b.1): the two slots of a lipped groove have one
+/// floor, and stay on it when the depth changes. The earlier cut's sketch lies on a world plane.
+fn share_floors(program: &mut Program) {
+    // Each cut down a world axis from the origin's plane by a parameter: its plane, that parameter
+    // and its value.
+    let mut floors: Vec<(program::WorldPlane, String, f64)> = Vec::new();
+    for f in &mut program.features {
+        let Op::Extrude { sketch, extent, operation: Operation::Cut } = &mut f.op else { continue };
+        if extent.to.is_some() || extent.distance2.is_some() {
+            continue;
+        }
+        let Plane::World { world, offset } = &mut sketch.plane else { continue };
+        let Size::Number(at) = *offset else { continue };
+        if extent.direction == ExtentDirection::Negative
+            && let Some((_, name, _)) = floors.iter().find(|(w, _, v)| w == world && (v - at).abs() <= 1e-6)
+        {
+            *offset = Size::Expr(name.clone());
+        } else if extent.direction == ExtentDirection::Positive
+            && at.abs() <= 1e-9
+            && let Some(Size::Expr(e)) = &extent.distance
+            && let Some(p) = program.parameters.iter().find(|p| p.name == *e)
+        {
+            floors.push((*world, e.clone(), p.value));
+        }
+    }
 }
 
 /// The Fillet or Chamfer feature for one group of blends of one kind and size.
@@ -2860,6 +2889,31 @@ mod tests {
         let along_x = poly(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [0.0, 10.0]]);
         let sizes = turned_sizes(&along_x, [0.0, 0.0], [1.0, 0.0]).unwrap();
         assert_eq!(sizes.iter().map(|s| (s.0.as_str(), s.3)).collect::<Vec<_>>(), vec![("diameter", 20.0), ("length", 30.0)]);
+    }
+
+    #[test]
+    fn a_cut_back_from_a_floor_starts_at_the_floors_depth() {
+        // A slot 5 deep, and cuts back from 5 (under its lip), from 7, and on from 5.
+        let cut = |id: &str, at: f64, by: &str, way: &str| {
+            format!(r#"{{"id": "{id}", "kind": "extrude", "operation": "cut", "extent": {{"distance": "{by}", "direction": "{way}"}},
+              "sketch": {{"plane": {{"world": "XY", "offset": {at}}}, "loops": [[{{"circle": {{"center": [0, 0], "radius": 2}}}}]]}}}}"#)
+        };
+        let json = format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "b",
+          "parameters": [{{"name": "h", "value": 20}}, {{"name": "deep", "value": 5}}, {{"name": "under", "value": 2}}],
+          "features": [{{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": "h", "direction": "positive"}},
+            "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "loops": [[{{"circle": {{"center": [0, 0], "radius": 10}}}}]]}}}},
+            {}, {}, {}, {}]}}"#, cut("Slot", 0.0, "deep", "positive"), cut("Under", 5.0, "under", "negative"), cut("Other", 7.0, "under", "negative"), cut("On", 5.0, "under", "positive"));
+        let mut p = Program::from_json(&json).unwrap();
+        share_floors(&mut p);
+        let at = |k: usize| match &p.features[k].op {
+            Op::Extrude { sketch, .. } => match &sketch.plane {
+                Plane::World { offset, .. } => offset.clone(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        assert_eq!([at(1), at(2), at(3), at(4)], [Size::Number(0.0), Size::Expr("deep".into()), Size::Number(7.0), Size::Number(5.0)]);
+        assert_eq!(p.check(), Ok(()));
     }
 
     #[test]
