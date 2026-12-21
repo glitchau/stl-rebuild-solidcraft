@@ -1954,7 +1954,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 sk.name = Some(format!("{label} sketch"));
                 for (j, &r) in sw.radii.iter().enumerate() {
                     let n = add_param(&mut params, format!("{key}_{}diameter", if j == 0 { "" } else { "bore_" }), snap(2.0 * r, snap_tol), "sweep.diameter", Unit::Mm);
-                    sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None });
+                    sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None, along: None });
                 }
                 let path = program::SweepPath { plane: sw.path_plane(), curves: sw.path.clone() };
                 let op = Op::Sweep(program::Swept { sketch: sk, path, operation: if first { Operation::New } else { Operation::Join } });
