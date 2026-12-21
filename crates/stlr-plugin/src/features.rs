@@ -1151,14 +1151,7 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
 
 #[cfg(test)]
 mod tests {
-    use super::{param_name, tilted, too_short};
-
-    #[test]
-    fn a_line_between_one_point_and_itself_is_too_short() {
-        assert!(too_short([12.5, 3.0], [12.5, 3.0]));
-        assert!(too_short([12.5, 3.0], [12.5, 3.0000005]));
-        assert!(!too_short([12.5, 3.0], [12.5, 3.00001]));
-    }
+    use super::{param_name, tilted};
 
     #[test]
     fn only_a_plane_square_to_no_axis_is_tilted() {
@@ -1174,5 +1167,12 @@ mod tests {
         assert_eq!(param_name("(0.98, 0.00, 0.17)_pocket_1_depth"), "p_0_98_0_00_0_17_pocket_1_depth");
         assert_eq!(param_name("pocket_1_depth"), "pocket_1_depth");
         assert_eq!(param_name("Side pocket 2"), "Side_pocket_2");
+    }
+
+    #[test]
+    fn a_line_between_one_point_and_itself_is_too_short() {
+        assert!(super::too_short([12.5, 3.0], [12.5, 3.0]));
+        assert!(super::too_short([12.5, 3.0], [12.5, 3.0000005]));
+        assert!(!super::too_short([12.5, 3.0], [12.5, 3.00001]));
     }
 }
