@@ -878,7 +878,7 @@ fn face_there(body: &str, p: V3, x: V3, y: V3) -> bool {
     on_body(body, &around).is_ok_and(|on| on.iter().all(|x| *x))
 }
 
-fn to_loop(curves: &[Curve]) -> Loop {
+pub fn to_loop(curves: &[Curve]) -> Loop {
     Loop {
         segs: curves
             .iter()

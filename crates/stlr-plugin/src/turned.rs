@@ -326,7 +326,8 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
         },
         _ => None,
     };
-    let sketch = match world {
+    // The sketch, and the axis's direction in it (through its origin either way).
+    let (mut sketch, dir) = match world {
         Some(w) => {
             // The world plane's frame shares the profile frame's axes: the points' coordinates
             // swap or change sign, exactly.
@@ -335,9 +336,10 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
             let to = |p: P2| [geom::dot(place(p), x), geom::dot(place(p), y)];
             let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
             let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
-            program::Sketch { name: Some("Profile".into()), plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| features::curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+            let sketch = program::Sketch { name: Some("Profile".into()), plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| features::curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() };
+            (sketch, [v[0] - o[0], v[1] - o[1]])
         }
-        None => program::Sketch {
+        None => (program::Sketch {
             name: Some("Profile".into()),
             plane: Plane::Frame { origin, x_dir: ex, y_dir: d },
             face: None,
@@ -347,10 +349,16 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
             curves: Vec::new(),
             section: false,
             regions: Vec::new(),
-        },
+        }, [0.0, 1.0]),
     };
+    // Its diameters, slopes and lengths along the axis, named as the designer tree's revolve names
+    // them (decisions 9-p4a.1 and 9-p4c.1).
+    let mut declared = Vec::new();
+    if let Some(lp) = sketch.loops.first().map(|c| builder::to_loop(c)) {
+        stlr_core::assemble::name_turned(&mut sketch, &lp, ([0.0, 0.0], dir), "base", options.snap, &mut declared, &mut Vec::new(), (origin, d));
+    }
     let op = program::Op::Revolve { sketch, axis: program::Axis { origin, dir: d }, angle: None, symmetric: false, operation: program::Operation::New };
-    let Outcome::Made(done) = builder::run(params, &ctx.settings.body_name, features::feature("Revolve", op), Vec::new())? else {
+    let Outcome::Made(done) = builder::run(params, &ctx.settings.body_name, features::feature("Revolve", op), declared)? else {
         return Err("the profile could not be revolved".to_string());
     };
     let feature = done.features.first().cloned().unwrap_or_default();
