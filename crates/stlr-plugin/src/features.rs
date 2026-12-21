@@ -1129,7 +1129,7 @@ pub fn unit_of(name: &str) -> &'static str {
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
 /// design; a change that makes a feature fail is reported. Every parameter is tried, a call's
-/// worth at a time (#83).
+/// worth at a time, until the rebuilds have taken [`FLEX_MS`]; `untried` names the rest (#83).
 pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin::types::PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
@@ -1141,8 +1141,29 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
             json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} {unit}", round_len(v * 1.1))}})
         })
         .collect();
-    let replies = variants.chunks(VARIANTS).map(|some| host::run("inspect.parameter_variants", &json!({"variants": some}))).collect::<Result<Vec<_>, _>>()?;
-    Ok(joined(replies))
+    let mut replies: Vec<Value> = Vec::new();
+    let mut untried: Vec<&str> = Vec::new();
+    for (some, of) in variants.chunks(VARIANTS).zip(parameters.chunks(VARIANTS)) {
+        if spent(&replies) < FLEX_MS {
+            replies.push(host::run("inspect.parameter_variants", &json!({"variants": some}))?);
+        } else {
+            untried.extend(of.iter().map(|(name, _)| name.as_str()));
+        }
+    }
+    let mut all = joined(replies);
+    if !untried.is_empty() {
+        all["untried"] = json!(untried);
+    }
+    Ok(all)
+}
+
+/// The time the flex test's rebuilds may take before no further batch is started, in ms (decision
+/// 83-p1.1).
+const FLEX_MS: f64 = 60_000.0;
+
+/// The time the variants of `replies` took to rebuild, in ms.
+fn spent(replies: &[Value]) -> f64 {
+    replies.iter().filter_map(|r| r["results"].as_array()).flatten().filter_map(|x| x["ms"].as_f64()).sum()
 }
 
 /// The variants SolidCraft takes in one `inspect.parameter_variants` call.
@@ -1162,7 +1183,7 @@ fn joined(replies: Vec<Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{joined, param_name, tilted, unit_of};
+    use super::{joined, param_name, spent, tilted, unit_of};
     use serde_json::json;
 
     #[test]
@@ -1177,6 +1198,9 @@ mod tests {
         let all = joined(vec![reply(&["a", "b"]), reply(&["c"])]);
         assert_eq!(all, reply(&["a", "b", "c"]));
         assert_eq!(joined(vec![reply(&["a"])]), reply(&["a"]));
+        // Their time is the rebuilds' together.
+        assert_eq!(spent(&[json!({"results": [{"ms": 1.5}, {"ms": 2.0, "ok": false}]}), json!({"results": [{"ms": 4.0}]})]), 7.5);
+        assert_eq!(spent(&[]), 0.0);
     }
 
     #[test]
