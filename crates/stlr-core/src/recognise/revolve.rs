@@ -123,6 +123,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         out.extend(alternatives.iter().flat_map(|alt| spans_of(part, o, d, alt)));
     }
     out.extend(branch_revolves(part, &bases));
+    out.extend(standing_revolves(part, &bases));
     out.extend(bends(part));
     out
 }
@@ -277,6 +278,56 @@ fn branch_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             if let Shape::Revolve(r) = &mut c.shape {
                 r.branch = true;
                 r.opening = opening;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Turned pieces standing on a flat face (decision 9-p2c.1): a hose barb on a hex flange. About
+/// each axis no whole revolve turns about, the faces beyond a flat face square to it, closed
+/// across the root where they stand. It joins the part, once something explains that face.
+fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
+    let mut out: Vec<Candidate> = Vec::new();
+    for (o, d, _) in axes(part).into_iter().take(3) {
+        if bases.iter().any(|(_, b)| geom::dot(d, *b).abs() >= super::CAP_COS) {
+            continue;
+        }
+        for g in (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g)) {
+            let Some(side) = part.cap_side(g, d) else { continue };
+            // Something stands on it round the axis: a concave run of its boundary.
+            if !part.sharp.neighbours(g).iter().any(|(_, k)| *k == crate::faces::EdgeKind::Concave) {
+                continue;
+            }
+            let up = geom::scale(d, side);
+            let root = part.level(g, up) - geom::dot(o, up);
+            let half = match crate::turn_faces::standing_profile(part.mesh, part.model, o, up, part.tol, root) {
+                Ok(h) => h,
+                Err(e) => {
+                    if std::env::var("STLR_DEBUG").is_ok() {
+                        eprintln!("standing revolve on face {g} about {o:?} {up:?} from {root:.3}: {e}");
+                    }
+                    continue;
+                }
+            };
+            // Square steps are bosses and holes, as a designer draws a screw boss (golden
+            // enclosure-lid's came back as revolves): only what they can't make is turned.
+            let square = |s: &Seg| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-3 || (a[1] - b[1]).abs() <= 1e-3);
+            if half.iter().flat_map(|l| &l.segs).all(square) {
+                continue;
+            }
+            // Solid where it has a straight bore: the hole through it is a feature of its own.
+            let half = solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]);
+            let Some(mut c) = revolve_of(part, o, up, &half) else { continue };
+            // The face it stands on is another's.
+            c.faces.retain(|&f| f != g);
+            if c.faces.is_empty() || out.iter().any(|x| x.faces == c.faces) {
+                continue;
+            }
+            c.needs = vec![g];
+            if let Shape::Revolve(r) = &mut c.shape {
+                r.branch = true;
             }
             out.push(c);
         }
@@ -715,6 +766,66 @@ fn mapped(lp: &Loop, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Loop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A square flange 30 x 30 x 5 on a hose barb: from under it (z 0) a 12 mm neck 6 long, and a
+    /// barb from 16 mm down to `2 * tip` at z -12.
+    fn barbed_flange(tip: f64) -> crate::mesh::Mesh {
+        const N: usize = 48;
+        let a = |j: usize| std::f64::consts::TAU * j as f64 / N as f64;
+        let round = |j: usize, r: f64, z: f64| [r * a(j).cos(), r * a(j).sin(), z];
+        // On the flange's edge, out from the axis.
+        let edge = |j: usize, z: f64| {
+            let (x, y) = (a(j).cos(), a(j).sin());
+            let k = 15.0 / x.abs().max(y.abs());
+            [k * x, k * y, z]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..N {
+            let i = (j + 1) % N;
+            let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]]);
+            quad(edge(j, 0.0), edge(i, 0.0), edge(i, 5.0), edge(j, 5.0));
+            // Under the flange, round the neck.
+            quad(round(j, 6.0, 0.0), round(i, 6.0, 0.0), edge(i, 0.0), edge(j, 0.0));
+            // The neck in two rows, the barb's shoulder and its cone.
+            quad(round(j, 6.0, -3.0), round(i, 6.0, -3.0), round(i, 6.0, 0.0), round(j, 6.0, 0.0));
+            quad(round(j, 6.0, -6.0), round(i, 6.0, -6.0), round(i, 6.0, -3.0), round(j, 6.0, -3.0));
+            quad(round(j, 8.0, -6.0), round(i, 8.0, -6.0), round(i, 6.0, -6.0), round(j, 6.0, -6.0));
+            quad(round(j, tip, -12.0), round(i, tip, -12.0), round(i, 8.0, -6.0), round(j, 8.0, -6.0));
+            soup.triangles.push([[0.0, 0.0, 5.0], edge(j, 5.0), edge(i, 5.0)]);
+            soup.triangles.push([[0.0, 0.0, -12.0], round(i, tip, -12.0), round(j, tip, -12.0)]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_barb_under_a_square_flange_is_a_revolve_standing_on_it() {
+        // A knob with square steps is two bosses: nothing turned stands there.
+        let knob = barbed_flange(8.0);
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&knob, 0.05, u64::MAX, "Knob");
+        assert!(!cands.iter().any(|c| matches!(&c.shape, Shape::Revolve(r) if r.branch)));
+        let mesh = barbed_flange(6.0);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Barb");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // The flange doesn't turn, so no whole revolve does: the barb stands on its underside.
+        let standing = standing_revolves(&part, &[]);
+        assert_eq!(standing.len(), 1);
+        let c = &standing[0];
+        assert_eq!(c.needs.len(), 1);
+        assert!((part.level(c.needs[0], [0.0, 0.0, 1.0])).abs() < 1e-6);
+        let Shape::Revolve(r) = &c.shape else { panic!() };
+        assert!(r.branch && r.adds && r.angle.is_none());
+        // Solid: down the axis and across the root, six sides.
+        assert_eq!(r.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>(), vec![6]);
+        // Nothing where a whole revolve turns about that axis already.
+        assert!(standing_revolves(&part, &[([0.0; 3], [0.0, 0.0, 1.0])]).is_empty());
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds, ["extrude", "revolve"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
 
     fn line(a: [f64; 2], b: [f64; 2]) -> Seg {
         Seg::Line { a, b }

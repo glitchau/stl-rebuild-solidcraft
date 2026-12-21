@@ -312,7 +312,7 @@ const MINOR: f64 = 0.02;
 /// (radius, height), closed along the axis where they reach it. An error says why there is none
 /// (a face model that doesn't close into a profile is left to the section reader).
 pub fn half_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<Vec<Loop>, String> {
-    profile(mesh, model, origin, d, tol, None).map(|(loops, _)| loops)
+    profile(mesh, model, origin, d, tol, None, false).map(|(loops, _)| loops)
 }
 
 /// A path the profile left out at corners where three pieces met (decision 6-p8.1): a bayonet's
@@ -333,23 +333,32 @@ pub struct Alternative {
 
 /// [`half_profile`], with the paths it left out ([`Alternative`]).
 pub fn half_profile_and_alternatives(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64) -> Result<(Vec<Loop>, Vec<Alternative>), String> {
-    profile(mesh, model, origin, d, tol, None)
+    profile(mesh, model, origin, d, tol, None, false)
 }
 
 /// A branch's half profile about its own axis (T3 part 4d, decision 236): as [`half_profile`],
 /// but a wall that runs down to where the branch stands on the part, and meets nothing there,
 /// ends at height `root` along the axis. The ends at the root are joined by a line across it.
 pub fn branch_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: f64) -> Result<Vec<Loop>, String> {
-    profile(mesh, model, origin, d, tol, Some(root)).map(|(loops, _)| loops)
+    profile(mesh, model, origin, d, tol, Some(root), false).map(|(loops, _)| loops)
 }
 
-fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Option<f64>) -> Result<(Vec<Loop>, Vec<Alternative>), String> {
+/// The half profile of what stands on a flat face at height `root` along the axis, beyond it
+/// (decision 9-p2c.1): as [`branch_profile`], from the faces that reach past `root` alone. What is
+/// below it can turn or not: a hose barb stands on a hex flange.
+pub fn standing_profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: f64) -> Result<Vec<Loop>, String> {
+    profile(mesh, model, origin, d, tol, Some(root), true).map(|(loops, _)| loops)
+}
+
+fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Option<f64>, beyond: bool) -> Result<(Vec<Loop>, Vec<Alternative>), String> {
     let close = tol.max(1e-3);
     let (full, mut meet) = groups(mesh, model, origin, d, close);
     if full.is_empty() {
         return Err("no face turns all the way round the axis".into());
     }
     bridge_broken_corners(&full, &mut meet, close);
+    // Beyond the root alone: the faces that reach past it, and the corners there.
+    let past = |h: f64| !beyond || root.is_none_or(|r| h > r + close);
     // The corners: where two groups meet, on both their curves.
     let mut nodes: Vec<P2> = Vec::new();
     let mut on: Vec<Vec<usize>> = vec![Vec::new(); full.len()];
@@ -357,7 +366,10 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     pairs.sort_by_key(|x| *x.0);
     for ((a, b), pts) in pairs {
         let (Some(ta), Some(tb)) = (full.get(*a), full.get(*b)) else { continue };
-        for m in clusters(pts, close) {
+        if !past(ta.hi[1]) || !past(tb.hi[1]) {
+            continue;
+        }
+        for m in clusters(pts, close).into_iter().filter(|m| past(m[1])) {
             if ta.curve.distance(m) > close || tb.curve.distance(m) > close {
                 return Err(format!("a corner at ({:.4}, {:.4}) is off its faces' surfaces", m[0], m[1]));
             }
@@ -375,7 +387,7 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     // curve reaches it), where its faces cover the surface that piece turns into.
     let mut pieces: Vec<Piece> = Vec::new();
     let mut minor: Vec<Piece> = Vec::new();
-    for (g, t) in full.iter().enumerate() {
+    for (g, t) in full.iter().enumerate().filter(|(_, t)| past(t.hi[1])) {
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
@@ -490,8 +502,14 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
                 return Err("the profile doesn't close".into());
             }
             let (Some(a), Some(b)) = (nodes.get(node).copied(), nodes.get(s).copied()) else { return Err("no end".into()) };
-            // Along the axis, or across the root.
-            if (a[0] - b[0]).hypot(a[1] - b[1]) > close {
+            // Along the axis, or across the root; from one to the other, round the corner where they
+            // meet (a solid piece, with no bore to come down).
+            let on_axis = |p: P2| p[0].abs() <= close;
+            if let Some(r) = root.filter(|r| on_axis(a) != on_axis(b) && (a[1] - r).abs().max((b[1] - r).abs()) > close) {
+                let corner = [0.0, r];
+                segs.push(Seg::Line { a, b: corner });
+                segs.push(Seg::Line { a: corner, b });
+            } else if (a[0] - b[0]).hypot(a[1] - b[1]) > close {
                 segs.push(Seg::Line { a, b });
             }
         }
