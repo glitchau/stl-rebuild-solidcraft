@@ -2823,10 +2823,14 @@ fn numbered(parameters: &[Parameter], plane: &program::Plane) -> program::Plane 
 /// of the cut's arcs about the revolve's axis lies on, and a length whose line ends where the
 /// cut's sketch plane, square to the axis, lies. The cut stays where it was drawn when the size
 /// changes: golden end-cap-drain's L-grooves, drawn on its spigot, no longer reached the spigot
-/// 10% larger, and the chamfer on the edge they split lost it.
-fn cut_from(program: &mut Program) {
+/// 10% larger, and the chamfer on the edge they split lost it. A sweep's section the same
+/// ([`swept_from`]).
+pub(crate) fn cut_from(program: &mut Program) {
     let mut names: Vec<String> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
+        if let Op::Sweep(sw) = &f.op {
+            names.extend(swept_from(sw, &program.features[k + 1..]));
+        }
         let Op::Revolve { sketch: rs, axis, .. } = &f.op else { continue };
         let off = |p: V3| {
             let q = geom::sub(p, axis.origin);
@@ -2870,6 +2874,63 @@ fn cut_from(program: &mut Program) {
     for n in names {
         unname(program, &n);
     }
+}
+
+/// The sizes of a sweep's section that `later` cuts are drawn from (decision 9-p8c.1): a circle one
+/// of a cut's arcs lies on, centred on a leg's line or on the line out of a bend's end. A bore
+/// drawn by its tube's wall gives up the wall, and stays where it is; an outside gives up both.
+fn swept_from(sw: &program::Swept, later: &[Feature]) -> Vec<String> {
+    let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    for c in &sw.path.curves {
+        match c {
+            Curve::Line([a, b]) => lines.push((*a, *b)),
+            Curve::Arc { center, start, end, .. } => lines.extend([start, end].map(|p| (*p, [p[0] - (p[1] - center[1]), p[1] + (p[0] - center[0])]))),
+            Curve::Circle { .. } => {}
+        }
+    }
+    let axes: Vec<(V3, V3)> = lines
+        .iter()
+        .filter_map(|(a, b)| {
+            let (a, b) = (world_of(&sw.path.plane, *a)?, world_of(&sw.path.plane, *b)?);
+            let d = geom::sub(b, a);
+            Some((a, geom::scale(d, 1.0 / geom::norm(d).max(1e-12))))
+        })
+        .collect();
+    let on_axis = |p: V3| {
+        axes.iter().any(|(o, d)| {
+            let q = geom::sub(p, *o);
+            geom::norm(geom::sub(q, geom::scale(*d, geom::dot(q, *d)))) <= 1e-4
+        })
+    };
+    let mut radii: Vec<f64> = Vec::new();
+    for g in later {
+        let Op::Extrude { sketch, operation: Operation::Cut, .. } = &g.op else { continue };
+        for c in sketch.loops.iter().flatten() {
+            if let Curve::Arc { center, radius, .. } | Curve::Circle { center, radius } = c
+                && world_of(&sketch.plane, *center).is_some_and(on_axis)
+            {
+                radii.push(*radius);
+            }
+        }
+    }
+    let circles: Vec<&Curve> = sw.sketch.loops.iter().flatten().collect();
+    let mut names: Vec<String> = Vec::new();
+    for d in &sw.sketch.dimensions {
+        let Some(Curve::Circle { radius, .. }) = circles.get(d.curve) else { continue };
+        if !radii.iter().any(|r| (r - radius).abs() <= 1e-4) {
+            continue;
+        }
+        let words = program::words(&d.name);
+        let Some(&own) = words.last() else { continue };
+        // Every size drawn from this one goes with it.
+        let with = sw.sketch.dimensions.iter().filter(|e| program::words(&e.name).contains(&own)).flat_map(|e| program::words(&e.name)).filter(|w| *w == own || words.len() == 1);
+        for n in std::iter::once(own).chain(with) {
+            if !names.iter().any(|m| m == n) {
+                names.push(n.to_string());
+            }
+        }
+    }
+    names
 }
 
 #[cfg(test)]

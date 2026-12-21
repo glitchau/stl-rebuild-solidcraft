@@ -557,6 +557,30 @@ mod tests {
     }
 
     #[test]
+    fn a_tubes_size_a_later_cut_is_drawn_from_is_no_parameter() {
+        // A cut with a circle of radius `r` about the first leg's line (the tube starts at the
+        // origin, up Z): the sizes left named, and the section's dimensions.
+        let left = |r: f64, x: f64| {
+            let (tree, _, _) = crate::assemble::tree_and_candidates(&swept(&[Some(30.0), None, Some(50.0)], 20.0, &[8.0, 7.0]), 0.05, u64::MAX, "Tube");
+            let mut p = tree.program;
+            let cut = format!(r#"{{"id": "Cut", "kind": "extrude", "operation": "cut", "extent": {{"distance": 2, "direction": "positive"}},
+              "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "loops": [[{{"circle": {{"center": [{x}, 0], "radius": {r}}}}}]]}}}}"#);
+            p.features.push(serde_json::from_str(&cut).unwrap());
+            crate::assemble::cut_from(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!("{:?}", p.features[0].op) };
+            (p.parameters.iter().map(|q| q.name.clone()).collect::<Vec<_>>(), sw.sketch.dimensions.len())
+        };
+        // Drawn on the bore: the wall goes, and the outside stays.
+        assert_eq!(left(7.0, 0.0), (vec!["base_diameter".to_string()], 1));
+        // On the outside: both go.
+        assert_eq!(left(8.0, 0.0), (vec![], 0));
+        // On neither, or beside the leg: nothing goes.
+        assert_eq!(left(5.0, 0.0).1, 2);
+        assert_eq!(left(7.0, 3.0).1, 2);
+    }
+
+    #[test]
     fn a_u_handle_is_one_sweep_of_a_rod() {
         let all = found(&swept(&[Some(30.0), None, Some(60.0), None, Some(30.0)], 20.0, &[5.0]));
         assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
