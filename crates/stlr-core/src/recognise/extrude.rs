@@ -680,4 +680,79 @@ mod walled_tests {
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
     }
+
+    /// A tube about Z, 40 across, 2 mm thick and 30 high, with four windows through its wall at
+    /// z 10 to 20, one on each side: 8 wide, their sides square to the wall's middle there.
+    fn windowed_tube() -> crate::mesh::Mesh {
+        let (ro, ri, half) = (20.0f64, 18.0f64, 4.0f64);
+        // Each quarter's columns, from the middle of one window's left side: 6 across the window,
+        // 18 to the next. The bore's stand behind the outside's, so the window's sides are flat.
+        let column = |j: usize, r: f64| {
+            let (q, k) = ((j / 24) as f64, j % 24);
+            let edge = (half / r).asin();
+            let a = if k <= 6 { ((k as f64 / 3.0 - 1.0) * half / r).asin() } else { edge + (std::f64::consts::FRAC_PI_2 - 2.0 * edge) * (k - 6) as f64 / 18.0 };
+            q * std::f64::consts::FRAC_PI_2 + a + 0.3
+        };
+        let at = |j: usize, i: usize, r: f64| {
+            let a = column(j % 96, r);
+            [r * a.cos(), r * a.sin(), 10.0 * i as f64 / 3.0]
+        };
+        let open = |j: usize, i: usize| j % 24 < 6 && (3..6).contains(&i);
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for j in 0..96 {
+            for i in 0..9 {
+                if !open(j, i) {
+                    quad(at(j, i, ro), at(j + 1, i, ro), at(j + 1, i + 1, ro), at(j, i + 1, ro));
+                    quad(at(j, i, ri), at(j, i + 1, ri), at(j + 1, i + 1, ri), at(j + 1, i, ri));
+                }
+            }
+            quad(at(j, 0, ri), at(j + 1, 0, ri), at(j + 1, 0, ro), at(j, 0, ro));
+            quad(at(j, 9, ro), at(j + 1, 9, ro), at(j + 1, 9, ri), at(j, 9, ri));
+            if j % 24 < 6 {
+                // The window's sill and head.
+                quad(at(j, 3, ro), at(j + 1, 3, ro), at(j + 1, 3, ri), at(j, 3, ri));
+                quad(at(j, 6, ri), at(j + 1, 6, ri), at(j + 1, 6, ro), at(j, 6, ro));
+            }
+            for i in 3..6 {
+                // Its two sides.
+                if j % 24 == 0 {
+                    quad(at(j, i, ro), at(j, i, ri), at(j, i + 1, ri), at(j, i + 1, ro));
+                }
+                if j % 24 == 6 {
+                    quad(at(j, i, ri), at(j, i, ro), at(j, i + 1, ro), at(j, i + 1, ri));
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn windows_round_a_tube_are_one_cut_and_a_pattern() {
+        let mesh = windowed_tube();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Tube");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // Two pairs, each window opposite another: both of a pair share one direction.
+        let cuts = wall_cuts(&part);
+        assert_eq!(cuts.len(), 4);
+        let dirs: Vec<V3> = cuts.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { Some(p.frame.normal) } else { None }).collect();
+        assert_eq!(dirs.iter().filter(|d| geom::dot(**d, dirs[0]) > 0.999).count(), 2, "{dirs:?}");
+        assert!(dirs.iter().all(|d| d[2] == 0.0), "square to the axis: {dirs:?}");
+        // The tree: the tube, one window, and four of it round the axis.
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        let pattern = tree.program.features.iter().find_map(|f| match &f.op {
+            crate::program::Op::Pattern(c) => match &c.pattern {
+                crate::program::Pattern::Circular { count, .. } => Some(*count),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(pattern, Some(4), "{kinds:?}");
+        assert_eq!(tree.program.features.len(), 3, "{kinds:?}");
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
 }
