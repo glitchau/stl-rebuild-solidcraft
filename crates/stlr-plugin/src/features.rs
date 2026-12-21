@@ -1119,28 +1119,89 @@ fn round3_2(p: P2) -> [f64; 2] {
     [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3]
 }
 
+/// A parameter's unit, from its name: angles are named `…angle`, a part's second `…angle_2` and so
+/// on, and kept in degrees; every other parameter is a length.
+pub fn unit_of(name: &str) -> &'static str {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let base = if base.len() < name.len() { base.strip_suffix('_').unwrap_or(name) } else { name };
+    if base.ends_with("angle") { "deg" } else { "mm" }
+}
+
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
-/// design; a change that makes a feature fail is reported.
+/// design; a change that makes a feature fail is reported. Every parameter is tried, a call's
+/// worth at a time, until the rebuilds have taken [`FLEX_MS`]; `untried` names the rest (#83).
 pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin::types::PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
     }
     let variants: Vec<Value> = parameters
         .iter()
-        .take(12)
         .map(|(name, v)| {
-            // Angles are named `…angle` and kept in degrees; every other parameter is a length.
-            let unit = if name.ends_with("angle") { "deg" } else { "mm" };
+            let unit = unit_of(name);
             json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} {unit}", round_len(v * 1.1))}})
         })
         .collect();
-    let reply = host::run("inspect.parameter_variants", &json!({"variants": variants}))?;
-    Ok(reply)
+    let mut replies: Vec<Value> = Vec::new();
+    let mut untried: Vec<&str> = Vec::new();
+    for (some, of) in variants.chunks(VARIANTS).zip(parameters.chunks(VARIANTS)) {
+        if spent(&replies) < FLEX_MS {
+            replies.push(host::run("inspect.parameter_variants", &json!({"variants": some}))?);
+        } else {
+            untried.extend(of.iter().map(|(name, _)| name.as_str()));
+        }
+    }
+    let mut all = joined(replies);
+    if !untried.is_empty() {
+        all["untried"] = json!(untried);
+    }
+    Ok(all)
+}
+
+/// The time the flex test's rebuilds may take before no further batch is started, in ms (decision
+/// 83-p1.1).
+const FLEX_MS: f64 = 60_000.0;
+
+/// The time the variants of `replies` took to rebuild, in ms.
+fn spent(replies: &[Value]) -> f64 {
+    replies.iter().filter_map(|r| r["results"].as_array()).flatten().filter_map(|x| x["ms"].as_f64()).sum()
+}
+
+/// The variants SolidCraft takes in one `inspect.parameter_variants` call.
+const VARIANTS: usize = 12;
+
+/// The replies of several calls as one: the first's, with every call's results.
+fn joined(replies: Vec<Value>) -> Value {
+    let mut replies = replies.into_iter();
+    let mut all = replies.next().unwrap_or(Value::Null);
+    for mut more in replies {
+        if let (Some(a), Some(b)) = (all["results"].as_array_mut(), more["results"].as_array_mut()) {
+            a.append(b);
+        }
+    }
+    all
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{param_name, tilted};
+    use super::{joined, param_name, spent, tilted, unit_of};
+    use serde_json::json;
+
+    #[test]
+    fn a_second_angle_is_an_angle_too() {
+        assert!(["base_angle", "slot_1_angle", "slot_1_angle_2", "boss_1_draft_angle", "base_angle_12"].iter().all(|n| unit_of(n) == "deg"));
+        assert!(["base_length_2", "hole_1_spacing2", "wall_thickness", "angle_1_length", "base_2"].iter().all(|n| unit_of(n) == "mm"));
+    }
+
+    #[test]
+    fn the_flex_tests_calls_are_one_reply_with_every_result() {
+        let reply = |names: &[&str]| json!({"baseline": {"bodies": 1}, "results": names.iter().map(|n| json!({"name": n, "ok": true})).collect::<Vec<_>>()});
+        let all = joined(vec![reply(&["a", "b"]), reply(&["c"])]);
+        assert_eq!(all, reply(&["a", "b", "c"]));
+        assert_eq!(joined(vec![reply(&["a"])]), reply(&["a"]));
+        // Their time is the rebuilds' together.
+        assert_eq!(spent(&[json!({"results": [{"ms": 1.5}, {"ms": 2.0, "ok": false}]}), json!({"results": [{"ms": 4.0}]})]), 7.5);
+        assert_eq!(spent(&[]), 0.0);
+    }
 
     #[test]
     fn only_a_plane_square_to_no_axis_is_tilted() {
