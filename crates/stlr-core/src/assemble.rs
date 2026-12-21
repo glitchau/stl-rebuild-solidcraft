@@ -2004,8 +2004,20 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let (label, key) = if first { ("Base".to_string(), "base".to_string()) } else { (format!("Sweep {k}"), format!("sweep_{k}")) };
                 let mut sk = program::Sketch::new(sw.section_plane(), sw.radii.iter().map(|&r| vec![Curve::Circle { center: [0.0, 0.0], radius: r }]).collect());
                 sk.name = Some(format!("{label} sketch"));
+                let mut outside = String::new();
                 for (j, &r) in sw.radii.iter().enumerate() {
-                    let n = add_param(&mut params, format!("{key}_{}diameter", if j == 0 { "" } else { "bore_" }), snap(2.0 * r, snap_tol), "sweep.diameter", Unit::Mm);
+                    let wall = snap(sw.radii[0] - r, snap_tol);
+                    let n = if j > 0 && wall < 0.2 * sw.radii[0] {
+                        // A thin tube names its wall, and its bore follows (decision 9-p8c.1): the
+                        // bore 10% larger would be past the outside (golden elbow-90-bayonet's 55 in 60).
+                        let w = add_param(&mut params, format!("{key}_wall"), wall, "sweep.wall", Unit::Mm);
+                        format!("{outside} - 2 * {w}")
+                    } else {
+                        add_param(&mut params, format!("{key}_{}diameter", if j == 0 { "" } else { "bore_" }), snap(2.0 * r, snap_tol), "sweep.diameter", Unit::Mm)
+                    };
+                    if j == 0 {
+                        outside.clone_from(&n);
+                    }
                     sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None, along: None });
                 }
                 let path = program::SweepPath { plane: sw.path_plane(), curves: sw.path.clone() };

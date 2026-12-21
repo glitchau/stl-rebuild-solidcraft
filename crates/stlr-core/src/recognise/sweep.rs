@@ -539,6 +539,24 @@ mod tests {
     }
 
     #[test]
+    fn a_thin_tube_names_its_wall_and_a_thick_one_its_bore() {
+        let names = |bore: f64| {
+            let (tree, _, _) = crate::assemble::tree_and_candidates(&swept(&[Some(30.0), None, Some(50.0)], 20.0, &[8.0, bore]), 0.05, u64::MAX, "Tube");
+            let p = tree.program;
+            assert_eq!(p.check(), Ok(()));
+            let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!("{:?}", p.features[0].op) };
+            let dims: Vec<String> = sw.sketch.dimensions.iter().map(|d| d.name.clone()).collect();
+            (dims, p.parameters.iter().map(|q| (q.name.clone(), q.value)).collect::<Vec<_>>())
+        };
+        // A 1 mm wall on a 16 mm tube: its 14 mm bore 10% larger is nearly the outside.
+        let (dims, params) = names(7.0);
+        assert_eq!(dims, ["base_diameter", "base_diameter - 2 * base_wall"]);
+        assert!(params.contains(&("base_wall".into(), 1.0)) && params.iter().all(|q| q.0 != "base_bore_diameter"), "{params:?}");
+        // A 2 mm wall is a quarter of the radius.
+        assert_eq!(names(6.0).0, ["base_diameter", "base_bore_diameter"]);
+    }
+
+    #[test]
     fn a_u_handle_is_one_sweep_of_a_rod() {
         let all = found(&swept(&[Some(30.0), None, Some(60.0), None, Some(30.0)], 20.0, &[5.0]));
         assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
