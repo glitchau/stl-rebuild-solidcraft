@@ -1119,6 +1119,14 @@ fn round3_2(p: P2) -> [f64; 2] {
     [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3]
 }
 
+/// A parameter's unit, from its name: angles are named `…angle`, a part's second `…angle_2` and so
+/// on, and kept in degrees; every other parameter is a length.
+pub fn unit_of(name: &str) -> &'static str {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let base = if base.len() < name.len() { base.strip_suffix('_').unwrap_or(name) } else { name };
+    if base.ends_with("angle") { "deg" } else { "mm" }
+}
+
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
 /// design; a change that makes a feature fail is reported. Every parameter is tried, a call's
 /// worth at a time (#83).
@@ -1129,8 +1137,7 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
     let variants: Vec<Value> = parameters
         .iter()
         .map(|(name, v)| {
-            // Angles are named `…angle` and kept in degrees; every other parameter is a length.
-            let unit = if name.ends_with("angle") { "deg" } else { "mm" };
+            let unit = unit_of(name);
             json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} {unit}", round_len(v * 1.1))}})
         })
         .collect();
@@ -1155,8 +1162,14 @@ fn joined(replies: Vec<Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{joined, param_name, tilted};
+    use super::{joined, param_name, tilted, unit_of};
     use serde_json::json;
+
+    #[test]
+    fn a_second_angle_is_an_angle_too() {
+        assert!(["base_angle", "slot_1_angle", "slot_1_angle_2", "boss_1_draft_angle", "base_angle_12"].iter().all(|n| unit_of(n) == "deg"));
+        assert!(["base_length_2", "hole_1_spacing2", "wall_thickness", "angle_1_length", "base_2"].iter().all(|n| unit_of(n) == "mm"));
+    }
 
     #[test]
     fn the_flex_tests_calls_are_one_reply_with_every_result() {

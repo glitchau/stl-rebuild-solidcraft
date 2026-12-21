@@ -716,7 +716,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
             "mode": mode,
             "features": built.features,
-            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": if n.ends_with("angle") { "deg" } else { "mm" }})).collect::<Vec<_>>(),
+            "parameters": built.parameters.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": features::unit_of(n)})).collect::<Vec<_>>(),
             "notes": built.notes,
             "flex_test": flex,
             "verdict": check["verdict"].clone(),
