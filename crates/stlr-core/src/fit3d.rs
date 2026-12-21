@@ -92,7 +92,9 @@ fn scatter(items: impl Iterator<Item = (V3, f64)>, c: V3) -> [[f64; 3]; 3] {
 /// The largest distance from `points` to `s`.
 pub fn max_residual(s: &Surface, points: &[V3]) -> f64 {
     WORK.with(|w| w.set(w.get() + points.len() as u64));
-    points.iter().map(|p| s.distance(*p)).fold(0.0, f64::max)
+    let mut worst = 0.0f64;
+    s.distances(points, |d| worst = worst.max(d));
+    worst
 }
 
 /// The least-squares plane through `points`.
@@ -207,39 +209,46 @@ fn refine(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface) -> 
 /// from a parameter vector, once per vector: building it per point (a frame for the axis' tilt
 /// and another for its shift) cost more than the distances (decision 132).
 fn refine_n(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface, iterations: usize) -> Vec<f64> {
-    let residuals = |p: &[f64]| -> Vec<f64> {
-        let s = make(p);
-        points.iter().map(|x| signed(&s, *x)).collect()
+    // The buffers are kept from step to step.
+    let residuals = |p: &[f64], out: &mut Vec<f64>| {
+        out.clear();
+        each_signed(&make(p), points, |r| out.push(r));
     };
     let cost = |p: &[f64]| {
-        let s = make(p);
-        points.iter().map(|x| signed(&s, *x).powi(2)).sum::<f64>()
+        let mut sum = 0.0;
+        each_signed(&make(p), points, |r| sum += r.powi(2));
+        sum
     };
     let n = params.len();
     let mut p = params;
     let mut c = cost(&p);
     let mut lambda = 1e-3;
+    let mut r0: Vec<f64> = Vec::with_capacity(points.len());
+    let mut cols: Vec<Vec<f64>> = (0..n).map(|_| Vec::with_capacity(points.len())).collect();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y);
     for _ in 0..iterations {
         // The work done: a Jacobian is (parameters + 1) residuals per point.
         WORK.with(|w| w.set(w.get() + (points.len() * (n + 1)) as u64));
         // Jᵀ J and Jᵀ r, by forward differences, one surface per column.
-        let r0 = residuals(&p);
-        let steps: Vec<f64> = p.iter().map(|v| 1e-7 * (1.0 + v.abs())).collect();
-        let cols: Vec<Vec<f64>> = (0..n)
-            .map(|k| {
-                let mut q = p.clone();
-                q[k] += steps[k];
-                residuals(&q).iter().zip(&r0).map(|(a, b)| (a - b) / steps[k]).collect()
-            })
-            .collect();
+        residuals(&p, &mut r0);
+        for (k, col) in cols.iter_mut().enumerate() {
+            let step = 1e-7 * (1.0 + p[k].abs());
+            let mut q = p.clone();
+            q[k] += step;
+            residuals(&q, col);
+            for (a, b) in col.iter_mut().zip(&r0) {
+                *a = (*a - b) / step;
+            }
+        }
+        // Jᵀ J is symmetric: each pair of columns once.
         let mut jtj = vec![vec![0.0; n]; n];
         let mut jtr = vec![0.0; n];
-        for (m, r) in r0.iter().enumerate() {
-            for i in 0..n {
-                jtr[i] += cols[i][m] * r;
-                for j in 0..n {
-                    jtj[i][j] += cols[i][m] * cols[j][m];
-                }
+        for i in 0..n {
+            jtr[i] = dot(&cols[i], &r0);
+            for j in i..n {
+                let v = dot(&cols[i], &cols[j]);
+                jtj[i][j] = v;
+                jtj[j][i] = v;
             }
         }
         let mut improved = false;
@@ -425,6 +434,14 @@ pub fn torus(s: &Sample) -> Vec<Surface> {
         }
     }
     out
+}
+
+/// Each point's [`signed`] residual, in order.
+fn each_signed(s: &Surface, points: &[V3], mut each: impl FnMut(f64)) {
+    match s {
+        Surface::Cone { .. } => s.distances(points, each),
+        _ => points.iter().for_each(|x| each(signed(s, *x))),
+    }
 }
 
 /// A residual with a sign where the surface has a side (so the refinement can cross it).
