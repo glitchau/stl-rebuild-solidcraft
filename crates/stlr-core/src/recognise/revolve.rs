@@ -290,6 +290,58 @@ fn branch_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
     out
 }
 
+/// A tube branch's profile made solid: its bore (a wall at the smaller radius at the root) taken
+/// out, and the end cap the bore meets carried on to the axis; with the middle of the cap as it
+/// was, in (radius, height), where the shell opens it. `None` unless the profile is one loop with
+/// a straight bore ending in a straight cap.
+fn solid_branch(half: &[Loop], root: f64) -> Option<(Loop, [f64; 2])> {
+    let [lp] = half else { return None };
+    // The profile's corners are fitted: a few microns apart.
+    const EPS: f64 = 1e-3;
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) <= EPS;
+    let at_root = |p: [f64; 2]| (p[1] - root).abs() <= EPS && p[0] > EPS;
+    // The line across the root, from the bore's foot to the outer wall's.
+    let (inner, outer) = lp.segs.iter().find_map(|s| match s {
+        Seg::Line { a, b } if at_root(*a) && at_root(*b) => Some(if a[0] < b[0] { (*a, *b) } else { (*b, *a) }),
+        _ => None,
+    })?;
+    // Walk from the outer wall's foot, away from the root.
+    let n = lp.segs.len();
+    let (lp, k) = match (0..n).find(|&k| near(lp.segs[k].start(), outer) && !near(lp.segs[k].end(), inner)) {
+        Some(k) => (lp.clone(), k),
+        None => {
+            let r = lp.reversed();
+            let k = (0..n).find(|&k| near(r.segs[k].start(), outer) && !near(r.segs[k].end(), inner))?;
+            (r, k)
+        }
+    };
+    let mut segs = Vec::new();
+    for j in 0..n {
+        let s = &lp.segs[(k + j) % n];
+        // The bore: straight down to its foot at the root.
+        if near(s.end(), inner) {
+            let top = s.start();
+            let Seg::Line { a, .. } = s else { return None };
+            if (a[0] - inner[0]).abs() > EPS {
+                return None;
+            }
+            // The cap before it, carried on to the axis.
+            let Some(Seg::Line { a: cap, b }) = segs.pop() else { return None };
+            if !near(b, top) || (cap[1] - top[1]).abs() > EPS {
+                return None;
+            }
+            segs.push(Seg::Line { a: cap, b: [0.0, top[1]] });
+            segs.push(Seg::Line { a: [0.0, top[1]], b: [0.0, root] });
+            segs.push(Seg::Line { a: [0.0, root], b: outer });
+            let solid = Loop { segs };
+            let mid = [0.5 * (cap[0] + top[0]), top[1]];
+            return Some((if solid.signed_area() < 0.0 { solid.reversed() } else { solid }, mid));
+        }
+        segs.push(s.clone());
+    }
+    None
+}
+
 /// A half profile without the square grooves in its outer walls, and each groove's section: its
 /// floor's radius, the wall's and its two heights. A groove is a line in across the axis, its floor
 /// along it, and a line out again to the wall it left.
@@ -357,58 +409,6 @@ fn groove_cut(part: &Part, o: V3, d: V3, &[r, wall, h0, h1]: &[f64; 4]) -> Optio
     c.kind = Kind::Pocket;
     c.faces = faces;
     Some(c)
-}
-
-/// A tube branch's profile made solid: its bore (a wall at the smaller radius at the root) taken
-/// out, and the end cap the bore meets carried on to the axis; with the middle of the cap as it
-/// was, in (radius, height), where the shell opens it. `None` unless the profile is one loop with
-/// a straight bore ending in a straight cap.
-fn solid_branch(half: &[Loop], root: f64) -> Option<(Loop, [f64; 2])> {
-    let [lp] = half else { return None };
-    // The profile's corners are fitted: a few microns apart.
-    const EPS: f64 = 1e-3;
-    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) <= EPS;
-    let at_root = |p: [f64; 2]| (p[1] - root).abs() <= EPS && p[0] > EPS;
-    // The line across the root, from the bore's foot to the outer wall's.
-    let (inner, outer) = lp.segs.iter().find_map(|s| match s {
-        Seg::Line { a, b } if at_root(*a) && at_root(*b) => Some(if a[0] < b[0] { (*a, *b) } else { (*b, *a) }),
-        _ => None,
-    })?;
-    // Walk from the outer wall's foot, away from the root.
-    let n = lp.segs.len();
-    let (lp, k) = match (0..n).find(|&k| near(lp.segs[k].start(), outer) && !near(lp.segs[k].end(), inner)) {
-        Some(k) => (lp.clone(), k),
-        None => {
-            let r = lp.reversed();
-            let k = (0..n).find(|&k| near(r.segs[k].start(), outer) && !near(r.segs[k].end(), inner))?;
-            (r, k)
-        }
-    };
-    let mut segs = Vec::new();
-    for j in 0..n {
-        let s = &lp.segs[(k + j) % n];
-        // The bore: straight down to its foot at the root.
-        if near(s.end(), inner) {
-            let top = s.start();
-            let Seg::Line { a, .. } = s else { return None };
-            if (a[0] - inner[0]).abs() > EPS {
-                return None;
-            }
-            // The cap before it, carried on to the axis.
-            let Some(Seg::Line { a: cap, b }) = segs.pop() else { return None };
-            if !near(b, top) || (cap[1] - top[1]).abs() > EPS {
-                return None;
-            }
-            segs.push(Seg::Line { a: cap, b: [0.0, top[1]] });
-            segs.push(Seg::Line { a: [0.0, top[1]], b: [0.0, root] });
-            segs.push(Seg::Line { a: [0.0, root], b: outer });
-            let solid = Loop { segs };
-            let mid = [0.5 * (cap[0] + top[0]), top[1]];
-            return Some((if solid.signed_area() < 0.0 { solid.reversed() } else { solid }, mid));
-        }
-        segs.push(s.clone());
-    }
-    None
 }
 
 /// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
@@ -801,6 +801,30 @@ mod tests {
         Seg::Line { a, b }
     }
 
+    /// A tube branch like the golden hub's, in (radius, height): from its root at 17.7 up the
+    /// outer wall, round an O-ring groove, to the end cap at 107.7 and down the bore.
+    fn tube_branch() -> Loop {
+        let pts = [[22.5, 17.7], [25.0, 17.7], [25.0, 96.7], [23.8, 96.7], [23.8, 99.7], [25.0, 99.7], [25.0, 106.7], [24.0, 107.7], [22.5, 107.7]];
+        Loop { segs: (0..pts.len()).map(|k| line(pts[k], pts[(k + 1) % pts.len()])).collect() }
+    }
+
+    #[test]
+    fn a_tube_branch_is_also_read_solid_to_its_end() {
+        for lp in [tube_branch(), tube_branch().reversed()] {
+            let (solid, opening) = solid_branch(&[lp], 17.7).expect("a solid reading");
+            // The shell opens the cap where it was: between the bore and the chamfer.
+            assert!((opening[0] - 23.25).abs() < 1e-9 && (opening[1] - 107.7).abs() < 1e-9, "{opening:?}");
+            let pts: Vec<[f64; 2]> = solid.segs.iter().map(Seg::start).collect();
+            // No bore: the cap runs on to the axis, and the axis down to the root.
+            assert!(!pts.iter().any(|p| (p[0] - 22.5).abs() < 1e-9), "{pts:?}");
+            assert!(pts.contains(&[0.0, 107.7]) && pts.contains(&[0.0, 17.7]), "{pts:?}");
+            // The groove stays.
+            assert!(pts.contains(&[23.8, 96.7]) && pts.contains(&[23.8, 99.7]), "{pts:?}");
+            assert!(solid.signed_area() > 0.0);
+            assert!((solid.area() - (tube_branch().area() + 22.5 * 90.0)).abs() < 1e-6, "{}", solid.area());
+        }
+    }
+
     fn closed(pts: &[[f64; 2]]) -> Loop {
         Loop { segs: (0..pts.len()).map(|i| line(pts[i], pts[(i + 1) % pts.len()])).collect() }
     }
@@ -830,30 +854,6 @@ mod tests {
         assert!(without_grooves(&step).1.is_empty());
         let uneven = closed(&[[0.0, 0.0], [20.0, 0.0], [20.0, 40.0], [18.0, 40.0], [18.0, 43.0], [21.0, 43.0], [21.0, 60.0], [0.0, 60.0]]);
         assert!(without_grooves(&uneven).1.is_empty());
-    }
-
-    /// A tube branch like the golden hub's, in (radius, height): from its root at 17.7 up the
-    /// outer wall, round an O-ring groove, to the end cap at 107.7 and down the bore.
-    fn tube_branch() -> Loop {
-        let pts = [[22.5, 17.7], [25.0, 17.7], [25.0, 96.7], [23.8, 96.7], [23.8, 99.7], [25.0, 99.7], [25.0, 106.7], [24.0, 107.7], [22.5, 107.7]];
-        Loop { segs: (0..pts.len()).map(|k| line(pts[k], pts[(k + 1) % pts.len()])).collect() }
-    }
-
-    #[test]
-    fn a_tube_branch_is_also_read_solid_to_its_end() {
-        for lp in [tube_branch(), tube_branch().reversed()] {
-            let (solid, opening) = solid_branch(&[lp], 17.7).expect("a solid reading");
-            // The shell opens the cap where it was: between the bore and the chamfer.
-            assert!((opening[0] - 23.25).abs() < 1e-9 && (opening[1] - 107.7).abs() < 1e-9, "{opening:?}");
-            let pts: Vec<[f64; 2]> = solid.segs.iter().map(Seg::start).collect();
-            // No bore: the cap runs on to the axis, and the axis down to the root.
-            assert!(!pts.iter().any(|p| (p[0] - 22.5).abs() < 1e-9), "{pts:?}");
-            assert!(pts.contains(&[0.0, 107.7]) && pts.contains(&[0.0, 17.7]), "{pts:?}");
-            // The groove stays.
-            assert!(pts.contains(&[23.8, 96.7]) && pts.contains(&[23.8, 99.7]), "{pts:?}");
-            assert!(solid.signed_area() > 0.0);
-            assert!((solid.area() - (tube_branch().area() + 22.5 * 90.0)).abs() < 1e-6, "{}", solid.area());
-        }
     }
 
     #[test]
