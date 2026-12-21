@@ -290,6 +290,55 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     out
 }
 
+/// The outline of a cut to floor `f` without what lies under a lip (decision 9-p2a.1): a cap
+/// between the floor and the mouth that looks back at the floor. The cut from the mouth would take
+/// the lip away; what is under it is a cut of its own, up from the floor. `levels`: the floor's
+/// outward side, its level and the mouth's. The walls in `spans` that stand only under the lip go,
+/// and the lip's own edge comes.
+#[allow(clippy::too_many_arguments)]
+fn clear_of_lips(part: &Part, frame: &Frame, f: u32, (s, h, hm): (f64, f64, f64), profile: Loop, floor: &SharpLoop, spans: &mut Vec<WallSpan>, tol: f64) -> Loop {
+    let e = frame.normal;
+    let same = part.same_level();
+    let (lo, hi) = (h.min(hm) + same, h.max(hm) - same);
+    // Where the floor runs out of the part: there the lip does too.
+    let open: Vec<u32> = floor.edges.iter().filter(|x| x.kind != EdgeKind::Concave).map(|x| x.other).collect();
+    let walls: Vec<u32> = floor.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
+    let mut out = profile;
+    for g in 0..part.model.faces.len() as u32 {
+        if g == f || !part.sharp.kept(g) || part.cap_side(g, e) != Some(-s) || !(lo..=hi).contains(&part.level(g, e)) || !within(part, frame, g, &out) {
+            continue;
+        }
+        let Some(rim) = part.sharp.loops.get(g as usize).and_then(|ls| ls.iter().find(|l| l.outer)) else { continue };
+        // Under the lip of this cut, not a face of something standing in it: they share a wall.
+        let under: Vec<u32> = rim.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
+        if !under.iter().any(|w| walls.contains(w)) {
+            continue;
+        }
+        // Past the part where it is open, as the floor's outline goes; up to the lip's edge elsewhere.
+        let mut edged = rim.clone();
+        for x in &mut edged.edges {
+            x.kind = if open.contains(&x.other) { EdgeKind::Convex } else { EdgeKind::Concave };
+        }
+        let gap = past(part);
+        let level = part.level(g, e);
+        let Some((rs, _, lean)) = runs(part, frame, &edged, &|_| true, &|k| if k == EdgeKind::Concave { 0.0 } else { gap }, level, level) else { continue };
+        let Some(lip) = trace_loop(&rs, tol, reach(part)).filter(|_| lean == 0.0) else { continue };
+        let Some(rest) = crate::union::difference(std::slice::from_ref(&out), &[lip], 1e-7) else { continue };
+        let [rest] = crate::union::tidy(&rest, 0.5 * tol).try_into().unwrap_or_else(|_| [Loop { segs: Vec::new() }]);
+        if rest.segs.is_empty() {
+            continue;
+        }
+        out = rest;
+        // A wall that goes on past the lip to the mouth is this cut's still.
+        spans.retain(|x| !under.contains(&x.face) || (if s > 0.0 { x.hi } else { x.lo } - hm).abs() <= same);
+        spans.extend(rim.edges.iter().filter(|x| x.kind != EdgeKind::Concave && !open.contains(&x.other) && x.other != u32::MAX).map(|x| {
+            let (a, b) = part.sharp_span(x.other, e);
+            WallSpan { face: x.other, dir: e, lo: a.max(h.min(hm)), hi: b.min(h.max(hm)) }
+        }).filter(|x| x.hi > x.lo));
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLoop, loops: &[SharpLoop], tol: f64) -> Option<Candidate> {
     let e = frame.normal;
@@ -324,6 +373,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     };
     let mut spans: Vec<WallSpan> = concave.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo).collect();
     let _ = walls;
+    let profile = if lean > 0.0 { profile } else { clear_of_lips(part, frame, f, (s, h, hm), profile, outer, &mut spans, tol) };
     // Islands rising to the mouth stay; lower ones are bosses of their own.
     let mut islands = Vec::new();
     for l in loops.iter().filter(|l| !l.outer) {
