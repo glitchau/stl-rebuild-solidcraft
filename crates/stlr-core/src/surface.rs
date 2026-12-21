@@ -27,7 +27,11 @@ fn about_axis(p: V3, origin: V3, axis: V3) -> (f64, f64, Option<V3>) {
 /// The nearest point to (`rho`, `h`) on a cone's two nappes in its half-plane, the rays from the
 /// apex along (sin a, ±cos a): its coordinates and distance.
 fn cone_nearest(rho: f64, h: f64, a: f64) -> ([f64; 2], f64) {
-    let (s, c) = (a.sin(), a.cos());
+    cone_nearest_at(rho, h, a.sin(), a.cos())
+}
+
+/// [`cone_nearest`] with the half angle's sine and cosine, which many points share.
+fn cone_nearest_at(rho: f64, h: f64, s: f64, c: f64) -> ([f64; 2], f64) {
     [c, -c]
         .into_iter()
         .map(|cz| {
@@ -110,6 +114,31 @@ impl Surface {
 
     /// Distance from `p` to the untrimmed surface.
     pub fn distance(&self, p: V3) -> f64 {
+        let mut d = 0.0;
+        self.distances(&[p], |x| d = x);
+        d
+    }
+
+    /// Each point's [`Surface::distance`], in order. What depends on the surface alone (a cone's
+    /// sine and cosine) is worked out once: per point, in WebAssembly, it was much of a fit's time
+    /// (decision 77-p2.1).
+    pub fn distances(&self, points: &[V3], mut each: impl FnMut(f64)) {
+        if let Surface::Cone { apex, axis, half_angle } = self {
+            let (s, c) = (half_angle.sin(), half_angle.cos());
+            for p in points {
+                let v = geom::sub(*p, *apex);
+                let h = geom::dot(v, *axis);
+                let rho = geom::norm(geom::sub(v, geom::scale(*axis, h)));
+                each(cone_nearest_at(rho, h, s, c).1);
+            }
+            return;
+        }
+        for p in points {
+            each(self.distance_to(*p));
+        }
+    }
+
+    fn distance_to(&self, p: V3) -> f64 {
         match self {
             Surface::Plane { point, normal } => geom::dot(geom::sub(p, *point), *normal).abs(),
             Surface::Cylinder { origin, axis, radius } => {
