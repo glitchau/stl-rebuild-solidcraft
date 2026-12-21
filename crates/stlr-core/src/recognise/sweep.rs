@@ -158,7 +158,7 @@ fn leg(part: &Part, at: V3, dir: V3, r: f64, tol: f64) -> Option<f64> {
 /// Every sweep the part's bends and legs make.
 pub fn sweeps(part: &Part) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
-    let rings = rings(part, tol);
+    let mut rings = rings(part, tol);
     let mut used = vec![false; rings.len()];
     let mut out = Vec::new();
     let mut seed = 0;
@@ -192,6 +192,14 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
                         (off_line(p, at, dir) <= 2.0 * tol && t > tol && t <= reach + 5.0 * tol && geom::dot(away, dir) <= -(1.0 - 1e-3)).then_some((k, e, t))
                     })
                     .min_by(|a, b| a.2.total_cmp(&b.2));
+                // Else a bend the face model left in pieces, between this leg and the next.
+                let next = next.or_else(|| {
+                    let (g, entry) = corner(part, at, dir, reach, r, normal, level, tol)?;
+                    let t = geom::dot(geom::sub(g.ends()[entry].0, at), dir);
+                    rings.push(g);
+                    used.push(false);
+                    Some((rings.len() - 1, entry, t))
+                });
                 let Some((k, entry, len)) = next else {
                     pieces.push(Piece::Leg { from: at, dir, len: reach });
                     break;
@@ -221,6 +229,101 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// A bend that the face model left in pieces (scraps and freeform faces, not one torus): the
+/// round of radius `r` between the leg from `at` along `dir` (whose cylinder reaches `reach`)
+/// and the next leg, a cylinder of radius `r` on a line in the same plane that meets this leg's
+/// line ahead (decision 9-p8b3.1). Its major radius is the one that puts the pieces' vertices
+/// on the torus; with the end the leg enters it at.
+#[allow(clippy::too_many_arguments)]
+fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f64, tol: f64) -> Option<(Ring, usize)> {
+    let same_leg = |f: u32, d: V3| matches!(part.surface(f), Some(Surface::Cylinder { axis, radius, .. }) if (radius - r).abs() <= 2.0 * tol && geom::dot(*axis, d).abs() >= 1.0 - 1e-4);
+    let mut best: Option<(f64, (Ring, usize))> = None;
+    for f in 0..part.model.faces.len() as u32 {
+        let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { continue };
+        if (radius - r).abs() > 2.0 * tol || geom::dot(*axis, normal).abs() > 1e-3 || (geom::dot(*origin, normal) - level).abs() > 2.0 * tol || geom::dot(*axis, dir).abs() > 0.9998 {
+            continue;
+        }
+        // Where the two lines meet, ahead of this leg.
+        let s = geom::dot(geom::cross(geom::sub(*origin, at), *axis), normal) / geom::dot(geom::cross(dir, *axis), normal);
+        if s <= tol {
+            continue;
+        }
+        let x = geom::add(at, geom::scale(dir, s));
+        let mean = part.verts[f as usize].iter().fold([0.0; 3], |m, p| geom::add(m, geom::sub(*p, x)));
+        let d2 = if geom::dot(mean, *axis) >= 0.0 { *axis } else { geom::scale(*axis, -1.0) };
+        let far = part.verts[f as usize].iter().map(|p| geom::dot(geom::sub(*p, x), d2)).fold(f64::NEG_INFINITY, f64::max);
+        let turn = geom::dot(dir, d2).clamp(-1.0, 1.0).acos();
+        let (Some(bis), true) = (geom::unit(geom::sub(d2, dir)), far > tol && turn < std::f64::consts::PI - 1e-3) else { continue };
+        let k = (0.5 * turn).tan();
+        let (lo, hi) = (r + tol, s.min(far) / k);
+        if hi <= lo {
+            continue;
+        }
+        // The pieces: the faces between the two legs, in the plane's band, that are neither leg.
+        let side = geom::cross(normal, dir);
+        let toward = geom::dot(d2, side).signum();
+        let pts: Vec<V3> = (0..part.model.faces.len() as u32)
+            .filter(|&g| !same_leg(g, dir) && !same_leg(g, d2) && !matches!(part.surface(g), Some(Surface::Plane { .. })))
+            .filter(|&g| {
+                part.verts[g as usize].iter().all(|p| {
+                    let w = geom::sub(*p, x);
+                    (geom::dot(*p, normal) - level).abs() <= r + tol && geom::dot(w, dir) >= -s - tol && geom::dot(w, dir) <= r + tol + (hi * (1.0 - k)).max(0.0) && geom::dot(w, d2) <= far + tol && geom::dot(geom::sub(*p, at), side) * toward >= -r - tol
+                })
+            })
+            .flat_map(|g| part.verts[g as usize].iter().copied())
+            .collect();
+        if pts.len() < 12 {
+            continue;
+        }
+        let ring_of = |major: f64| {
+            let centre = geom::add(x, geom::scale(bis, major / (0.5 * turn).cos()));
+            let t1 = geom::sub(x, geom::scale(dir, major * k));
+            let t2 = geom::add(x, geom::scale(d2, major * k));
+            let (ex, _) = geom::frame(normal);
+            let ey = geom::cross(normal, ex);
+            let ang = |p: V3| {
+                let w = geom::sub(p, centre);
+                geom::dot(w, ey).atan2(geom::dot(w, ex))
+            };
+            // The ring runs counter-clockwise about the normal from its end 0: the leg comes in
+            // at end 0 when the path turns that way, else at end 1.
+            let ccw = geom::dot(geom::cross(dir, d2), normal) > 0.0;
+            let a0 = if ccw { ang(t1) } else { ang(t2) };
+            (Ring { centre, axis: normal, ex, ey, major, minor: r, a0, span: turn }, usize::from(!ccw))
+        };
+        let worst = |major: f64| {
+            let c = geom::add(x, geom::scale(bis, major / (0.5 * turn).cos()));
+            let torus = Surface::Torus { centre: c, axis: normal, major, minor: r };
+            let mut d: Vec<f64> = pts.iter().map(|p| torus.distance(*p)).collect();
+            d.sort_by(f64::total_cmp);
+            // A few vertices shared with other faces may stray; the 95th percentile.
+            d[(d.len() * 95 / 100).min(d.len() - 1)]
+        };
+        // A scan, then a golden-section search round the best step.
+        let n = 64;
+        let step = (hi - lo) / n as f64;
+        let k0 = (0..=n).min_by(|&a, &b| worst(lo + a as f64 * step).total_cmp(&worst(lo + b as f64 * step))).unwrap_or(0);
+        let (mut a, mut b) = ((lo + (k0 as f64 - 1.0) * step).max(lo), (lo + (k0 as f64 + 1.0) * step).min(hi));
+        let g = 0.5 * (5f64.sqrt() - 1.0);
+        for _ in 0..40 {
+            let (c, d) = (b - g * (b - a), a + g * (b - a));
+            if worst(c) < worst(d) {
+                b = d;
+            } else {
+                a = c;
+            }
+        }
+        let major = crate::profile::snap(0.5 * (a + b), (0.2 * part.tol).min(0.01));
+        let miss = worst(major);
+        // The leg's cylinder reaches the bend, a little into it at most.
+        let fits = miss <= 2.0 * tol && s - major * k <= reach + 5.0 * tol && s - major * k >= reach - (major * k).min(5.0 * r);
+        if fits && best.as_ref().is_none_or(|(m, _)| miss < *m) {
+            best = Some((miss, ring_of(major)));
+        }
+    }
+    best.map(|(_, g)| g)
 }
 
 /// The sweep along `path`: its curves typed as a designer types them (lengths and radii snapped,
@@ -350,7 +453,8 @@ mod tests {
     use crate::stl::Soup;
 
     /// A round section (the outside, then a bore if any) swept from the origin up +Z along legs
-    /// (`Some(length)`) and quarter bends on `bend` (`None`), each turning right in (x, z).
+    /// (`Some(length)`) and quarter bends on `bend` (`None`, or `Some(-radius)`), each turning right
+    /// in (x, z).
     fn swept(path: &[Option<f64>], bend: f64, radii: &[f64]) -> crate::mesh::Mesh {
         // Stations: centre and unit direction in (x, z), about 2 mm apart (long thin strips beside
         // short ones read as planes).
@@ -358,11 +462,12 @@ mod tests {
         for p in path {
             let ([x, z], [hx, hz]) = st[st.len() - 1];
             match *p {
-                Some(len) => {
+                Some(len) if len > 0.0 => {
                     let n = (len / 2.0).ceil();
                     st.extend((1..=n as usize).map(|k| ([x + hx * len * k as f64 / n, z + hz * len * k as f64 / n], [hx, hz])));
                 }
-                None => {
+                _ => {
+                    let bend = p.map_or(bend, |r| -r);
                     let (cx, cz) = (x + hz * bend, z - hx * bend);
                     st.extend((1..=24).map(|k| {
                         let (s, c) = (-std::f64::consts::FRAC_PI_2 * k as f64 / 24.0).sin_cos();
@@ -445,5 +550,23 @@ mod tests {
     #[test]
     fn a_straight_tube_is_no_sweep() {
         assert!(found(&swept(&[Some(40.0)], 20.0, &[8.0, 6.0])).is_empty());
+    }
+
+    #[test]
+    fn a_bend_is_fitted_between_its_legs_from_its_faces() {
+        // The U handle's second bend, found from the grip and the far leg alone (as when the face
+        // model leaves it in pieces), with its faces' vertices.
+        let mesh = swept(&[Some(30.0), None, Some(60.0), None, Some(30.0)], 20.0, &[5.0]);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Tube");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // Along the grip from the first bend's end, at (20, 0, 50).
+        let (at, dir) = ([20.0, 0.0, 50.0], [1.0, 0.0, 0.0]);
+        let reach = leg(&part, at, dir, 5.0, 0.05).expect("the grip");
+        let (g, entry) = corner(&part, at, dir, reach, 5.0, [0.0, 1.0, 0.0], 0.0, 0.05).expect("the bend");
+        assert!((g.major - 20.0).abs() < 1e-9 && (g.span - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{} {}", g.major, g.span);
+        let (start, _) = g.ends()[entry];
+        assert!(geom::norm(geom::sub(start, [80.0, 0.0, 50.0])) < 1e-6, "{start:?}");
     }
 }
