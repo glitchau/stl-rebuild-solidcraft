@@ -740,8 +740,8 @@ mod walled_tests {
         assert_eq!(cuts.len(), 4);
         let dirs: Vec<V3> = cuts.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { Some(p.frame.normal) } else { None }).collect();
         assert_eq!(dirs.iter().filter(|d| geom::dot(**d, dirs[0]) > 0.999).count(), 2, "{dirs:?}");
-        assert!(dirs.iter().all(|d| d[2] == 0.0), "square to the axis: {dirs:?}");
-        // The tree: the tube, one window, and four of it round the axis.
+        assert!(dirs.iter().all(|d| d[2].abs() < 1e-12), "square to the axis: {dirs:?}");
+        // The tree: the tube's outside, one window, four of it round the axis, and the bore.
         let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
         let pattern = tree.program.features.iter().find_map(|f| match &f.op {
             crate::program::Op::Pattern(c) => match &c.pattern {
@@ -751,7 +751,7 @@ mod walled_tests {
             _ => None,
         });
         assert_eq!(pattern, Some(4), "{kinds:?}");
-        assert_eq!(tree.program.features.len(), 3, "{kinds:?}");
+        assert_eq!(kinds, ["extrude", "cut", "pattern", "hole"]);
         let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
