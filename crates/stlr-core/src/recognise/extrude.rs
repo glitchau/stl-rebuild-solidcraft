@@ -493,7 +493,7 @@ pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
             }).collect();
             out.push(Candidate {
                 kind: Kind::Through,
-                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * 0.5 * past(part)), towards: inward, adds: false, face_point: None, taper: 0.0 }),
+                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * 0.5 * past(part)), towards: inward, adds: false, face_point: None, taper: 0.0, draft: None }),
                 faces: Vec::new(),
                 walls: spans,
                 needs: Vec::new(),
