@@ -645,6 +645,12 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
     let point_of = |q: [f64; 2]| -> Option<String> {
         drawn.iter().flat_map(|x| [("start", "start_at"), ("end", "end_at")].map(|(id, at_)| (x[id].as_str(), p2(&x[at_])))).find(|(_, p)| p.is_some_and(|p| near(p, at(q)))).and_then(|(id, _)| id.map(str::to_string))
     };
+    // Lines held in line with each other, before the sizes that count on it (decision 9-p4d.1).
+    for c in &sk.constraints {
+        let program::Constraint::Collinear([a, b]) = c else { continue };
+        let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
+        step("sketch.constraint.collinear", json!({"a": a, "b": b}))?;
+    }
     for d in &sk.dimensions {
         let Some(c) = curves.get(d.curve) else { continue };
         let Some(id) = id_of(c) else { continue };

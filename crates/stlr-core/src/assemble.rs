@@ -915,6 +915,10 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             Piece::Slope => {}
         }
     }
+    // Lines across the axis on one level are held in line with each other.
+    for [i, j] in level_lines(lp, at, dir) {
+        tie(&mut uf, n + i, n + j);
+    }
     let mut out: Vec<TurnedSize> = Vec::new();
     let named = |out: &[TurnedSize], base: &str| {
         let k = out.iter().filter(|s| s.0 == base || s.0.starts_with(&format!("{base}_"))).map(|s| s.0.clone()).collect::<std::collections::BTreeSet<_>>().len();
@@ -1154,14 +1158,14 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         if let Some((p, q)) = beside {
             tie(&mut uf, p, q);
             let off = (rt(pts[p]).0 - rt(pts[q]).0).abs();
-            out.push((format!("{}", (off * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, off, false, (Some((q + n - 1) % n), Some(across_axis))));
+            out.push((format!("{}", (off * 1e9).round() / 1e9), DimensionKind::Distance, (p + n - 1) % n, off, false, (Some((q + n - 1) % n), Some(across_axis))));
             settle(&mut uf, &mut pts, &mut out);
             continue;
         }
         let Some(p) = (0..n).find(|&p| !set[p]) else { break };
         tie(&mut uf, p, axis);
         let r = rt(pts[p]).0;
-        out.push((format!("{}", (r * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
+        out.push((format!("{}", (r * 1e9).round() / 1e9), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
     }
     // The profile through the points as they now are (arcs never move).
     let segs = (0..n).map(|i| match segs[i] {
@@ -1201,6 +1205,31 @@ fn straightened(lp: &Loop) -> Loop {
     Loop { segs }
 }
 
+/// The lines of a profile with a slope or an arc that lie across the axis on one level, each with
+/// the first of its level: a hub's bottom and its ring's (decision 9-p4d.1). None for a square
+/// profile, whose lengths set its levels.
+fn level_lines(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Vec<[usize; 2]> {
+    let level = |p: profile::P2| (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
+    let radius = |p: profile::P2| ((p[0] - at[0]) * dir[1] - (p[1] - at[1]) * dir[0]).abs();
+    let mut levels: Vec<(usize, f64)> = Vec::new();
+    let (mut out, mut square) = (Vec::new(), true);
+    for (i, s) in lp.segs.iter().enumerate() {
+        let Seg::Line { a, b } = s else {
+            square = false;
+            continue;
+        };
+        if (level(*a) - level(*b)).abs() > 1e-6 {
+            square &= (radius(*a) - radius(*b)).abs() <= 1e-6;
+            continue;
+        }
+        match levels.iter().find(|l| (l.1 - level(*a)).abs() <= 1e-6) {
+            Some(l) => out.push([l.0, i]),
+            None => levels.push((i, level(*a))),
+        }
+    }
+    if square { Vec::new() } else { out }
+}
+
 /// Names a turned profile's sizes in `sk` under `key` ([`turned_sizes`]): `false` when it names
 /// none that way. `axis` (the revolve's, in the world) and `diameters` (each diameter a revolve
 /// named, with its axis): a diameter an earlier revolve about this axis named is its (decision
@@ -1214,6 +1243,7 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
     {
         *first = curves(&typed_lp);
     }
+    sk.constraints.extend(level_lines(&typed_lp, at, dir).into_iter().map(Constraint::Collinear));
     let mut named: HashMap<String, String> = HashMap::new();
     let mut new_diameters = 0;
     for (name, kind, curve, value, half, (to, along)) in sizes {
@@ -3441,6 +3471,19 @@ mod tests {
         // A line run back on itself stays as it is.
         let back = poly(&[[0.0, 0.0], [10.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0]]);
         assert_eq!(straightened(&back).segs.len(), 5);
+    }
+
+    #[test]
+    fn a_hubs_bottom_is_held_in_line_with_its_rings() {
+        // A hub joined to its ring by a cone above them, both standing on one level. Through a
+        // chain of sizes the hub's bottom came out 0.0000002 mm off the ring's.
+        let wheel = poly(&[[8.0, 0.0], [10.0, 0.0], [10.0, 5.0], [24.0, 20.0], [24.0, 0.0], [30.0, 0.0], [30.0, 26.0], [8.0, 7.0]]);
+        assert_eq!(level_lines(&wheel, [0.0, 0.0], [0.0, 1.0]), vec![[0, 4]]);
+        let mut sk = program::Sketch::new(Plane::World { world: program::WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves(&wheel)]);
+        assert!(name_turned(&mut sk, &wheel, ([0.0, 0.0], [0.0, 1.0]), "base", 0.01, &mut Vec::new(), &mut Vec::new(), ([0.0; 3], [0.0, 1.0, 0.0])));
+        assert_eq!(sk.constraints, vec![Constraint::Collinear([0, 4])]);
+        // A square profile's levels follow from its lengths.
+        assert!(level_lines(&poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [6.0, 5.0], [6.0, 9.0], [4.0, 9.0], [4.0, 5.0], [0.0, 5.0]]), [0.0, 0.0], [0.0, 1.0]).is_empty());
     }
 
     #[test]
