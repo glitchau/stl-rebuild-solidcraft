@@ -560,6 +560,51 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
 #[cfg(test)]
 mod walled_tests {
     use super::*;
+
+    /// A block 40 x 20 x 20 with an L-shaped groove in its front (y 0 to 8): from x 10 to 20 it is
+    /// cut from the top down to z 5, and from x 20 to 30 only up to z 12, under a lip.
+    fn lipped_block() -> crate::mesh::Mesh {
+        let (xs, ys, zs) = ([0.0, 10.0, 20.0, 30.0, 40.0], [0.0, 8.0, 20.0], [0.0, 5.0, 12.0, 20.0]);
+        let solid = |i: i32, j: i32, k: i32| {
+            (0..4).contains(&i) && (0..2).contains(&j) && (0..3).contains(&k) && !(j == 0 && ((i == 1 && k >= 1) || (i == 2 && k == 1)))
+        };
+        let mut soup = crate::stl::Soup::default();
+        for (i, j, k) in (0..4).flat_map(|i| (0..2).flat_map(move |j| (0..3).map(move |k| (i, j, k)))).filter(|&(i, j, k)| solid(i, j, k)) {
+            let p = |a: i32, b: i32, c: i32| [xs[(i + a) as usize], ys[(j + b) as usize], zs[(k + c) as usize]];
+            // Each side of the cell with no material beyond it, seen from outside.
+            let sides = [
+                ((-1, 0, 0), [p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)]),
+                ((1, 0, 0), [p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)]),
+                ((0, -1, 0), [p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)]),
+                ((0, 1, 0), [p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)]),
+                ((0, 0, -1), [p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)]),
+                ((0, 0, 1), [p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)]),
+            ];
+            for ((a, b, c), [q0, q1, q2, q3]) in sides {
+                if !solid(i + a, j + b, k + c) {
+                    soup.triangles.extend([[q0, q1, q2], [q0, q2, q3]]);
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_cut_to_a_floor_leaves_the_lip_over_it() {
+        let mesh = lipped_block();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        assert!(!model.faces.is_empty());
+        // The cuts down from the top (z 20) to the groove's floor (z 5): only over x 10 to 20.
+        let down: Vec<&Prism> = cands.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if !p.adds && p.frame.normal[2].abs() > 0.9 && (p.sketch.abs() - 20.0).abs() < 1e-6 && p.to.is_some_and(|t| (t.abs() - 5.0).abs() < 1e-6) => Some(p),
+            _ => None,
+        }).collect();
+        assert_eq!(down.len(), 1, "{}", cands.len());
+        let xs: Vec<f64> = down[0].outer.segs.iter().map(|s| down[0].frame.to3(s.start(), 20.0)[0]).collect();
+        let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+        assert!((lo - 10.0).abs() < 1e-6 && (hi - 20.0).abs() < 1e-6, "{xs:?}");
+    }
     use crate::stl::Soup;
 
     /// A hex prism 36 across the flats and 12 high along Z, each corner cut by a small flat at
@@ -633,50 +678,5 @@ mod walled_tests {
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         assert!(walled(&part, [0.0, 0.0, 1.0]).is_none());
-    }
-
-    /// A block 40 x 20 x 20 with an L-shaped groove in its front (y 0 to 8): from x 10 to 20 it is
-    /// cut from the top down to z 5, and from x 20 to 30 only up to z 12, under a lip.
-    fn lipped_block() -> crate::mesh::Mesh {
-        let (xs, ys, zs) = ([0.0, 10.0, 20.0, 30.0, 40.0], [0.0, 8.0, 20.0], [0.0, 5.0, 12.0, 20.0]);
-        let solid = |i: i32, j: i32, k: i32| {
-            (0..4).contains(&i) && (0..2).contains(&j) && (0..3).contains(&k) && !(j == 0 && ((i == 1 && k >= 1) || (i == 2 && k == 1)))
-        };
-        let mut soup = crate::stl::Soup::default();
-        for (i, j, k) in (0..4).flat_map(|i| (0..2).flat_map(move |j| (0..3).map(move |k| (i, j, k)))).filter(|&(i, j, k)| solid(i, j, k)) {
-            let p = |a: i32, b: i32, c: i32| [xs[(i + a) as usize], ys[(j + b) as usize], zs[(k + c) as usize]];
-            // Each side of the cell with no material beyond it, seen from outside.
-            let sides = [
-                ((-1, 0, 0), [p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)]),
-                ((1, 0, 0), [p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)]),
-                ((0, -1, 0), [p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)]),
-                ((0, 1, 0), [p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)]),
-                ((0, 0, -1), [p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)]),
-                ((0, 0, 1), [p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)]),
-            ];
-            for ((a, b, c), [q0, q1, q2, q3]) in sides {
-                if !solid(i + a, j + b, k + c) {
-                    soup.triangles.extend([[q0, q1, q2], [q0, q2, q3]]);
-                }
-            }
-        }
-        crate::mesh::Mesh::weld(&soup, 1e-9)
-    }
-
-    #[test]
-    fn a_cut_to_a_floor_leaves_the_lip_over_it() {
-        let mesh = lipped_block();
-        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
-        let (_, model, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
-        assert!(!model.faces.is_empty());
-        // The cuts down from the top (z 20) to the groove's floor (z 5): only over x 10 to 20.
-        let down: Vec<&Prism> = cands.iter().filter_map(|c| match &c.shape {
-            Shape::Prism(p) if !p.adds && p.frame.normal[2].abs() > 0.9 && (p.sketch.abs() - 20.0).abs() < 1e-6 && p.to.is_some_and(|t| (t.abs() - 5.0).abs() < 1e-6) => Some(p),
-            _ => None,
-        }).collect();
-        assert_eq!(down.len(), 1, "{}", cands.len());
-        let xs: Vec<f64> = down[0].outer.segs.iter().map(|s| down[0].frame.to3(s.start(), 20.0)[0]).collect();
-        let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
-        assert!((lo - 10.0).abs() < 1e-6 && (hi - 20.0).abs() < 1e-6, "{xs:?}");
     }
 }
