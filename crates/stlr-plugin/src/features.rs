@@ -1120,27 +1120,51 @@ fn round3_2(p: P2) -> [f64; 2] {
 }
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
-/// design; a change that makes a feature fail is reported.
+/// design; a change that makes a feature fail is reported. Every parameter is tried, a call's
+/// worth at a time (#83).
 pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin::types::PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
     }
     let variants: Vec<Value> = parameters
         .iter()
-        .take(12)
         .map(|(name, v)| {
             // Angles are named `…angle` and kept in degrees; every other parameter is a length.
             let unit = if name.ends_with("angle") { "deg" } else { "mm" };
             json!({"name": format!("{name} +10%"), "set": {name.as_str(): format!("{} {unit}", round_len(v * 1.1))}})
         })
         .collect();
-    let reply = host::run("inspect.parameter_variants", &json!({"variants": variants}))?;
-    Ok(reply)
+    let replies = variants.chunks(VARIANTS).map(|some| host::run("inspect.parameter_variants", &json!({"variants": some}))).collect::<Result<Vec<_>, _>>()?;
+    Ok(joined(replies))
+}
+
+/// The variants SolidCraft takes in one `inspect.parameter_variants` call.
+const VARIANTS: usize = 12;
+
+/// The replies of several calls as one: the first's, with every call's results.
+fn joined(replies: Vec<Value>) -> Value {
+    let mut replies = replies.into_iter();
+    let mut all = replies.next().unwrap_or(Value::Null);
+    for mut more in replies {
+        if let (Some(a), Some(b)) = (all["results"].as_array_mut(), more["results"].as_array_mut()) {
+            a.append(b);
+        }
+    }
+    all
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{param_name, tilted};
+    use super::{joined, param_name, tilted};
+    use serde_json::json;
+
+    #[test]
+    fn the_flex_tests_calls_are_one_reply_with_every_result() {
+        let reply = |names: &[&str]| json!({"baseline": {"bodies": 1}, "results": names.iter().map(|n| json!({"name": n, "ok": true})).collect::<Vec<_>>()});
+        let all = joined(vec![reply(&["a", "b"]), reply(&["c"])]);
+        assert_eq!(all, reply(&["a", "b", "c"]));
+        assert_eq!(joined(vec![reply(&["a"])]), reply(&["a"]));
+    }
 
     #[test]
     fn only_a_plane_square_to_no_axis_is_tilted() {
