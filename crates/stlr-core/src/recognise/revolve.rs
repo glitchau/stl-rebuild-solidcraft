@@ -311,6 +311,14 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
                     continue;
                 }
             };
+            // Square steps are bosses and holes, as a designer draws a screw boss (golden
+            // enclosure-lid's came back as revolves): only what they can't make is turned.
+            let square = |s: &Seg| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-3 || (a[1] - b[1]).abs() <= 1e-3);
+            if half.iter().flat_map(|l| &l.segs).all(square) {
+                continue;
+            }
+            // Solid where it has a straight bore: the hole through it is a feature of its own.
+            let half = solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]);
             let Some(mut c) = revolve_of(part, o, up, &half) else { continue };
             // The face it stands on is another's.
             c.faces.retain(|&f| f != g);
@@ -760,8 +768,8 @@ mod tests {
     use super::*;
 
     /// A square flange 30 x 30 x 5 on a hose barb: from under it (z 0) a 12 mm neck 6 long, and a
-    /// barb from 16 mm down to 12 mm at z -12.
-    fn barbed_flange() -> crate::mesh::Mesh {
+    /// barb from 16 mm down to `2 * tip` at z -12.
+    fn barbed_flange(tip: f64) -> crate::mesh::Mesh {
         const N: usize = 48;
         let a = |j: usize| std::f64::consts::TAU * j as f64 / N as f64;
         let round = |j: usize, r: f64, z: f64| [r * a(j).cos(), r * a(j).sin(), z];
@@ -782,16 +790,20 @@ mod tests {
             quad(round(j, 6.0, -3.0), round(i, 6.0, -3.0), round(i, 6.0, 0.0), round(j, 6.0, 0.0));
             quad(round(j, 6.0, -6.0), round(i, 6.0, -6.0), round(i, 6.0, -3.0), round(j, 6.0, -3.0));
             quad(round(j, 8.0, -6.0), round(i, 8.0, -6.0), round(i, 6.0, -6.0), round(j, 6.0, -6.0));
-            quad(round(j, 6.0, -12.0), round(i, 6.0, -12.0), round(i, 8.0, -6.0), round(j, 8.0, -6.0));
+            quad(round(j, tip, -12.0), round(i, tip, -12.0), round(i, 8.0, -6.0), round(j, 8.0, -6.0));
             soup.triangles.push([[0.0, 0.0, 5.0], edge(j, 5.0), edge(i, 5.0)]);
-            soup.triangles.push([[0.0, 0.0, -12.0], round(i, 6.0, -12.0), round(j, 6.0, -12.0)]);
+            soup.triangles.push([[0.0, 0.0, -12.0], round(i, tip, -12.0), round(j, tip, -12.0)]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
     #[test]
     fn a_barb_under_a_square_flange_is_a_revolve_standing_on_it() {
-        let mesh = barbed_flange();
+        // A knob with square steps is two bosses: nothing turned stands there.
+        let knob = barbed_flange(8.0);
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&knob, 0.05, u64::MAX, "Knob");
+        assert!(!cands.iter().any(|c| matches!(&c.shape, Shape::Revolve(r) if r.branch)));
+        let mesh = barbed_flange(6.0);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (tree, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Barb");
         let blends = crate::blends::blends(&mesh, &model);
