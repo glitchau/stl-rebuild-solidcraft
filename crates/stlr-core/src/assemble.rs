@@ -828,6 +828,7 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
 /// auto-constrain. `None` for a full circle or an arc whose centre is off the axis, a loop whose
 /// curves don't join end to end, or an axis not along the sketch's x or y.
 fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSize>, Loop)> {
+    let lp = &straightened(lp);
     let segs = &lp.segs;
     let n = segs.len();
     // The profile's points, the start of each curve: a slope named by its angle moves its far end
@@ -1135,11 +1136,32 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     // parameter: the name is the number). Auto-constrain held it by a line's length instead, and a
     // changed size then dragged it: golden net-cup's 66 mm flange pulled the cup's inner rim 3.3 mm
     // out, through its 1.6 mm wall.
-    for (p, &q) in pts.iter().enumerate() {
-        let r = rt(q).0;
-        if r > 1e-6 && tie(&mut uf, p, axis) {
-            out.push((format!("{}", (r * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
+    // A chamfer's end is held from the edge it is cut from instead, where that edge's radius is set:
+    // held where it is, a tube 10% wider turned the slope between them round.
+    loop {
+        let round_slope = |i: usize| {
+            let deg = slope(&pts, i).0;
+            kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5
+        };
+        let set: Vec<bool> = (0..n).map(|p| rt(pts[p]).0 <= 1e-6 || same(&mut uf, p, axis)).collect();
+        let beside = (0..n).filter(|&p| !set[p]).find_map(|p| {
+            let before = (p + n - 1) % n;
+            [(p, next(p)), (before, before)].into_iter().find(|&(i, q)| {
+                let (rp, rq) = (rt(pts[p]).0, rt(pts[q]).0);
+                round_slope(i) && set[q] && (rp - rq).abs() < 0.2 * rp.max(rq)
+            }).map(|(_, q)| (p, q))
+        });
+        if let Some((p, q)) = beside {
+            tie(&mut uf, p, q);
+            let off = (rt(pts[p]).0 - rt(pts[q]).0).abs();
+            out.push((format!("{}", (off * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, off, false, (Some((q + n - 1) % n), Some(across_axis))));
+            settle(&mut uf, &mut pts, &mut out);
+            continue;
         }
+        let Some(p) = (0..n).find(|&p| !set[p]) else { break };
+        tie(&mut uf, p, axis);
+        let r = rt(pts[p]).0;
+        out.push((format!("{}", (r * 1e6).round() / 1e6), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
     }
     // The profile through the points as they now are (arcs never move).
     let segs = (0..n).map(|i| match segs[i] {
@@ -1147,6 +1169,36 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         ref arc => arc.clone(),
     });
     Some((out, Loop { segs: segs.collect() }))
+}
+
+/// `lp` with each run of lines along one straight line as a single line: a slot's edge crossing a
+/// turned face leaves a point on its profile that is no corner, and a size named there is no
+/// designer's (decision 9-p4c.1).
+fn straightened(lp: &Loop) -> Loop {
+    let mut segs = lp.segs.clone();
+    let mut i = 0;
+    while segs.len() > 3 && i < segs.len() {
+        let j = (i + 1) % segs.len();
+        let joined = match (&segs[i], &segs[j]) {
+            (Seg::Line { a, b }, Seg::Line { a: c, b: d }) => {
+                let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]);
+                let len = v[0].hypot(v[1]);
+                let on = (b[0] - c[0]).hypot(b[1] - c[1]) <= 1e-6 && (u[0] * v[1] - u[1] * v[0]).abs() <= 1e-6 * len;
+                (on && u[0] * v[0] + u[1] * v[1] > 0.0 && u[0].hypot(u[1]) < len).then_some(Seg::Line { a: *a, b: *d })
+            }
+            _ => None,
+        };
+        match joined {
+            Some(s) => {
+                segs[i] = s;
+                segs.remove(j);
+                // The first line can be the end of the last: nothing before `i` moved otherwise.
+                i -= usize::from(j < i);
+            }
+            None => i += 1,
+        }
+    }
+    Loop { segs }
 }
 
 /// Names a turned profile's sizes in `sk` under `key` ([`turned_sizes`]): `false` when it names
@@ -3332,10 +3384,36 @@ mod tests {
         let sizes = turned_sizes(&cap, [0.0, 0.0], [0.0, 1.0]).unwrap();
         assert!(sizes.iter().any(|s| s.4 && (s.3 - 66.0).abs() < 1e-9), "{:?}", sized(&sizes));
         assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 62.0).abs() < 1e-9)), "{:?}", sized(&sizes));
-        assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 7 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
-        assert!(sizes.iter().any(|s| s.2 == 7 && s.5.1 == Some(SketchAxis::YAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 6 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::YAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
         // Nothing is held: every point's radius is named or follows.
         assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_line_split_at_a_point_is_one_line() {
+        // A 45° cone from 20 mm to 36 mm across, split at 28 mm where a slot's edge crosses it.
+        let split = poly(&[[10.0, 0.0], [10.0, 10.0], [14.0, 14.0], [18.0, 18.0], [18.0, 40.0], [0.0, 40.0], [0.0, 0.0]]);
+        let (sizes, lp) = turned_profile(&split, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert_eq!(lp.segs.len(), 6);
+        assert!(sizes.iter().all(|s| (s.3 - 28.0).abs() > 1e-6), "{:?}", sized(&sizes));
+        // Started at the split point, the last line and the first are the one line.
+        let turned = poly(&[[14.0, 14.0], [18.0, 18.0], [18.0, 40.0], [0.0, 40.0], [0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
+        assert_eq!(straightened(&turned).segs.len(), 6);
+        // A line run back on itself stays as it is.
+        let back = poly(&[[0.0, 0.0], [10.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0]]);
+        assert_eq!(straightened(&back).segs.len(), 5);
+    }
+
+    #[test]
+    fn a_chamfers_end_nothing_names_is_held_from_its_edge() {
+        // An 80 mm tube, 68 inside, whose bore turns out 45° by 1.273 into a cone to 24 mm. That
+        // corner has no round size: it is held 1.273 from the bore, and follows it.
+        let cup = poly(&[[40.0, 0.0], [40.0, 50.0], [34.0, 50.0], [34.0, 30.0], [35.273, 28.727], [12.0, 6.1], [12.0, 0.0]]);
+        let sizes = turned_sizes(&cup, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let held: Vec<_> = sizes.iter().filter(|s| s.0.parse::<f64>().is_ok()).map(|s| (s.0.as_str(), s.2, s.5)).collect();
+        assert_eq!(held, vec![("1.273", 3, (Some(2), Some(SketchAxis::XAxis)))], "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 3 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
     }
 
     #[test]
@@ -3346,8 +3424,9 @@ mod tests {
                          [4.0, 1.6], [4.0, 0.0], [22.0, 0.0], [23.103448496, 8.0], [28.896551803, 50.0]]);
         let sizes = turned_sizes(&cup, [0.0, 0.0], [0.0, 1.0]).unwrap();
         let held: Vec<(usize, f64)> = sizes.iter().filter(|s| s.0.parse::<f64>().is_ok()).map(|s| (s.2, s.3)).collect();
-        // The ends of curves 2 to 5 and 9 and 10: the inner rim and side, and the outer side.
-        assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 3, 4, 5, 9, 10], "{:?}", sized(&sizes));
+        // The ends of curves 2 and 3: the inner rim, and the foot of the inner side (each side, split
+        // where slots cross it, is one line).
+        assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), vec![2, 3], "{:?}", sized(&sizes));
         assert!(held.iter().all(|h| sizes.iter().any(|s| s.2 == h.0 && s.5.1 == Some(SketchAxis::XAxis) && !s.4)));
         assert!((held[0].1 - 28.660714025).abs() < 1e-9);
     }
@@ -3360,7 +3439,9 @@ mod tests {
         let cup = poly(&[[30.0, 58.0], [33.0, 58.0], [33.0, 60.0], [28.660714025, 60.0], [27.281403636, 50.0], [21.488299563, 8.0], [20.605540973, 1.6],
                          [4.0, 1.6], [4.0, 0.0], [22.0, 0.0], [23.103448496, 8.0], [28.896551803, 50.0]]);
         let sizes = turned_sizes(&cup, [0.0, 0.0], [0.0, 1.0]).unwrap();
-        assert!(sizes.iter().all(|s| s.5.1 != Some(SketchAxis::YAxis)), "{:?}", sized(&sizes));
+        // The inner side (curve 3) has neither radius set, and no run; the outer one (7) has both.
+        let runs: Vec<usize> = sizes.iter().filter(|s| s.5.1 == Some(SketchAxis::YAxis)).map(|s| s.2).collect();
+        assert_eq!(runs, vec![7], "{:?}", sized(&sizes));
     }
 
     #[test]
