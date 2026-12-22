@@ -23,6 +23,18 @@
         "verdict": "within tolerance",
         "parameters": [
           {
+            "name": "base_diameter",
+            "value": 60
+          },
+          {
+            "name": "base_diameter_2",
+            "value": 50
+          },
+          {
+            "name": "base_length",
+            "value": 20
+          },
+          {
             "name": "lug_angle",
             "value": 24
           }
