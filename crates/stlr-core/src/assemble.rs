@@ -2961,6 +2961,15 @@ impl Reading {
         for i in &mut t.chosen {
             *i = places[*i];
         }
+        // Each branch from the base's axis, where the tree is no further off the STL for it.
+        let mut from_axis = t.program.clone();
+        if from_the_axis(&mut from_axis) {
+            let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
+            let (now, then) = (off(&t.program), off(&from_axis));
+            if then.0 <= now.0 && then.1 <= now.1 {
+                t.program = from_axis;
+            }
+        }
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
         thread_features(&mut t, &self.threads);
@@ -3136,6 +3145,65 @@ pub(crate) fn cut_from(program: &mut Program) {
     for n in names {
         unname(program, &n);
     }
+}
+
+/// A round branch starts from the axis of the turned base it stands on, as a designer draws it and
+/// as a branch read as a revolve does (decisions 236 and 9-p2f.1). Its walls end on a curve where
+/// it leaves the base, so the STL doesn't show where it starts. An end just inside the base's
+/// surface is no wall there, but the base's shell offsets it like one, and leaves material behind.
+/// Whether any branch was moved.
+fn from_the_axis(program: &mut Program) -> bool {
+    let Some(Feature { op: Op::Revolve { axis, angle: None, .. }, .. }) = program.features.first() else { return false };
+    let axis = axis.clone();
+    // The sizes used once: another feature drawn from a branch's length would move with it.
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for f in &mut program.features {
+        for size in f.sizes_mut() {
+            if let Size::Expr(e) = size {
+                for w in program::words(e) {
+                    *uses.entry(w.to_string()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut moved = false;
+    for f in &mut program.features[1..] {
+        let Op::Extrude { sketch, extent, operation: Operation::Join } = &mut f.op else { continue };
+        let [lp] = sketch.loops.as_slice() else { continue };
+        let [Curve::Circle { center, .. }] = lp.as_slice() else { continue };
+        let program::Plane::Frame { origin, x_dir, y_dir } = &mut sketch.plane else { continue };
+        if sketch.face.is_some() || extent.direction != ExtentDirection::Positive || extent.distance2.is_some() || extent.through_all2 || extent.taper.is_some() {
+            continue;
+        }
+        let out = geom::cross(*x_dir, *y_dir);
+        let along = geom::dot(out, axis.dir);
+        if along.abs() >= BRANCH_COS {
+            continue;
+        }
+        let from = geom::add(*origin, geom::add(geom::scale(*x_dir, center[0]), geom::scale(*y_dir, center[1])));
+        // Where the branch's own axis passes nearest the base's: they have to meet there.
+        let w = geom::sub(axis.origin, from);
+        let root = (geom::dot(w, out) - geom::dot(w, axis.dir) * along) / (1.0 - along * along);
+        let at = geom::sub(geom::add(from, geom::scale(out, root)), axis.origin);
+        let apart = geom::norm(geom::sub(at, geom::scale(axis.dir, geom::dot(at, axis.dir))));
+        if root >= -1e-3 || apart > 0.01 {
+            continue;
+        }
+        let length = match &mut extent.distance {
+            Some(Size::Number(v)) => v,
+            Some(Size::Expr(e)) if uses.get(e.as_str()) == Some(&1) => match program.parameters.iter_mut().find(|p| p.name == *e) {
+                Some(p) => &mut p.value,
+                None => continue,
+            },
+            _ => continue,
+        };
+        // Its end stays where it is.
+        let whole = profile::snap(*length - root, 0.01);
+        *origin = geom::add(*origin, geom::scale(out, *length - whole)).map(round6);
+        *length = whole;
+        moved = true;
+    }
+    moved
 }
 
 /// A join's end on a turned wall follows that wall's size (decision 9-p1.4): an arc of its sketch
@@ -4021,6 +4089,32 @@ mod tests {
         let Op::Sweep(sw) = &p.features[0].op else { panic!() };
         assert!(sw.sketch.dimensions.is_empty());
         assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_round_branch_starts_from_the_axis_of_its_base() {
+        // A 60 mm rod 100 long about Y, and a 20 mm branch square to it, 25 long from x = 15.
+        let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "tee", "parameters": [{"name": "h", "value": 25}],
+          "features": [{"id": "Base", "kind": "revolve", "operation": "new", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]},
+            "sketch": {"plane": {"world": "XY", "offset": 0},
+                       "loops": [[{"line": [[0, 0], [30, 0]]}, {"line": [[30, 0], [30, 100]]}, {"line": [[30, 100], [0, 100]]}, {"line": [[0, 100], [0, 0]]}]]}},
+           {"id": "Branch 1", "kind": "extrude", "operation": "join",
+            "sketch": {"plane": {"origin": [15, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "loops": [[{"circle": {"center": [40, 0], "radius": 10}}]]},
+            "extent": {"distance": "h", "direction": "positive"}}]}"#;
+        let mut p = Program::from_json(json).unwrap();
+        assert!(from_the_axis(&mut p));
+        assert_eq!(p.parameters[0].value, 40.0);
+        let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!("an extrude") };
+        assert_eq!(world_of(&sketch.plane, [40.0, 0.0]), Some([0.0, 40.0, 0.0]));
+        // It starts there already; it passes the axis by; its length is another feature's too.
+        assert!(!from_the_axis(&mut p));
+        let aside = json.replace("[40, 0], \"radius\"", "[40, 5], \"radius\"");
+        assert!(aside != json && !from_the_axis(&mut Program::from_json(&aside).unwrap()));
+        let mut shared = Program::from_json(json).unwrap();
+        let mut second = shared.features[1].clone();
+        second.id = "Branch 2".to_string();
+        shared.features.push(second);
+        assert!(!from_the_axis(&mut shared));
     }
 
     #[test]
