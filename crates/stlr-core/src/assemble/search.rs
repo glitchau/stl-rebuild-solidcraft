@@ -9,13 +9,16 @@
 //! stops when two steps bring no tree nearer. Its tree is kept only where it is nearer than
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
-use super::{Ctx, FITS, TESTED_BRANCHED, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
+use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
 use crate::recognise::{Candidate, Part};
 
 /// The trees kept from one step to the next.
 pub const WIDTH: usize = 3;
 /// The proposals tried on each tree at each step: those that explain the most of what it leaves.
 pub const BRANCH: usize = 4;
+/// The greedy cover's trees with branches that the search starts from: more than `assemble` tests,
+/// as several can explain every face and only the tester tells them apart (decision 7-p4b.1).
+pub const GROWN: usize = 4;
 /// The most steps: a tree of the base and this many more features.
 pub const DEPTH: usize = 20;
 /// Steps without a nearer tree before the search stops.
@@ -61,7 +64,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     // branches), so the search ends no further off than `assemble` before its clean-up.
     let mut first = starts(&mut ctx, all);
     first.extend(choose(&mut ctx, all, false).into_iter().take(TESTED_STARTS));
-    first.extend(choose(&mut ctx, all, true).into_iter().take(TESTED_BRANCHED));
+    first.extend(choose(&mut ctx, all, true).into_iter().take(GROWN));
     let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| !spent() && key(s)).map(|s| {
         let off = score(&s);
         (s, off)
