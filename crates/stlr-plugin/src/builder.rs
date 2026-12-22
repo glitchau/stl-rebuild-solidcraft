@@ -540,7 +540,11 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
     let name = sk.name.clone().unwrap_or_else(|| format!("{feature} sketch"));
-    let sketch = Sketch::open(on.unwrap_or_else(|| plane_value(&sk.plane, origin, x, y)), &name)?;
+    let at = match on {
+        Some(face) => face,
+        None => following(params, sizes, &sk.plane, plane_value(&sk.plane, origin, x, y))?,
+    };
+    let sketch = Sketch::open(at, &name)?;
     let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
     for c in &sk.loops {
         sketch.draw_mapped(&to_loop(c), &place)?;
@@ -844,6 +848,17 @@ fn frame(params: &Params, sizes: &Sizes, plane: &Plane) -> Result<(V3, V3, V3), 
         }
         Plane::Frame { origin, x_dir, y_dir } => Ok((*origin, *x_dir, *y_dir)),
     }
+}
+
+/// `value` ([`plane_value`]) with a world plane's offset as its expression, when it is one, so the
+/// sketch follows the parameter (decision 9-p2b.1).
+fn following(params: &mut Params, sizes: &mut Sizes, plane: &Plane, mut value: Value) -> Result<Value, String> {
+    if let Plane::World { world, offset: offset @ Size::Expr(_) } = plane {
+        let (n, x, y) = world.axes();
+        let e = sizes.get(params, offset)?;
+        value = json!({"origin": n.map(|c| if c == 0.0 { json!(0) } else { e.clone() }), "x_dir": x, "y_dir": y});
+    }
+    Ok(value)
 }
 
 /// The plane as `sketch.create` takes it.
