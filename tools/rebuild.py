@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry (old slice routes only)")
     ap.add_argument("--program", help="a Program JSON file (stl-rebuild.program/1) to build with the build entry")
     ap.add_argument("--legacy", action="store_true", help="the retired slice-based routes (legacy_routes: true)")
+    ap.add_argument("--choices", default="", help="the id of the design to build, when an earlier reply's choices offered two")
     ap.add_argument("--open", action="store_true", help="open the STL in SolidCraft and run rebuild-mesh on it, as the ribbon button does")
     ap.add_argument("--plugins", help="the scratch plugins folder (default: <out>/plugins); runs side by side each need their own")
     a = ap.parse_args()
@@ -117,6 +118,8 @@ def main():
             run["params"] = params = {"tolerance": a.tolerance, "round_edges": not a.no_rounds}
         else:
             params["round_edges"] = not a.no_rounds
+        if a.choices and run["entry"] != "build":
+            params["choices"] = a.choices
         script = os.path.join(a.out, f"{name}.script.json")
         reply_path = os.path.join(a.out, f"{name}.json")
         start = time.time()

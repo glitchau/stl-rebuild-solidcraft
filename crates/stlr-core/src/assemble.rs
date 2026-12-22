@@ -3007,6 +3007,13 @@ impl Reading {
         for i in &mut t.chosen {
             *i = places[*i];
         }
+        self.finish(&mut t);
+        (t, searched)
+    }
+
+    /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
+    /// that follow other features' sizes, and the threads.
+    fn finish(&self, t: &mut Tree) {
         // Each branch from the base's axis, where the tree is no further off the STL for it.
         let mut from_axis = t.program.clone();
         if from_the_axis(&mut from_axis) {
@@ -3018,8 +3025,7 @@ impl Reading {
         }
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
-        thread_features(&mut t, &self.threads);
-        (t, searched)
+        thread_features(t, &self.threads);
     }
 
     /// The next tree when SolidCraft refused `tree`'s features `refused` (in the tree's order):

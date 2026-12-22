@@ -1,0 +1,23 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "block-pocket.stl",
+    "choices": "slab"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "not an option"
+  }
+}
