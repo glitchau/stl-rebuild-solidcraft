@@ -41,6 +41,12 @@ fn main() {
         let (tree, model, cands, searched) = assemble::chosen_tree(&mesh, tol, budget, Some(work), "Part");
         let (off, used) = searched.unwrap_or((f64::INFINITY, 0));
         eprintln!("search: {off:.4} off by its own points, {used} work");
+        // STLR_TIES: the design that ties with this one, if a run would ask which (issue #8).
+        if std::env::var("STLR_TIES").is_ok() {
+            let read = assemble::Reading::new(&mesh, tol, budget);
+            let kinds = |t: &assemble::Tree| t.kinds.iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
+            eprintln!("near-tie: {}", read.near_tie(&tree, "Part").map_or("none".to_string(), |t| format!("{} | {}", kinds(&tree), kinds(&t))));
+        }
         // STLR_REFUSE=id,id: the tree read again as when SolidCraft refuses those features;
         // STLR_REFUSE=each: every feature refused on its own.
         if let Ok(ids) = std::env::var("STLR_REFUSE") {

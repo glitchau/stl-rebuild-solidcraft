@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 pub mod search;
+mod ties;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
