@@ -6,7 +6,8 @@
 //! and with each shell. At each step every tree in the beam is grown by one more proposal, of the
 //! few that explain the most of what it leaves, and each tree so grown is scored by the tester,
 //! both ways against the STL (decision 223). The best few go on, if no further off. The search
-//! stops when two steps bring no tree nearer. Its tree is kept only where it is nearer than
+//! stops when two steps bring no tree nearer, or when its work is spent: then the nearest tree
+//! alone still takes the proposals that bring it nearer ([`finish`]). Its tree is kept only where it is nearer than
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
 use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
@@ -28,10 +29,13 @@ pub const PATIENCE: usize = 2;
 /// which has no clock (decision 7-p2b.1).
 pub const WORK: u64 = 400_000_000;
 
+/// The share of [`WORK`] that [`finish`] may spend past it.
+const FINISH: u64 = 10;
+
 /// The tree the beam search finds among `all` candidates, how far off the STL it is both ways
 /// (the larger of its surface and volume shares), and the tester's work its trees took. Once
 /// that work reaches `work`, no more trees are scored: the search goes on with the nearest found
-/// so far, and `assemble`'s tree is still the fallback.
+/// so far, finished ([`finish`]), and `assemble`'s tree is still the fallback.
 pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tree, f64, u64) {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
@@ -72,7 +76,6 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     rank(&mut ctx, all, &mut beam);
     beam.truncate(WIDTH);
     let mut best = beam.first().cloned();
-    let floor = 1e-4 * ctx.total;
     // Steps since the best tree last came nearer.
     let mut idle = 0;
     for _ in 0..DEPTH {
@@ -84,18 +87,9 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
             if spent() {
                 break;
             }
-            let cover = cover_of(&mut ctx, all, chosen);
-            let from = chosen.first().and_then(|&b| axis_of(&all[b]));
-            let open: Vec<usize> = (0..all.len()).filter(|&i| addable(&ctx, all, chosen, &cover, i, from)).collect();
-            let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(&mut ctx, &cover, &all[i]))).filter(|(_, g)| *g > floor).collect();
-            options.sort_by(|a, b| b.1.total_cmp(&a.1));
             // Each tree grown by one of the proposals, or with one of its features after the base
             // taken out (the clean-up's step: a reading can explain faces and still be wrong).
-            let added = options.into_iter().take(BRANCH).map(|(i, _)| {
-                let mut grown = chosen.clone();
-                grown.push(i);
-                grown
-            });
+            let added = grown_by_one(&mut ctx, all, chosen).into_iter();
             let taken = (1..chosen.len()).map(|k| {
                 let mut less = chosen.clone();
                 less.remove(k);
@@ -136,6 +130,10 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
             break;
         }
     }
+    let last = work.saturating_add(work / FINISH);
+    if spent() {
+        best = best.map(|b| finish(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last));
+    }
     let used = prefixes.borrow().work();
     let found = best.map(|(chosen, off)| {
         let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
@@ -149,6 +147,35 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
         Some((tree, off)) if off < greedy_off - FITS => (tree, off, used),
         _ => (greedy, greedy_off, used),
     }
+}
+
+/// The trees `chosen` grown by one proposal, those that explain the most of what it leaves first.
+fn grown_by_one(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Vec<Vec<usize>> {
+    let floor = 1e-4 * ctx.total;
+    let cover = cover_of(ctx, all, chosen);
+    let from = chosen.first().and_then(|&b| axis_of(&all[b]));
+    let open: Vec<usize> = (0..all.len()).filter(|&i| addable(ctx, all, chosen, &cover, i, from)).collect();
+    let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(ctx, &cover, &all[i]))).filter(|(_, g)| *g > floor).collect();
+    options.sort_by(|a, b| b.1.total_cmp(&a.1));
+    options.into_iter().take(BRANCH).map(|(i, _)| chosen.iter().copied().chain([i]).collect()).collect()
+}
+
+/// The search's nearest tree once its work is spent, with each proposal that still brings it
+/// nearer added, while there is `more` work: the search can stop a step before a feature it has
+/// room for, such as a hole it took out on the way (decision 9-p3e.1).
+fn finish(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: &dyn Fn(&[usize]) -> f64, more: &dyn Fn() -> bool) -> (Vec<usize>, f64) {
+    while best.1 > FITS {
+        let nearer = grown_by_one(ctx, all, &best.0).into_iter().find_map(|grown| {
+            if !more() || !valid(ctx, all, &grown) {
+                return None;
+            }
+            let off = score(&grown);
+            (off < best.1 - FITS).then_some((grown, off))
+        });
+        let Some(next) = nearer else { break };
+        best = next;
+    }
+    best
 }
 
 /// Nearest first; within the tester's resolution, the tree that explains more of the part's faces
@@ -214,5 +241,57 @@ mod tests {
         assert_eq!(search_tree(&mesh, 0.05, u64::MAX, 1, "Block").2, used, "counted, not timed");
         assert!(off <= FITS, "{off}");
         assert_eq!(tree.program.features.len(), 1);
+    }
+
+    /// A plate 50 x 30 x 4 with two posts 10 x 10 on it, up to z 10 and z 15.
+    fn posts() -> crate::mesh::Mesh {
+        let h = |i: i32, j: i32| match (i, j) {
+            (1, 1) => 10.0,
+            (3, 1) => 15.0,
+            (0..=4, 0..=2) => 4.0,
+            _ => 0.0,
+        };
+        let at = |i: i32, j: i32, z: f64| [10.0 * f64::from(i), 10.0 * f64::from(j), z];
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |a, b, c, d| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for (i, j) in (0..5).flat_map(|i| (0..3).map(move |j| (i, j))) {
+            let z = h(i, j);
+            quad(at(i, j, z), at(i + 1, j, z), at(i + 1, j + 1, z), at(i, j + 1, z));
+            quad(at(i, j, 0.0), at(i, j + 1, 0.0), at(i + 1, j + 1, 0.0), at(i + 1, j, 0.0));
+            // The cell's walls down to a lower neighbour, each from its first corner to its second.
+            for (n, a, b) in [((i, j - 1), (i, j), (i + 1, j)), ((i + 1, j), (i + 1, j), (i + 1, j + 1)), ((i, j + 1), (i + 1, j + 1), (i, j + 1)), ((i - 1, j), (i, j + 1), (i, j))] {
+                let low = h(n.0, n.1);
+                if low < z {
+                    quad(at(a.0, a.1, low), at(b.0, b.1, low), at(b.0, b.1, z), at(a.0, a.1, z));
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_tree_out_of_work_still_takes_the_features_that_bring_it_nearer() {
+        let mesh = posts();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = crate::recognise::candidates(&part, 6);
+        let wanted = vec![true; model.faces.len()];
+        let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted };
+        let typed = std::cell::RefCell::new(super::super::Typed::default());
+        let score = |chosen: &[usize]| {
+            let tree = build_with(&part, &all, "Posts", chosen.to_vec(), &mut typed.borrow_mut());
+            crate::evaluate::score(&tree.program, &mesh, 0.05).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        };
+        // The plate alone, as if the work ran out there.
+        let plate = choose(&mut ctx, &all, false)[0][..1].to_vec();
+        let off = score(&plate);
+        assert!(off > FITS, "{off}");
+        assert_eq!(finish(&mut ctx, &all, (plate.clone(), off), &score, &|| false), (plate.clone(), off), "no work left");
+        let (tree, off) = finish(&mut ctx, &all, (plate, off), &score, &|| true);
+        assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
     }
 }
