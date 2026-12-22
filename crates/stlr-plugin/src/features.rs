@@ -1150,8 +1150,9 @@ pub fn unit_of(name: &str) -> &'static str {
 }
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
-/// design; a change that makes a feature fail is reported. Every parameter is tried, a call's
-/// worth at a time, until the rebuilds have taken [`FLEX_MS`]; `untried` names the rest (#83).
+/// design; a change that makes a feature fail is reported, or that breaks one SolidCraft still
+/// builds ([`broken`]). Every parameter is tried, a call's worth at a time, until the rebuilds have
+/// taken [`FLEX_MS`]; `untried` names the rest (#83).
 pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin::types::PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
@@ -1173,6 +1174,26 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
         }
     }
     let mut all = joined(replies);
+    // The sizes whose change warned, each changed too little to matter: what the design warns of
+    // as built.
+    let warned: Vec<Value> = all["results"].as_array().into_iter().flatten().zip(parameters)
+        .filter(|(r, _)| r["ok"] == json!(true) && !warnings(r).is_empty())
+        .map(|(r, (name, v))| json!({"name": r["name"], "set": {name.as_str(): format!("{} {}", v * (1.0 + 1e-11), unit_of(name))}}))
+        .collect();
+    let mut as_built: Vec<Value> = Vec::new();
+    for some in warned.chunks(VARIANTS) {
+        if let Value::Array(a) = host::run("inspect.parameter_variants", &json!({"variants": some}))?["results"].take() {
+            as_built.extend(a);
+        }
+    }
+    for r in all["results"].as_array_mut().into_iter().flatten() {
+        let Some(own) = as_built.iter().find(|b| b["name"] == r["name"]) else { continue };
+        let broke = broken(r, own);
+        if !broke.is_empty() {
+            r["ok"] = json!(false);
+            r["broke"] = json!(broke);
+        }
+    }
     if !untried.is_empty() {
         all["untried"] = json!(untried);
     }
@@ -1191,6 +1212,27 @@ fn spent(replies: &[Value]) -> f64 {
 /// The variants SolidCraft takes in one `inspect.parameter_variants` call.
 const VARIANTS: usize = 12;
 
+/// A rebuild's warnings: each feature's name with its text, less the numbers in it (a place moves
+/// with the sizes).
+fn warnings(result: &Value) -> Vec<(&str, String)> {
+    let text = |w: &Value| w["warning"].as_str().unwrap_or("").chars().filter(|c| !c.is_ascii_digit()).collect();
+    result["diagnostics"]["warned"].as_array().into_iter().flatten().map(|w| (w["name"].as_str().unwrap_or(""), text(w))).collect()
+}
+
+/// The features that a changed size breaks though SolidCraft builds them: each with a warning the
+/// design as built doesn't give (decision 131-p1.1). A cut that no longer reaches the part, a lug
+/// that comes loose or an outline that crosses itself is a warning there, not a failure.
+fn broken(changed: &Value, as_built: &Value) -> Vec<String> {
+    let own = warnings(as_built);
+    let mut out: Vec<String> = Vec::new();
+    for w in warnings(changed) {
+        if !own.contains(&w) && !out.iter().any(|n| n == w.0) {
+            out.push(w.0.to_string());
+        }
+    }
+    out
+}
+
 /// The replies of several calls as one: the first's, with every call's results.
 fn joined(replies: Vec<Value>) -> Value {
     let mut replies = replies.into_iter();
@@ -1205,7 +1247,7 @@ fn joined(replies: Vec<Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{joined, param_name, spent, tilted, unit_of};
+    use super::{broken, joined, param_name, spent, tilted, unit_of};
     use serde_json::json;
 
     #[test]
@@ -1223,6 +1265,22 @@ mod tests {
         // Their time is the rebuilds' together.
         assert_eq!(spent(&[json!({"results": [{"ms": 1.5}, {"ms": 2.0, "ok": false}]}), json!({"results": [{"ms": 4.0}]})]), 7.5);
         assert_eq!(spent(&[]), 0.0);
+    }
+
+    #[test]
+    fn a_change_that_warns_of_something_new_breaks_that_feature() {
+        let reply = |warned: &[(&str, &str)]| json!({"ok": true, "diagnostics": {"failed": [], "warned": warned.iter().map(|(n, w)| json!({"name": n, "warning": w})).collect::<Vec<_>>()}});
+        let changed = reply(&[
+            ("Slot 1", "the cut removes no material"),
+            ("Slot 1 pattern", "3 of 3 cut copies remove no material"),
+            ("Slot 1", "the profile is cut by another curve"),
+            ("Chamfer 1", "4 edges are still sharp; a point on each: (66.000, 0.000)"),
+        ]);
+        // The chamfer's warning is the design's own: only its places have moved.
+        let built = reply(&[("Chamfer 1", "4 edges are still sharp; a point on each: (60.000, 0.000)")]);
+        assert_eq!(broken(&changed, &built), ["Slot 1", "Slot 1 pattern"]);
+        assert_eq!(broken(&changed, &reply(&[])).len(), 3);
+        assert!(broken(&built, &built).is_empty() && broken(&reply(&[]), &built).is_empty());
     }
 
     #[test]
