@@ -1762,7 +1762,17 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     // Blends the shell offsets (both supports outer faces it hollows) go before it.
     let shell_outer: Vec<u32> = chosen.iter().find_map(|&i| if let Shape::Shell(sh) = &all[i].shape { Some(sh.outer.clone()) } else { None }).unwrap_or_default();
     let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
-    let groups: Vec<(bool, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (before_shell(&m), k, m)).collect();
+    // Blends of a turned base's own rims, one of which later cuts split, go straight after the base,
+    // as its designer rounds the whole rim before cutting through it (decision 9-p1.6).
+    let turned: &[u32] = order.first().map_or(&[], |&b| if matches!(&all[b].shape, Shape::Revolve(r) if r.angle.is_none()) { &all[b].faces } else { &[] });
+    let on_base = |m: &[usize]| {
+        order.len() > 1
+            && shell_outer.is_empty()
+            && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| turned.contains(s)))
+            && m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| same_rim(&blends[a], &blends[b])))
+    };
+    let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else if on_base(m) { Stage::AfterBase } else { Stage::Last };
+    let groups: Vec<(Stage, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (stage(&m), k, m)).collect();
     let mut blend_k = (0usize, 0usize);
     // Partial revolves alike (profile, angle, cut or join) evenly round their axis: the first and
     // a circular pattern of it.
@@ -1873,6 +1883,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let mut hole_sizes: HashMap<usize, HoleSizes> = HashMap::new();
 
     for &i in &order {
+        if order.get(1) == Some(&i) {
+            for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::AfterBase) {
+                blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+            }
+        }
         let c = &all[i];
         // A pattern's copies are made by its Pattern feature.
         if patterns.iter().any(|(seed, m, _)| *seed != i && m.contains(&i)) || pairs.iter().any(|&(_, b)| b == i) {
@@ -2161,8 +2176,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.
-                for (_, kind, members) in groups.iter().filter(|g| g.0) {
-                    blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+                for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::BeforeShell) {
+                    blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
                 }
                 let name = add_param(&mut params, "wall_thickness".to_string(), snap(sh.thickness, snap_tol), "shell.thickness", Unit::Mm);
                 // A solid branch's end, which the shell opens to bring its bore back (decision
@@ -2246,8 +2261,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         }
     }
 
-    for (_, kind, members) in groups.iter().filter(|g| !g.0) {
-        blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+    for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::Last) {
+        blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
     // A blend a revolve draws is a face that revolve explains.
@@ -2309,9 +2324,23 @@ fn share_floors(program: &mut Program) {
     }
 }
 
-/// The Fillet or Chamfer feature for one group of blends of one kind and size.
+/// When a group of blends is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    AfterBase,
+    BeforeShell,
+    Last,
+}
+
+/// Whether two blends are pieces of one rim: between the same two faces.
+fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
+    a.supports == b.supports || a.supports == [b.supports[1], b.supports[0]]
+}
+
+/// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
+/// base, each rim is still whole: it is picked once.
 #[allow(clippy::too_many_arguments)]
-fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
+fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
     let blends = &part.blends.blends;
     let kind = &kind;
     let mid = |pts: &[V3]| -> V3 {
@@ -2336,6 +2365,8 @@ fn blend_feature(part: &Part, snap_tol: f64, kind: u8, members: &[usize], prog: 
         let length = |b: usize| blends[b].sharp_edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum::<f64>();
         let picked: Vec<usize> = if chained {
             whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).collect()
+        } else if stage == Stage::AfterBase {
+            members.iter().enumerate().filter(|(k, b)| !members[..*k].iter().any(|a| same_rim(&blends[*a], &blends[**b]))).map(|(_, &b)| b).collect()
         } else {
             members.to_vec()
         };
@@ -3957,6 +3988,13 @@ mod tests {
         };
         assert_eq!([at(1), at(2), at(3), at(4)], [Size::Number(0.0), Size::Expr("deep".into()), Size::Number(7.0), Size::Number(5.0)]);
         assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn pieces_of_one_rim_are_between_the_same_two_faces() {
+        let piece = |supports: [u32; 2]| crate::blends::Blend { face: 9, kind: BlendKind::Chamfer { d1: 1.0, d2: 1.0 }, supports, sharp_edge: Vec::new(), convex: true };
+        assert!(same_rim(&piece([1, 2]), &piece([1, 2])) && same_rim(&piece([1, 2]), &piece([2, 1])));
+        assert!(!same_rim(&piece([1, 2]), &piece([1, 3])));
     }
 
     #[test]
