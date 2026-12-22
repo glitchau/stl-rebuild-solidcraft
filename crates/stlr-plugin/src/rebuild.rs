@@ -122,6 +122,7 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let d = off_share(&designer);
     if designer["verdict"].as_str() == Some("within tolerance") {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
+        crate::choices::ask(&designer, params)?;
         return Ok(with_route(designer, "designer", d, None));
     }
     features::step("edit.restore_checkpoint", json!({"checkpoint": start})).map_err(PluginError::Unsupported)?;

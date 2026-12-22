@@ -5,6 +5,7 @@ wit_bindgen::generate!({ path: "wit", world: "stl-rebuild" });
 
 mod blend_build;
 mod builder;
+mod choices;
 mod designer;
 mod dimensions;
 mod entries;
@@ -30,6 +31,7 @@ impl Guest for Plugin {
             "analyse" => entries::analyse(&params)?,
             "rebuild" => rebuild::rebuild(&params)?,
             "rebuild-mesh" => rebuild::rebuild_mesh(&params)?,
+            "choose" => choices::choose(&params)?,
             "build" => rebuild::build(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };

@@ -1,0 +1,12 @@
+{
+  "entry": "choose",
+  "description": "With no question open there is nothing to choose, and the design stays as it is",
+  "design": "designs/mesh-opened.sc",
+  "params": {
+    "choices": "2"
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "nothing to choose"
+  }
+}

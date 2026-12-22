@@ -6,6 +6,7 @@
   "capabilities": [
     "commands@0.2",
     "folders@0.1",
+    "forms@0.1",
     "storage@0.1"
   ],
   "runtime": {
@@ -53,6 +54,7 @@
       "solid.revolve",
       "solid.shell",
       "solid.sweep",
+      "storage.get",
       "storage.set",
       "timeline.add",
       "timeline.delete",
@@ -111,6 +113,12 @@
               "type": "boolean",
               "title": "Round edges",
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
+              "default": true
+            },
+            "ask": {
+              "type": "boolean",
+              "title": "Ask when two designs fit equally well",
+              "description": "For this form only: a script or an agent leaves it out, and reads the reply's `choices` instead (SolidCraft ends a script's run that would open a form)",
               "default": true
             },
             "choices": {
@@ -190,6 +198,12 @@
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
             },
+            "ask": {
+              "type": "boolean",
+              "title": "Ask when two designs fit equally well",
+              "description": "For this form only: a script or an agent leaves it out, and reads the reply's `choices` instead (SolidCraft ends a script's run that would open a form)",
+              "default": true
+            },
             "choices": {
               "type": "string",
               "title": "Design choice",
@@ -210,6 +224,57 @@
             "name": "Rebuild STL file"
           }
         ]
+      },
+      {
+        "name": "choose",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "title": "Two designs fit this STL",
+          "x-solidcraft-field-order": "declared",
+          "required": [
+            "choices"
+          ],
+          "properties": {
+            "built": {
+              "type": "string",
+              "title": "Built now",
+              "description": "What only this design has. Cancel keeps it",
+              "default": ""
+            },
+            "other": {
+              "type": "string",
+              "title": "The other design",
+              "description": "What only the other design has. It fits the STL as well",
+              "default": ""
+            },
+            "choices": {
+              "type": "string",
+              "title": "Build",
+              "description": "Takes out the design built before and builds this one, as one undo step",
+              "default": "2",
+              "oneOf": [
+                {
+                  "const": "1",
+                  "title": "The plugin's own choice"
+                },
+                {
+                  "const": "2",
+                  "title": "The other design"
+                }
+              ]
+            },
+            "folder": {
+              "type": "string",
+              "title": "STL folder",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB, as for the rebuild"
+            }
+          }
+        }
       },
       {
         "name": "build",
@@ -378,6 +443,7 @@
         "label": "STL files",
         "entries": [
           "rebuild",
+          "choose",
           "analyse",
           "build",
           "help"
