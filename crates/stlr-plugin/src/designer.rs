@@ -9,9 +9,11 @@
 
 use serde_json::{Value, json};
 use stlr_core::assemble::{self, Gap};
+use stlr_core::evaluate::Tri;
 use stlr_core::mesh::Mesh;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
+use stlr_core::sample::{self, Held};
 
 use crate::builder::{self, Outcome, Params};
 use crate::craft::plugin::types::PluginError;
@@ -154,6 +156,8 @@ struct Read {
     work: u64,
     /// Whether features refused have been answered already (once a run).
     settled: bool,
+    /// Why the tree isn't the first one read, for the notes of every build of it.
+    reread: Option<String>,
 }
 /// What a [`Read`] was read from: the mesh, the tolerance and the body's name.
 type ReadKey = (rebuild::MeshKey, u64, String);
@@ -172,7 +176,7 @@ fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) -> R
     }
     let reading = assemble::Reading::new(mesh, tolerance, FACE_WORK);
     let (tree, searched) = reading.tree(Some(SEARCH_WORK), body_name, &[]);
-    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false }
+    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None }
 }
 
 /// Keeps `read` for the run's next build of the same mesh.
@@ -189,6 +193,10 @@ struct Built {
     /// The features left out: their ids, the faces they explain, and why.
     not_made: Vec<(String, Vec<u32>, String)>,
     notes: Vec<String>,
+    /// How far the body is off the STL at its test points, both ways, and the feature that
+    /// SolidCraft built differently, if one was.
+    off: f64,
+    differs: Option<String>,
 }
 
 fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value, PluginError> {
@@ -251,39 +259,53 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // The features, one by one.
     host::progress(0.2, "Building the feature tree");
     let before = checkpoint()?;
-    let mut done = features_of(&program, &settings, &reference)?;
-    // Features refused: the tree read again without what they were built from, where that is
-    // nearer the STL than leaving them out (decision 7-p3c.1).
-    let ids = |b: &Built| b.not_made.iter().map(|n| n.0.clone()).collect::<Vec<_>>();
-    if proposed && !read.settled && !done.not_made.is_empty() {
+    let points = sample::points(&mesh, tolerance, 1500, 1000, 1.5e8);
+    let volume = stats.volume.abs();
+    let build = |p: &Program| -> Result<Built, PluginError> {
+        let mut b = features_of(p, &settings, &reference)?;
+        measure(&mut b, p, &points, volume, tolerance)?;
+        Ok(b)
+    };
+    let mut done = build(&program)?;
+    // Features refused, or one built differently: the tree read again without what the first was
+    // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
+    let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
+    let mut back = false;
+    if proposed && !read.settled && !wrong.is_empty() {
         host::progress(0.5, "Reading the features SolidCraft refused another way");
-        let first = ids(&done);
-        if let Some((next, used)) = read.reading.again(&tree, &first, read.work, &settings.body_name, &mut Vec::new()) {
+        let next = read.reading.again(&tree, &wrong, read.work, &settings.body_name, &mut Vec::new());
+        if let Some((next, used)) = next.filter(|(next, _)| read.reading.off(next, &[]) < done.off) {
             read.work = read.work.saturating_sub(used);
             let mut other = next.program.clone();
             other.body_name = settings.body_name.clone();
             features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
+            back = true;
             let again = checkpoint()?;
-            let mut second = features_of(&other, &settings, &reference)?;
-            if second.body.is_some() && read.reading.off(&next, &ids(&second)) < read.reading.off(&tree, &first) {
+            let second = build(&other)?;
+            if second.body.is_some() && second.off < done.off {
                 features::step("edit.restore_checkpoint", json!({"checkpoint": again, "forget": true})).map_err(PluginError::Unsupported)?;
-                second.notes.push(format!("SolidCraft refused {} of the first tree, so the STL was read another way", first.join(", ")));
+                let what = wrong.join(", ");
+                read.reread = Some(if done.not_made.is_empty() {
+                    format!("SolidCraft built {what} of the first tree differently, so the STL was read another way")
+                } else {
+                    format!("SolidCraft refused {what} of the first tree, so the STL was read another way")
+                });
                 (done, program, tree) = (second, other, std::rc::Rc::new(next));
                 read.tree = tree.clone();
             } else {
-                // Its own refusals leave it no nearer: the first tree again.
+                // It comes out no nearer: the first tree again.
                 features::step("edit.restore_checkpoint", json!({"checkpoint": again})).map_err(PluginError::Unsupported)?;
-                done = features_of(&program, &settings, &reference)?;
+                done = build(&program)?;
             }
-        } else {
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
         }
-    } else {
+    }
+    if !back {
         features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
     }
     read.settled = true;
-    let Built { params: built, body, made, not_made, notes: more } = done;
+    let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
+    notes.extend(read.reread.clone());
     let model = &read.reading.model;
 
     // The gaps: the tree's, and the faces of features that were not made.
@@ -441,7 +463,54 @@ fn features_of(program: &Program, settings: &Settings, reference: &str) -> Resul
             }
         }
     }
-    Ok(Built { params: built, body, made, not_made, notes })
+    Ok(Built { params: built, body, made, not_made, notes, off: f64::INFINITY, differs: None })
+}
+
+/// The share of the test points at which SolidCraft's body may differ from the tester's: the
+/// tester agrees with SolidCraft at 99.9% of them or more (`golden/tester_check.py`).
+const AGREES: f64 = 0.001;
+
+/// Compares the body of `built` with the STL at `points`, and with what the tester says `program`
+/// makes there. Where the two solids differ, the feature that made most of the differing points
+/// is the one built differently (decision 7-p3d.2).
+fn measure(built: &mut Built, program: &Program, points: &[sample::Point], stl_volume: f64, tolerance: f64) -> Result<(), PluginError> {
+    let Some(body) = &built.body else { return Ok(()) };
+    let at: Vec<_> = points.iter().map(|p| p.p).collect();
+    let held: Vec<Option<Held>> = features::classify(body, &at).map_err(PluginError::Unsupported)?.iter().map(|c| features::held(c)).collect();
+    let c = sample::compare(points, &held, stl_volume);
+    built.off = c.surface_share.max(c.volume_share);
+    let mut made = program.clone();
+    made.features.retain(|f| !built.not_made.iter().any(|n| n.0 == f.id));
+    // A Program the tester can't read has nothing to compare with.
+    let Ok(expected) = stlr_core::evaluate::expected(&made, points, tolerance) else { return Ok(()) };
+    if let Some((k, wrong, known)) = differing(&expected, &held, made.features.len()) {
+        let id = made.features[k].id.clone();
+        built.notes.push(format!("{id} came out differently from its sketch and sizes in SolidCraft: {wrong} of {known} test points are on the other side of the surface"));
+        built.differs = Some(id);
+    }
+    Ok(())
+}
+
+/// The place of the feature SolidCraft built differently, of `count`, with how many points differ
+/// and how many could be compared. `None` where the solids agree, or no feature reaches the points.
+fn differing(expected: &[(Tri, Option<usize>)], held: &[Option<Held>], count: usize) -> Option<(usize, usize, usize)> {
+    let (mut known, mut wrong, mut of) = (0, 0, vec![0usize; count]);
+    for ((tri, by), h) in expected.iter().zip(held) {
+        let right = match (tri, h) {
+            (Tri::In, Some(Held::Inside)) | (Tri::Out, Some(Held::Outside)) => true,
+            (Tri::In, Some(Held::Outside)) | (Tri::Out, Some(Held::Inside)) => false,
+            _ => continue,
+        };
+        known += 1;
+        if !right {
+            wrong += 1;
+            if let Some(n) = by.and_then(|k| of.get_mut(k)) {
+                *n += 1;
+            }
+        }
+    }
+    let most = of.iter().copied().max().filter(|&m| m > 0)?;
+    (wrong as f64 > AGREES * known as f64).then(|| (of.iter().position(|&n| n == most).unwrap_or(0), wrong, known))
 }
 
 /// Whether the Program built is the one the plugin proposed (else an agent's).
@@ -567,4 +636,25 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
         notes.push(format!("{}: SolidCraft refused {refused} of its {} edges, which are left sharp", feature.id, edges.len()));
     }
     Ok(Outcome::Made(builder::Done { features: all, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_feature_that_made_most_of_the_differing_points_is_the_one_built_differently() {
+        let (yes, no) = (Some(Held::Inside), Some(Held::Outside));
+        let expected = [(Tri::In, Some(0)), (Tri::Out, Some(1)), (Tri::Out, Some(1)), (Tri::In, Some(0)), (Tri::Unknown, Some(1)), (Tri::Out, None)];
+        assert_eq!(differing(&expected, &[yes, no, no, yes, yes, no], 2), None);
+        assert_eq!(differing(&expected, &[no, yes, yes, yes, yes, no], 2), Some((1, 3, 5)));
+        // On the surface: neither side, so not compared.
+        assert_eq!(differing(&expected, &[Some(Held::On), no, no, yes, None, no], 2), None);
+        // Material no feature reaches is no feature's.
+        assert_eq!(differing(&expected, &[yes, no, no, yes, yes, yes], 2), None);
+        // One point in 2000 is within the tester's own agreement.
+        let (many, mut held) = (vec![(Tri::In, Some(0)); 2000], vec![yes; 2000]);
+        held[7] = no;
+        assert_eq!(differing(&many, &held, 1), None);
+    }
 }

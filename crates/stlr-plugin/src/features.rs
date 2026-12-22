@@ -3,6 +3,7 @@
 //! user would change are named parameters.
 
 use serde_json::{Value, json};
+use stlr_core::sample::Held;
 use stlr_core::geom::{self, V3};
 use stlr_core::fit;
 use stlr_core::prism;
@@ -462,6 +463,16 @@ pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
         out.extend((0..chunk.len()).map(|i| results.get(i).and_then(|r| r["class"].as_str()).unwrap_or("").to_string()));
     }
     Ok(out)
+}
+
+/// [`classify`]'s answer as the comparison takes it (`None`: SolidCraft couldn't say).
+pub fn held(class: &str) -> Option<Held> {
+    match class {
+        "inside" => Some(Held::Inside),
+        "outside" => Some(Held::Outside),
+        "on" => Some(Held::On),
+        _ => None,
+    }
 }
 
 /// The Program sketch of `loops` (in the prism's frame) at `level`, facing along the direction
