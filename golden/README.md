@@ -35,9 +35,12 @@ python -I golden/run.py --held                   # the parts on hold for SolidCr
 python -I golden/run.py --jobs 6                 # six parts at a time
 python -I golden/tester_check.py --jobs 6        # the tester against SolidCraft (T2)
 python -I golden/offline_score.py [--user]       # the designer's trees scored offline (T3)
+python -I golden/faces_check.py --jobs 6         # the faces found, on three meshes of each part
 ```
 
 `--jobs N` runs N parts side by side, each in its own folder and SolidCraft process (`tools/user_runs.py` takes it too). The results are the same, but each part's time is noisier, so use one job when the timings matter.
+
+**Mesh styles.** `run.py` rebuilds each part from SolidCraft's own export, whose triangles are kept from being thin. Most other CAD programs write long thin ones, with points only at a wall's ends. `faces_check.py` reads each part from both kinds, and from a coarse one, and compares the faces found with the original's.
 
 Each run takes its own copy of the plugin's zip, so you can rebuild the plugin while one is going. A run that starts after the rebuild uses the new zip. Each part's result is kept separately, and the report is put together from the latest result for every part.
 
