@@ -156,6 +156,24 @@ fn cover_of(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Cover {
     cover
 }
 
+/// The world point `q` turned about `r`'s axis onto its sketch, in the sketch's coordinates.
+fn turned_onto(r: &crate::recognise::revolve::RevolveShape, q: V3) -> [f64; 2] {
+    let w = geom::sub(q, r.origin);
+    let h = geom::dot(w, r.dir);
+    let radius = geom::norm(geom::sub(w, geom::scale(r.dir, h)));
+    let on = geom::add(geom::scale(r.radial, radius), geom::scale(r.dir, h));
+    let on = if matches!(r.plane, Plane::World { .. }) { geom::add(on, r.origin) } else { on };
+    [geom::dot(on, r.x), geom::dot(on, r.y)]
+}
+
+/// Whether `shape`, a whole turn, draws the face with vertices `verts` itself: they all lie on one
+/// line or arc of its profile (decision 9-p1.5).
+fn draws(shape: &Shape, verts: &[V3], tol: f64) -> bool {
+    let Shape::Revolve(r) = shape else { return false };
+    let at: Vec<[f64; 2]> = verts.iter().map(|q| turned_onto(r, *q)).collect();
+    r.angle.is_none() && !at.is_empty() && r.loops.iter().flat_map(|l| &l.segs).any(|s| at.iter().all(|q| crate::recognise::revolve::seg_distance(s, *q) <= tol))
+}
+
 /// Whether `shape`, a solid it adds, has a flat square to `n` at the world point `q`: a whole turn's
 /// flat ring, a prism's end (a drafted or tapered one's only where it is sketched), or a straight
 /// prism's flat side.
@@ -163,13 +181,8 @@ fn flat_at(shape: &Shape, n: V3, q: V3, tol: f64) -> bool {
     let along = |d: V3| geom::dot(d, n).abs() >= crate::recognise::CAP_COS;
     match shape {
         Shape::Revolve(r) if r.adds && r.angle.is_none() && along(r.dir) => {
-            let w = geom::sub(q, r.origin);
-            let h = geom::dot(w, r.dir);
-            let radius = geom::norm(geom::sub(w, geom::scale(r.dir, h)));
-            // The point turned onto the sketch, and the axis in the sketch's coordinates.
-            let on = geom::add(geom::scale(r.radial, radius), geom::scale(r.dir, h));
-            let on = if matches!(r.plane, Plane::World { .. }) { geom::add(on, r.origin) } else { on };
-            let at = [geom::dot(on, r.x), geom::dot(on, r.y)];
+            let at = turned_onto(r, q);
+            // The axis in the sketch's coordinates.
             let axis = [geom::dot(r.dir, r.x), geom::dot(r.dir, r.y)];
             r.loops.iter().flat_map(|l| &l.segs).any(|s| match s {
                 Seg::Line { a, b } => ((b[0] - a[0]) * axis[0] + (b[1] - a[1]) * axis[1]).abs() <= tol && crate::recognise::revolve::seg_distance(s, at) <= tol,
@@ -1700,7 +1713,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let blends = &part.blends.blends;
     let explained_face = |f: u32| cover.explained(&ctx, f);
     // Blends a feature has taken (a countersink found as a chamfer) are that feature's.
-    let taken: Vec<u32> = chosen.iter().flat_map(|&i| all[i].faces.iter().copied()).collect();
+    let mut taken: Vec<u32> = chosen.iter().flat_map(|&i| all[i].faces.iter().copied()).collect();
+    // So is one a revolve's profile already has as a line or an arc of its own.
+    let drawn: Vec<(u32, usize)> =
+        blends.iter().filter_map(|b| Some((b.face, chosen.iter().copied().find(|&i| part.verts.get(b.face as usize).is_some_and(|v| draws(&all[i].shape, v, part.same_level())))?))).collect();
+    taken.extend(drawn.iter().map(|d| d.0));
     let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some))).collect();
     let level_of = |b: usize| -> usize {
         let mut l = 0;
@@ -2233,6 +2250,17 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         blend_feature(part, snap_tol, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
+    // A blend a revolve draws is a face that revolve explains.
+    for (f, i) in drawn {
+        let own = |e: &&mut Explains| all[i].faces.first().is_some_and(|x| e.faces.contains(x));
+        if let Some(e) = prog.features.iter_mut().filter_map(|x| x.explains.as_mut()).find(own)
+            && !e.faces.contains(&f)
+        {
+            e.faces.push(f);
+            e.faces.sort_unstable();
+            e.area_mm2 = ((e.area_mm2 + part.area(f)) * 100.0).round() / 100.0;
+        }
+    }
 
     // The gaps: faces nothing explains, in connected regions.
     let mut unexplained: Vec<u32> = (0..n as u32).filter(|&f| part.sharp.kept(f) && !cover.explained(&ctx, f)).collect();
@@ -3431,6 +3459,11 @@ mod tests {
         let bar = Shape::Prism(crate::recognise::Prism { frame: side, outer: rect([c(10.0, -3.0), c(12.0, -1.0), c(12.0, 1.0), c(10.0, 3.0)]), sketch: 5.0, to: Some(13.0), draft: None, ..foot.clone() });
         assert!(at(&bar, [8.0, 10.0, 2.9]) && at(&bar, [8.0, 12.0, 0.9]) && !at(&bar, [8.0, 12.0, 1.1]));
         assert!(!at(&bar, [4.0, 10.0, 0.0]) && !at(&bar, [8.0, 11.0, 2.0]));
+        // The ring draws a face that lies along one line of its profile, not one across a corner.
+        let round = |r: f64, y: f64| [0.0, 90.0, 200.0].map(|a: f64| [r * a.to_radians().cos(), y, r * a.to_radians().sin()]);
+        let band = |p: [V3; 3], q: [V3; 3]| p.into_iter().chain(q).collect::<Vec<V3>>();
+        assert!(draws(&ring, &band(round(14.5, 12.0), round(14.5, 18.0)), 1e-3) && !draws(&ring, &band(round(14.5, 19.0), round(13.5, 20.0)), 1e-3));
+        assert!(!draws(&bar, &round(14.5, 12.0), 1e-3) && !draws(&ring, &[], 1e-3));
         // Another way round, neither has an end.
         assert!(!flat_at(&ring, [1.0, 0.0, 0.0], [13.0, 10.0, 0.0], 1e-3));
     }
