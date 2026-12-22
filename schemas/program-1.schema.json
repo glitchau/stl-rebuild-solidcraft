@@ -369,6 +369,24 @@
               "maxItems": 2
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "collinear"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "collinear": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
         }
       ]
     },

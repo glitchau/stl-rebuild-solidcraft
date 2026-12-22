@@ -34,6 +34,7 @@
       "sketch.create",
       "sketch.delete",
       "sketch.constraint.coincident",
+      "sketch.constraint.collinear",
       "sketch.constraint.symmetry",
       "sketch.dimension",
       "sketch.finish",
