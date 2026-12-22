@@ -10,14 +10,14 @@ Sketches sit on sensible planes and faces, and the sizes a designer would change
 
 It is meant for single parts exported from CAD (clean, exact facets), not for scans or assemblies.
 
-**State (2026-12-08):** the plugin is being redesigned around this goal. The design is [DESIGN.md](DESIGN.md), and progress is in [STATUS.md](STATUS.md). Until milestone M1a lands, the code still builds parts the retired way:
-- runs of slab extrudes along one direction;
-- outline trims and side additions from the other sides;
-- stacked section extrudes for parts it can't read.
+**State:** the plugin works, and it is measured at every release. The current numbers are in [STATUS.md](STATUS.md), and the design is in [DESIGN.md](DESIGN.md).
+- It builds a designer tree first. When that solid isn't within the tolerance, it also builds the part the older way: slab extrudes along one direction, outline trims and stacked sections. It keeps the solid that is nearer the STL and says which one that is.
+- On parts exported from SolidCraft, most rebuilds are designer trees that match the original.
+- On STLs exported from other CAD systems, many rebuilds still keep the older kind of tree. That is the main open work.
 
 ## Using it
 
-Install `dist/stl-rebuild-<version>.zip` in SolidCraft 0.57.0. The plugin asks for 3 × 10^11 fuel, more than SolidCraft's default "Max plugin fuel" (10^11), so the install asks you to allow it. It adds:
+There is no ready-made download yet: build the package first (see "Building"), then install `dist/stl-rebuild-<version>.zip` in SolidCraft. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", so the install asks you to allow it. It adds:
 
 | Entry | Where | What it does |
 |---|---|---|
@@ -41,9 +41,9 @@ You need:
 - Rust, with the `wasm32-unknown-unknown` target;
 - [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools);
 - Python 3;
-- a SolidCraft 0.57.0 CLI.
+- SolidCraft's command line (`solidcraft-cli`), from [its releases](https://github.com/tangency-labs/solidcraft/releases).
 
-By default, `build.sh` uses the CLI at `../solidcraft-0.57.0/cli/`. Set `SOLIDCRAFT_CLI` to use another.
+By default, `build.sh` looks for the version it is tested on in a folder beside this repository; the path is at the top of the script. Set `SOLIDCRAFT_CLI` to use another.
 
 ```
 ./build.sh            # test, lint, build, check the package, run the plugin's own tests
@@ -74,8 +74,9 @@ Clone with `--recurse-submodules` to get the golden originals too.
 
 ## Known limits
 
-- A command SolidCraft refuses ends the plugin's whole run ([tangency-labs/solidcraft#25682](https://github.com/tangency-labs/solidcraft/issues/25682)), so every feature that can fail is first tried safely.
 - A plugin can read at most 16,384 triangles of an open mesh body, so "Rebuild open STL" refuses larger meshes. Use "Rebuild STL file" for those.
+- A plugin can read at most 1 MiB of a file it is handed, so "Rebuild STL file" needs the folder field for a larger STL.
+- An STL that holds several separate bodies is read as one part.
 
 ## Licence
 
