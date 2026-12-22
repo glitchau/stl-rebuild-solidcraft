@@ -311,7 +311,8 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             // Something stands on it round the axis: a concave run of its boundary. Or it is the
             // end of a piece behind it that carries on a swept tube (decision 9-p8e.1): a spigot
             // whose bore is narrower than the tube's shows a ring of its end inside the tube.
-            let behind = carries_on(part, g, o, d);
+            let tube = carries_on(part, g, o, d);
+            let behind = tube.is_some();
             if !behind && !part.sharp.neighbours(g).iter().any(|(_, k)| *k == crate::faces::EdgeKind::Concave) {
                 continue;
             }
@@ -336,12 +337,17 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             // A piece that carries on a tube is drawn with its bore, as the tube is.
             let half = if behind { half } else { solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]) };
             let Some(mut c) = revolve_of(part, o, up, &half) else { continue };
-            // The face it stands on is another's.
-            c.faces.retain(|&f| f != g);
+            // The face it stands on is another's. A piece that carries on a tube stands on no face:
+            // the ring is its own end, and it needs the tube.
+            if !behind {
+                c.faces.retain(|&f| f != g);
+            } else if !c.faces.contains(&g) {
+                c.faces.push(g);
+            }
             if c.faces.is_empty() || out.iter().any(|x| x.faces == c.faces) {
                 continue;
             }
-            c.needs = vec![g];
+            c.needs = vec![tube.unwrap_or(g)];
             if let Shape::Revolve(r) = &mut c.shape {
                 r.branch = true;
             }
@@ -351,10 +357,10 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
     out
 }
 
-/// Whether flat face `g`, square to the axis through `o` along `d`, is the ring at the end of a
-/// bend: a run of its boundary on a torus, whose tube the axis leaves there.
-fn carries_on(part: &Part, g: u32, o: V3, d: V3) -> bool {
-    part.sharp.neighbours(g).iter().any(|(t, _)| match part.surface(*t) {
+/// The bend whose end is flat face `g`, a ring square to the axis through `o` along `d`: the torus a
+/// run of its boundary is on, whose tube the axis leaves there.
+fn carries_on(part: &Part, g: u32, o: V3, d: V3) -> Option<u32> {
+    part.sharp.neighbours(g).iter().map(|(t, _)| *t).find(|t| match part.surface(*t) {
         Some(Surface::Torus { centre, axis, major, .. }) => {
             // The tube's middle where the axis meets the torus's plane, square to the torus's axis.
             let w = geom::sub(geom::add(o, geom::scale(d, geom::dot(geom::sub(*centre, o), d))), *centre);
