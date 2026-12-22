@@ -951,6 +951,24 @@ pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume
     Ok((sample::compare(points, &held, stl_volume), unknown))
 }
 
+/// What `program`'s solid should be at each of `points`, and the place of the feature that last
+/// changed the answer there (`None`: no feature reaches the point). Compared with the body
+/// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7).
+pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f64) -> Result<Vec<(Tri, Option<usize>)>, String> {
+    let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
+    let at = |p: V3| {
+        let mut now = (Tri::Out, None);
+        for k in 0..tester.steps.len() {
+            let after = tester.apply(now.0, k, p);
+            if after != now.0 {
+                now = (after, Some(k));
+            }
+        }
+        now
+    };
+    Ok(points.iter().map(|p| at(p.p)).collect())
+}
+
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
 /// + - * /, a leading minus and brackets.
 pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {
@@ -1300,6 +1318,27 @@ mod tests {
     fn rect(w: f64, h: f64) -> Vec<Curve> {
         let p = [[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0], [w / 2.0, h / 2.0], [-w / 2.0, h / 2.0]];
         (0..4).map(|i| Curve::Line([p[i], p[(i + 1) % 4]])).collect()
+    }
+
+    #[test]
+    fn a_points_answer_names_the_feature_that_made_it() {
+        let block = |id: &str, w: f64, d: f64, operation| Feature {
+            id: id.into(),
+            name: None,
+            after: Vec::new(),
+            op: Op::Extrude {
+                sketch: Sketch { name: None, plane: Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) }, face: None, loops: vec![rect(w, w)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                extent: Extent { distance: Some(Size::Number(d)), ..Extent::default() },
+                operation,
+            },
+            explains: None,
+            confidence: 1.0,
+        };
+        let program = Program { features: vec![block("Base", 20.0, 5.0, Operation::New), block("Boss", 10.0, 9.0, Operation::Join), block("Pocket", 4.0, 7.0, Operation::Cut)], ..Program::new("Test") };
+        let at = |p: V3| crate::sample::Point { p, inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
+        let got = expected(&program, &[at([8.0, 0.0, 2.0]), at([4.0, 0.0, 8.0]), at([4.0, 0.0, 2.0]), at([1.0, 0.0, 2.0]), at([1.0, 0.0, 8.0]), at([30.0, 0.0, 2.0])], 0.05).expect("a tester");
+        // In the base alone; in the boss above it; in both; in the pocket; over it; in nothing.
+        assert_eq!(got, vec![(Tri::In, Some(0)), (Tri::In, Some(1)), (Tri::In, Some(0)), (Tri::Out, Some(2)), (Tri::In, Some(1)), (Tri::Out, None)]);
     }
 
     fn feat(id: &str, op: Op) -> Feature {

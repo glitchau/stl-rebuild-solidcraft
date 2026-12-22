@@ -235,7 +235,7 @@ Region fits are tested like any other proposal, and are never stacks.
 ### 4.7 Verification in SolidCraft (`verify`)
 
 - The best tree is built a feature at a time through `timeline.add` trials, SolidCraft's documented way to try a feature (#24815's fix).
-- Each feature is measured both ways with `inspect.classify_points` at the tester's points, and the finished tree by the exact check.
+- The finished body is measured both ways with `inspect.classify_points` at the tester's points, then by the exact check. Where the body differs from the tester's answer, the feature that made most of those points is the one built differently (decision 7-p3d.2).
 - A feature SolidCraft refuses, or one that builds differently from what the tester expected, sends the search to its next alternative; checkpoints go back.
 - A valid feature that SolidCraft refuses or builds wrongly is a SolidCraft bug (rule 9). The part goes on hold, and the bug is posted.
 

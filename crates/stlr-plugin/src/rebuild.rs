@@ -1531,15 +1531,7 @@ fn both_ways(mesh: &Mesh, body: &str, tolerance: f64, stl_volume: f64) -> Result
     let points = sample::points(mesh, tolerance, BOTH_WAYS_FACETS, BOTH_WAYS_VOLUME, BOTH_WAYS_BUDGET);
     let at: Vec<V3> = points.iter().map(|p| p.p).collect();
     let classes = features::classify(body, &at).map_err(PluginError::Unsupported)?;
-    let held: Vec<Option<Held>> = classes
-        .iter()
-        .map(|c| match c.as_str() {
-            "inside" => Some(Held::Inside),
-            "outside" => Some(Held::Outside),
-            "on" => Some(Held::On),
-            _ => None,
-        })
-        .collect();
+    let held: Vec<Option<Held>> = classes.iter().map(|c| features::held(c)).collect();
     let c = sample::compare(&points, &held, stl_volume);
     Ok(json!({
         "points": points.len(),
