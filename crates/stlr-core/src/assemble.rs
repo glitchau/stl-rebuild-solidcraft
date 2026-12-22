@@ -2544,7 +2544,12 @@ fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate
     ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| {
         // One opposite another may be drawn on the same plane's other side, going the other way.
         let q = prism(j)?;
-        turn_between(seed.1, q, o, d, eps).or_else(|| turn_between(seed.1, &from_behind(q), o, d, eps))
+        // And one may be drawn from its other end, inwards where the seed goes outwards: the same
+        // solid, unless its sides lean (decision 7-p4a.1).
+        let ends = q.to.is_some() && q.taper == 0.0 && q.draft.is_none();
+        turn_between(seed.1, q, o, d, eps)
+            .or_else(|| turn_between(seed.1, &from_behind(q), o, d, eps))
+            .or_else(|| ends.then(|| flipped(q)).and_then(|q| turn_between(seed.1, &q, o, d, eps).or_else(|| turn_between(seed.1, &from_behind(&q), o, d, eps))))
     })
 }
 
@@ -3740,6 +3745,18 @@ mod tests {
         assert_eq!(members.len(), 4);
         assert_eq!(members[0], 0);
         assert_eq!(axis.dir, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_ring_may_mix_branches_drawn_from_either_end() {
+        // Bounded, and half of them drawn from the outer end inwards.
+        let bounded = |a: f64| crate::recognise::Prism { to: Some(port(a, 20.0).sketch + 5.0), ..port(a, 20.0) };
+        let ribs: Vec<_> = [(0.0, false), (90.0, true), (180.0, false), (270.0, true)].iter().map(|&(a, back)| if back { flipped(&bounded(a)) } else { bounded(a) }).collect();
+        let ring = |ribs: &[crate::recognise::Prism]| branch_ring((0, &ribs[0]), &(1..4).map(|k| (k, &ribs[k])).collect::<Vec<_>>(), &Y_AXIS, 1e-3);
+        assert_eq!(ring(&ribs).expect("a ring").0.len(), 4);
+        // Tapered, the two ends differ: only the two drawn as the seed is are its ring.
+        let leaning: Vec<_> = ribs.iter().map(|r| crate::recognise::Prism { taper: 5.0, ..r.clone() }).collect();
+        assert_eq!(ring(&leaning).expect("a ring").0, [0, 2]);
     }
 
     #[test]
