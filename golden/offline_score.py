@@ -2,8 +2,9 @@
 
     python -I golden/offline_score.py [--user] [--jobs N] [part ...]
 
-Runs the `tree` example (cargo build --release -p stlr-core --example tree) on each golden's STL
-(golden/out/<part>/<part>.stl), or with --user on the user's STLs (never committed: their numbers
+Builds the `tree` example, so a score is never an older build's, and runs it on each golden's STL
+(golden/out/<part>/<part>.stl) with the plugin's search and work budgets: the tree the plugin
+builds, not `assemble`'s (decision 7-p4c.1), or with --user on the user's STLs (never committed: their numbers
 go to ../stlr-user-runs/offline.json). For each it prints the share of faces the tree explains and
 its fit by the tester: the share of the STL's surface whose test points it holds on the wrong
 side, and of the volume, and the points it leaves unknown. Goldens go to golden/reports/offline.json.
@@ -25,8 +26,12 @@ USER_STLS = [os.path.join(DOWNLOADS, n) for n in ("18 DP.stl", "20mm.stl", "3-Wa
             [os.path.join(USER_RUNS, "runs", n) for n in ("HYDRO_1.stl", "HYDRO_4.stl", "HYDRO_6_1.stl", "Nut.stl", "Nut3.stl")]
 
 
+# The plugin's: `designer::FACE_WORK`; the search's budget is the example's default, `search::WORK`.
+ENV = dict(os.environ, STLR_SEARCH="1", STLR_WORK="5000000000")
+
+
 def score(stl):
-    done = subprocess.run([EXE, stl, "0.05", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=900)
+    done = subprocess.run([EXE, stl, "0.05", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=900, env=ENV)
     if done.returncode != 0:
         return {"error": (done.stderr.strip().splitlines() or ["?"])[-1][:200]}
     r = json.loads(done.stdout.strip().splitlines()[-1])
@@ -51,6 +56,9 @@ def main():
         names = args or sorted(n for n in os.listdir(OUT) if os.path.exists(os.path.join(OUT, n, f"{n}.stl")))
         items = [(n, os.path.join(OUT, n, f"{n}.stl")) for n in names]
         report = os.path.join(HERE, "reports", "offline.json")
+    built = subprocess.run(["cargo", "build", "--release", "-p", "stlr-core", "--example", "tree", "--quiet"], cwd=ROOT)
+    if built.returncode != 0:
+        sys.exit("the tree example does not build")
     rows = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         scored = list(pool.map(lambda it: {"part": it[0], **score(it[1])}, items))
