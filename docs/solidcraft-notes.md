@@ -26,7 +26,7 @@ Facts about SolidCraft that shape how STL Rebuild builds features, checked up to
   - `model.edges`: about 300 bytes an edge, so no more than 2,800 edges;
   - `model.faces`: about 300 bytes a face, so no more than 1,500 faces;
   - `sketch.inspect` once returned 1.58 MB.
-- **A panic's message is lost** (#26185), and `eprintln!` output is invisible. To get debug details out, put them in the `Err` message.
+- **`eprintln!` output is invisible.** To get debug details out, put them in the `Err` message. (A panic's message was lost too, until #26185 was closed on 2026-12-14.)
 
 ## SolidCraft's bugs are not worked around (decision 217)
 
@@ -56,7 +56,7 @@ No new workaround is added.
 
 ## Commands that fail end the run
 
-- **Any command SolidCraft refuses ends the whole plugin run** (#25682), even when the plugin would handle the error. This happens with `model.faces`, `solid.shell` and invalid parameters too.
+- **Until #25682 was closed (2026-12-19), any command SolidCraft refused ended the whole plugin run**, even when the plugin would handle the error. This happened with `model.faces`, `solid.shell` and invalid parameters too. The plugin still works as if it did:
   - So everything that can fail goes through a trial, and placements are checked before they are sent.
 - **`timeline.add` is a safe trial** (since 0.54.0, #24815 fixed by #24906).
   - A feature added suppressed, then switched on, comes back with its `error`, and the run carries on.
@@ -158,13 +158,11 @@ No new workaround is added.
 
 | Issue | What | Effect |
 |---|---|---|
-| #25682 | Any refused command ends the run | Everything risky goes through trials; blocks safe shell and `model.mesh` trials |
 | #22706 | `model.mesh` cap of 16,384 triangles | Limits "Rebuild open STL" and the check |
 | #25866 | A reply over 1 MiB ends the run | Guards on `model.edges` and `model.faces` |
 | #25864 | `model.mesh` counts jump about 3 times | Cautious refine steps |
 | #22139 | Near-coincident joins fail | Exact shared numbers between features |
 | #2963 | A cut on a face leaves a zero-thickness sheet | 0.05 mm clearance |
-| #26185 | A panic's message is lost | Debug through `Err` messages |
 | #26187 | `files.read-file` has no range | The folder field for big STLs |
 | #24816, PR #25116 | A file field for command plugins | A Browse button for `rebuild` |
 
