@@ -13,7 +13,7 @@ fn main() {
     let program = Program::from_json(&std::fs::read_to_string(&args[2]).expect("read the Program")).expect("parse the Program");
     let tol: f64 = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(0.05);
     let t0 = std::time::Instant::now();
-    let tester = Tester::new(&program, 0.5 * tol).expect("a Program the tester takes");
+    let tester = Tester::new(&program, 0.5 * tol).expect("a Program the tester takes").with_corners();
     let pts = sample::points(&mesh, tol, 1500, 1000, 1.5e8);
     let answers: Vec<&str> = pts
         .iter()

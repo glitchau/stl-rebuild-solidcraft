@@ -235,16 +235,19 @@ pub struct Tester {
     /// corner of a sketch's polygons, each hole and each point of a band's edges it tests there
     /// (each copy's too). A caller's budget, since the plugin has no clock (decision 7-p2b.1).
     work: std::cell::Cell<u64>,
+    /// Whether a shell's thicker wall at an inner corner is looked for ([`Tester::with_corners`]).
+    corners: bool,
 }
 
-/// The 26 directions to the neighbours of a cube's centre, each of unit length.
-fn directions() -> Vec<V3> {
+/// The directions from a cube's centre to the points of a grid on its surface, `n` steps from the
+/// centre to a side, each of unit length: 26 with 1 (the cube's neighbours), 98 with 2.
+fn directions(n: i32) -> Vec<V3> {
     let mut out = Vec::new();
-    for i in -1..=1 {
-        for j in -1..=1 {
-            for k in -1..=1 {
-                if (i, j, k) != (0, 0, 0) {
-                    out.extend(geom::unit([i as f64, j as f64, k as f64]));
+    for i in -n..=n {
+        for j in -n..=n {
+            for k in -n..=n {
+                if i.abs().max(j.abs()).max(k.abs()) == n {
+                    out.extend(geom::unit([f64::from(i), f64::from(j), f64::from(k)]));
                 }
             }
         }
@@ -262,7 +265,7 @@ impl Tester {
                 Size::Expr(e) => expression(e, &values),
             }
         };
-        let mut t = Tester { steps: Vec::new(), band, work: std::cell::Cell::new(0) };
+        let mut t = Tester { steps: Vec::new(), band, work: std::cell::Cell::new(0), corners: false };
         let mut index: HashMap<&str, usize> = HashMap::new();
         for f in &program.features {
             let step = t.step(f, &size, &index)?;
@@ -270,6 +273,14 @@ impl Tester {
             t.steps.push(step);
         }
         Ok(t)
+    }
+
+    /// Leaves unknown the thicker wall a shell has where two faces meet in an inner corner, to
+    /// compare with the body SolidCraft built. It nearly doubles a shell's cost, so the search,
+    /// which compares trees with each other, goes without (decision 7-p3d.1).
+    pub fn with_corners(mut self) -> Tester {
+        self.corners = true;
+        self
     }
 
     fn frame(plane: &Plane, size: &dyn Fn(&Size) -> Result<f64, String>) -> Result<Frame, String> {
@@ -398,7 +409,7 @@ impl Tester {
             }
             Op::Shell(s) => {
                 let thickness = size(&s.thickness)?;
-                let open = s.faces.iter().map(|q| (*q, self.normal_at(*q))).collect();
+                let open = s.faces.iter().map(|q| (*q, self.plane_normal_at(*q))).collect();
                 Step { tool: Tool::Shell { thickness, open }, op: Operation::Intersect }
             }
             Op::Fillet(fl) => {
@@ -492,7 +503,7 @@ impl Tester {
     fn normal_at(&self, q: V3) -> V3 {
         let e = (2.0 * self.band).max(1e-3);
         let mut sum = [0.0; 3];
-        for d in directions() {
+        for d in directions(1) {
             if self.at(geom::add(q, geom::scale(d, e)), self.steps.len()) == Tri::Out && self.at(geom::sub(q, geom::scale(d, e)), self.steps.len()) == Tri::In {
                 sum = geom::add(sum, d);
             }
@@ -765,7 +776,7 @@ impl Tester {
         let band = self.band.max(0.05 * thickness);
         let mut nearest = f64::INFINITY;
         let mut unsure = false;
-        for d in directions() {
+        for d in directions(1) {
             // March out to the first point outside, then halve the step to its boundary.
             let steps = 8;
             let reach = thickness + 2.0 * band;
@@ -791,18 +802,63 @@ impl Tester {
                 if self.at(geom::add(p, geom::scale(d, m)), k) == Tri::In { a = m } else { b = m }
             }
             let e = geom::add(p, geom::scale(d, 0.5 * (a + b)));
-            // An exit through an opening doesn't make a wall: on its plane, going across it (a
-            // point just under the opening inside a side wall exits sideways, through the wall).
-            if open.iter().any(|(q, n)| geom::dot(geom::sub(e, *q), *n).abs() <= band && geom::dot(d, *n) > 0.3) {
+            // An exit through an opening doesn't make a wall.
+            if self.through(open, e, d, k, band) {
                 continue;
             }
             nearest = nearest.min(0.5 * (a + b));
         }
-        if (nearest - thickness).abs() <= band || unsure && nearest > thickness {
+        if (nearest - thickness).abs() <= band || unsure && nearest > thickness || nearest > thickness && self.corners && self.in_a_corner(p, k, thickness, open) {
             Tri::Unknown
         } else {
             Tri::of(nearest < thickness)
         }
+    }
+
+    /// Whether a ray along `d` that leaves the body after `k` steps at `e` leaves it through one of
+    /// the openings `open`: on the opening's plane, going out across it, with the body still there
+    /// just under the plane a little further on (a point just under the opening inside a side wall
+    /// exits sideways, through the wall).
+    fn through(&self, open: &[(V3, V3)], e: V3, d: V3, k: usize, band: f64) -> bool {
+        let past = geom::add(e, geom::scale(d, band));
+        open.iter().any(|(q, n)| {
+            let under = geom::scale(*n, -geom::dot(geom::sub(past, *q), *n) - band);
+            geom::dot(geom::sub(e, *q), *n).abs() <= band && geom::dot(d, *n) > 1e-6 && self.at(geom::add(past, under), k) == Tri::In
+        })
+    }
+
+    /// Whether `p`, further than `thickness` from the outside of the body after `k` steps, may still
+    /// be in the wall of its shell. Where two faces meet in an inner corner (a branch on a tube),
+    /// CAD offsets each face and carries both on until they meet, so the wall is thicker at the
+    /// corner than `thickness`. Such a point is within `thickness` of a face's plane, but past the
+    /// face's end. The faces within three thicknesses are looked at: far enough for a branch that
+    /// leaves its tube at 40 degrees (decision 7-p3d.1).
+    fn in_a_corner(&self, p: V3, k: usize, thickness: f64, open: &[(V3, V3)]) -> bool {
+        let held = |q: V3, d: V3, s: f64| self.at(geom::add(q, geom::scale(d, s)), k);
+        // How far along `d` from `q` the body ends, between `a` (inside) and `b` (outside).
+        let ends = |q: V3, d: V3, mut a: f64, mut b: f64| {
+            if held(q, d, a) != Tri::In || held(q, d, b) != Tri::Out {
+                return None;
+            }
+            for _ in 0..16 {
+                let m = 0.5 * (a + b);
+                if held(q, d, m) == Tri::In { a = m } else { b = m }
+            }
+            Some(0.5 * (a + b))
+        };
+        let side = 0.02 * thickness;
+        directions(2).into_iter().any(|d| {
+            let Some(s) = ends(p, d, 0.0, 3.0 * thickness) else { return false };
+            if self.through(open, geom::add(p, geom::scale(d, s)), d, k, self.band.max(0.05 * thickness)) {
+                return false;
+            }
+            // The face's slope there, from two rays beside this one.
+            let (u, v) = geom::frame(d);
+            let beside = |w: V3| ends(geom::add(p, geom::scale(w, side)), d, s - 4.0 * side, s + 4.0 * side).map(|t| (t - s) / side);
+            let (Some(a), Some(b)) = (beside(u), beside(v)) else { return false };
+            // Along the ray, then square to the face.
+            s / (1.0 + a * a + b * b).sqrt() < thickness + self.band
+        })
     }
 }
 
@@ -1361,6 +1417,50 @@ mod tests {
         assert_eq!(t.classify([0.0, 0.0, 0.5]), Tri::In, "floor");
         assert_eq!(t.classify([19.5, 0.0, 2.5]), Tri::In, "side wall");
         assert_eq!(t.classify([0.0, 0.0, 4.5]), Tri::Out, "under the opening");
+    }
+
+    #[test]
+    fn a_shells_wall_is_thicker_where_two_faces_meet_in_an_inner_corner() {
+        // An L: 20 x 20 with the corner beyond (0, 0) cut away, 10 high, shelled 2 thick. The inner
+        // corner's wall reaches (-2, -2), 2.83 from the corner.
+        let corners = [[-10.0, -10.0], [10.0, -10.0], [10.0, 0.0], [0.0, 0.0], [0.0, 10.0], [-10.0, 10.0]];
+        let mut p = plate();
+        let Op::Extrude { sketch, extent, .. } = &mut p.features[0].op else { panic!("an extrude") };
+        sketch.loops = vec![(0..6).map(|i| Curve::Line([corners[i], corners[(i + 1) % 6]])).collect()];
+        extent.distance = Some(10.0.into());
+        p.features.truncate(1);
+        p.features.push(feat("Shell", Op::Shell(crate::program::Shelled { faces: vec![[-5.0, -5.0, 10.0]], thickness: 2.0.into() })));
+        let rough = Tester::new(&p, 0.01).unwrap();
+        let t = Tester::new(&p, 0.01).unwrap().with_corners();
+        let (corner, wall, hollow) = ([-1.8, -1.8, 6.0], [-1.0, 5.0, 6.0], [-5.0, -5.0, 6.0]);
+        assert_eq!((rough.classify(corner), t.classify(corner)), (Tri::Out, Tri::Unknown));
+        for t in [rough, t] {
+            assert_eq!((t.classify(wall), t.classify(hollow)), (Tri::In, Tri::Out));
+            // Just under the opening, away from the walls.
+            assert_eq!(t.classify([-5.0, -5.0, 9.9]), Tri::Out);
+        }
+    }
+
+    #[test]
+    fn a_slanted_opening_makes_no_wall() {
+        // A bar 40 long and 20 square, its axis leaning 40 degrees, open at the far end.
+        let (sin, cos) = 40f64.to_radians().sin_cos();
+        let mut p = plate();
+        let Op::Extrude { sketch, extent, .. } = &mut p.features[0].op else { panic!("an extrude") };
+        sketch.plane = Plane::Frame { origin: [0.0; 3], x_dir: [0.0, 1.0, 0.0], y_dir: [-cos, 0.0, sin] };
+        sketch.loops = vec![rect(20.0, 20.0)];
+        extent.distance = Some(40.0.into());
+        p.features.truncate(1);
+        // Along the bar by `t`, and across it by `u`.
+        let at = |t: f64, u: f64| [t * sin - u * cos, 0.0, t * cos + u * sin];
+        p.features.push(feat("Shell", Op::Shell(crate::program::Shelled { faces: vec![at(40.0, 0.0)], thickness: 2.0.into() })));
+        let t = Tester::new(&p, 0.01).unwrap();
+        for (d, u) in [(38.7, 0.0), (38.7, 5.0), (38.7, -5.0), (20.0, 5.0)] {
+            assert_eq!(t.classify(at(d, u)), Tri::Out, "{d} along, {u} across");
+        }
+        assert_eq!((t.classify(at(39.9, 9.0)), t.classify(at(1.0, 0.0))), (Tri::In, Tri::In));
+        // Close under the opening, where some rays leave through it at a shallow angle.
+        assert_ne!(t.classify(at(39.87, 3.0)), Tri::In);
     }
 
     #[test]
