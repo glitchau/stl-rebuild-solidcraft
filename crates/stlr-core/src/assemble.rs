@@ -1768,15 +1768,21 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let shell_outer: Vec<u32> = chosen.iter().find_map(|&i| if let Shape::Shell(sh) = &all[i].shape { Some(sh.outer.clone()) } else { None }).unwrap_or_default();
     let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
     // Blends of a turned base's own rims, one of which later cuts split, go straight after the base,
-    // as its designer rounds the whole rim before cutting through it (decision 9-p1.6).
-    let turned: &[u32] = order.first().map_or(&[], |&b| if matches!(&all[b].shape, Shape::Revolve(r) if r.angle.is_none()) { &all[b].faces } else { &[] });
-    let on_base = |m: &[usize]| {
-        order.len() > 1
-            && shell_outer.is_empty()
-            && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| turned.contains(s)))
-            && m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| same_rim(&blends[a], &blends[b])))
+    // as its designer rounds the whole rim before cutting through it (decision 9-p1.6). So do a
+    // boss's, straight after the boss (decision 9-p5f.3). The feature they follow, by its place.
+    let rims = |i: usize, s: u32| match &all[i].shape {
+        Shape::Revolve(r) => order.first() == Some(&i) && r.angle.is_none() && all[i].faces.contains(&s),
+        Shape::Prism(p) => all[i].kind == Kind::Boss && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
+        _ => false,
     };
-    let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else if on_base(m) { Stage::AfterBase } else { Stage::Last };
+    let split_rim = |m: &[usize]| -> Option<usize> {
+        let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| same_rim(&blends[a], &blends[b])));
+        // Not the last feature: nothing after it cuts.
+        let before = order.split_last().map_or(&[][..], |x| x.1);
+        let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
+        if shell_outer.is_empty() && split() { whole() } else { None }
+    };
+    let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else { split_rim(m).map_or(Stage::Last, Stage::After) };
     let groups: Vec<(Stage, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (stage(&m), k, m)).collect();
     let mut blend_k = (0usize, 0usize);
     // Partial revolves alike (profile, angle, cut or join) evenly round their axis: the first and
@@ -1887,9 +1893,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let hole_groups: Vec<(usize, Vec<usize>)> = hole_groups.into_iter().enumerate().flat_map(|(k, grp)| by_ring(all, grp, snap_tol).into_iter().map(move |g| (k, g))).collect();
     let mut hole_sizes: HashMap<usize, HoleSizes> = HashMap::new();
 
-    for &i in &order {
-        if order.get(1) == Some(&i) {
-            for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::AfterBase) {
+    for (at, &i) in order.iter().enumerate() {
+        if let Some(&before) = at.checked_sub(1).and_then(|k| order.get(k)) {
+            for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::After(before)) {
                 blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
             }
         }
@@ -2332,7 +2338,8 @@ fn share_floors(program: &mut Program) {
 /// When a group of blends is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    AfterBase,
+    /// Straight after the feature chosen from this candidate, whose own rims they are.
+    After(usize),
     BeforeShell,
     Last,
 }
@@ -2343,7 +2350,7 @@ fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
 }
 
 /// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
-/// base, each rim is still whole: it is picked once.
+/// feature whose rims they are, each rim is still whole: it is picked once.
 #[allow(clippy::too_many_arguments)]
 fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
     let blends = &part.blends.blends;
@@ -2370,7 +2377,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         let length = |b: usize| blends[b].sharp_edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum::<f64>();
         let picked: Vec<usize> = if chained {
             whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).collect()
-        } else if stage == Stage::AfterBase {
+        } else if matches!(stage, Stage::After(_)) {
             members.iter().enumerate().filter(|(k, b)| !members[..*k].iter().any(|a| same_rim(&blends[*a], &blends[**b]))).map(|(_, &b)| b).collect()
         } else {
             members.to_vec()
@@ -4175,6 +4182,49 @@ mod tests {
         };
         assert_eq!([at(1), at(2), at(3), at(4)], [Size::Number(0.0), Size::Expr("deep".into()), Size::Number(7.0), Size::Number(5.0)]);
         assert_eq!(p.check(), Ok(()));
+    }
+
+    /// A plate 60 x 60 x 5 with a boss 20 across up to z 15, its rim chamfered 1 mm, and two
+    /// opposite slots 40 degrees wide in the boss's side: from radius 7 out, from the top down to z 8.
+    fn slotted_boss() -> crate::mesh::Mesh {
+        let full: &[[f64; 2]] = &[[0.0, 0.0], [30.0, 0.0], [30.0, 5.0], [10.0, 5.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [7.0, 15.0], [0.0, 15.0]];
+        let cut: &[[f64; 2]] = &[[0.0, 0.0], [30.0, 0.0], [30.0, 5.0], [10.0, 5.0], [10.0, 8.0], [7.0, 8.0], [7.0, 15.0], [0.0, 15.0]];
+        let side = [[7.0, 8.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [7.0, 15.0]];
+        let at = |j: usize, q: [f64; 2]| {
+            let a = std::f64::consts::TAU * (j % 72) as f64 / 72.0;
+            // The plate's edge is square, the rest round.
+            let r = if q[0] == 30.0 { 30.0 / a.cos().abs().max(a.sin().abs()) } else { q[0] };
+            [r * a.cos(), r * a.sin(), q[1]]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..72 {
+            for w in (if j % 36 < 8 { cut } else { full }).windows(2) {
+                let (p, q) = (w[0], w[1]);
+                if p[0] > 0.0 {
+                    soup.triangles.push([at(j, p), at(j + 1, p), at(j + 1, q)]);
+                }
+                if q[0] > 0.0 {
+                    soup.triangles.push([at(j, p), at(j + 1, q), at(j, q)]);
+                }
+            }
+        }
+        for (j, k) in [0, 36].into_iter().flat_map(|j| (1..4).map(move |k| (j, k))) {
+            soup.triangles.push([at(j + 8, side[0]), at(j + 8, side[k]), at(j + 8, side[k + 1])]);
+            soup.triangles.push([at(j, side[0]), at(j, side[k + 1]), at(j, side[k])]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bosss_rim_is_chamfered_before_slots_split_it() {
+        let mesh = slotted_boss();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Knob");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids[..4], ["Base", "Boss 1", "Chamfer 1", "Step 1"], "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| i.starts_with("Chamfer")).count(), 1, "{ids:?}");
+        let Op::Chamfer(ch) = &tree.program.features[2].op else { panic!("a chamfer") };
+        assert_eq!(ch.edges.len(), 1);
     }
 
     #[test]

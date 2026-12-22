@@ -122,6 +122,7 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     let frame = Frame::along(d);
     let e = frame.normal;
     let mut out = Vec::new();
+    let mut whole: Vec<(Candidate, Vec<u32>)> = Vec::new();
     let tol = part.tol.max(1e-3);
     for c in 0..part.model.faces.len() as u32 {
         if !part.sharp.kept(c) {
@@ -141,7 +142,15 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
             out.extend(through_cut(part, &frame, c, s, h, inner, tol));
         }
+        for foot in loops.iter().filter(|l| !l.outer) {
+            whole.extend(notched_boss(part, &frame, c, s, h, foot, tol));
+        }
     }
+    // The same boss with the notches in its outline, over a disc as high as their floors, is an
+    // extrude for each level (DESIGN.md §2, rule 1).
+    let replaced = |c: &Candidate| c.kind == Kind::Boss && whole.iter().any(|(w, notches)| c.faces.first().is_some_and(|f| w.faces.contains(f)) && c.walls.iter().any(|x| notches.contains(&x.face)));
+    out.retain(|c| !replaced(c));
+    out.extend(whole.into_iter().map(|w| w.0));
     out
 }
 
@@ -406,6 +415,76 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         });
     }
     out
+}
+
+/// The walls of the notches in the outline `l` of a boss's top: runs of convex edges on walls that
+/// are not among `walls`, the boss's own from its foot up, between two runs on one of them. That
+/// wall goes on past the notch, as a round collar's does past a slot. A step at a corner, between
+/// two different walls, is no notch: the boss may as well be two blocks.
+fn notches(l: &SharpLoop, walls: &[u32]) -> Vec<u32> {
+    let n = l.edges.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let from = &l.edges[i];
+        if !walls.contains(&from.other) {
+            continue;
+        }
+        let run: Vec<&crate::sharp::SharpEdge> = (1..n).map(|k| &l.edges[(i + k) % n]).take_while(|x| !walls.contains(&x.other)).collect();
+        let next = &l.edges[(i + run.len() + 1) % n];
+        if next.other == from.other && run.iter().all(|x| x.kind == EdgeKind::Convex) {
+            out.extend(run.iter().map(|x| x.other));
+        }
+    }
+    out
+}
+
+/// A boss whose top is notched from its sides, read from its foot (decision 9-p5f.1): a spanner
+/// collar's slots break its cap's outline, but not the loop where its walls meet the face `c` it
+/// stands on. That loop is its profile, up to the cap its walls reach. The notches are cuts of
+/// their own: their walls come with it. A cap no notch breaks gives the same boss from its own
+/// outline ([`prisms`]).
+fn notched_boss(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, foot: &SharpLoop, tol: f64) -> Option<(Candidate, Vec<u32>)> {
+    let e = frame.normal;
+    if !foot.edges.iter().all(|x| x.kind == EdgeKind::Concave) {
+        return None;
+    }
+    let (rs, walls, lean) = runs(part, frame, foot, &|_| true, &|_| 0.0, h, h)?;
+    if lean > 0.0 {
+        return None;
+    }
+    let same = part.same_level();
+    let fars: Vec<f64> = walls.iter().map(|&w| far_end(part, w, e, s, false)).collect();
+    let top = fars.iter().copied().fold(h, |m, x| if s * x > s * m { x } else { m });
+    if (top - h).abs() <= same {
+        return None;
+    }
+    let profile = trace_loop(&rs, tol, reach(part))?;
+    let caps: Vec<u32> = (0..part.model.faces.len() as u32)
+        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - top).abs() <= same && within(part, frame, g, &profile))
+        .collect();
+    let cut: Vec<u32> = caps.iter().filter_map(|&g| part.sharp.loops.get(g as usize)).flatten().filter(|l| l.outer).flat_map(|l| notches(l, &walls)).collect();
+    if cut.is_empty() {
+        return None;
+    }
+    let (lo, hi) = (h.min(top), h.max(top));
+    let spans = walls
+        .iter()
+        .map(|&w| {
+            let (a, b) = part.sharp_span(w, e);
+            WallSpan { face: w, dir: e, lo: a.max(lo), hi: b.min(hi) }
+        })
+        .collect();
+    let short = walls.iter().zip(&fars).filter(|(_, f)| (**f - top).abs() > same).map(|(w, f)| (*w, *f)).collect();
+    let boss = Candidate {
+        kind: Kind::Boss,
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to: Some(top), towards: 1.0, adds: true, face_point: inside_point(part, c), taper: 0.0, draft: None }),
+        faces: caps,
+        walls: spans,
+        needs: vec![c],
+        short,
+        confidence: 0.9,
+    };
+    Some((boss, cut))
 }
 
 /// The outline of a cut to floor `f` without what lies under a lip (decision 9-p2a.1): a cap
@@ -761,10 +840,17 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
         return None;
     }
     let segs = (0..poly.len()).map(|i| Seg::Line { a: poly[i], b: poly[(i + 1) % poly.len()] }).collect();
+    let outer = Loop { segs };
+    // Its two ends are its own too, though the cut corners leave them smaller than its outline: a
+    // collar can stand on one (decision 9-p5f.2).
+    let same = part.same_level();
+    let ends = (0..part.model.faces.len() as u32).filter(|&g| {
+        part.sharp.kept(g) && part.cap_side(g, e).is_some_and(|s| (part.level(g, e) - if s > 0.0 { hi } else { lo }).abs() <= same) && within(part, &frame, g, &outer)
+    });
     Some(Candidate {
         kind: Kind::Prism,
-        shape: Shape::Prism(Prism { frame, outer: Loop { segs }, islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None }),
-        faces: walls.iter().map(|w| w.0).collect(),
+        shape: Shape::Prism(Prism { frame, outer: outer.clone(), islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None }),
+        faces: walls.iter().map(|w| w.0).chain(ends).collect(),
         walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
         needs: Vec::new(),
         short: Vec::new(),
@@ -776,15 +862,12 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
 mod walled_tests {
     use super::*;
 
-    /// A block 40 x 20 x 20 with an L-shaped groove in its front (y 0 to 8): from x 10 to 20 it is
-    /// cut from the top down to z 5, and from x 20 to 30 only up to z 12, under a lip.
-    fn lipped_block() -> crate::mesh::Mesh {
-        let (xs, ys, zs) = ([0.0, 10.0, 20.0, 30.0, 40.0], [0.0, 8.0, 20.0], [0.0, 5.0, 12.0, 20.0]);
-        let solid = |i: i32, j: i32, k: i32| {
-            (0..4).contains(&i) && (0..2).contains(&j) && (0..3).contains(&k) && !(j == 0 && ((i == 1 && k >= 1) || (i == 2 && k == 1)))
-        };
+    /// The cells of a grid that `solid` keeps, as one closed mesh. `solid` is false outside the grid.
+    fn cells(xs: &[f64], ys: &[f64], zs: &[f64], solid: &dyn Fn(i32, i32, i32) -> bool) -> crate::mesh::Mesh {
+        let count = |v: &[f64]| v.len() as i32 - 1;
+        let solid = |i: i32, j: i32, k: i32| (0..count(xs)).contains(&i) && (0..count(ys)).contains(&j) && (0..count(zs)).contains(&k) && solid(i, j, k);
         let mut soup = crate::stl::Soup::default();
-        for (i, j, k) in (0..4).flat_map(|i| (0..2).flat_map(move |j| (0..3).map(move |k| (i, j, k)))).filter(|&(i, j, k)| solid(i, j, k)) {
+        for (i, j, k) in (0..count(xs)).flat_map(|i| (0..count(ys)).flat_map(move |j| (0..count(zs)).map(move |k| (i, j, k)))).filter(|&(i, j, k)| solid(i, j, k)) {
             let p = |a: i32, b: i32, c: i32| [xs[(i + a) as usize], ys[(j + b) as usize], zs[(k + c) as usize]];
             // Each side of the cell with no material beyond it, seen from outside.
             let sides = [
@@ -802,6 +885,32 @@ mod walled_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A block 40 x 20 x 20 with an L-shaped groove in its front (y 0 to 8): from x 10 to 20 it is
+    /// cut from the top down to z 5, and from x 20 to 30 only up to z 12, under a lip.
+    fn lipped_block() -> crate::mesh::Mesh {
+        cells(&[0.0, 10.0, 20.0, 30.0, 40.0], &[0.0, 8.0, 20.0], &[0.0, 5.0, 12.0, 20.0], &|i, j, k| !(j == 0 && ((i == 1 && k >= 1) || (i == 2 && k == 1))))
+    }
+
+    /// A plate 40 x 40 x 5 with a boss 20 x 20 up to z 15, whose left side has a slot 4 wide and
+    /// 4 deep from its top down to z 8.
+    fn notched() -> crate::mesh::Mesh {
+        cells(&[0.0, 10.0, 14.0, 30.0, 40.0], &[0.0, 10.0, 18.0, 22.0, 30.0, 40.0], &[0.0, 5.0, 8.0, 15.0], &|i, j, k| k == 0 || ((1..3).contains(&i) && (1..4).contains(&j) && !(k == 2 && i == 1 && j == 2)))
+    }
+
+    #[test]
+    fn a_boss_notched_at_its_top_is_whole_from_its_foot() {
+        let mesh = notched();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        // From the plate's top to the boss's, its whole square.
+        let whole = cands.iter().any(|c| matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && (p.sketch - 5.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 15.0).abs() < 1e-6) && (p.outer.area() - 400.0).abs() < 1e-6));
+        assert!(whole, "{:?}", cands.iter().map(|c| (c.kind, &c.faces, &c.shape)).collect::<Vec<_>>());
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds, ["extrude", "extrude", "cut"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 
     #[test]
@@ -862,11 +971,12 @@ mod walled_tests {
     fn a_hex_whose_corners_are_cut_at_both_ends_is_read_from_its_flats() {
         let (_, _, cands) = crate::assemble::tree_and_candidates(&cut_hex(), 0.05, u64::MAX, "Hex");
         let hex = cands.iter().find_map(|c| match &c.shape {
-            Shape::Prism(p) if c.kind == Kind::Prism && p.outer.segs.len() == 6 && c.faces.len() == 6 => Some((c, p)),
+            Shape::Prism(p) if c.kind == Kind::Prism && p.outer.segs.len() == 6 && c.faces.len() == 8 => Some((c, p)),
             _ => None,
         });
         let (c, p) = hex.expect("a hexagonal prism");
-        assert_eq!(c.faces.len(), 6);
+        // Its six flats and its two ends.
+        assert_eq!(c.faces.len(), 8);
         assert!((p.sketch - 0.0).abs() < 1e-6 && (p.to.unwrap_or(0.0) - 12.0).abs() < 1e-6, "{} {:?}", p.sketch, p.to);
         // Each side of the hexagon 36 / √3 = 20.78 long.
         for s in &p.outer.segs {
