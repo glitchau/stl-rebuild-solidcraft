@@ -44,6 +44,8 @@ pub struct Tree {
     pub explained: f64,
     /// For each Program feature (by id), the candidate kind it came from.
     pub kinds: Vec<(String, &'static str)>,
+    /// The candidates it was built from, by their place in the list given.
+    pub chosen: Vec<usize>,
 }
 
 /// What a set of candidates explains.
@@ -1470,6 +1472,27 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
 /// The most trees the clean-up tests.
 const CLEAN_UP_TRIES: usize = 30;
 
+/// `program` without the features `ids` and whatever copies them, and their copies in turn; and
+/// the ids of all it leaves out.
+fn leave_out(program: &Program, ids: &[String]) -> (Program, Vec<String>) {
+    let mut drop = ids.to_vec();
+    loop {
+        let copies = |f: &&Feature| match &f.op {
+            Op::Pattern(c) => c.features.iter().any(|x| drop.contains(x)),
+            Op::Mirror(m) => m.features.iter().any(|x| drop.contains(x)),
+            _ => false,
+        };
+        let more: Vec<String> = program.features.iter().filter(|f| !drop.contains(&f.id)).filter(copies).map(|f| f.id.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        drop.extend(more);
+    }
+    let mut without = program.clone();
+    without.features.retain(|f| !drop.contains(&f.id));
+    (without, drop)
+}
+
 /// The clean-up (DESIGN.md §4.8, decision 225): a feature whose removal brings the tree nearer
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
@@ -1489,25 +1512,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 continue;
             }
             // The feature and whatever copies it, and their copies in turn.
-            let mut drop: Vec<String> = vec![features[idx].id.clone()];
-            loop {
-                let more: Vec<String> = features
-                    .iter()
-                    .filter(|f| !drop.contains(&f.id))
-                    .filter(|f| match &f.op {
-                        Op::Pattern(c) => c.features.iter().any(|x| drop.contains(x)),
-                        Op::Mirror(m) => m.features.iter().any(|x| drop.contains(x)),
-                        _ => false,
-                    })
-                    .map(|f| f.id.clone())
-                    .collect();
-                if more.is_empty() {
-                    break;
-                }
-                drop.extend(more);
-            }
-            let mut without = tree.program.clone();
-            without.features.retain(|f| !drop.contains(&f.id));
+            let (without, drop) = leave_out(&tree.program, &[features[idx].id.clone()]);
             if without.check().is_err() {
                 continue;
             }
@@ -2293,7 +2298,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let explained = (1.0 - (gap_area + partial.max(0.0)) / all_area).clamp(0.0, 1.0);
     let _ = EdgeKind::Convex;
     share_floors(&mut prog);
-    Tree { program: prog, gaps, explained, kinds }
+    Tree { program: prog, gaps, explained, kinds, chosen }
 }
 
 /// A cut that starts on the floor of an earlier one and goes back towards its mouth starts at that
@@ -2896,15 +2901,101 @@ pub fn tree_and_candidates(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, body
 /// the tester's work it took. The search starts from the same part: the threads pressed to their
 /// nominal cylinders first, so it neither fits their helices again nor misses them (decision 7-p2c.1).
 pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>, Option<(f64, u64)>) {
-    // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they are cut
-    // into, and each thread then follows as a feature on its cylinder.
-    let threads = crate::thread::threads(mesh, tol);
-    if threads.is_empty() {
-        return plain_tree(mesh, tol, budget, work, body_name);
+    let read = Reading::new(mesh, tol, budget);
+    let (tree, searched) = read.tree(work, body_name, &[]);
+    (tree, read.model, read.candidates, searched)
+}
+
+/// An STL read as far as the candidates: a tree can be chosen from them more than once, without
+/// those SolidCraft refused (decision 7-p3a.1).
+pub struct Reading {
+    /// The mesh the tree is read from: the STL's, its threads pressed to their plain cylinders.
+    mesh: crate::mesh::Mesh,
+    threads: Vec<crate::thread::Thread>,
+    tol: f64,
+    blends: crate::blends::Blends,
+    sharp: crate::sharp::SharpModel,
+    pub model: crate::faces::FaceModel,
+    pub candidates: Vec<Candidate>,
+}
+
+impl Reading {
+    /// `budget`: the face model's work.
+    pub fn new(mesh: &crate::mesh::Mesh, tol: f64, budget: u64) -> Reading {
+        // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
+        // are cut into, and each thread then follows as a feature on its cylinder.
+        let threads = crate::thread::threads(mesh, tol);
+        let mesh = if threads.is_empty() { mesh.clone() } else { crate::thread::nominal(mesh, &threads, tol) };
+        let model = crate::faces::faces_within(&mesh, budget);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, tol);
+        let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
+        Reading { mesh, threads, tol, blends, sharp, model, candidates }
     }
-    let (mut t, model, cands, searched) = plain_tree(&crate::thread::nominal(mesh, &threads, tol), tol, budget, work, body_name);
+
+    /// The tree chosen from the candidates but those of `without` (their places in
+    /// [`Reading::candidates`]): by the search within `work`, or `assemble`'s. With how far off the
+    /// search's tree is, and the work it took.
+    pub fn tree(&self, work: Option<u64>, body_name: &str, without: &[usize]) -> (Tree, Option<(f64, u64)>) {
+        let part = Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol);
+        let places: Vec<usize> = (0..self.candidates.len()).filter(|i| !without.contains(i)).collect();
+        let fewer: Vec<Candidate>;
+        let all = if without.is_empty() {
+            &self.candidates
+        } else {
+            fewer = places.iter().map(|&i| self.candidates[i].clone()).collect();
+            &fewer
+        };
+        let (mut t, searched) = match work {
+            Some(work) => {
+                let (t, off, used) = search::search(&part, all, body_name, work);
+                (t, Some((off, used)))
+            }
+            None => (assemble(&part, all, body_name), None),
+        };
+        for i in &mut t.chosen {
+            *i = places[*i];
+        }
+        cut_from(&mut t.program);
+        ends_follow(&mut t.program);
+        thread_features(&mut t, &self.threads);
+        (t, searched)
+    }
+
+    /// The next tree when SolidCraft refused `tree`'s features `refused`: chosen again without the
+    /// candidates they were built from, which join those of `without` left out before. `None`
+    /// where it is no nearer the STL than `tree` with those features left out, or where none of
+    /// them comes from a candidate (a blend or a pattern).
+    pub fn again(&self, tree: &Tree, refused: &[String], work: u64, body_name: &str, without: &mut Vec<usize>) -> Option<Tree> {
+        let from: Vec<usize> = refused.iter().flat_map(|id| self.sources(tree, id)).filter(|i| !without.contains(i)).collect();
+        if from.is_empty() {
+            return None;
+        }
+        without.extend(from);
+        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let (next, _) = self.tree(Some(work), body_name, without);
+        let kept = leave_out(&tree.program, refused).0;
+        (off(&next.program) < off(&kept) - FITS).then_some(next)
+    }
+
+    /// The candidates `tree`'s feature `id` was built from: those chosen of its kind whose faces
+    /// are all among the ones it explains. None for a blend, a pattern, a draft or a thread.
+    pub fn sources(&self, tree: &Tree, id: &str) -> Vec<usize> {
+        let Some(kind) = tree.kinds.iter().find(|k| k.0 == id).map(|k| k.1) else { return Vec::new() };
+        let Some(of) = tree.program.features.iter().find(|f| f.id == id).and_then(|f| f.explains.as_ref()) else { return Vec::new() };
+        let made = |i: &usize| {
+            let c = &self.candidates[*i];
+            let mut faces = c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).peekable();
+            c.kind.feature_kind() == kind && faces.peek().is_some() && faces.all(|f| of.faces.contains(&f))
+        };
+        tree.chosen.iter().copied().filter(made).collect()
+    }
+}
+
+/// Adds `threads` to `t`, each cut into its cylinder.
+fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
     // A thread is cut into a body: none without one.
-    let threads = if t.program.features.is_empty() { &[][..] } else { &threads[..] };
+    let threads = if t.program.features.is_empty() { &[] } else { threads };
     for (k, th) in threads.iter().enumerate() {
         let id = format!("Thread {}", k + 1);
         let from = geom::add(th.origin, geom::scale(th.dir, th.start));
@@ -2935,7 +3026,6 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
             unname(&mut t.program, &name);
         }
     }
-    (t, model, cands, searched)
 }
 
 /// `program` without the parameter `name`: its value in each size that names it, and each sketch
@@ -2959,26 +3049,6 @@ fn unname(program: &mut Program, name: &str) {
             sk.dimensions.retain(|d| !program::words(&d.name).contains(&name));
         }
     }
-}
-
-/// [`chosen_tree`] on a mesh with no threads left in it.
-fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>, body_name: &str) -> (Tree, crate::faces::FaceModel, Vec<Candidate>, Option<(f64, u64)>) {
-    let model = crate::faces::faces_within(mesh, budget);
-    let blends = crate::blends::blends(mesh, &model);
-    let sharp = crate::sharp::sharp(&model, &blends, tol);
-    let part = Part::new(mesh, &model, &sharp, &blends, tol);
-    let cands = crate::recognise::candidates(&part, 6);
-    let (mut t, searched) = match work {
-        Some(work) => {
-            let (t, off, used) = search::search(&part, &cands, body_name, work);
-            (t, Some((off, used)))
-        }
-        None => (assemble(&part, &cands, body_name), None),
-    };
-    drop(part);
-    cut_from(&mut t.program);
-    ends_follow(&mut t.program);
-    (t, model, cands, searched)
 }
 
 /// A point of `plane` in the world: `None` where its offset is a parameter.
@@ -3529,7 +3599,7 @@ mod tests {
         if shelled {
             prog.features.push(feat("Shell", Op::Shell(program::Shelled { faces: vec![[40.0, 75.0, 0.0]], thickness: Size::Number(2.5) })));
         }
-        Tree { program: prog, gaps: Vec::new(), explained: 1.0, kinds: Vec::new() }
+        Tree { program: prog, gaps: Vec::new(), explained: 1.0, kinds: Vec::new(), chosen: Vec::new() }
     }
 
     /// A round port of radius `r` on a tube about Y, rising at 45° and turned `deg` about Y, its
