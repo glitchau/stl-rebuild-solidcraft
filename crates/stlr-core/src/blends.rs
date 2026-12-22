@@ -334,6 +334,9 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 if d1.max(d2) > long {
                     continue;
                 }
+                if flat_top(model, f, s1 as usize, s2 as usize) {
+                    continue;
+                }
                 blend_of.insert(f as u32, out.blends.len());
                 out.blends.push(Blend { face: f as u32, kind: BlendKind::Chamfer { d1, d2 }, supports: [s1, s2], sharp_edge: sharp, convex });
             }
@@ -500,6 +503,20 @@ fn variable_fillet(touch: &HashMap<u32, Touch>, apex: V3) -> Option<(u32, u32)> 
     }
 }
 
+/// Whether plane `f`, narrow between planes `s1` and `s2`, is a face the part is built square to:
+/// the top of a spoke or rib with sloped sides, not a chamfer on a ridge (decision 9-p1.1). So it
+/// is when far more of the part's flat area faces along `f` than along either side.
+fn flat_top(model: &FaceModel, f: usize, s1: usize, s2: usize) -> bool {
+    let plane = |i: usize| match model.faces.get(i).and_then(|x| x.surface.as_ref()) {
+        Some(Surface::Plane { normal, .. }) => Some(*normal),
+        _ => None,
+    };
+    let (Some(n), Some(a), Some(b)) = (plane(f), plane(s1), plane(s2)) else { return false };
+    // The flat area facing along `d`, either way, without `f` itself.
+    let facing = |d: V3| -> f64 { (0..model.faces.len()).filter(|&i| i != f && plane(i).is_some_and(|m| geom::dot(m, d).abs() > 0.99999)).map(|i| model.faces[i].area).sum() };
+    facing(n) > 2.0 * facing(a).max(facing(b))
+}
+
 /// The sharp edge where supports `a` and `b` meet, traced from points along the blend's edge with
 /// `a`: each settled onto both surfaces, in order, repeats dropped.
 fn sharp_edge(a: &Surface, b: &Surface, along: &[V3]) -> Vec<V3> {
@@ -590,5 +607,31 @@ mod tests {
         let BlendKind::Chamfer { d1, d2 } = b.blends[0].kind else { panic!("{b:?}") };
         let (lo, hi) = (d1.min(d2), d1.max(d2));
         assert!((lo - 2.0).abs() < 1e-6 && (hi - 3.0).abs() < 1e-6, "{d1} {d2}");
+    }
+
+    #[test]
+    fn a_ribs_narrow_top_between_its_slopes_is_no_chamfer() {
+        // A plate 40 by 20 by 5, a rib along it: 6 wide at its foot, 2 at its top, 2 high.
+        let mut soup = Soup::default();
+        let prof: [[f64; 2]; 8] = [[0.0, 0.0], [20.0, 0.0], [20.0, 5.0], [13.0, 5.0], [11.0, 7.0], [9.0, 7.0], [7.0, 5.0], [0.0, 5.0]];
+        let mut tri = |a: V3, b: V3, c: V3| soup.triangles.push([a, b, c]);
+        for i in 0..prof.len() {
+            let (p, q) = (prof[i], prof[(i + 1) % prof.len()]);
+            let (a, b, c, d) = ([0.0, p[0], p[1]], [40.0, p[0], p[1]], [40.0, q[0], q[1]], [0.0, q[0], q[1]]);
+            tri(a, c, b);
+            tri(a, d, c);
+        }
+        // The ends: the plate's (with the rib's feet on its top edge) and the rib's.
+        for (x, turned) in [(0.0, false), (40.0, true)] {
+            for t in [[0, 1, 2], [0, 2, 3], [0, 3, 6], [0, 6, 7], [6, 3, 4], [6, 4, 5]] {
+                let [a, b, c] = t.map(|i: usize| [x, prof[i][0], prof[i][1]]);
+                if turned { tri(a, c, b) } else { tri(a, b, c) }
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let model = faces::faces(&mesh);
+        assert_eq!(model.faces.len(), 10, "{:?}", model.faces.iter().map(|f| f.area).collect::<Vec<_>>());
+        let b = blends(&mesh, &model);
+        assert!(b.blends.is_empty(), "{b:?}");
     }
 }
