@@ -169,6 +169,109 @@ fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: 
     Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
 }
 
+/// Replaces `lp`'s arc `i`, between two lines, by the line where `out` is `off`: `false`, and
+/// nothing changed, where the lines beside it don't cross that line.
+fn cut_to(lp: &mut Loop, i: usize, out: P2, off: f64) -> bool {
+    let n = lp.segs.len();
+    let (before, after) = ((i + n - 1) % n, (i + 1) % n);
+    let (Seg::Line { a: start, b: a }, Seg::Line { a: b, b: end }) = (lp.segs[before].clone(), lp.segs[after].clone()) else { return false };
+    let dot = |p: P2| out[0] * p[0] + out[1] * p[1];
+    let cross = |p: P2, q: P2| {
+        let along = dot(q) - dot(p);
+        (along.abs() > 1e-9).then(|| (off - dot(p)) / along).filter(|t| (0.0..=1.0).contains(t)).map(|t| [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])])
+    };
+    let (Some(p), Some(q)) = (cross(start, a), cross(b, end)) else { return false };
+    lp.segs[before] = Seg::Line { a: start, b: p };
+    lp.segs[i] = Seg::Line { a: p, b: q };
+    lp.segs[after] = Seg::Line { a: q, b: end };
+    true
+}
+
+/// `lp`, a spoke's foot, with each end on a round wall made straight where the part shows it is
+/// (decision 9-p1.3): flat faces beside the wall, upright and in one line across the spoke, that
+/// line within the wall between its ends. With those faces. `levels`: the spoke's lowest and
+/// highest.
+fn straight_ends(part: &Part, frame: &Frame, mut lp: Loop, levels: (f64, f64), tol: f64) -> (Loop, Vec<usize>, Vec<u32>) {
+    let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
+    let same = part.same_level();
+    let n = lp.segs.len();
+    let (mut ends, mut shown) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let (before, after) = ((i + n - 1) % n, (i + 1) % n);
+        let Seg::Arc { c, r, a, b, .. } = lp.segs[i].clone() else { continue };
+        if n < 4 || !matches!((&lp.segs[before], &lp.segs[after]), (Seg::Line { .. }, Seg::Line { .. })) {
+            continue;
+        }
+        // A flat beside the arc: its way out (towards the wall) and its place along it.
+        let flat = |g: u32| -> Option<(P2, f64)> {
+            if !matches!(part.surface(g), Some(crate::surface::Surface::Plane { .. })) || part.lean(g, frame.normal)? > 1e-6 {
+                return None;
+            }
+            let out = frame.to2(*part.outward.get(g as usize)?);
+            let pts = part.verts.get(g as usize)?;
+            let off = dot(out, frame.to2(*pts.first()?));
+            let beside = pts.iter().all(|p| {
+                let (q, l) = (frame.to2(*p), frame.level(*p));
+                l >= levels.0 - same && l <= levels.1 + same && geom::norm([q[0] - c[0], q[1] - c[1], 0.0]) >= r - tol && (lp.contains(q) || lp.boundary_distance(q) <= tol)
+            });
+            // Towards the arc's centre, and between its ends and its middle.
+            (beside && dot(out, c) > off && dot(out, c) - r < off && dot(out, a) >= off - tol && dot(out, b) >= off - tol).then_some((out, off))
+        };
+        let flats: Vec<(u32, P2, f64)> = (0..part.model.faces.len() as u32).filter_map(|g| flat(g).map(|(o, f)| (g, o, f))).collect();
+        let Some(&(_, out, off)) = flats.first() else { continue };
+        if !flats.iter().all(|(_, o, f)| dot(*o, out) > 1.0 - 1e-6 && (f - off).abs() <= tol) {
+            continue;
+        }
+        if !cut_to(&mut lp, i, out, off) {
+            continue;
+        }
+        ends.push(i);
+        shown.extend(flats.iter().map(|x| x.0));
+    }
+    (lp, ends, shown)
+}
+
+/// The spoke with foot `lp` and sides leaning in by `lean` (radians) from level `foot` to `top`,
+/// as its section drawn at its straight end `i` and run along its length, to the middle of the
+/// wall at its other end (decision 9-p1.3). `None` where its sides aren't square to that end or
+/// it doesn't end inside a round wall. `wall`: how thick the part is from a point, along a direction.
+fn lengthwise(frame: &Frame, lp: &Loop, i: usize, lean: f64, (foot, top): (f64, f64), tol: f64, wall: &dyn Fn(V3, V3) -> Option<f64>) -> Option<Prism> {
+    let [Seg::Line { a: p, b: q }, Seg::Line { b: far, .. }, Seg::Arc { c, r, .. }, Seg::Line { a: near, .. }] = [0, 1, 2, 3].map(|k| lp.segs.get((i + k) % lp.segs.len()).cloned()).map(|s| s.unwrap_or(Seg::Circle { c: [0.0; 2], r: 0.0 })) else { return None };
+    if lp.segs.len() != 4 {
+        return None;
+    }
+    let to = |a: P2, b: P2| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = d[0].hypot(d[1]);
+        (l > 1e-6).then(|| ([d[0] / l, d[1] / l], l))
+    };
+    let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
+    let ((across, width), (along, _), (other, _)) = (to(p, q)?, to(q, far)?, to(p, near)?);
+    let inset = (top - foot).abs() * lean.tan();
+    if dot(along, across).abs() > 1e-4 || dot(along, other) < 1.0 - 1e-6 || width - 2.0 * inset <= tol {
+        return None;
+    }
+    // The wall's middle, past the ends of the sides: it is a bore the spoke runs out to.
+    let bore = dot(along, c) + r;
+    if bore <= dot(along, far).max(dot(along, near)) {
+        return None;
+    }
+    let dir = frame.to3(along, 0.0);
+    let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+    let start = frame.to3([mid[0] + along[0] * (bore - dot(along, mid)), mid[1] + along[1] * (bore - dot(along, mid))], 0.5 * (foot + top));
+    let thick = wall(start, dir)?;
+    let g = Frame::along(dir);
+    let at = |q: P2, by: f64, level: f64| g.to2(frame.to3([q[0] + by * across[0], q[1] + by * across[1]], level));
+    let corners = [at(p, 0.0, foot), at(q, 0.0, foot), at(q, -inset, top), at(p, inset, top)];
+    let mut outer = Loop { segs: (0..4).map(|k| Seg::Line { a: corners[k], b: corners[(k + 1) % 4] }).collect() };
+    if outer.signed_area() < 0.0 {
+        outer = outer.reversed();
+    }
+    let sketch = g.level(frame.to3(p, foot));
+    let end = g.level(start) + 0.5 * thick * geom::dot(g.normal, dir);
+    Some(Prism { frame: g, outer, islands: Vec::new(), sketch, to: Some(end), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
@@ -276,9 +379,24 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         } else {
             (profile.clone(), 0.0)
         };
+        // Ends that show beside a round wall it meets are straight, inside that wall.
+        let mut prism = Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp, draft };
+        if spans_walls && tp == 0.0 {
+            let (straight, ends, shown) = straight_ends(part, frame, prism.outer.clone(), (lo, hi), tol);
+            // SolidCraft can't draft sides beside a sliver of an end that narrows to nothing.
+            let wall = |p: V3, d: V3| super::hole::first_crossing(part, p, d, 0.0, 10.0 * part.tol);
+            let along = if steep { ends.first().and_then(|&i| lengthwise(frame, &straight, i, lean, (sketch, to), tol, &wall)) } else { None };
+            if let Some(p) = along {
+                prism = p;
+                faces.extend(shown);
+            } else if !steep {
+                prism.outer = straight;
+                faces.extend(shown);
+            }
+        }
         out.push(Candidate {
             kind: if boss { Kind::Boss } else { Kind::Prism },
-            shape: Shape::Prism(Prism { frame: *frame, outer: drawn, islands: Vec::new(), sketch, to: Some(to), towards: 1.0, adds: true, face_point, taper: tp, draft }),
+            shape: Shape::Prism(prism),
             faces,
             walls: spans,
             needs: if boss { stood } else { Vec::new() },
@@ -871,6 +989,43 @@ mod walled_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_spokes_end_on_a_round_hub_becomes_the_line_that_shows() {
+        // 6 wide, from a hub of radius 6 to a wall of radius 12; its own end is at x 5.5.
+        let (x, w) = (27f64.sqrt(), 135f64.sqrt());
+        let mut lp = Loop {
+            segs: vec![
+                Seg::Line { a: [x, -3.0], b: [w, -3.0] },
+                Seg::Arc { c: [0.0, 0.0], r: 12.0, a: [w, -3.0], b: [w, 3.0], ccw: true },
+                Seg::Line { a: [w, 3.0], b: [x, 3.0] },
+                Seg::Arc { c: [0.0, 0.0], r: 6.0, a: [x, 3.0], b: [x, -3.0], ccw: false },
+            ],
+        };
+        let before = lp.clone();
+        // A line past the sides' other ends: left as it is.
+        assert!(!cut_to(&mut lp, 3, [-1.0, 0.0], -13.0) && lp == before);
+        assert!(cut_to(&mut lp, 3, [-1.0, 0.0], -5.5));
+        assert_eq!(lp.segs[0], Seg::Line { a: [5.5, -3.0], b: [w, -3.0] });
+        assert_eq!(lp.segs[1], before.segs[1]);
+        assert_eq!(lp.segs[2], Seg::Line { a: [w, 3.0], b: [5.5, 3.0] });
+        assert_eq!(lp.segs[3], Seg::Line { a: [5.5, 3.0], b: [5.5, -3.0] });
+        // Its sides lean 45° in over 2 of height: its section, drawn at x 5.5 and run out to the
+        // middle of a wall 2.5 thick.
+        let frame = Frame::along([0.0, 0.0, 1.0]);
+        let at = |lean: f64, thick: Option<f64>| lengthwise(&frame, &lp, 3, lean, (10.0, 12.0), 0.05, &|p, d| {
+            assert!(geom::norm(geom::sub(p, [12.0, 0.0, 11.0])) < 1e-9 && geom::dot(d, [1.0, 0.0, 0.0]) > 1.0 - 1e-9, "{p:?} {d:?}");
+            thick
+        });
+        let p = at(45f64.to_radians(), Some(2.5)).expect("a section");
+        assert!((p.sketch - 5.5).abs() < 1e-9 && p.to.is_some_and(|t| (t - 13.25).abs() < 1e-9), "{} {:?}", p.sketch, p.to);
+        assert!(p.draft.is_none() && p.taper == 0.0 && (p.outer.area() - 8.0).abs() < 1e-9, "{:?}", p.outer);
+        for q in [[-3.0, 10.0], [3.0, 10.0], [1.0, 12.0], [-1.0, 12.0]] {
+            assert!(p.outer.segs.iter().any(|s| geom::norm([s.start()[0] - q[0], s.start()[1] - q[1], 0.0]) < 1e-9), "{q:?} {:?}", p.outer);
+        }
+        // No wall there, or sides that meet below its top: no section.
+        assert!(at(45f64.to_radians(), None).is_none() && at(60f64.to_radians(), Some(2.5)).is_none());
     }
 
     #[test]

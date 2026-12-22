@@ -98,7 +98,7 @@ fn ends_of(part: &Part, fs: &[u32], a: V3) -> Vec<End> {
 /// How far a drill of radius `r` from `p` along `dir` goes before it meets the part's surface,
 /// past `skip`: the nearest crossing of the mesh by the axis and four lines round it at 0.9 of
 /// the radius. `None`: the drill leaves the part without meeting it (decision 9-p3a.1).
-fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> Option<f64> {
+pub(crate) fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> Option<f64> {
     let (u, v) = geom::frame(dir);
     let starts = [p, geom::add(p, geom::scale(u, 0.9 * r)), geom::sub(p, geom::scale(u, 0.9 * r)), geom::add(p, geom::scale(v, 0.9 * r)), geom::sub(p, geom::scale(v, 0.9 * r))];
     let mut best: Option<f64> = None;
