@@ -43,7 +43,7 @@ Each step one at a time, `--jobs 14` on a 16-core machine (fewer elsewhere). In 
 1. `./build.sh --zip`: the tests, clippy, the WASM build, `plugin check`, the plugin's test cases, and `dist/stl-rebuild-0.N.M.zip`, which the runners install.
 2. `python -I golden/run.py --jobs 14`: every tier. It writes `golden/reports/REPORT.md` and `results.json`, and compares with `origin/master`'s committed results.
 3. `python -I golden/run.py --held --jobs 5`: the parts in `golden/holds.json`. A held part that now passes comes off hold in a PR of its own, never in the release.
-4. `cargo build --release -p stlr-core --example tree`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`.
+4. `cargo build --release -p stlr-core --example tree --example tester`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`.
 5. `python -I golden/tester_check.py --jobs 14`: `golden/reports/tester.json`.
 6. The user board: `python -I tools/user_runs.py <the maintainer's STLs> --csv ../stlr-user-runs/runs-release-0NM.csv --label "release 0.N.M" --jobs 14`. The STLs and the CSV stay outside the repository; only summaries go into STATUS.md and the PR.
 

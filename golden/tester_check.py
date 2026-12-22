@@ -72,6 +72,8 @@ def main():
         k = args.index("--jobs")
         jobs = max(1, int(args[k + 1]))
         del args[k:k + 2]
+    if not os.path.isfile(EXE):
+        sys.exit(f"{EXE} is missing. Build it first: cargo build --release -p stlr-core --example tester")
     parts = args or sorted(os.listdir(OUT))
     total_known = total_agree = 0
     rows = []
@@ -103,7 +105,9 @@ def main():
           f"{len(rows) - len(ok)} errors")
     with open(os.path.join(HERE, "reports", "tester.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(rows, f, indent=1)
+    # A run that tested nothing is no pass.
+    return 0 if ok and passing == len(rows) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
