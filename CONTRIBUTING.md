@@ -22,7 +22,7 @@ A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tan
 1. Take a part from an issue's plan that has no pull request yet.
 2. Branch from the latest `master`. Name the branch `<issue>-p<part>-<words>`, such as `41-p2-axis-finder`. A part that needs an unmerged part branches from that part's branch, and its pull request targets that branch.
 3. Make the change, following DESIGN.md §2.
-4. Run `./build.sh`. When the change alters what the plugin builds, run the goldens on every tier too (`golden/README.md`), before and after. GitHub runs the parts of `build.sh` that need no SolidCraft on every pull request, drafts included, merged into the current `master`.
+4. Run `./build.sh`. When the change alters what the plugin builds, run the goldens on every tier too (`golden/README.md`), before and after. GitHub runs `./build.sh` too, on every pull request, drafts included, merged into the current `master`.
 5. Fill in the template's description:
    - the issue line: `Part of #N (part k of n: <name>)`, or `Fixes #N` on the last part. Only a change too small for an issue, such as a typo, says `No issue: <why>`;
    - **What this is**, **Change**, **Validation**, **Decisions** and **Next**;

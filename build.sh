@@ -2,8 +2,6 @@
 # Build the STL Rebuild plugin package, check it and run its tests with a SolidCraft CLI.
 #   ./build.sh            build, check, test
 #   ./build.sh --no-test  build and check only
-#   ./build.sh --no-cli   everything that needs no SolidCraft: the unit tests, clippy and the WASM
-#                         component (what GitHub runs on every pull request, issue #123)
 #   ./build.sh --zip      also write dist/stl-rebuild-<version>.zip
 # SOLIDCRAFT_CLI picks the CLI (default: the 0.69.1 CLI next to this folder; decisions 158, 214 and 98-p1.1).
 set -euo pipefail
@@ -19,9 +17,6 @@ cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
 cargo clippy -p stlr-plugin --target wasm32-unknown-unknown --quiet -- -D warnings
 cargo build -p stlr-plugin --release --target wasm32-unknown-unknown --quiet
 wasm-tools component new target/wasm32-unknown-unknown/release/stlr_plugin.wasm -o stl-rebuild/stl-rebuild.wasm
-if [[ " $* " == *" --no-cli "* ]]; then
-  exit 0
-fi
 "$CLI" "${CLI_LIMITS[@]}" plugin check stl-rebuild
 
 if [[ " $* " != *" --no-test "* ]]; then
