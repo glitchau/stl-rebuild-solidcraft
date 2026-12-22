@@ -583,7 +583,7 @@ fn rh_trace(part: &Part, f: u32, o: V3, d: V3) -> Option<Trace> {
 }
 
 /// How far `q` is from a profile curve (an arc as its whole circle, near enough for a check).
-fn seg_distance(s: &Seg, q: [f64; 2]) -> f64 {
+pub(crate) fn seg_distance(s: &Seg, q: [f64; 2]) -> f64 {
     match s {
         Seg::Line { a, b } => {
             let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
