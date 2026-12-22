@@ -287,6 +287,21 @@ impl<'a> Part<'a> {
         self.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(geom::dot(*p, d)), hi.max(geom::dot(*p, d))))
     }
 
+    /// Whether faces `f` and `g` lie on one surface: a plane or a cylinder that something standing on
+    /// it, or cut across it, left as two faces.
+    pub fn one_surface(&self, f: u32, g: u32) -> bool {
+        use crate::surface::Surface::{Cylinder, Plane};
+        let along = |d: &V3, e: &V3| geom::norm(geom::cross(*d, *e)) <= 1e-3;
+        f == g
+            || match (self.surface(f), self.surface(g)) {
+                (Some(Cylinder { origin: o, axis: d, radius: r }), Some(Cylinder { origin: p, axis: e, radius: q })) => {
+                    (r - q).abs() <= self.tol && along(d, e) && geom::norm(geom::cross(geom::sub(*p, *o), *d)) <= self.tol
+                }
+                (Some(Plane { point: o, normal: d }), Some(Plane { point: p, normal: e })) => along(d, e) && geom::dot(geom::sub(*p, *o), *d).abs() <= self.tol,
+                _ => false,
+            }
+    }
+
     /// How far apart two levels may be and still be one.
     pub fn same_level(&self) -> f64 {
         (0.5 * self.tol).max(1e-4)

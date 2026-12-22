@@ -341,9 +341,12 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - he).abs() <= same)
             .filter(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && walls.contains(o)))
             .collect();
-        // Walls that end on a round or sloping face stop at different levels. Nothing is at the
-        // nearest one: a prism that ended there would leave a gap under it (decision 9-p3d.3).
-        if !span && he == nearest && (farthest - nearest).abs() > same && bottoms.is_empty() && stood.is_empty() {
+        // A wall standing on a round or sloping face, and split, has pieces that end at different
+        // levels. Nothing is at the nearest one: a prism that ended there would leave a gap under it
+        // (decision 9-p3d.3). Walls of their own may well end there: a base with more under it.
+        let on = |l: f64| walls.iter().zip(&fars).filter(move |(_, f)| (**f - l).abs() <= same).map(|(w, _)| *w);
+        let split = on(he).all(|w| on(farthest).any(|x| part.one_surface(w, x)));
+        if !span && (farthest - he).abs() > same && split && bottoms.is_empty() && stood.is_empty() {
             continue;
         }
         // Caps level with this one, facing the same way, inside the profile: its top too.
@@ -905,12 +908,15 @@ mod walled_tests {
     }
 
     #[test]
-    fn a_post_on_a_sloping_face_goes_down_to_its_lowest_foot() {
-        // A post 20 x 20 up to z 15, on a plate whose top slopes from z 5 at x 0 to z 9 at x 40: the
-        // post's walls end at z 6 on one side and z 8 on the other.
-        let mut mesh = cells(&[0.0, 10.0, 30.0, 40.0], &[0.0, 10.0, 30.0, 40.0], &[0.0, 5.0, 15.0], &|i, j, k| k == 0 || (i == 1 && j == 1));
+    fn a_post_on_a_ridge_goes_down_to_its_lowest_foot() {
+        // A post 20 x 20 up to z 15, on a plate whose top is at z 5 with a ridge across it. Two fins
+        // stand against the post's front, up to z 20: the front shows between them only from z 6 up,
+        // where the ridge slopes, and beside them down to z 5.
+        let mut mesh = cells(&[0.0, 10.0, 14.0, 18.0, 22.0, 26.0, 30.0, 40.0], &[0.0, 10.0, 30.0, 40.0], &[0.0, 5.0, 15.0, 20.0], &|i, j, k| {
+            k == 0 || (j == 0 && (i == 2 || i == 4)) || (k == 1 && j == 1 && (1..6).contains(&i))
+        });
         for v in mesh.vertices.iter_mut().filter(|v| v[2] == 5.0) {
-            v[2] += 0.1 * v[0];
+            v[2] += if v[0] == 18.0 { 1.0 } else if v[0] == 22.0 { 3.0 } else { 0.0 };
         }
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
@@ -921,7 +927,7 @@ mod walled_tests {
                 _ => None,
             })
             .collect();
-        assert!(!feet.is_empty() && feet.iter().all(|z| (z - 6.0).abs() < 1e-6), "{feet:?}");
+        assert!(!feet.is_empty() && feet.iter().all(|z| (z - 5.0).abs() < 1e-6), "{feet:?}");
     }
 
     #[test]

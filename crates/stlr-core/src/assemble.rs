@@ -2365,11 +2365,8 @@ fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
 /// [`same_rim`], or between the pieces of one cylinder that a cut right across it left: two flats
 /// leave a round head as two faces (decision 9-p3d.2).
 fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
-    use crate::surface::Surface::Cylinder;
-    let same = |f: u32, g: u32| {
-        f == g || matches!((part.surface(f), part.surface(g)), (Some(Cylinder { origin: o, axis: d, radius: r }), Some(Cylinder { origin: p, axis: e, radius: q }))
-            if (r - q).abs() <= part.tol && geom::norm(geom::cross(*d, *e)) <= 1e-3 && geom::norm(geom::cross(geom::sub(*p, *o), *d)) <= part.tol)
-    };
+    let round = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Cylinder { .. }));
+    let same = |f: u32, g: u32| f == g || round(f) && part.one_surface(f, g);
     let ([a0, a1], [b0, b1]) = (a.supports, b.supports);
     same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
 }
