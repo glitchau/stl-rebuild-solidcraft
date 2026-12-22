@@ -185,6 +185,24 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_base_is_read_another_way() {
+        // A block is an extrude any of three ways: with one refused, another is as near.
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
+        let read = super::super::Reading::new(&mesh, 0.05, u64::MAX);
+        let (tree, _) = read.tree(Some(WORK), "Block", &[]);
+        assert_eq!(read.sources(&tree, "Base"), tree.chosen);
+        let mut without = Vec::new();
+        let next = read.again(&tree, &["Base".to_string()], WORK, "Block", &mut without).expect("another way");
+        assert_eq!(without, tree.chosen);
+        assert!(next.chosen.len() == 1 && next.chosen != tree.chosen, "{:?} {:?}", next.chosen, tree.chosen);
+        let (off, _) = crate::evaluate::score(&next.program, &mesh, 0.05).expect("a score");
+        assert!(off.surface_share.max(off.volume_share) <= FITS);
+        // A feature the tree doesn't have, or one refused before: nothing to read again.
+        assert!(read.again(&tree, &["Chamfer 1".to_string()], WORK, "Block", &mut without).is_none());
+        assert!(read.again(&tree, &["Base".to_string()], WORK, "Block", &mut without).is_none());
+    }
+
+    #[test]
     fn a_search_out_of_work_stops_at_the_same_place_and_keeps_a_tree_that_fits() {
         let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
         let (_, _, all_work) = search_tree(&mesh, 0.05, u64::MAX, u64::MAX, "Block");

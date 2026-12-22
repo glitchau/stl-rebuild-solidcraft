@@ -41,6 +41,18 @@ fn main() {
         let (tree, model, cands, searched) = assemble::chosen_tree(&mesh, tol, budget, Some(work), "Part");
         let (off, used) = searched.unwrap_or((f64::INFINITY, 0));
         eprintln!("search: {off:.4} off by its own points, {used} work");
+        // STLR_REFUSE=id,id: the tree read again as when SolidCraft refuses those features;
+        // STLR_REFUSE=each: every feature refused on its own.
+        if let Ok(ids) = std::env::var("STLR_REFUSE") {
+            let read = assemble::Reading::new(&mesh, tol, budget);
+            let refusals: Vec<Vec<String>> = if ids == "each" { tree.program.features.iter().map(|f| vec![f.id.clone()]).collect() } else { vec![ids.split(',').map(str::to_string).collect()] };
+            for refused in refusals {
+                let mut without = Vec::new();
+                let next = read.again(&tree, &refused, work, "Part", &mut without);
+                let off = next.as_ref().and_then(|t| stlr_core::evaluate::score(&t.program, &mesh, tol).ok()).map(|(c, _)| c.surface_share);
+                println!("refused {refused:?}: candidates {without:?}, a nearer tree {off:.4?}: {:?}", next.map(|t| t.program.features.into_iter().map(|f| f.id).collect::<Vec<_>>()));
+            }
+        }
         (tree, model, cands.len())
     } else {
         assemble::tree(&mesh, tol, budget, "Part")
