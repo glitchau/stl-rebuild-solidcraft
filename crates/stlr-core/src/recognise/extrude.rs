@@ -341,6 +341,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
             .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - he).abs() <= same)
             .filter(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && walls.contains(o)))
             .collect();
+        // Walls that end on a round or sloping face stop at different levels. Nothing is at the
+        // nearest one: a prism that ended there would leave a gap under it (decision 9-p3d.3).
+        if !span && he == nearest && (farthest - nearest).abs() > same && bottoms.is_empty() && stood.is_empty() {
+            continue;
+        }
         // Caps level with this one, facing the same way, inside the profile: its top too.
         let mut faces = vec![c];
         faces.extend(ids.filter(|&g| g != c && part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - h).abs() <= same && within(part, frame, g, &profile)));
@@ -897,6 +902,26 @@ mod walled_tests {
     /// 4 deep from its top down to z 8.
     fn notched() -> crate::mesh::Mesh {
         cells(&[0.0, 10.0, 14.0, 30.0, 40.0], &[0.0, 10.0, 18.0, 22.0, 30.0, 40.0], &[0.0, 5.0, 8.0, 15.0], &|i, j, k| k == 0 || ((1..3).contains(&i) && (1..4).contains(&j) && !(k == 2 && i == 1 && j == 2)))
+    }
+
+    #[test]
+    fn a_post_on_a_sloping_face_goes_down_to_its_lowest_foot() {
+        // A post 20 x 20 up to z 15, on a plate whose top slopes from z 5 at x 0 to z 9 at x 40: the
+        // post's walls end at z 6 on one side and z 8 on the other.
+        let mut mesh = cells(&[0.0, 10.0, 30.0, 40.0], &[0.0, 10.0, 30.0, 40.0], &[0.0, 5.0, 15.0], &|i, j, k| k == 0 || (i == 1 && j == 1));
+        for v in mesh.vertices.iter_mut().filter(|v| v[2] == 5.0) {
+            v[2] += 0.1 * v[0];
+        }
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        let feet: Vec<f64> = cands
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Prism(p) if p.adds && p.frame.normal[2].abs() > 0.999 && (p.outer.area() - 400.0).abs() < 1e-6 => p.to.map(|t| t.abs().min(p.sketch.abs())),
+                _ => None,
+            })
+            .collect();
+        assert!(!feet.is_empty() && feet.iter().all(|z| (z - 6.0).abs() < 1e-6), "{feet:?}");
     }
 
     #[test]
