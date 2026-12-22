@@ -1589,7 +1589,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     // first and a circular pattern of it (decision 235).
     let branch = |j: usize| -> Option<&crate::recognise::Prism> {
         match &all[j].shape {
-            Shape::Prism(p) if all[j].kind == Kind::Prism && p.adds && order.first() != Some(&j) => Some(p),
+            Shape::Prism(p) if (all[j].kind == Kind::Prism || all[j].kind == Kind::Boss && p.face_point.is_none()) && p.adds && order.first() != Some(&j) => Some(p),
             _ => None,
         }
     };
@@ -2340,7 +2340,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
     if p.adds != q.adds
         || (p.taper - q.taper).abs() > 1e-6
         || !same_draft(p, q)
-        || (p.towards - q.towards).abs() > 1e-9
+        || p.to.is_none() && (p.towards - q.towards).abs() > 1e-9
         || !p.islands.is_empty()
         || !q.islands.is_empty()
         || p.outer.segs.len() != q.outer.segs.len()
@@ -2390,7 +2390,11 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
 fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate::recognise::Prism)], lines: &[(V3, V3)], eps: f64) -> Option<(Vec<usize>, program::Axis)> {
     let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
     let prism = |j: usize| others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q);
-    ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| prism(j).and_then(|q| turn_between(seed.1, q, o, d, eps)))
+    ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| {
+        // One opposite another may be drawn on the same plane's other side, going the other way.
+        let q = prism(j)?;
+        turn_between(seed.1, q, o, d, eps).or_else(|| turn_between(seed.1, &from_behind(q), o, d, eps))
+    })
 }
 
 /// Prism `p` seen from its other side: the same solid, its frame's normal and y turned round.
@@ -2427,7 +2431,7 @@ fn flipped(p: &crate::recognise::Prism) -> crate::recognise::Prism {
 /// Prism `p` on the same sketch plane with its frame's normal turned round: the same solid, drawn
 /// and cut from the same side.
 fn from_behind(p: &crate::recognise::Prism) -> crate::recognise::Prism {
-    crate::recognise::Prism { sketch: -p.sketch, to: p.to.map(|t| -t), towards: -p.towards, ..flipped(p) }
+    crate::recognise::Prism { sketch: -p.sketch, to: p.to.map(|t| -t), ..flipped(p) }
 }
 
 /// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through
@@ -2827,6 +2831,7 @@ fn plain_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option<u64>
     };
     drop(part);
     cut_from(&mut t.program);
+    ends_follow(&mut t.program);
     (t, model, cands, searched)
 }
 
@@ -2903,6 +2908,104 @@ pub(crate) fn cut_from(program: &mut Program) {
     }
     for n in names {
         unname(program, &n);
+    }
+}
+
+/// A join's end on a turned wall follows that wall's size (decision 9-p1.4): an arc of its sketch
+/// about an earlier revolve's axis, on a radius the revolve's dimensions give, is dimensioned by
+/// them (`base_diameter / 2 - base_wall`). Its other arcs about that axis are held where they are.
+/// A join that runs out from that axis to the middle of the wall goes as far as the wall's sizes
+/// say, in place of a length of its own. Golden funnel-spoked's spokes no longer reached the spout
+/// 10% wider.
+fn ends_follow(program: &mut Program) {
+    // Each radius a revolve's dimensions give: its axis, value and expression.
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let value = |e: &str| crate::evaluate::expression(e, &values).ok();
+    let mut walls: Vec<Vec<(V3, V3, f64, String)>> = Vec::new();
+    for f in &program.features {
+        let mut own: Vec<(V3, V3, f64, String)> = Vec::new();
+        if let Op::Revolve { sketch, axis, .. } = &f.op {
+            let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+            let radius = |q: [f64; 2]| {
+                let w = geom::sub(world_of(&sketch.plane, q)?, axis.origin);
+                Some(geom::norm(geom::sub(w, geom::scale(axis.dir, geom::dot(w, axis.dir)))))
+            };
+            let sizes = || sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Distance && !program::words(&d.name).is_empty());
+            // From the axis, then a wall from one of those.
+            for d in sizes().filter(|d| d.to.is_none()) {
+                if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
+                    && let Some(r) = radius(c.end())
+                    && (r - v).abs() <= 1e-6
+                {
+                    own.push((axis.origin, axis.dir, r, d.name.clone()));
+                }
+            }
+            for d in sizes() {
+                let Some(from) = d.to.and_then(|t| curves.get(t)) else { continue };
+                if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
+                    && let (Some(r), Some(r0)) = (radius(c.end()), radius(from.end()))
+                    && ((r - r0).abs() - v).abs() <= 1e-6
+                    && let Some(base) = own.iter().find(|w| (w.2 - r0).abs() <= 1e-6).map(|w| w.3.clone())
+                {
+                    own.push((axis.origin, axis.dir, r, format!("{base} {} {}", if r > r0 { "+" } else { "-" }, d.name)));
+                }
+            }
+        }
+        walls.push(own);
+    }
+    // Joins out to the middle of a wall: their length's parameter, and what it is instead.
+    let mut lengths: Vec<(usize, String, String)> = Vec::new();
+    for (k, f) in program.features.iter().enumerate() {
+        let Op::Extrude { sketch, extent, operation: Operation::Join } = &f.op else { continue };
+        let (Some(Size::Expr(length)), None, Some(o), Some(x), Some(y)) =
+            (&extent.distance, &extent.distance2, world_of(&sketch.plane, [0.0, 0.0]), world_of(&sketch.plane, [1.0, 0.0]), world_of(&sketch.plane, [0.0, 1.0]))
+        else {
+            continue;
+        };
+        let Some(v) = value(length).filter(|_| program.parameters.iter().any(|p| p.name == *length)) else { continue };
+        let way = if extent.direction == ExtentDirection::Negative { -1.0 } else { 1.0 };
+        let out = geom::scale(geom::cross(geom::sub(x, o), geom::sub(y, o)), way);
+        for own in &walls[..k] {
+            let Some((origin, dir, ..)) = own.first() else { continue };
+            // How far from the axis it is drawn, and how far it goes.
+            let from = geom::dot(geom::sub(o, *origin), out);
+            if geom::dot(*dir, out).abs() > 1e-6 || from < 0.0 {
+                continue;
+            }
+            let mut radii: Vec<&(V3, V3, f64, String)> = own.iter().collect();
+            radii.sort_by(|a, b| a.2.total_cmp(&b.2));
+            if let Some(w) = radii.windows(2).find(|w| w[1].2 - w[0].2 > 1e-3 && (0.5 * (w[0].2 + w[1].2) - from - v).abs() <= 0.1 * (w[1].2 - w[0].2)) {
+                let less = if from > 1e-9 { format!(" - {}", round6(from)) } else { String::new() };
+                lengths.push((k, length.clone(), format!("({} + {}) / 2{less}", w[0].3, w[1].3)));
+                break;
+            }
+        }
+    }
+    for (k, f) in program.features.iter_mut().enumerate() {
+        let Op::Extrude { sketch, operation: Operation::Join, .. } = &mut f.op else { continue };
+        // Its arcs about each axis: the curve, its radius and the size that gives it.
+        let arcs: Vec<(usize, f64, V3)> = sketch
+            .loops
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(i, c)| if let Curve::Arc { center, radius, .. } = c { Some((i, *radius, world_of(&sketch.plane, *center)?)) } else { None })
+            .filter(|a| !sketch.dimensions.iter().any(|d| d.curve == a.0))
+            .collect();
+        let sized = |a: &(usize, f64, V3)| walls[..k].iter().flatten().find(|w| same_axis(w.0, w.1, a.2, w.1) && (w.2 - a.1).abs() <= 1e-4).map(|w| w.3.clone());
+        let named: Vec<Option<String>> = arcs.iter().map(sized).collect();
+        if named.iter().all(Option::is_none) {
+            continue;
+        }
+        for (a, n) in arcs.iter().zip(named) {
+            sketch.dimensions.push(Dimension { name: n.unwrap_or_else(|| format!("{}", round6(a.1))), kind: DimensionKind::Radius, curve: a.0, to: None, along: None });
+        }
+    }
+    for (k, length, by) in lengths {
+        unname(program, &length);
+        if let Op::Extrude { extent, .. } = &mut program.features[k].op {
+            extent.distance = Some(Size::Expr(by));
+        }
     }
 }
 
@@ -3681,6 +3784,53 @@ mod tests {
         };
         assert_eq!([at(1), at(2), at(3), at(4)], [Size::Number(0.0), Size::Expr("deep".into()), Size::Number(7.0), Size::Number(5.0)]);
         assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_spokes_end_on_a_turned_wall_follows_its_size() {
+        // A tube 24 inside with a 3 wall, and a spoke 6 wide from radius 6 to its inside.
+        let (x, w) = (27f64.sqrt(), 135f64.sqrt());
+        let json = format!(
+            r#"{{"schema": "stl-rebuild.program/1", "body_name": "tube", "parameters": [{{"name": "d", "value": 30}}, {{"name": "wall", "value": 3}}], "features": [
+            {{"id": "Base", "kind": "revolve", "operation": "new", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}},
+              "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"line": [[15, 0], [15, 20]]}}, {{"line": [[15, 20], [12, 20]]}}, {{"line": [[12, 20], [12, 0]]}}, {{"line": [[12, 0], [15, 0]]}}]],
+                "dimensions": [{{"name": "d / 2", "type": "distance", "curve": 0}}, {{"name": "wall", "type": "distance", "curve": 2, "to": 0}}]}}}},
+            {{"id": "Spoke", "kind": "extrude", "operation": "join", "extent": {{"distance": 2, "direction": "positive"}},
+              "sketch": {{"plane": {{"world": "XZ", "offset": 0}}, "loops": [[{{"line": [[{x}, -3], [{w}, -3]]}},
+                {{"arc": {{"center": [0, 0], "radius": 12, "start": [{w}, -3], "end": [{w}, 3], "ccw": true}}}}, {{"line": [[{w}, 3], [{x}, 3]]}},
+                {{"arc": {{"center": [0, 0], "radius": 6, "start": [{x}, 3], "end": [{x}, -3], "ccw": false}}}}]]}}}}]}}"#
+        );
+        let ends = |json: &str| {
+            let mut p = Program::from_json(json).unwrap();
+            ends_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!() };
+            sketch.dimensions.iter().map(|d| (d.curve, d.kind, d.name.clone())).collect::<Vec<_>>()
+        };
+        // The end on the tube's inside by the tube's sizes; the other held.
+        assert_eq!(ends(&json), [(1, DimensionKind::Radius, "d / 2 - wall".to_string()), (3, DimensionKind::Radius, "6".to_string())]);
+        // A cut keeps what it had, and so does a join no named wall ends.
+        assert!(ends(&json.replace(r#""operation": "join""#, r#""operation": "cut""#)).is_empty());
+        assert!(ends(&json.replace(r#""radius": 12"#, r#""radius": 12.5"#)).is_empty());
+        // Drawn 5 from the axis and run out to the middle of the tube's wall: as far as its sizes
+        // say, either way out. A length that ends elsewhere stays a parameter.
+        let whole = &json;
+        let along = |offset: f64, way: &str, by: f64| {
+            let json = format!(
+                r#"{{"world": "YZ", "offset": {offset}}}, "loops": [[{{"line": [[0, -3], [2, -1]]}}, {{"line": [[2, -1], [2, 1]]}}, {{"line": [[2, 1], [0, 3]]}}, {{"line": [[0, 3], [0, -3]]}}]]}}}}]}}"#
+            );
+            let base = whole.split(r#"{"id": "Spoke""#).next().unwrap().replace(r#"{"name": "wall", "value": 3}"#, &format!(r#"{{"name": "wall", "value": 3}}, {{"name": "l", "value": {by}}}"#));
+            let mut p = Program::from_json(&format!(r#"{base}{{"id": "Spoke", "kind": "extrude", "operation": "join", "extent": {{"distance": "l", "direction": "{way}"}}, "sketch": {{"plane": {json}"#)).unwrap();
+            ends_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { extent, .. } = &p.features[1].op else { panic!() };
+            (extent.distance.clone().unwrap(), p.parameters.iter().any(|q| q.name == "l"))
+        };
+        let by_wall = Size::Expr("(d / 2 - wall + d / 2) / 2 - 5".to_string());
+        assert_eq!(along(5.0, "positive", 8.5), (by_wall.clone(), false));
+        assert_eq!(along(-5.0, "negative", 8.5), (by_wall, false));
+        assert_eq!(along(5.0, "positive", 6.0), (Size::Expr("l".to_string()), true));
     }
 
     #[test]
