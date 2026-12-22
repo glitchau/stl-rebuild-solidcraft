@@ -3375,15 +3375,14 @@ mod tests {
     /// A tube (radii 27.5 and 30) bent a quarter turn about the line through [60, 0, 0] along Z,
     /// from the XY plane's side of it, with flat ends: an elbow's bend alone.
     fn bent_tube() -> crate::mesh::Mesh {
-        elbow(false)
+        elbow(false, 1)
     }
 
     /// [`bent_tube`], with a `spigot` on its end at y 0: 27.3 outside and 24.8 inside, down to
     /// y -16.7, flaring at 45 degrees to the tube's 30.
-    fn elbow(spigot: bool) -> crate::mesh::Mesh {
-        // Finer with a spigot, whose test measures volume: on coarse facets a few of the tester's
-        // volume points fall between a facet and the round wall it stands for.
-        let (nb, nt) = if spigot { (96, 192) } else { (24, 48) };
+    /// `fine` times as many facets each way as a coarse STL has.
+    fn elbow(spigot: bool, fine: usize) -> crate::mesh::Mesh {
+        let (nb, nt) = (24 * fine, 48 * fine);
         let at = |r: f64, i: usize, j: usize| {
             // `i` along the bend (0 to a quarter turn), `j` round the tube.
             let a = std::f64::consts::FRAC_PI_2 * i as f64 / nb as f64;
@@ -4237,7 +4236,7 @@ mod tests {
 
     #[test]
     fn a_spigot_on_a_bends_end_is_a_turned_piece_that_carries_on() {
-        let mesh = elbow(true);
+        let mesh = elbow(true, 1);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Elbow");
         let spigot = cands.iter().find_map(|c| if let Shape::Revolve(r) = &c.shape { (r.branch && r.angle.is_none()).then_some(r) } else { None }).expect("a spigot");
@@ -4247,7 +4246,9 @@ mod tests {
         // The tree is the bend and the spigot, both turned, and it is the part.
         let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
         assert_eq!(kinds, ["revolve", "revolve"]);
-        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        // Against finer facets: a few of the tester's volume points fall between a coarse facet and
+        // the round wall it stands for.
+        let (score, _) = crate::evaluate::score(&tree.program, &elbow(true, 4), 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 
