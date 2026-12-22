@@ -3381,7 +3381,9 @@ mod tests {
     /// [`bent_tube`], with a `spigot` on its end at y 0: 27.3 outside and 24.8 inside, down to
     /// y -16.7, flaring at 45 degrees to the tube's 30.
     fn elbow(spigot: bool) -> crate::mesh::Mesh {
-        let (nb, nt) = (24, 48);
+        // Finer with a spigot, whose test measures volume: on coarse facets a few of the tester's
+        // volume points fall between a facet and the round wall it stands for.
+        let (nb, nt) = if spigot { (96, 192) } else { (24, 48) };
         let at = |r: f64, i: usize, j: usize| {
             // `i` along the bend (0 to a quarter turn), `j` round the tube.
             let a = std::f64::consts::FRAC_PI_2 * i as f64 / nb as f64;
