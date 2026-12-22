@@ -1,0 +1,47 @@
+# The build of every pull request, and of master after each merge: the parts of ./build.sh that need
+# no SolidCraft (issue #123). Four pull requests that each built on their own once met on master and
+# left it not compiling (#67). Not a required check: a maintainer reads a failure and decides.
+name: Build
+
+on:
+  # Never pull_request_target: a pull request's own code runs here, with a read-only token.
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request ends the run of the one before; every commit on master runs whole.
+  group: build-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # The compiler the maintainers build with: a newer clippy brings new lints, which would fail a
+  # pull request that did nothing wrong. Raise it in a pull request of its own.
+  RUST: 1.99.1
+  WASM_TOOLS: 1.263.0
+  WASM_TOOLS_SHA256: 21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # On a pull request, GitHub's merge of it into master: what a merge would leave there.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and wasm-tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default "$RUST"
+          name="wasm-tools-$WASM_TOOLS-x86_64-linux"
+          curl -sSfL -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/bytecodealliance/wasm-tools/releases/download/v$WASM_TOOLS/$name.tar.gz"
+          echo "$WASM_TOOLS_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Build and test
+        run: bash build.sh --no-cli

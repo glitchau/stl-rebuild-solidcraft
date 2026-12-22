@@ -15,6 +15,7 @@ Adapted from SolidCraft's `solidcraft-babysit-pr`, which adapts tstack's babysit
 ## Waiting
 
 - The PR checks (`.github/workflows/pr-checks.yml`) run within a minute of each push or description edit. A failure says which line of the description to fix, or that the PR is too big and needs splitting.
+- The build (`.github/workflows/build.yml`) runs `./build.sh --no-cli` on GitHub's merge of the PR into `master`: the unit tests, clippy and the WASM component. When it fails and your own build passed, the PR and a newer `master` don't fit together: merge `origin/master` in and fix it on your branch.
 - A maintainer reviews when they can, often hours or days later. Don't wait for the review in a loop.
   - In the Claude desktop app, bind the PR to the session, so the app wakes you on comments, check failures and conflicts.
   - Elsewhere, `gh pr checks <N> --watch` waits for the checks. Read the review when you next resume.
