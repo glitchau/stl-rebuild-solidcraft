@@ -110,6 +110,12 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
                         eprintln!("  {l}");
                     }
                 }
+                // Lugs and slots turn about it all the same (decision 9-p8d.1): a swept elbow's
+                // socket has walls all round, but no closed profile, as its bend goes on.
+                let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
+                if !turning.is_empty() {
+                    out.extend(partials(part, o, d, &turning));
+                }
                 continue;
             }
         };
@@ -1092,6 +1098,46 @@ mod corner_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A block 40 x 40 x 20 with a bore 30 across, and three lugs 30 degrees wide in the bore, in
+    /// to radius 13 from z 8 to 12: walls turn all round the bore's axis, but no profile about it
+    /// closes.
+    fn lugged_block() -> crate::mesh::Mesh {
+        const N: usize = 72;
+        let at = |j: usize, q: [f64; 2]| {
+            let t = std::f64::consts::TAU * (j % N) as f64 / N as f64;
+            let r = if q[0] == 20.0 { 20.0 / t.cos().abs().max(t.sin().abs()) } else { q[0] };
+            [r * t.cos(), r * t.sin(), q[1]]
+        };
+        let plain: &[[f64; 2]] = &[[15.0, 0.0], [20.0, 0.0], [20.0, 20.0], [15.0, 20.0], [15.0, 12.0], [15.0, 8.0], [15.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[15.0, 0.0], [20.0, 0.0], [20.0, 20.0], [15.0, 20.0], [15.0, 12.0], [13.0, 12.0], [13.0, 8.0], [15.0, 8.0], [15.0, 0.0]];
+        let mut soup = Soup::default();
+        for j in 0..N {
+            for w in (if j % 24 < 6 { lug } else { plain }).windows(2) {
+                let (p, q, r, s) = (at(j, w[0]), at(j + 1, w[0]), at(j + 1, w[1]), at(j, w[1]));
+                soup.triangles.extend([[p, q, r], [p, r, s]]);
+            }
+        }
+        for j in [0, 24, 48] {
+            let side = |k: usize| [[13.0, 8.0], [15.0, 8.0], [15.0, 12.0], [13.0, 12.0]].map(|q| at(k, q));
+            let ([a, b, c, d], [e, f, g, h]) = (side(j), side(j + 6));
+            soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn lugs_turn_about_an_axis_with_no_closed_profile() {
+        let mesh = lugged_block();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        assert!(crate::turn_faces::half_profile_and_alternatives(part.mesh, part.model, [0.0; 3], [0.0, 0.0, 1.0], part.tol).is_err());
+        let lugs = revolves(&part).into_iter().filter(|c| matches!(&c.shape, Shape::Revolve(r) if r.adds && r.angle.is_some_and(|a| (a - 30.0).abs() < 0.1))).count();
+        assert_eq!(lugs, 3);
     }
 
     #[test]
