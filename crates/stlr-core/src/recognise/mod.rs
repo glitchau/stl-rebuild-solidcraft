@@ -7,6 +7,7 @@
 //! standing flush on it is explained in two parts).
 
 pub mod extrude;
+pub mod flat;
 pub mod hole;
 pub mod loft;
 pub mod region;
@@ -384,6 +385,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::walled(part, d));
     }
     out.extend(extrude::wall_cuts(part));
+    out.extend(flat::flats(part));
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
