@@ -4242,8 +4242,11 @@ mod tests {
         // Its own section, ending where the bend starts, with its bore.
         assert_eq!(spigot.loops.len(), 1);
         assert!((spigot.loops[0].area() - (2.5 * 16.7 + 0.5 * 2.7 * 2.7)).abs() < 1e-2, "{}", spigot.loops[0].area());
-        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
-        assert_eq!(ids, ["Base", "Revolve 1"]);
+        // The tree is the bend and the spigot, both turned, and it is the part.
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds, ["revolve", "revolve"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 
     #[test]
