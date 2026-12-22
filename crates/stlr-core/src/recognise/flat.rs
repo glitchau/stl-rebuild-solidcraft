@@ -10,9 +10,10 @@ use crate::surface::Surface;
 
 use super::{Candidate, Frame, Kind, Part, Prism, Shape};
 
-/// How far a cut's sketch goes past the body.
-fn past(part: &Part) -> f64 {
-    if part.size >= 40.0 { 1.0 } else { (0.025 * part.size).max(0.01) }
+/// How far a cut's sketch goes past a body of this radius: a quarter of it, in whole millimetres,
+/// so a body made 10% larger is still cut right across (decision 9-p3d.2).
+fn past(radius: f64) -> f64 {
+    if radius >= 4.0 { (0.25 * radius).ceil() } else { 0.25 * radius }
 }
 
 /// Every flat, each a cut of what the body had beyond it.
@@ -59,14 +60,11 @@ fn flat(part: &Part, f: u32) -> Option<Candidate> {
     if sides < 2 || depth >= radius - part.tol {
         return None;
     }
-    let p = past(part);
+    let p = past(radius);
     let (lo, hi) = part.sharp_span(f, axis);
     // Nothing of the part may stand where the cut goes.
-    let beyond = |v: &geom::V3| {
-        let t = geom::dot(*v, axis);
-        side * (frame.level(*v) - h) > part.tol && t > lo - p && t < hi + p
-    };
-    if part.mesh.vertices.iter().any(beyond) {
+    let clear = |a: f64, b: f64| !part.mesh.vertices.iter().any(|v| side * (frame.level(*v) - h) > part.tol && (a..=b).contains(&geom::dot(*v, axis)));
+    if !clear(lo - p, hi + p) {
         return None;
     }
     let (c, u) = (frame.to2(origin), frame.to2(axis));
@@ -97,32 +95,44 @@ mod tests {
     use super::*;
     use crate::geom::V3;
 
-    /// A shaft 20 across from z 0 to 10 with a head 40 across from z 10 to 30, and two flats on the
-    /// head at y 15 and y -15.
+    /// A shaft 20 across from z 0 to 10, with two grooves round it, and a head 40 across from z 10 to 30, and two flats on the
+    /// head at y 18 and y -18. The head's top rim is chamfered 1 mm.
     fn flatted() -> crate::mesh::Mesh {
         const N: usize = 96;
         let a = |j: usize| std::f64::consts::TAU * (j % N) as f64 / N as f64;
         // A column at each flat's two ends.
-        let end = (15.0f64 / 20.0).asin();
+        let end = |r: f64| (18.0 / r).asin();
         let turn = |j: usize| {
             let t = a(j);
-            [end, std::f64::consts::PI - end, std::f64::consts::PI + end, std::f64::consts::TAU - end].into_iter().find(|e| (t - e).abs() < 0.5 * std::f64::consts::TAU / N as f64).unwrap_or(t)
+            [end(20.0), end(19.0)].into_iter().flat_map(|e| [e, std::f64::consts::PI - e, std::f64::consts::PI + e, std::f64::consts::TAU - e]).find(|e| (t - e).abs() < 0.5 * std::f64::consts::TAU / N as f64).unwrap_or(t)
         };
-        let shaft = |j: usize, z: f64| [10.0 * turn(j).cos(), 10.0 * turn(j).sin(), z];
-        let head = |j: usize, z: f64| {
+        let shaft = |j: usize, q: [f64; 2]| [q[0] * turn(j).cos(), q[0] * turn(j).sin(), q[1]];
+        let grooved: &[[f64; 2]] = &[[10.0, 0.0], [10.0, 3.0], [7.0, 3.0], [7.0, 5.0], [10.0, 5.0], [10.0, 7.0], [8.0, 7.0], [8.0, 10.0]];
+        // Out to radius `most`, or to the flat.
+        let head = |j: usize, most: f64, z: f64| {
             let (x, y) = (turn(j).cos(), turn(j).sin());
-            let r = if 20.0 * y.abs() >= 15.0 - 1e-9 { 15.0 / y.abs() } else { 20.0 };
+            let r = if most * y.abs() >= 18.0 - 1e-9 { 18.0 / y.abs() } else { most };
             [r * x, r * y, z]
+        };
+        // Where the head's side ends: at the chamfer, or on the flat where the chamfer has run out.
+        let rim = |j: usize| {
+            let p = head(j, 20.0, 0.0);
+            let r = p[0].hypot(p[1]);
+            if r <= 19.0 + 1e-9 { head(j, 19.0, 30.0) } else { head(j, 20.0, 49.0 - r) }
         };
         let mut soup = crate::stl::Soup::default();
         for j in 0..N {
             let i = j + 1;
-            let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]]);
-            quad(shaft(j, 0.0), shaft(i, 0.0), shaft(i, 10.0), shaft(j, 10.0));
-            quad(shaft(j, 10.0), shaft(i, 10.0), head(i, 10.0), head(j, 10.0));
-            quad(head(j, 10.0), head(i, 10.0), head(i, 30.0), head(j, 30.0));
-            soup.triangles.push([[0.0, 0.0, 30.0], head(j, 30.0), head(i, 30.0)]);
-            soup.triangles.push([[0.0; 3], shaft(i, 0.0), shaft(j, 0.0)]);
+            let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+            for w in grooved.windows(2) {
+                quad(shaft(j, w[0]), shaft(i, w[0]), shaft(i, w[1]), shaft(j, w[1]));
+            }
+            quad(shaft(j, [8.0, 10.0]), shaft(i, [8.0, 10.0]), head(i, 20.0, 10.0), head(j, 20.0, 10.0));
+            quad(head(j, 20.0, 10.0), head(i, 20.0, 10.0), head(i, 20.0, 20.0), head(j, 20.0, 20.0));
+            quad(head(j, 20.0, 20.0), head(i, 20.0, 20.0), rim(i), rim(j));
+            quad(rim(j), rim(i), head(i, 19.0, 30.0), head(j, 19.0, 30.0));
+            soup.triangles.push([[0.0, 0.0, 30.0], head(j, 19.0, 30.0), head(i, 19.0, 30.0)]);
+            soup.triangles.push([[0.0; 3], shaft(i, [10.0, 0.0]), shaft(j, [10.0, 0.0])]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
@@ -138,12 +148,22 @@ mod tests {
         let cuts: Vec<Prism> = flats(&part).into_iter().filter_map(|c| if let Shape::Prism(p) = c.shape { Some(p) } else { None }).collect();
         assert_eq!(cuts.len(), 2);
         for p in &cuts {
-            assert!((p.sketch.abs() - 15.0).abs() < 1e-6 && p.to.is_some_and(|t| t * p.sketch.signum() > 20.0), "{} {:?}", p.sketch, p.to);
-            // Over the head alone, a little past its two ends, and across all of it.
+            assert!((p.sketch.abs() - 18.0).abs() < 1e-6 && p.to.is_some_and(|t| t * p.sketch.signum() > 20.0), "{} {:?}", p.sketch, p.to);
+            // Over the head's length and across all of it, 5 mm past each.
             let w: Vec<V3> = p.outer.segs.iter().map(|s| p.frame.to3(s.start(), p.sketch)).collect();
             let span = |k: usize| w.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[k]), b.max(q[k])));
-            assert!((span(2).0 - 9.0).abs() < 1e-6 && (span(2).1 - 31.0).abs() < 1e-6, "{w:?}");
-            assert!(span(0).0 < -20.0 && span(0).1 > 20.0, "{w:?}");
+            assert!((span(2).0 - 5.0).abs() < 1e-6 && (span(2).1 - 35.0).abs() < 1e-6, "{w:?}");
+            assert!((span(0).0 + 25.0).abs() < 1e-6 && (span(0).1 - 25.0).abs() < 1e-6, "{w:?}");
         }
+    }
+
+    #[test]
+    fn a_heads_rim_is_chamfered_whole_before_its_flats_are_cut() {
+        let (tree, off, _) = crate::assemble::search::search_tree(&flatted(), 0.05, u64::MAX, crate::assemble::search::WORK, "Pin");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["Base", "Chamfer 1", "Step 1", "Step 2"]);
+        assert!(off < 1e-3, "{off}");
+        let crate::program::Op::Chamfer(c) = &tree.program.features[1].op else { panic!("a chamfer") };
+        assert_eq!(c.edges.len(), 1);
     }
 }
