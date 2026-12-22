@@ -145,8 +145,16 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
     run(params, &source, Some(program))
 }
 
-/// The tree and the face model read from a mesh at a tolerance, for a body's name.
-type Read = std::rc::Rc<(assemble::Tree, stlr_core::faces::FaceModel)>;
+/// What a run reads from the STL: the candidates, and the tree chosen from them.
+struct Read {
+    reading: assemble::Reading,
+    /// The tree to build: once SolidCraft has refused features of the first, the one built instead.
+    tree: std::rc::Rc<assemble::Tree>,
+    /// The search's work left for choosing again.
+    work: u64,
+    /// Whether features refused have been answered already (once a run).
+    settled: bool,
+}
 /// What a [`Read`] was read from: the mesh, the tolerance and the body's name.
 type ReadKey = (rebuild::MeshKey, u64, String);
 
@@ -159,13 +167,28 @@ thread_local! {
 /// The tree chosen for `mesh`, read once per run.
 fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) -> Read {
     let key = (rebuild::mesh_key(mesh), tolerance.to_bits(), body_name.to_string());
-    if let Some(kept) = READ.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, r)| r.clone())) {
+    if let Some((_, kept)) = READ.with(|c| c.borrow_mut().take()).filter(|(k, _)| *k == key) {
         return kept;
     }
-    let (tree, model, _, _) = assemble::chosen_tree(mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), body_name);
-    let read = std::rc::Rc::new((tree, model));
-    READ.with(|c| *c.borrow_mut() = Some((key, read.clone())));
-    read
+    let reading = assemble::Reading::new(mesh, tolerance, FACE_WORK);
+    let (tree, searched) = reading.tree(Some(SEARCH_WORK), body_name, &[]);
+    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false }
+}
+
+/// Keeps `read` for the run's next build of the same mesh.
+fn keep(read: Read, mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) {
+    let key = (rebuild::mesh_key(mesh), tolerance.to_bits(), body_name.to_string());
+    READ.with(|c| *c.borrow_mut() = Some((key, read)));
+}
+
+/// What building a Program's features came to.
+struct Built {
+    params: Params,
+    body: Option<String>,
+    made: Vec<Value>,
+    /// The features left out: their ids, the faces they explain, and why.
+    not_made: Vec<(String, Vec<u32>, String)>,
+    notes: Vec<String>,
 }
 
 fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value, PluginError> {
@@ -198,10 +221,10 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     }
     let tolerance = settings.tolerance;
     host::progress(0.05, "Finding the faces and the features");
-    let read = read_once(&mesh, tolerance, &settings.body_name);
-    let (tree, model) = (&read.0, &read.1);
+    let mut read = read_once(&mesh, tolerance, &settings.body_name);
+    let mut tree = read.tree.clone();
     let mut notes: Vec<String> = Vec::new();
-    if !model.complete {
+    if !read.reading.model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
     }
     let mut program = given.unwrap_or_else(|| tree.program.clone());
@@ -227,8 +250,117 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
 
     // The features, one by one.
     host::progress(0.2, "Building the feature tree");
-    let mut built = Params::new(&settings.body_name, tolerance);
-    built.1.reference = reference.clone();
+    let before = checkpoint()?;
+    let mut done = features_of(&program, &settings, &reference)?;
+    // Features refused: the tree read again without what they were built from, where that is
+    // nearer the STL than leaving them out (decision 7-p3c.1).
+    let ids = |b: &Built| b.not_made.iter().map(|n| n.0.clone()).collect::<Vec<_>>();
+    if proposed && !read.settled && !done.not_made.is_empty() {
+        host::progress(0.5, "Reading the features SolidCraft refused another way");
+        let first = ids(&done);
+        if let Some((next, used)) = read.reading.again(&tree, &first, read.work, &settings.body_name, &mut Vec::new()) {
+            read.work = read.work.saturating_sub(used);
+            let mut other = next.program.clone();
+            other.body_name = settings.body_name.clone();
+            features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
+            let again = checkpoint()?;
+            let mut second = features_of(&other, &settings, &reference)?;
+            if second.body.is_some() && read.reading.off(&next, &ids(&second)) < read.reading.off(&tree, &first) {
+                features::step("edit.restore_checkpoint", json!({"checkpoint": again, "forget": true})).map_err(PluginError::Unsupported)?;
+                second.notes.push(format!("SolidCraft refused {} of the first tree, so the STL was read another way", first.join(", ")));
+                (done, program, tree) = (second, other, std::rc::Rc::new(next));
+                read.tree = tree.clone();
+            } else {
+                // Its own refusals leave it no nearer: the first tree again.
+                features::step("edit.restore_checkpoint", json!({"checkpoint": again})).map_err(PluginError::Unsupported)?;
+                done = features_of(&program, &settings, &reference)?;
+            }
+        } else {
+            features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
+        }
+    } else {
+        features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
+    }
+    read.settled = true;
+    let Built { params: built, body, made, not_made, notes: more } = done;
+    notes.extend(more);
+    let model = &read.reading.model;
+
+    // The gaps: the tree's, and the faces of features that were not made.
+    let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
+    let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
+    let mut missing_area = 0.0;
+    for (id, faces, why) in &not_made {
+        let area: f64 = faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+        missing_area += area;
+        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "feature": id, "why": format!("{id} could not be built: {why}")}));
+    }
+    let explained = (tree.explained - missing_area / all_area).max(0.0);
+    let mut log = built.1.program.clone();
+    log.leftovers = program.leftovers.clone();
+    for (id, faces, why) in &not_made {
+        log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind: format!("{id} not built: {why}"), area_mm2: r2(faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum()), faces: faces.clone(), centre: None });
+    }
+
+    let Some(body) = body else {
+        // Nothing recognised (or the base refused): no body, only the gaps (decision 170).
+        if settings.keep_reference {
+            host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
+        }
+        host::progress(1.0, "Done");
+        notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
+        let reply = json!({
+            "body": Value::Null, "reference": reference, "mode": "designer", "features": made, "parameters": [],
+            "notes": notes, "flex_test": Value::Null, "verdict": "no body", "check": Value::Null,
+            "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
+            "explained_share": 0.0, "proposed": proposed,
+        });
+        save(&reply, source, &file, tolerance)?;
+        keep(read, &mesh, tolerance, &settings.body_name);
+        return Ok(reply);
+    };
+
+    host::progress(0.85, "Checking the rebuild against the STL");
+    let check = rebuild::check(&mesh, &body, tolerance)?;
+    if !gaps.is_empty() {
+        notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
+    }
+    let flex = features::flex(&built.0)?;
+    if settings.keep_reference {
+        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
+    }
+    host::progress(1.0, "Done");
+    let reply = json!({
+        "body": body,
+        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
+        "mode": "designer",
+        "features": made,
+        "parameters": built.0.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": features::unit_of(n)})).collect::<Vec<_>>(),
+        "notes": notes,
+        "flex_test": flex,
+        "verdict": check["verdict"].clone(),
+        "check": check,
+        "gaps": gaps,
+        "explained_share": r2(100.0 * explained) / 100.0,
+        "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
+        "proposed": proposed,
+        "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
+    });
+    save(&reply, source, &file, tolerance)?;
+    keep(read, &mesh, tolerance, &settings.body_name);
+    Ok(reply)
+}
+
+/// A point of the design to go back to.
+fn checkpoint() -> Result<Value, PluginError> {
+    Ok(features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone())
+}
+
+/// Builds `program`'s features one by one; those SolidCraft refuses are left out.
+fn features_of(program: &Program, settings: &Settings, reference: &str) -> Result<Built, PluginError> {
+    let mut notes: Vec<String> = Vec::new();
+    let mut built = Params::new(&settings.body_name, settings.tolerance);
+    built.1.reference = reference.to_string();
     built.1.one_program = true;
     let mut body: Option<String> = None;
     // Every body the first feature made: a turned profile of rings apart revolves into several,
@@ -270,7 +402,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             }
             out
         } else {
-            whole_body_kept(&mut built, &on, feature, &program, &mut notes)?
+            whole_body_kept(&mut built, &on, feature, program, &mut notes)?
         };
         match outcome {
             Outcome::Made(done) => {
@@ -289,7 +421,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             }
             other => {
                 let why = features::refusal(other);
-                if matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. }) {
+                if matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. }) && !why.starts_with("it removes nothing") {
                     notes.push(format!("{} was left out: {why}. The material it would have removed is still in the solid, and the check counts it as extra", feature.id));
                 } else {
                     notes.push(format!("{} was left out: {why}", feature.id));
@@ -299,68 +431,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             }
         }
     }
-
-    // The gaps: the tree's, and the faces of features that were not made.
-    let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
-    let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
-    let mut missing_area = 0.0;
-    for (id, faces, why) in &not_made {
-        let area: f64 = faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
-        missing_area += area;
-        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "feature": id, "why": format!("{id} could not be built: {why}")}));
-    }
-    let explained = (tree.explained - missing_area / all_area).max(0.0);
-    let mut log = built.1.program.clone();
-    log.leftovers = program.leftovers.clone();
-    for (id, faces, why) in &not_made {
-        log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind: format!("{id} not built: {why}"), area_mm2: r2(faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum()), faces: faces.clone(), centre: None });
-    }
-
-    let Some(body) = body else {
-        // Nothing recognised (or the base refused): no body, only the gaps (decision 170).
-        if settings.keep_reference {
-            host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
-        }
-        host::progress(1.0, "Done");
-        notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
-        let reply = json!({
-            "body": Value::Null, "reference": reference, "mode": "designer", "features": made, "parameters": [],
-            "notes": notes, "flex_test": Value::Null, "verdict": "no body", "check": Value::Null,
-            "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
-            "explained_share": 0.0, "proposed": proposed,
-        });
-        save(&reply, source, &file, tolerance)?;
-        return Ok(reply);
-    };
-
-    host::progress(0.85, "Checking the rebuild against the STL");
-    let check = rebuild::check(&mesh, &body, tolerance)?;
-    if !gaps.is_empty() {
-        notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
-    }
-    let flex = features::flex(&built.0)?;
-    if settings.keep_reference {
-        host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
-    }
-    host::progress(1.0, "Done");
-    let reply = json!({
-        "body": body,
-        "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
-        "mode": "designer",
-        "features": made,
-        "parameters": built.0.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": features::unit_of(n)})).collect::<Vec<_>>(),
-        "notes": notes,
-        "flex_test": flex,
-        "verdict": check["verdict"].clone(),
-        "check": check,
-        "gaps": gaps,
-        "explained_share": r2(100.0 * explained) / 100.0,
-        "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
-        "proposed": proposed,
-        "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
-    });
-    save(&reply, source, &file, tolerance)?;
-    Ok(reply)
+    Ok(Built { params: built, body, made, not_made, notes })
 }
 
 /// Whether the Program built is the one the plugin proposed (else an agent's).
@@ -411,29 +482,42 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
 /// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried edge by
 /// edge (the edges that take it are kept, as one feature each).
 /// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
-/// mount: its slot cut, decision 241) is undone and left out, as SolidCraft's refusals are.
+/// mount: its slot cut, decision 241), or one that removes nothing (decision 7-p3c.2), is undone
+/// and left out, as SolidCraft's refusals are.
 fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
     let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Cut) || matches!(&feature.op, Op::Sweep(sw) if sw.operation == Operation::Cut);
     if !cuts || body.is_empty() {
         return make(built, body, feature, program, notes);
     }
     let before = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let full = volumes()?;
     let mark = built.mark();
     let outcome = make(built, body, feature, program, notes)?;
     if !matches!(outcome, Outcome::Made(_)) {
         features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
         return Ok(outcome);
     }
-    let measured = features::step("inspect.measure", json!({})).map_err(PluginError::Unsupported)?;
-    let alive = measured["bodies"].as_array().is_some_and(|v| v.iter().any(|b| b["name"].as_str().or(b["body"].as_str()) == Some(body)));
-    if alive {
+    let after = volumes()?;
+    let alive = after.iter().any(|(n, _)| n == body);
+    let all = |v: &[(String, f64)]| v.iter().map(|x| x.1).sum::<f64>();
+    let cut = all(&full) - all(&after);
+    if alive && cut > NOTHING {
         features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
         return Ok(outcome);
     }
     // Back to before the cut (`forget` would only drop the checkpoint).
     features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
     built.restore(mark);
-    Ok(Outcome::Refused("it would take the whole body away".to_string()))
+    Ok(Outcome::Refused(if alive { "it removes nothing" } else { "it would take the whole body away" }.to_string()))
+}
+
+/// The least a cut takes away, in mm3: under it, it cuts only air.
+const NOTHING: f64 = 1e-6;
+
+/// Every body's name and volume.
+fn volumes() -> Result<Vec<(String, f64)>, PluginError> {
+    let measured = features::step("inspect.measure", json!({})).map_err(PluginError::Unsupported)?;
+    Ok(measured["bodies"].as_array().into_iter().flatten().filter_map(|b| Some((b["name"].as_str().or(b["body"].as_str())?.to_string(), b["volume_mm3"].as_f64()?))).collect())
 }
 
 fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {

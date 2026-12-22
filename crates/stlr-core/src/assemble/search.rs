@@ -192,11 +192,10 @@ mod tests {
         let (tree, _) = read.tree(Some(WORK), "Block", &[]);
         assert_eq!(read.sources(&tree, "Base"), tree.chosen);
         let mut without = Vec::new();
-        let next = read.again(&tree, &["Base".to_string()], WORK, "Block", &mut without).expect("another way");
+        let (next, used) = read.again(&tree, &["Base".to_string()], WORK, "Block", &mut without).expect("another way");
+        assert!(used > 0 && read.off(&next, &[]) <= FITS && read.off(&tree, &["Base".to_string()]) > 0.5);
         assert_eq!(without, tree.chosen);
         assert!(next.chosen.len() == 1 && next.chosen != tree.chosen, "{:?} {:?}", next.chosen, tree.chosen);
-        let (off, _) = crate::evaluate::score(&next.program, &mesh, 0.05).expect("a score");
-        assert!(off.surface_share.max(off.volume_share) <= FITS);
         // A feature the tree doesn't have, or one refused before: nothing to read again.
         assert!(read.again(&tree, &["Chamfer 1".to_string()], WORK, "Block", &mut without).is_none());
         assert!(read.again(&tree, &["Base".to_string()], WORK, "Block", &mut without).is_none());
