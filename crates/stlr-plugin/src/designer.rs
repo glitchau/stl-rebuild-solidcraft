@@ -420,6 +420,7 @@ fn features_of(program: &Program, settings: &Settings, reference: &str) -> Resul
             continue;
         };
         let joins = matches!(&feature.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Join);
+        built.1.still = stlr_core::meets::another_cut(&program.features, k);
         let outcome = if joins && bodies.len() > 1 {
             let declared = program.parameters.clone();
             let out = builder::run_on(&mut built, &bodies, feature.clone(), declared).map_err(PluginError::Unsupported)?;

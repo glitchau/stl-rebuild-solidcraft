@@ -50,13 +50,17 @@ pub struct Log {
     /// names, and a parameter several features use is added once. The old routes rename their
     /// own, and use a name again for another size (each side's `hole_1_diameter`).
     pub one_program: bool,
+    /// No point of the next sketch may move to make a dimension round. The routes stack many outlines
+    /// that touch: 0.01 mm apart, they made the user's 18 DP and perno stond worse. In the designer
+    /// tree, only a cut that shares a wall with another (decision 9-p2f.2).
+    pub still: bool,
     /// The parameters of the features made: each one's name in the Program, and in SolidCraft.
     pub names: Vec<(String, String)>,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, names: Vec::new() }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, still: true, names: Vec::new() }
     }
 }
 
@@ -559,9 +563,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if let Some(axis) = axis {
         hold_on_axis(&sketch, axis)?;
     }
-    // The routes stack many outlines that touch: 0.01 mm apart, they made the user's 18 DP and
-    // perno stond worse. Only the designer tree's points may move.
-    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.still)?;
     Ok((id, dof, profiles, same_way))
 }
 
