@@ -2962,20 +2962,26 @@ impl Reading {
         (t, searched)
     }
 
-    /// The next tree when SolidCraft refused `tree`'s features `refused`: chosen again without the
-    /// candidates they were built from, which join those of `without` left out before. `None`
-    /// where it is no nearer the STL than `tree` with those features left out, or where none of
-    /// them comes from a candidate (a blend or a pattern).
-    pub fn again(&self, tree: &Tree, refused: &[String], work: u64, body_name: &str, without: &mut Vec<usize>) -> Option<Tree> {
-        let from: Vec<usize> = refused.iter().flat_map(|id| self.sources(tree, id)).filter(|i| !without.contains(i)).collect();
+    /// The next tree when SolidCraft refused `tree`'s features `refused` (in the tree's order):
+    /// chosen again without the candidates the first of them was built from, which join those of
+    /// `without` left out before. The later ones may be refused only for want of the first (a hole
+    /// in the floor it didn't cut), so they stay. `None` where it is no nearer the STL than `tree`
+    /// without `refused`, or where none of them comes from a candidate (a blend or a pattern).
+    /// With the search's work.
+    pub fn again(&self, tree: &Tree, refused: &[String], work: u64, body_name: &str, without: &mut Vec<usize>) -> Option<(Tree, u64)> {
+        let from: Vec<usize> = refused.iter().map(|id| self.sources(tree, id)).find(|s| !s.is_empty()).unwrap_or_default().into_iter().filter(|i| !without.contains(i)).collect();
         if from.is_empty() {
             return None;
         }
         without.extend(from);
-        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
-        let (next, _) = self.tree(Some(work), body_name, without);
-        let kept = leave_out(&tree.program, refused).0;
-        (off(&next.program) < off(&kept) - FITS).then_some(next)
+        let (next, searched) = self.tree(Some(work), body_name, without);
+        (self.off(&next, &[]) < self.off(tree, refused) - FITS).then_some((next, searched.map_or(0, |s| s.1)))
+    }
+
+    /// How far `tree`, less its features `refused`, is off the STL, by the tester: the larger of
+    /// the surface's share and the volume's.
+    pub fn off(&self, tree: &Tree, refused: &[String]) -> f64 {
+        crate::evaluate::score(&leave_out(&tree.program, refused).0, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     }
 
     /// The candidates `tree`'s feature `id` was built from: those chosen of its kind whose faces

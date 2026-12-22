@@ -48,7 +48,7 @@ fn main() {
             let refusals: Vec<Vec<String>> = if ids == "each" { tree.program.features.iter().map(|f| vec![f.id.clone()]).collect() } else { vec![ids.split(',').map(str::to_string).collect()] };
             for refused in refusals {
                 let mut without = Vec::new();
-                let next = read.again(&tree, &refused, work, "Part", &mut without);
+                let next = read.again(&tree, &refused, work, "Part", &mut without).map(|(t, _)| t);
                 let off = next.as_ref().and_then(|t| stlr_core::evaluate::score(&t.program, &mesh, tol).ok()).map(|(c, _)| c.surface_share);
                 println!("refused {refused:?}: candidates {without:?}, a nearer tree {off:.4?}: {:?}", next.map(|t| t.program.features.into_iter().map(|f| f.id).collect::<Vec<_>>()));
             }
