@@ -160,6 +160,55 @@ fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
     if (s > 0.0) == into { lo } else { hi }
 }
 
+/// Where the round wall `w` of a prism ends along `e`, at its low end (`low`) or its high one: the
+/// flat cap that closes it there, where hardly any of the wall lies past that cap. A bar's side
+/// that meets a post as thick as the bar keeps a few points of the post's, a little past the bar's
+/// own end (golden arch-rack's rails, 0.18 mm).
+fn capped_end(part: &Part, w: u32, e: V3, low: bool) -> Option<f64> {
+    let Some(crate::surface::Surface::Cylinder { radius, .. }) = part.surface(w) else { return None };
+    let (lo, hi) = part.sharp_span(w, e);
+    let (end, out) = if low { (lo, -1.0) } else { (hi, 1.0) };
+    let past = |l: f64| if low { l - end } else { end - l };
+    let cap = part.sharp.neighbours(w).into_iter().filter(|(g, _)| part.cap_side(*g, e) == Some(out)).map(|(g, _)| part.level(g, e)).filter(|&l| past(l) > part.same_level() && past(l) < 0.1 * radius).min_by(|a, b| past(*b).total_cmp(&past(*a)))?;
+    let beyond: f64 = part.model.faces[w as usize]
+        .triangles
+        .iter()
+        .filter(|&&t| {
+            part.mesh.corners(t as usize).is_some_and(|c| {
+                let mid = c.iter().map(|p| geom::dot(*p, e)).sum::<f64>() / 3.0;
+                if low { mid < cap } else { mid > cap }
+            })
+        })
+        .filter_map(|&t| part.mesh.normal_area(t as usize).map(|x| x.1))
+        .sum();
+    (beyond <= 0.005 * part.area(w)).then_some(cap)
+}
+
+/// The faces that carry the flat wall `w` on, into the material from its end at `far`: on its plane,
+/// across the same breadth, each beginning where the last one ends. Round posts as thick as a
+/// channel's sides touch both edges of each side's top, and so cut it into pieces (golden
+/// arch-rack). With where the last piece ends.
+fn carried_on(part: &Part, w: u32, e: V3, s: f64, far: f64) -> (Vec<u32>, f64) {
+    let Some(crate::surface::Surface::Plane { point, normal }) = part.surface(w) else { return (Vec::new(), far) };
+    let (n, same) = (*normal, part.same_level());
+    let t = geom::cross(n, e);
+    let across = part.span(w, t);
+    let like: Vec<u32> = (0..part.model.faces.len() as u32)
+        .filter(|&g| g != w && part.sharp.kept(g) && geom::dot(part.outward[g as usize], part.outward[w as usize]) > 1.0 - 1e-6)
+        .filter(|&g| matches!(part.surface(g), Some(crate::surface::Surface::Plane { point: q, .. }) if geom::dot(geom::sub(*q, *point), n).abs() <= same))
+        .filter(|&g| {
+            let b = part.span(g, t);
+            (b.0 - across.0).abs() <= same && (b.1 - across.1).abs() <= same
+        })
+        .collect();
+    let (mut on, mut end) = (Vec::new(), far);
+    while let Some(g) = like.iter().copied().find(|&g| !on.contains(&g) && (far_end(part, g, e, s, false) - end).abs() <= same) {
+        on.push(g);
+        end = far_end(part, g, e, s, true);
+    }
+    (on, end)
+}
+
 /// The Draft that leans `walls` by `lean` (radians) from an extrude standing at level `foot`
 /// and rising to `to`: a point on each wall as the extrude makes it, straight up from the
 /// wall's foot (decision 6-p8b.1).
@@ -313,7 +362,8 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         return Vec::new();
     }
     let same = part.same_level();
-    let fars: Vec<f64> = walls.iter().map(|&w| far_end(part, w, e, s, true)).collect();
+    let ended: Vec<(Vec<u32>, f64)> = walls.iter().map(|&w| carried_on(part, w, e, s, capped_end(part, w, e, s > 0.0).unwrap_or_else(|| far_end(part, w, e, s, true)))).collect();
+    let fars: Vec<f64> = ended.iter().map(|x| x.1).collect();
     // Nearest and farthest ends, into the material (−s).
     let deeper = |a: f64, b: f64| if s > 0.0 { a < b } else { a > b };
     let nearest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(m, x) { x } else { m });
@@ -348,9 +398,12 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         let (lo, hi) = (h.min(he), h.max(he));
         let spans: Vec<WallSpan> = walls
             .iter()
+            .chain(ended.iter().flat_map(|x| &x.0))
             .map(|&w| {
                 let (a, b) = part.sharp_span(w, e);
-                WallSpan { face: w, dir: e, lo: a.max(lo), hi: b.min(hi) }
+                // What little lies past a cap that ends the wall is explained with it.
+                let ends = |low: bool, at: f64| capped_end(part, w, e, low).is_some_and(|c| (c - at).abs() <= same);
+                WallSpan { face: w, dir: e, lo: if ends(true, lo) { a } else { a.max(lo) }, hi: if ends(false, hi) { b } else { b.min(hi) } }
             })
             .filter(|x| x.hi > x.lo)
             .collect();
@@ -909,6 +962,58 @@ mod walled_tests {
         assert!(whole, "{:?}", cands.iter().map(|c| (c.kind, &c.faces, &c.shape)).collect::<Vec<_>>());
         let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
         assert_eq!(kinds, ["extrude", "extrude", "cut"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
+
+    /// A bar 6 x 60 x 20 with two posts on it up to z 60, each a square on its corner that touches
+    /// both edges of the bar's top, so the top is in three pieces.
+    fn bar_with_posts() -> crate::mesh::Mesh {
+        let mut soup = crate::stl::Soup::default();
+        // A flat convex polygon, seen from the side `n` points to.
+        let mut flat = |ps: &[V3], n: V3| {
+            for k in 1..ps.len() - 1 {
+                let (a, b, c) = (ps[0], ps[k], ps[k + 1]);
+                let out = geom::dot(geom::cross(geom::sub(b, a), geom::sub(c, a)), n) > 0.0;
+                soup.triangles.push(if out { [a, b, c] } else { [a, c, b] });
+            }
+        };
+        for (x, n) in [(0.0, [-1.0, 0.0, 0.0]), (6.0, [1.0, 0.0, 0.0])] {
+            // The points where the posts touch its top edge are corners of it too.
+            flat(&[[x, 0.0, 0.0], [x, 0.0, 20.0], [x, 20.0, 20.0], [x, 40.0, 20.0], [x, 60.0, 20.0], [x, 60.0, 0.0]], n);
+        }
+        flat(&[[0.0, 0.0, 0.0], [6.0, 0.0, 0.0], [6.0, 60.0, 0.0], [0.0, 60.0, 0.0]], [0.0, 0.0, -1.0]);
+        flat(&[[0.0, 0.0, 0.0], [6.0, 0.0, 0.0], [6.0, 0.0, 20.0], [3.0, 0.0, 20.0], [0.0, 0.0, 20.0]], [0.0, -1.0, 0.0]);
+        flat(&[[0.0, 60.0, 0.0], [6.0, 60.0, 0.0], [6.0, 60.0, 20.0], [3.0, 60.0, 20.0], [0.0, 60.0, 20.0]], [0.0, 1.0, 0.0]);
+        let up = [0.0, 0.0, 1.0];
+        for (y0, y1, near, far) in [(0.0, 20.0, false, true), (20.0, 40.0, true, true), (40.0, 60.0, true, false)] {
+            let (a, b) = ([3.0, if near { y0 + 3.0 } else { y0 }, 20.0], [3.0, if far { y1 - 3.0 } else { y1 }, 20.0]);
+            for x in [0.0, 6.0] {
+                flat(&[[x, y0, 20.0], a, b, [x, y1, 20.0]], up);
+            }
+        }
+        for y in [20.0, 40.0] {
+            let foot = [[0.0, y], [3.0, y - 3.0], [6.0, y], [3.0, y + 3.0]];
+            for i in 0..4 {
+                let (p, q) = (foot[i], foot[(i + 1) % 4]);
+                flat(&[[p[0], p[1], 20.0], [q[0], q[1], 20.0], [q[0], q[1], 60.0], [p[0], p[1], 60.0]], [p[0] + q[0] - 6.0, p[1] + q[1] - 2.0 * y, 0.0]);
+            }
+            flat(&foot.map(|p| [p[0], p[1], 60.0]), up);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_side_cut_up_by_posts_carries_on_past_them() {
+        let mesh = bar_with_posts();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Bar");
+        // The bar's profile over its whole length: its top's three pieces and three more walls.
+        let along = |p: &Prism| p.frame.normal[1].abs() > 0.9 && p.to.is_some_and(|t| ((t - p.sketch).abs() - 60.0).abs() < 1e-6);
+        let whole = cands.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if along(p)) && c.short.is_empty()).map(|c| c.walls.len()).max();
+        assert_eq!(whole, Some(6), "{:?}", cands.iter().map(|c| (c.kind, &c.walls, &c.short)).collect::<Vec<_>>());
+        // The bar and its posts; no cut of the empty space between the posts.
+        assert!(tree.kinds.iter().all(|k| k.1 == "extrude"), "{:?}", tree.kinds);
         let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
