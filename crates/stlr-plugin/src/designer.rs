@@ -289,13 +289,16 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
-    let mut missing_area = 0.0;
+    let (mut missing_area, mut idle_area) = (0.0, 0.0);
     for (id, faces, why) in &not_made {
         let area: f64 = faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
         missing_area += area;
+        if why == IDLE {
+            idle_area += area;
+        }
         gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "feature": id, "why": format!("{id} could not be built: {why}")}));
     }
-    let explained = (tree.explained - missing_area / all_area).max(0.0);
+    let mut explained = (tree.explained - missing_area / all_area).max(0.0);
     let mut log = built.1.program.clone();
     log.leftovers = program.leftovers.clone();
     for (id, faces, why) in &not_made {
@@ -322,6 +325,13 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
 
     host::progress(0.85, "Checking the rebuild against the STL");
     let check = rebuild::check(&mesh, &body, tolerance)?;
+    // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
+    if check["verdict"].as_str() == Some("within tolerance") {
+        let idle = |g: &Value| g["why"].as_str().is_some_and(|w| w.ends_with(IDLE));
+        gaps.retain(|g| !idle(g));
+        log.leftovers.retain(|l| !l.kind.ends_with(IDLE));
+        explained = (explained + idle_area / all_area).min(1.0);
+    }
     if !gaps.is_empty() {
         notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
     }
@@ -421,7 +431,7 @@ fn features_of(program: &Program, settings: &Settings, reference: &str) -> Resul
             }
             other => {
                 let why = features::refusal(other);
-                if matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. }) && !why.starts_with("it removes nothing") {
+                if matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. }) && why != IDLE {
                     notes.push(format!("{} was left out: {why}. The material it would have removed is still in the solid, and the check counts it as extra", feature.id));
                 } else {
                     notes.push(format!("{} was left out: {why}", feature.id));
@@ -508,8 +518,11 @@ fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &
     // Back to before the cut (`forget` would only drop the checkpoint).
     features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
     built.restore(mark);
-    Ok(Outcome::Refused(if alive { "it removes nothing" } else { "it would take the whole body away" }.to_string()))
+    Ok(Outcome::Refused(if alive { IDLE } else { "it would take the whole body away" }.to_string()))
 }
+
+/// Why a cut that removes nothing is left out.
+const IDLE: &str = "it removes nothing";
 
 /// The least a cut takes away, in mm3: under it, it cuts only air.
 const NOTHING: f64 = 1e-6;
