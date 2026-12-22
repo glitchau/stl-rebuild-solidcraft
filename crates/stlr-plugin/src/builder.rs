@@ -808,8 +808,9 @@ pub fn region_points(inspected: &Value, picked: &[Value]) -> Option<Vec<[f64; 2]
 /// The sketch's regions holding `points` (in the world), as `{"type": "curves", "loops": ...}`
 /// picks; `None` when a point is in none. The points go into the sketch's own frame: a sketch on a
 /// face has the face's origin and axes, not the Program plane's (the user's 18 DP lost five
-/// pockets to that).
-fn regions_at(sketch: &Value, points: &[V3]) -> Result<Option<Value>, String> {
+/// pockets to that). With what was `drawn` (its loops, in the frame of the origin and axes after
+/// them), `None` too when a region is only a piece of its loop.
+fn regions_at(sketch: &Value, points: &[V3], drawn: Option<(&[Loop], V3, V3, V3)>) -> Result<Option<Value>, String> {
     let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
     let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
     let pl = &inspected["plane"];
@@ -821,11 +822,19 @@ fn regions_at(sketch: &Value, points: &[V3]) -> Result<Option<Value>, String> {
         let p = &[geom::dot(v, x), geom::dot(v, y)];
         let holding = all.iter().filter(|(_, outer, holes)| outer.contains(*p) && !holes.iter().any(|h| h.contains(*p))).min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
         match holding {
+            Some((_, outer, _)) if drawn.is_some_and(|(d, o, x, y)| is_a_piece(outer, d, [geom::dot(geom::sub(*w, o), x), geom::dot(geom::sub(*w, o), y)])) => return Ok(None),
             Some((curves, _, _)) => loops.push(curves.clone()),
             None => return Ok(None),
         }
     }
     Ok(Some(json!({"type": "curves", "loops": loops})))
+}
+
+/// Whether the region with this `outer` loop is only a piece of the loop drawn round `at`: a sketch
+/// on a face has the face's edges too, and a hole's edge splits a cut that widens the hole
+/// (golden keyed-pulley's bore and keyway, decision 7-p3b.1).
+fn is_a_piece(outer: &Loop, drawn: &[Loop], at: [f64; 2]) -> bool {
+    drawn.iter().filter(|l| l.contains(at)).map(Loop::area).min_by(f64::total_cmp).is_some_and(|whole| outer.area() < whole * (1.0 - 1e-4))
 }
 
 /// A feature definition added as a trial: made, or refused with SolidCraft's reason.
@@ -951,6 +960,8 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let name = f.name.clone().unwrap_or_else(|| f.id.clone());
     let (o, x, y) = frame(params, sizes, &sk.plane)?;
     let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
+    // Loose curves bound regions of their own: only whole loops say what one region should be.
+    let drawn: Vec<Loop> = if sk.curves.is_empty() { sk.loops.iter().map(|l| to_loop(l)).collect() } else { Vec::new() };
     let face = sk.face.filter(|p| face_there(body, *p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
@@ -966,14 +977,14 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})), None)?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
-            picked = regions_at(&id, &points)?;
+            picked = regions_at(&id, &points, if on_face { Some((&drawn, o, x, y)) } else { None })?;
             // The face's outline splits what was drawn: on the plane instead, as for a join below.
             if picked.is_none() && on_face {
                 step("timeline.delete", json!({"feature": id}))?;
                 on_face = false;
                 (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, None, None)?;
                 if profiles > 0 {
-                    picked = regions_at(&id, &points)?;
+                    picked = regions_at(&id, &points, None)?;
                 }
             }
             profiles = u64::from(picked.is_some());
@@ -1313,6 +1324,19 @@ mod tests {
         let mark = Params::new("Part", 0.01).mark();
         params.restore(mark);
         assert!(params.1.names.is_empty());
+    }
+
+    #[test]
+    fn a_region_a_faces_edge_cuts_off_is_a_piece_of_its_loop() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| to_loop(&[Curve::Line([[x0, y0], [x1, y0]]), Curve::Line([[x1, y0], [x1, y1]]), Curve::Line([[x1, y1], [x0, y1]]), Curve::Line([[x0, y1], [x0, y0]])]);
+        let drawn = [rect(0.0, 0.0, 10.0, 4.0), rect(2.0, 1.0, 4.0, 3.0)];
+        // The face's edge at x = 6 splits the loop drawn; whole, it isn't a piece.
+        assert!(is_a_piece(&rect(0.0, 0.0, 6.0, 4.0), &drawn, [1.0, 2.0]));
+        assert!(!is_a_piece(&drawn[0], &drawn, [1.0, 2.0]));
+        // Inside the smaller loop, that one is the whole.
+        assert!(!is_a_piece(&drawn[1], &drawn, [3.0, 2.0]));
+        // Nothing drawn there: nothing to compare with.
+        assert!(!is_a_piece(&drawn[1], &drawn, [20.0, 2.0]));
     }
 
     #[test]
