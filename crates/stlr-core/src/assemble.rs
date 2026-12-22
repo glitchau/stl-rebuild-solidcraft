@@ -156,6 +156,92 @@ fn cover_of(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Cover {
     cover
 }
 
+/// Whether `shape`, a solid it adds, has a flat square to `n` at the world point `q`: a whole turn's
+/// flat ring, a prism's end (a drafted or tapered one's only where it is sketched), or a straight
+/// prism's flat side.
+fn flat_at(shape: &Shape, n: V3, q: V3, tol: f64) -> bool {
+    let along = |d: V3| geom::dot(d, n).abs() >= crate::recognise::CAP_COS;
+    match shape {
+        Shape::Revolve(r) if r.adds && r.angle.is_none() && along(r.dir) => {
+            let w = geom::sub(q, r.origin);
+            let h = geom::dot(w, r.dir);
+            let radius = geom::norm(geom::sub(w, geom::scale(r.dir, h)));
+            // The point turned onto the sketch, and the axis in the sketch's coordinates.
+            let on = geom::add(geom::scale(r.radial, radius), geom::scale(r.dir, h));
+            let on = if matches!(r.plane, Plane::World { .. }) { geom::add(on, r.origin) } else { on };
+            let at = [geom::dot(on, r.x), geom::dot(on, r.y)];
+            let axis = [geom::dot(r.dir, r.x), geom::dot(r.dir, r.y)];
+            r.loops.iter().flat_map(|l| &l.segs).any(|s| match s {
+                Seg::Line { a, b } => ((b[0] - a[0]) * axis[0] + (b[1] - a[1]) * axis[1]).abs() <= tol && crate::recognise::revolve::seg_distance(s, at) <= tol,
+                _ => false,
+            })
+        }
+        Shape::Prism(p) if p.adds && along(p.frame.normal) => {
+            let l = p.frame.level(q);
+            let straight = p.draft.is_none() && p.taper == 0.0;
+            let at_end = (l - p.sketch).abs() <= tol || straight && p.to.is_some_and(|t| (l - t).abs() <= tol);
+            let q2 = p.frame.to2(q);
+            at_end && p.outer.contains(q2) && !p.islands.iter().any(|i| i.contains(q2))
+        }
+        // A straight extrude's flat side: along one of its lines, between its ends.
+        Shape::Prism(p) if p.adds && p.draft.is_none() && p.taper == 0.0 && geom::dot(p.frame.normal, n).abs() <= 1e-6 => {
+            let (l, q2, n2) = (p.frame.level(q), p.frame.to2(q), p.frame.to2(n));
+            let between = p.to.is_some_and(|t| l >= p.sketch.min(t) - tol && l <= p.sketch.max(t) + tol);
+            between
+                && p.outer.segs.iter().any(|s| match s {
+                    Seg::Line { a, b } => ((b[0] - a[0]) * n2[0] + (b[1] - a[1]) * n2[1]).abs() <= tol && crate::recognise::revolve::seg_distance(s, q2) <= tol,
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Marks as explained each flat face that several features make together: every part of it is a
+/// flat of one of them (decision 9-p1.2). Golden funnel-spoked's bottom is the turned rim's,
+/// the hub's and the four spokes' feet in one plane, and none of them makes it all.
+fn made_together(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &mut Cover) {
+    let part = ctx.part;
+    let tol = part.same_level();
+    for f in 0..ctx.wanted.len() {
+        if !ctx.wanted[f] || cover.explained(ctx, f as u32) {
+            continue;
+        }
+        let Some(crate::surface::Surface::Plane { normal, .. }) = part.surface(f as u32) else { continue };
+        let mut makers = Vec::new();
+        let mut made = 0.0;
+        for &t in &part.model.faces[f].triangles {
+            let [a, b, c] = part.mesh.triangles[t as usize].map(|v| part.mesh.vertices[v as usize]);
+            let area = 0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)));
+            // The middles of its 64 equal parts: a long triangle can cross from one maker to another.
+            let k = 8u32;
+            let mut points = Vec::new();
+            for i in 0..k {
+                for j in 0..k - i {
+                    points.push((f64::from(i) + 1.0 / 3.0, f64::from(j) + 1.0 / 3.0));
+                    if i + j + 1 < k {
+                        points.push((f64::from(i) + 2.0 / 3.0, f64::from(j) + 2.0 / 3.0));
+                    }
+                }
+            }
+            let each = area / points.len() as f64;
+            for (u, v) in points {
+                let (u, v) = (u / f64::from(k), v / f64::from(k));
+                let q = geom::add(a, geom::add(geom::scale(geom::sub(b, a), u), geom::scale(geom::sub(c, a), v)));
+                if let Some(&i) = chosen.iter().find(|&&i| flat_at(&all[i].shape, *normal, q, tol)) {
+                    made += each;
+                    if !makers.contains(&i) {
+                        makers.push(i);
+                    }
+                }
+            }
+        }
+        if makers.len() > 1 && made >= 0.995 * part.area(f as u32) {
+            cover.whole[f] = true;
+        }
+    }
+}
+
 /// Whether `chosen` is a tree that can be built: each boss's face explained by another, each
 /// short wall explained where the prism runs past it.
 fn valid(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> bool {
@@ -1452,7 +1538,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
-    let cover = cover_of(&mut ctx, all, &chosen);
+    let mut cover = cover_of(&mut ctx, all, &chosen);
+    made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
     let move_tol = 0.5 * part.tol;
 
@@ -3293,6 +3380,59 @@ mod tests {
         let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
         let k = tree.program.features.iter().position(|f| matches!(&f.op, Op::Draft(_))).unwrap_or_else(|| panic!("no draft: {ids:?}"));
         assert!(k > 0 && matches!(&tree.program.features[k - 1].op, Op::Extrude { operation: Operation::Join, .. }), "{ids:?}");
+    }
+
+    #[test]
+    fn a_flat_is_made_by_a_turned_ring_and_a_drafted_foot_together() {
+        // About Y: a ring of radius 12 to 14.5 from y 10 to 20, and a drafted spoke's foot at y 10
+        // from x 5 to 12, 6 wide.
+        let rect = |p: [[f64; 2]; 4]| Loop { segs: (0..4).map(|k| Seg::Line { a: p[k], b: p[(k + 1) % 4] }).collect() };
+        let ring = Shape::Revolve(crate::recognise::revolve::RevolveShape {
+            plane: Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) },
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            loops: vec![rect([[12.0, 10.0], [14.5, 10.0], [14.5, 20.0], [12.0, 20.0]])],
+            origin: [0.0; 3],
+            dir: [0.0, 1.0, 0.0],
+            up: true,
+            angle: None,
+            adds: true,
+            radial: [1.0, 0.0, 0.0],
+            branch: false,
+            opening: None,
+        });
+        let up = [0.0, 1.0, 0.0];
+        let frame = crate::recognise::Frame::along(up);
+        let corner = |x: f64, z: f64| frame.to2([x, 0.0, z]);
+        let draft = Some(crate::recognise::Draft { angle: 45.0, faces: Vec::new(), origin: [0.0, 10.0, 0.0], pull: up });
+        let foot = crate::recognise::Prism {
+            frame,
+            outer: rect([corner(5.0, -3.0), corner(12.0, -3.0), corner(12.0, 3.0), corner(5.0, 3.0)]),
+            islands: Vec::new(),
+            sketch: 10.0,
+            to: Some(12.0),
+            towards: 1.0,
+            adds: true,
+            face_point: None,
+            taper: 0.0,
+            draft,
+        };
+        let spoke = Shape::Prism(foot);
+        let at = |s: &Shape, q: V3| flat_at(s, up, q, 1e-3);
+        // The ring, at any turn: its two flat ends, not its walls or what is between them.
+        assert!(at(&ring, [13.0, 10.0, 0.0]) && at(&ring, [0.0, 20.0, -13.0]));
+        assert!(!at(&ring, [13.0, 15.0, 0.0]) && !at(&ring, [8.0, 10.0, 0.0]) && !at(&ring, [12.0, 15.0, 0.0]));
+        // The spoke: its foot, not its top, which its draft makes narrower.
+        assert!(at(&spoke, [8.0, 10.0, 2.9]) && !at(&spoke, [8.0, 10.0, 3.1]) && !at(&spoke, [8.0, 12.0, 2.9]));
+        // Run along its length instead, from x 5: its flat side at y 10, between its ends.
+        let side = crate::recognise::Frame::along([1.0, 0.0, 0.0]);
+        let c = |y: f64, z: f64| side.to2([0.0, y, z]);
+        let Shape::Prism(foot) = &spoke else { panic!() };
+        let bar = Shape::Prism(crate::recognise::Prism { frame: side, outer: rect([c(10.0, -3.0), c(12.0, -1.0), c(12.0, 1.0), c(10.0, 3.0)]), sketch: 5.0, to: Some(13.0), draft: None, ..foot.clone() });
+        assert!(at(&bar, [8.0, 10.0, 2.9]) && at(&bar, [8.0, 12.0, 0.9]) && !at(&bar, [8.0, 12.0, 1.1]));
+        assert!(!at(&bar, [4.0, 10.0, 0.0]) && !at(&bar, [8.0, 11.0, 2.0]));
+        // Another way round, neither has an end.
+        assert!(!flat_at(&ring, [1.0, 0.0, 0.0], [13.0, 10.0, 0.0], 1e-3));
     }
 
     #[test]
