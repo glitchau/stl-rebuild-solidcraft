@@ -2962,12 +2962,14 @@ impl Reading {
         (t, searched)
     }
 
-    /// The next tree when SolidCraft refused `tree`'s features `refused`: chosen again without the
-    /// candidates they were built from, which join those of `without` left out before. `None`
-    /// where it is no nearer the STL than `tree` with those features left out, or where none of
-    /// them comes from a candidate (a blend or a pattern). With the search's work.
+    /// The next tree when SolidCraft refused `tree`'s features `refused` (in the tree's order):
+    /// chosen again without the candidates the first of them was built from, which join those of
+    /// `without` left out before. The later ones may be refused only for want of the first (a hole
+    /// in the floor it didn't cut), so they stay. `None` where it is no nearer the STL than `tree`
+    /// without `refused`, or where none of them comes from a candidate (a blend or a pattern).
+    /// With the search's work.
     pub fn again(&self, tree: &Tree, refused: &[String], work: u64, body_name: &str, without: &mut Vec<usize>) -> Option<(Tree, u64)> {
-        let from: Vec<usize> = refused.iter().flat_map(|id| self.sources(tree, id)).filter(|i| !without.contains(i)).collect();
+        let from: Vec<usize> = refused.iter().map(|id| self.sources(tree, id)).find(|s| !s.is_empty()).unwrap_or_default().into_iter().filter(|i| !without.contains(i)).collect();
         if from.is_empty() {
             return None;
         }
