@@ -669,8 +669,8 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
 /// `d` and that make an inner loop on another face too (the wall's other side), is a cut along
 /// `d`. Its walls have no cap square to `d`, so [`along`] never sees it, and `d` is no plane's
 /// normal or cylinder's axis, so it is not among the directions. The sketch is on a plane square
-/// to `d` where the walls reach furthest out, and the cut goes in to a little past where they
-/// end.
+/// to `d` a little past the curved wall's outside, and the cut goes in to a little past where the
+/// planes end.
 pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
     let mut out = Vec::new();
@@ -737,17 +737,25 @@ pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
                 continue;
             }
             let Some(profile) = trace_loop(&rs, tol, reach(part)) else { continue };
-            // The sketch on the plane where the walls reach furthest out; the cut along -e, to a
-            // little past their inner end.
-            let (sketch, inward) = if geom::dot(e, d) > 0.0 { (hi, -1.0) } else { (lo, 1.0) };
-            let end = if inward < 0.0 { lo } else { hi };
+            // The cut along -e, or e for a window on the other side.
+            let (out_end, end, inward) = if geom::dot(e, d) > 0.0 { (hi, lo, -1.0) } else { (lo, hi, 1.0) };
+            // The curved wall reaches further out than its window's walls where the mesh has no
+            // corner in the window's middle: each point of the loop, turned round the axis to face
+            // the cut. A cut from the walls' end leaves a film there (decision 130-p1.1).
+            let across = geom::norm(geom::sub(e, geom::scale(axis, geom::dot(e, axis))));
+            let crest = pts.iter().map(|&p| {
+                let foot = geom::add(o, geom::scale(axis, geom::dot(geom::sub(p, o), axis)));
+                geom::dot(foot, e) - inward * across * geom::norm(geom::sub(p, foot))
+            });
+            let clear = 0.5 * past(part);
+            let sketch = crest.fold(out_end, |a, b| if inward < 0.0 { a.max(b) } else { a.min(b) }) - inward * clear;
             let spans: Vec<WallSpan> = walls.iter().map(|&w| {
                 let (a, b) = part.sharp_span(w, e);
                 WallSpan { face: w, dir: e, lo: a, hi: b }
             }).collect();
             out.push(Candidate {
                 kind: Kind::Through,
-                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * 0.5 * past(part)), towards: inward, adds: false, face_point: None, taper: 0.0, draft: None }),
+                shape: Shape::Prism(Prism { frame, outer: profile, islands: Vec::new(), sketch, to: Some(end + inward * clear), towards: inward, adds: false, face_point: None, taper: 0.0, draft: None }),
                 faces: Vec::new(),
                 walls: spans,
                 needs: Vec::new(),
@@ -1056,22 +1064,23 @@ mod walled_tests {
     }
 
     /// A tube about Z, 40 across, 2 mm thick and 30 high, with four windows through its wall at
-    /// z 10 to 20, one on each side: 8 wide, their sides square to the wall's middle there.
-    fn windowed_tube() -> crate::mesh::Mesh {
+    /// z 10 to 20, one on each side: 8 wide, their sides square to the wall's middle there, with
+    /// `n` columns of the mesh across each (an odd number has no corner in the middle).
+    fn windowed_tube(n: usize) -> crate::mesh::Mesh {
         let (ro, ri, half) = (20.0f64, 18.0f64, 4.0f64);
-        // Each quarter's columns, from the middle of one window's left side: 6 across the window,
-        // 18 to the next. The bore's stand behind the outside's, so the window's sides are flat.
+        // Each quarter's columns, from the middle of one window's left side: `n` across the window,
+        // the rest to the next. The bore's stand behind the outside's, so the window's sides are flat.
         let column = |j: usize, r: f64| {
             let (q, k) = ((j / 24) as f64, j % 24);
             let edge = (half / r).asin();
-            let a = if k <= 6 { ((k as f64 / 3.0 - 1.0) * half / r).asin() } else { edge + (std::f64::consts::FRAC_PI_2 - 2.0 * edge) * (k - 6) as f64 / 18.0 };
+            let a = if k <= n { ((2.0 * k as f64 / n as f64 - 1.0) * half / r).asin() } else { edge + (std::f64::consts::FRAC_PI_2 - 2.0 * edge) * (k - n) as f64 / (24 - n) as f64 };
             q * std::f64::consts::FRAC_PI_2 + a + 0.3
         };
         let at = |j: usize, i: usize, r: f64| {
             let a = column(j % 96, r);
             [r * a.cos(), r * a.sin(), 10.0 * i as f64 / 3.0]
         };
-        let open = |j: usize, i: usize| j % 24 < 6 && (3..6).contains(&i);
+        let open = |j: usize, i: usize| j % 24 < n && (3..6).contains(&i);
         let mut soup = crate::stl::Soup::default();
         let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
         for j in 0..96 {
@@ -1083,17 +1092,17 @@ mod walled_tests {
             }
             quad(at(j, 0, ri), at(j + 1, 0, ri), at(j + 1, 0, ro), at(j, 0, ro));
             quad(at(j, 9, ro), at(j + 1, 9, ro), at(j + 1, 9, ri), at(j, 9, ri));
-            if j % 24 < 6 {
+            if j % 24 < n {
                 // The window's sill and head.
                 quad(at(j, 3, ro), at(j + 1, 3, ro), at(j + 1, 3, ri), at(j, 3, ri));
                 quad(at(j, 6, ri), at(j + 1, 6, ri), at(j + 1, 6, ro), at(j, 6, ro));
             }
             for i in 3..6 {
                 // Its two sides.
-                if j % 24 == 0 {
+                if j.is_multiple_of(24) {
                     quad(at(j, i, ro), at(j, i, ri), at(j, i + 1, ri), at(j, i + 1, ro));
                 }
-                if j % 24 == 6 {
+                if j % 24 == n {
                     quad(at(j, i, ri), at(j, i, ro), at(j, i + 1, ro), at(j, i + 1, ri));
                 }
             }
@@ -1140,7 +1149,7 @@ mod walled_tests {
 
     #[test]
     fn windows_round_a_tube_are_one_cut_and_a_pattern() {
-        let mesh = windowed_tube();
+        let mesh = windowed_tube(6);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (tree, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Tube");
         let blends = crate::blends::blends(&mesh, &model);
@@ -1165,5 +1174,24 @@ mod walled_tests {
         assert_eq!(kinds, ["extrude", "cut", "pattern", "hole"]);
         let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
+
+    #[test]
+    fn a_windows_cut_starts_outside_its_wall() {
+        // The tube's outside is 20 from its axis. With 5 columns across a window, its walls end
+        // 0.016 short of that, at the corners beside the middle.
+        for n in [5, 6] {
+            let mesh = windowed_tube(n);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Tube");
+            let blends = crate::blends::blends(&mesh, &model);
+            let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+            let cuts = wall_cuts(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+            assert_eq!(cuts.len(), 4);
+            for c in &cuts {
+                let Shape::Prism(p) = &c.shape else { panic!("{c:?}") };
+                assert!(p.sketch * -p.towards > 20.01 && p.to.is_some_and(|to| to * -p.towards < 18.0), "{n} columns: from {} to {:?}", p.sketch, p.to);
+            }
+        }
     }
 }
