@@ -343,8 +343,10 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     let e = frame.normal;
     let gap = past(part);
     let (rs, walls, lean) = runs(part, frame, outer, &|_| true, &|k| if k == EdgeKind::Concave { 0.0 } else { gap }, h, h)?;
-    // A round floor alone is a hole's.
-    if rs.len() == 1 && matches!(rs[0].trace, Trace::Circle { .. }) {
+    // A round floor alone is a hole's; one round a post that stands on it is a ring groove
+    // (decision 9-p2d.1).
+    let ring = || loops.iter().any(|l| !l.outer && l.edges.iter().all(|x| x.kind == EdgeKind::Concave));
+    if rs.len() == 1 && matches!(rs[0].trace, Trace::Circle { .. }) && !ring() {
         return None;
     }
     let concave: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
@@ -753,6 +755,56 @@ mod walled_tests {
             let Seg::Line { a, b } = s else { panic!("{s:?}") };
             assert!(((b[0] - a[0]).hypot(b[1] - a[1]) - 36.0 / 3f64.sqrt()).abs() < 1e-3, "{s:?}");
         }
+    }
+
+    /// A plate 30 x 30 x 6 with a ring groove in its top: 2 deep, from 16 to 22 mm across; or with
+    /// a round pocket 22 across there, without the post.
+    fn grooved_plate(post: bool) -> crate::mesh::Mesh {
+        const N: usize = 48;
+        let a = |j: usize| std::f64::consts::TAU * (j % N) as f64 / N as f64;
+        let round = |j: usize, r: f64, z: f64| [r * a(j).cos(), r * a(j).sin(), z];
+        let edge = |j: usize, z: f64| {
+            let (x, y) = (a(j).cos(), a(j).sin());
+            let k = 15.0 / x.abs().max(y.abs());
+            [k * x, k * y, z]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..N {
+            let i = j + 1;
+            let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]]);
+            quad(edge(j, 0.0), edge(i, 0.0), edge(i, 6.0), edge(j, 6.0));
+            // The top round the groove, and the groove's outer wall.
+            quad(round(j, 11.0, 6.0), edge(j, 6.0), edge(i, 6.0), round(i, 11.0, 6.0));
+            quad(round(j, 11.0, 4.0), round(j, 11.0, 6.0), round(i, 11.0, 6.0), round(i, 11.0, 4.0));
+            if post {
+                quad(round(j, 8.0, 4.0), round(j, 11.0, 4.0), round(i, 11.0, 4.0), round(i, 8.0, 4.0));
+                quad(round(j, 8.0, 4.0), round(i, 8.0, 4.0), round(i, 8.0, 6.0), round(j, 8.0, 6.0));
+                soup.triangles.push([[0.0, 0.0, 6.0], round(j, 8.0, 6.0), round(i, 8.0, 6.0)]);
+            } else {
+                soup.triangles.push([[0.0, 0.0, 4.0], round(j, 11.0, 4.0), round(i, 11.0, 4.0)]);
+            }
+            soup.triangles.push([[0.0; 3], edge(i, 0.0), edge(j, 0.0)]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_ring_groove_is_a_pocket_round_its_post() {
+        let pockets = |mesh: &crate::mesh::Mesh| -> (Vec<usize>, crate::assemble::Tree) {
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let (tree, _, cands) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Plate");
+            let islands = cands.iter().filter(|c| c.kind == Kind::Pocket).filter_map(|c| if let Shape::Prism(p) = &c.shape { Some(p.islands.len()) } else { None }).collect();
+            (islands, tree)
+        };
+        let mesh = grooved_plate(true);
+        let (islands, tree) = pockets(&mesh);
+        assert_eq!(islands, vec![1]);
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds, ["extrude", "cut"]);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+        // A round floor with nothing on it is still a hole's.
+        assert!(pockets(&grooved_plate(false)).0.is_empty());
     }
 
     #[test]
