@@ -260,7 +260,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The parameter that drives it, or an expression over the parameters (base_diameter / 2)."
+          "description": "The parameter that drives it, an expression over the parameters (base_diameter / 2), or a number: a size held where it is (a turned profile's point that nothing names)."
         },
         "type": {
           "enum": [
@@ -280,6 +280,13 @@
           "type": "integer",
           "minimum": 0,
           "description": "For a distance: the other curve (or none: from the sketch's origin)."
+        },
+        "along": {
+          "enum": [
+            "x_axis",
+            "y_axis"
+          ],
+          "description": "Along one of the sketch's axes: a distance's run along it, from the end of `to` (or the sketch's origin) to the end of `curve`; an angle's from it to `curve`."
         }
       }
     },
