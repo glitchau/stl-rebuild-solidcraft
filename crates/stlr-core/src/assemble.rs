@@ -4090,19 +4090,21 @@ mod tests {
         assert_eq!(p.check(), Ok(()));
     }
 
-    /// A disc 60 across and 5 thick with a boss 20 across up to z 15, its rim chamfered 1 mm, and a
-    /// slot 40 degrees wide in the boss's side: from radius 7 out, from the top down to z 8.
+    /// A plate 60 x 60 x 5 with a boss 20 across up to z 15, its rim chamfered 1 mm, and two
+    /// opposite slots 40 degrees wide in the boss's side: from radius 7 out, from the top down to z 8.
     fn slotted_boss() -> crate::mesh::Mesh {
         let full: &[[f64; 2]] = &[[0.0, 0.0], [30.0, 0.0], [30.0, 5.0], [10.0, 5.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [7.0, 15.0], [0.0, 15.0]];
         let cut: &[[f64; 2]] = &[[0.0, 0.0], [30.0, 0.0], [30.0, 5.0], [10.0, 5.0], [10.0, 8.0], [7.0, 8.0], [7.0, 15.0], [0.0, 15.0]];
         let side = [[7.0, 8.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [7.0, 15.0]];
         let at = |j: usize, q: [f64; 2]| {
             let a = std::f64::consts::TAU * (j % 72) as f64 / 72.0;
-            [q[0] * a.cos(), q[0] * a.sin(), q[1]]
+            // The plate's edge is square, the rest round.
+            let r = if q[0] == 30.0 { 30.0 / a.cos().abs().max(a.sin().abs()) } else { q[0] };
+            [r * a.cos(), r * a.sin(), q[1]]
         };
         let mut soup = crate::stl::Soup::default();
         for j in 0..72 {
-            for w in (if j < 8 { cut } else { full }).windows(2) {
+            for w in (if j % 36 < 8 { cut } else { full }).windows(2) {
                 let (p, q) = (w[0], w[1]);
                 if p[0] > 0.0 {
                     soup.triangles.push([at(j, p), at(j + 1, p), at(j + 1, q)]);
@@ -4112,20 +4114,21 @@ mod tests {
                 }
             }
         }
-        for k in 1..4 {
-            soup.triangles.push([at(8, side[0]), at(8, side[k]), at(8, side[k + 1])]);
-            soup.triangles.push([at(0, side[0]), at(0, side[k + 1]), at(0, side[k])]);
+        for (j, k) in [0, 36].into_iter().flat_map(|j| (1..4).map(move |k| (j, k))) {
+            soup.triangles.push([at(j + 8, side[0]), at(j + 8, side[k]), at(j + 8, side[k + 1])]);
+            soup.triangles.push([at(j, side[0]), at(j, side[k + 1]), at(j, side[k])]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
     #[test]
-    fn a_bosss_rim_is_chamfered_before_a_slot_splits_it() {
+    fn a_bosss_rim_is_chamfered_before_slots_split_it() {
         let mesh = slotted_boss();
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Knob");
         let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
-        assert_eq!(ids, ["Base", "Boss 1", "Chamfer 1", "Step 1"]);
+        assert_eq!(ids[..4], ["Base", "Boss 1", "Chamfer 1", "Step 1"], "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| i.starts_with("Chamfer")).count(), 1, "{ids:?}");
         let Op::Chamfer(ch) = &tree.program.features[2].op else { panic!("a chamfer") };
         assert_eq!(ch.edges.len(), 1);
     }
