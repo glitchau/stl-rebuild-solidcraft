@@ -908,6 +908,12 @@ pub fn to_loop(curves: &[Curve]) -> Loop {
     }
 }
 
+/// The name of the sketch that holds a scattered set of holes' points: from the feature's name,
+/// which says which body it is of (`Program::of_body`), where the id does not.
+fn points_sketch(f: &Feature) -> String {
+    format!("{} points", f.name.as_deref().unwrap_or(&f.id))
+}
+
 /// A sweep (decision 9-p8a.1): its path drawn in a sketch of its own, then its profile, swept along
 /// the path's curves in order. Made outright, as a revolve is.
 fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, sizes: &mut Sizes) -> Result<Outcome, String> {
@@ -1226,7 +1232,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             Some(p) => json!({"face": round3(p)}),
             None => on_plane,
         };
-        let sketch = Sketch::open(on, &format!("{} points", f.id))?;
+        let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
         for p in &h.at {
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
@@ -1282,6 +1288,21 @@ mod tests {
 
     fn holes(at: V3, pattern: Pattern) -> Hole {
         Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, pattern: Some(pattern), plane: None, face: None }
+    }
+
+    #[test]
+    fn two_bodies_hole_points_are_sketched_under_two_names() {
+        // Golden bracket-pair: each body has a scattered set of holes called `Holes 2`.
+        let scattered = Hole { at: vec![[0.0; 3], [9.0, 0.0, 0.0], [9.0, 4.0, 0.0]], pattern: None, ..holes([0.0; 3], Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None }) };
+        let mut tree = Program::new("Part");
+        tree.features.push(Feature { id: "Holes 2".into(), name: None, after: Vec::new(), op: Op::Hole(scattered), explains: None, confidence: 1.0 });
+        let name = |k: usize| {
+            let mut own = tree.clone();
+            own.of_body(k);
+            points_sketch(&own.features[0])
+        };
+        assert_eq!((name(1), name(2)), ("Holes 2 (1) points".to_string(), "Holes 2 (2) points".to_string()));
+        assert_eq!(points_sketch(&tree.features[0]), "Holes 2 points");
     }
 
     #[test]
