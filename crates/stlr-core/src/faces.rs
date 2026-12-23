@@ -369,6 +369,20 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     model
 }
 
+/// The angle between two faces' own surfaces along the mesh edge from `p` to `q`: at its middle, or
+/// the mean of its two ends', whichever is less. A point off a face's surface reads as a bend where
+/// there is none: the middle lies inside a curve the edge is a chord of, by more the coarser the
+/// mesh, and the ends can stray where a face's boundary does (decision 129-p12.1). A face with no
+/// surface has its `facets` normal.
+fn angle_between(mesh: &Mesh, model: &FaceModel, (p, q): (u32, u32), faces: (u32, u32), facets: (V3, V3)) -> f64 {
+    let (Some(&p), Some(&q)) = (mesh.vertices.get(p as usize), mesh.vertices.get(q as usize)) else { return 90.0 };
+    let at = |point: V3| {
+        let normal = |f: u32, facet: V3| model.faces.get(f as usize).and_then(|f| f.surface.as_ref()).and_then(|s| s.normal(point)).unwrap_or(facet);
+        geom::dot(normal(faces.0, facets.0), normal(faces.1, facets.1)).abs().clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    at(geom::scale(geom::add(p, q), 0.5)).min(0.5 * (at(p) + at(q)))
+}
+
 /// The angle across the mesh edge `k` of triangle `t` (to its neighbour `u`) between the faces'
 /// own surfaces, and whether the bend is convex (read as `edges_and_corners` reads it).
 fn bend(ctx: &Ctx, model: &FaceModel, t: usize, k: usize, u: u32) -> Option<(f64, bool)> {
@@ -378,10 +392,7 @@ fn bend(ctx: &Ctx, model: &FaceModel, t: usize, k: usize, u: u32) -> Option<(f64
     let nt = ctx.facets.get(t).copied().flatten()?;
     let nu = ctx.facets.get(u as usize).copied().flatten()?;
     let (a, b) = (*model.of.get(t)?, *model.of.get(u as usize)?);
-    let mid = geom::scale(geom::add(*mesh.vertices.get(p as usize)?, *mesh.vertices.get(q as usize)?), 0.5);
-    let normal_of = |f: u32, facet: V3| model.faces.get(f as usize).and_then(|f| f.surface.as_ref()).and_then(|s| s.normal(mid)).unwrap_or(facet);
-    let (na, nb) = (normal_of(a, nt.1), normal_of(b, nu.1));
-    let angle = geom::dot(na, nb).abs().clamp(-1.0, 1.0).acos().to_degrees();
+    let angle = angle_between(mesh, model, (p, q), (a, b), (nt.1, nu.1));
     let angle = if geom::dot(nt.1, nu.1) < 0.0 { 180.0 - angle } else { angle };
     let far = mesh.triangles.get(u as usize).and_then(|w| w.iter().copied().find(|v| *v != p && *v != q));
     let convex = match (far.and_then(|v| mesh.vertices.get(v as usize)), mesh.vertices.get(p as usize)) {
@@ -597,13 +608,7 @@ fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
             // The angle between the faces' own surfaces where the edge runs (facet normals lean by
             // the chord angle on each side: two blends meeting tangentially read as a few degrees),
             // the facets' where a face has no surface.
-            let mid = match (mesh.vertices.get(ids[k] as usize), mesh.vertices.get(ids[(k + 1) % 3] as usize)) {
-                (Some(x), Some(y)) => geom::scale(geom::add(*x, *y), 0.5),
-                _ => nt.0,
-            };
-            let normal_of = |f: u32, facet: V3| model.faces.get(f as usize).and_then(|f| f.surface.as_ref()).and_then(|s| s.normal(mid)).unwrap_or(facet);
-            let (na, nb) = (normal_of(a, nt.1), normal_of(b, nu.1));
-            let angle = geom::dot(na, nb).abs().clamp(-1.0, 1.0).acos().to_degrees();
+            let angle = angle_between(mesh, model, (p, q), (a, b), (nt.1, nu.1));
             // Surfaces' normals have no side: past 90° between the facets, the bend is the
             // supplement (a knife edge).
             let angle = if geom::dot(nt.1, nu.1) < 0.0 { 180.0 - angle } else { angle };
@@ -1614,6 +1619,23 @@ mod tests {
         profile.extend([(20.0, 40.0), (0.0, 40.0)]);
         let m = faces(&Mesh::weld(&turned(&profile, 96), 1e-9));
         assert_eq!(m.counts(), vec![("cylinder", 2), ("plane", 3), ("torus", 1)], "{:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_coarse_rounds_rim_on_a_flat_is_tangent() {
+        // A post of radius 6, its foot's edge rounded 2 mm, 16 facets round. The round's rim on the
+        // flat foot has radius 4, and the middle of each of its chords is 0.08 mm inside it, where
+        // the round leans 2.2 degrees.
+        let mut profile = vec![(0.0, 0.0)];
+        profile.extend((-4..=0).map(|k| (22.5 * f64::from(k)).to_radians()).map(|t| (4.0 + 2.0 * t.cos(), 2.0 + 2.0 * t.sin())));
+        profile.extend([(6.0, 10.0), (0.0, 10.0)]);
+        let mesh = Mesh::weld(&turned(&profile, 16), 1e-9);
+        let m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 2), ("torus", 1)], "{:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+        let tangent = m.edges.iter().filter(|e| e.kind == EdgeKind::Tangent && e.angle_deg < 0.01).count();
+        assert_eq!((tangent, m.edges.len()), (2, 3), "{:?}", m.edges.iter().map(|e| (e.kind, e.angle_deg)).collect::<Vec<_>>());
+        let blends = crate::blends::blends(&mesh, &m);
+        assert!(matches!(blends.blends.as_slice(), [b] if matches!(b.kind, crate::blends::BlendKind::Fillet { r } if (r - 2.0).abs() < 1e-3)), "{:?}", blends.blends);
     }
 
     #[test]
