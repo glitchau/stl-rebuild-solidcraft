@@ -40,7 +40,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
-    let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted, meets: Default::default() };
     let (pts, volume) = (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs());
     // The tester's answers after the steps the trees share (the same scores, sooner).
     let prefixes = std::cell::RefCell::new(crate::evaluate::Prefixes::default());

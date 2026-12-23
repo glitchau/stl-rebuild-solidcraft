@@ -63,6 +63,8 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
+    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
+    meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
 }
 
 impl Ctx<'_> {
@@ -285,6 +287,46 @@ fn axis_of(c: &Candidate) -> Option<V3> {
     }
 }
 
+/// Whether the cut `i` would meet no material of the tree `chosen`: the space between posts that
+/// are not there yet, or above a channel's sides (golden arch-rack). It explains the faces beside
+/// it all the same, and so would be taken before the posts themselves. Judged only where
+/// everything the tree adds is a plain prism.
+fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let Shape::Prism(cut) = &all[i].shape else { return false };
+    if cut.adds || cut.to.is_none() {
+        return false;
+    }
+    let mut adders = Vec::new();
+    for &k in chosen {
+        match &all[k].shape {
+            Shape::Prism(p) if p.adds && p.to.is_some() && p.taper == 0.0 && p.draft.is_none() => adders.push((k, p)),
+            Shape::Prism(p) if !p.adds => {}
+            Shape::Hole(_) => {}
+            _ => return false,
+        }
+    }
+    // Asked again for every tree tried, and the same each time.
+    !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
+}
+
+/// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
+/// sides and ends too: one may reach only a little way into the other.
+fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    let to = a.to.unwrap_or(a.sketch);
+    let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
+        crate::profile::Seg::Line { a, b } => [*a, *b],
+        crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+    }).collect();
+    let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
+    const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
+    AT.iter().any(|u| {
+        AT.iter().any(|v| {
+            let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
+            a.outer.contains(q) && AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch))))
+        })
+    })
+}
+
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
 /// Whether candidate `i` may join the tree `chosen` (its cover `cover`) after its base: with
 /// `branch_from`, the base's direction, a solid prism or a branch revolve on another axis joins
@@ -313,7 +355,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     if !c.adds() && chosen.iter().any(|&s| all[s].kind == Kind::Shell && c.faces.iter().any(|f| all[s].faces.contains(f))) {
         return false;
     }
-    c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f))
+    c.needs.iter().all(|&f| cover.whole.get(f as usize).copied().unwrap_or(false) || cover.explained(ctx, f)) && !cuts_nothing(ctx, all, chosen, i)
 }
 
 fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Vec<usize> {
@@ -1399,7 +1441,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
@@ -1558,7 +1600,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
