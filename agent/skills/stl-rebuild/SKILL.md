@@ -46,7 +46,8 @@ better than it is.
    without changing the design).
 2. Read the reply:
    - `features`: each SolidCraft feature made, its `kind` and how many faces it explains;
-   - `parameters`: the named sizes;
+   - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
+     longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
    - `gaps`: each region no feature explains, with `area_mm2`, `faces`, `surfaces`, `centre`, `bbox`
      and `why`;
    - `verdict` and `check`: how far the solid is from the STL (gaps count as off);
