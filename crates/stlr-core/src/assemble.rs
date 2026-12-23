@@ -3117,6 +3117,7 @@ impl Reading {
         ends_follow(&mut t.program);
         follow::from_walls(&mut t.program);
         thread_features(t, &self.threads);
+        follow::threads_hold(&mut t.program);
         if let Some(k) = &self.knurl {
             knurl_gap(t, k, self.mesh.stats().area);
         }
