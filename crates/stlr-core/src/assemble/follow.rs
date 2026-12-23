@@ -274,8 +274,12 @@ pub(super) fn cuts_follow(program: &mut Program) {
             let mut depths = Depths { key, params: &mut program.parameters, made: Vec::new() };
             let dims: Vec<Dimension> = dims
                 .into_iter()
-                .map(|(curve, kind, r, w, air)| {
-                    let name = if air { format!("{} {} {}", w.by, if r > w.r { "+" } else { "-" }, text((r - w.r).abs())) } else { depths.from(&w, r) };
+                .map(|(curve, kind, r, w, place)| {
+                    let name = match place {
+                        Place::Cut => depths.from(&w, r),
+                        Place::Air => format!("{} {} {}", w.by, if r > w.r { "+" } else { "-" }, text((r - w.r).abs())),
+                        Place::Side => text(r),
+                    };
                     Dimension { name, kind, curve, to: None, along: None }
                 })
                 .collect();
@@ -288,9 +292,17 @@ pub(super) fn cuts_follow(program: &mut Program) {
     }
 }
 
-/// A size of a cut round a wall: its curve, its kind, how far from the axis it is, the wall, and
-/// whether it lies in the air beside the wall.
-type Round = (usize, DimensionKind, f64, Wall, bool);
+/// Where a curve of a cut round a wall lies: in the wall or on it, in the air beside it, or along
+/// the cut's side, which stays as far from the axis as it is.
+enum Place {
+    Cut,
+    Air,
+    Side,
+}
+
+/// A size of a cut round a wall: its curve, its kind, how far from the axis it is, the wall and its
+/// place.
+type Round = (usize, DimensionKind, f64, Wall, Place);
 
 /// The sizes across the axis of a cut round one of `walls` ([`cuts_follow`]). `None`: it is drawn
 /// round no wall a size names, or not from the wall's axis.
@@ -299,11 +311,14 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
     let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&plane, q));
     let (o, x, y) = (o?, x?, y?);
     let n = geom::cross(geom::sub(x, o), geom::sub(y, o));
-    let mut own: Vec<(usize, DimensionKind, f64)> = Vec::new();
+    let (mut own, mut sides): (Vec<(usize, DimensionKind, f64)>, Vec<(usize, f64)>) = (Vec::new(), Vec::new());
     for (i, c) in sketch.loops.iter().flatten().enumerate() {
         match c {
             Curve::Arc { center, radius, .. } if center[0].hypot(center[1]) <= 1e-6 => own.push((i, DimensionKind::Radius, *radius)),
-            Curve::Line(_) => own.extend(facing(c).map(|r| (i, DimensionKind::Distance, r))),
+            Curve::Line([a, b]) => match facing(c) {
+                Some(r) => own.push((i, DimensionKind::Distance, r)),
+                None => sides.push((i, (a[0] * b[1] - a[1] * b[0]).abs() / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9))),
+            },
             _ => {}
         }
     }
@@ -336,7 +351,11 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
     // The air is outside the outermost wall it passes, or inside the innermost.
     let out = !beside.iter().any(|v| v.r > w.r + SAME);
     let within = !out && !beside.iter().any(|v| v.r < w.r - SAME);
-    Some(own.into_iter().map(|(i, kind, r)| (i, kind, r, (**w).clone(), (out && r > w.r + SAME) || (within && r < w.r - SAME))).collect())
+    let w = (**w).clone();
+    // Auto-constrain sized a slot's sides by their lengths, and a changed wall then conflicted.
+    let sides: Vec<Round> = sides.into_iter().filter(|s| s.1 > SAME).map(|(i, r)| (i, DimensionKind::Distance, r, w.clone(), Place::Side)).collect();
+    let across = own.into_iter().map(|(i, kind, r)| (i, kind, r, w.clone(), if (out && r > w.r + SAME) || (within && r < w.r - SAME) { Place::Air } else { Place::Cut }));
+    Some(across.chain(sides).collect())
 }
 
 /// The wall about `axis` that a feature from radius `lo` to `hi` stands on: one at either end, else
@@ -503,10 +522,10 @@ mod tests {
 
     #[test]
     fn a_cut_round_a_wall_is_drawn_from_it_and_the_wall_keeps_its_size() {
-        // Into the outside: how deep is a size, how far past the wall a number.
-        assert_eq!(cut(on_tube("", &slot(28.5, 31.0))), (vec!["d / 2 + 1".to_string(), "d / 2 - step_1_width".to_string()], ["d", "wall", "step_1_width"].map(String::from).to_vec()));
+        // Into the outside: how deep is a size, how far past the wall a number; its sides are held.
+        assert_eq!(cut(on_tube("", &slot(28.5, 31.0))), (["d / 2 + 1", "d / 2 - step_1_width", "8", "8"].map(String::from).to_vec(), ["d", "wall", "step_1_width"].map(String::from).to_vec()));
         // Its arc on the wall.
-        assert_eq!(cut(on_tube("", &slot(28.5, 30.0))).0, ["d / 2", "d / 2 - step_1_width"]);
+        assert_eq!(cut(on_tube("", &slot(28.5, 30.0))).0, ["d / 2", "d / 2 - step_1_width", "8", "8"]);
         // Clear of every wall: as it was.
         assert_eq!(cut(on_tube("", &slot(10.0, 20.0))), (vec![], ["d", "wall"].map(String::from).to_vec()));
         // Beyond the tube's end, it passes no wall.
@@ -532,7 +551,7 @@ mod tests {
         };
         // The cut on the spigot follows the tube with it.
         assert_eq!(names(1), ["d / 2 - revolve_1_depth"]);
-        assert_eq!(names(2), ["d / 2 - revolve_1_depth", "d / 2 - revolve_1_depth - step_1_width"]);
+        assert_eq!(names(2), ["d / 2 - revolve_1_depth", "d / 2 - revolve_1_depth - step_1_width", "8", "8"]);
         assert!(!p.parameters.iter().any(|q| q.name == "s"));
     }
 
