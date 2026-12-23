@@ -168,9 +168,10 @@ pub fn unusable(reply: &Value) -> Option<String> {
 }
 
 /// What a designer tree is, for the reply's `design`: `complete` (within tolerance), `unfinished`
-/// (usable, with its gaps to fill) or `not usable`.
+/// (usable, with its gaps to fill) or `not usable`. A tree that the check's own mesh made look off
+/// is complete where nothing of that was real (`check.confirmed`, decision 160-p1.2).
 pub fn design(reply: &Value) -> &'static str {
-    if reply["verdict"].as_str() == Some("within tolerance") {
+    if reply["verdict"].as_str() == Some("within tolerance") || reply["check"]["confirmed"] == true {
         "complete"
     } else if unusable(reply).is_none() {
         "unfinished"
@@ -242,6 +243,9 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
     let design = if route == "routes" { "routes" } else { design(&reply) };
     let unfinished = unfinished(&reply);
     let far = far_off(&reply).filter(|_| design == "unfinished");
+    let within = reply["verdict"].as_str() == Some("within tolerance");
+    let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
+    let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
     reply["route"] = json!(route);
     reply["design"] = json!(design);
     reply["compared"] = json!({"designer_off_percent": pct(designer), "routes_off_percent": routes.map(pct)});
@@ -250,6 +254,7 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
             ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off both ways, against the designer tree's {}%", pct(r), pct(designer)),
             (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off both ways, against the routes' {}%", pct(designer), pct(r)),
             _ if design == "unfinished" => unfinished,
+            _ if !within => format!("the design is complete: its mesh is coarser than the tolerance, so SolidCraft was asked about every place in doubt. No corner of the STL is more than {:.3} mm off, and nothing else more than {:.3} mm", stl_max, confirmed),
             _ => "the designer tree is within tolerance".to_string(),
         }));
         if let Some(far) = far {
@@ -1444,7 +1449,13 @@ pub fn stl_tree(mesh: &Mesh) -> std::rc::Rc<Tree> {
 ///   largest distance from a facet's middle to the rebuilt surface, among facets whose corners
 ///   all lie within tolerance of it).
 pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true)
+    check_with(mesh, body, tolerance, true, None)
+}
+
+/// [`check`], whose reply also has `places`, everywhere the two solids part beyond tolerance
+/// apart from the STL's triangles in `listed`: a gap has those already (decision 160-p1.2).
+pub fn check_places(mesh: &Mesh, body: &str, tolerance: f64, listed: &[bool]) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Some(listed))
 }
 
 /// [`check`] for a trial that only compares means and volumes (`multi::better`, the lugs'
@@ -1452,7 +1463,7 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
 /// mean) and the residual regions. Most of a check's work on a big STL; a run of the
 /// several-sides route makes many trials (golden arch-rack ran out of fuel; decision 128).
 pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, false)
+    check_with(mesh, body, tolerance, false, None)
 }
 
 /// Facets meeting at less than this bend are one smooth surface (a curved face's facets); more is
@@ -1462,7 +1473,7 @@ const SMOOTH_DEG: f64 = 30.0;
 /// The most faces whose surfaces the check lists (see [`check_with`]).
 const MAX_FACES_LISTED: u64 = 1500;
 
-fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Value, PluginError> {
+fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Option<&[bool]>) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     let stl_volume = mesh.stats().volume.abs();
@@ -1592,6 +1603,55 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
     let beyond_area = area_of(None) + 0.0; // an empty sum is -0.0
     let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
     let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
+    let (mut small, mut within) = (0, tolerance);
+    let places = match listed.filter(|_| !ok) {
+        Some(listed) => {
+            let limit = tolerance + sag;
+            // Which side of the model a point of the STL lies on: outside it, the model lacks material.
+            let beyond = |p: V3| {
+                rebuilt_tree.nearest_triangle(p).and_then(|(_, q, t)| rebuilt_tree.triangle(t).map(|[a, b, c]| geom::dot(geom::sub(p, q), geom::cross(geom::sub(*b, *a), geom::sub(*c, *a))) > 0.0)).unwrap_or(false)
+            };
+            // The model's mesh lies up to its chord off the model, a point put on the wrong surface
+            // as far again: what is off by less than three is asked of SolidCraft.
+            let sure = limit + 3.0 * chord;
+            let mut doubts = Doubts::default();
+            let mut off: Vec<residual::Off> = Vec::new();
+            // Where each off triangle of the STL is in the list; a listed one is in no place.
+            let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
+            for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
+                let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
+                let mid = exact(middle(tri)).unwrap_or(0.0);
+                if corners.iter().filter(|d| **d > limit).count() < 2 && corners.iter().all(|d| *d <= sure) && mid <= limit {
+                    continue;
+                }
+                index[t] = Some(off.len());
+                if corners.iter().fold(mid, |m, d| m.max(*d)) <= sure {
+                    doubts.stand_off(off.len(), middle(tri), mesh.normal_area(t).map(|n| n.0), limit);
+                }
+                off.push(residual::Off { corners: *tri, middle: middle(tri), missing: beyond(middle(tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
+            }
+            // Of the mesh's own triangles: `stl_tree`'s are split, with other numbers.
+            let stl = Tree::new(stl_tris.clone());
+            for tri in &rebuilt_tris {
+                let mid = surface::onto(middle(tri), &surfaces, chord);
+                let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limit) else { continue };
+                if d <= sure {
+                    doubts.on_model(off.len(), mid);
+                    doubts.stand_off(off.len(), q, mesh.normal_area(t).map(|n| n.0), limit);
+                }
+                off.push(residual::Off { corners: *tri, middle: mid, missing: mesh.contains(mid), stl: false, triangle: None, beside: index[t], known: listed.get(t).copied().unwrap_or(false) });
+            }
+            let real = doubts.settle(body, off.len(), |p| mesh.contains(p))?;
+            let mut places = residual::places(&off, &real);
+            // A corner a facet cuts is no feature: such spots are counted, not listed.
+            let all = places.len();
+            places.retain(|p| (0..3).any(|k| p.hi[k] - p.lo[k] > SPOT * tolerance));
+            small = all - places.len();
+            within = limit;
+            named_places(body, &places, |p| surface::onto(rebuilt_tree.nearest_triangle(p).map_or(p, |n| n.1), &surfaces, chord))?
+        }
+        None => Value::Null,
+    };
     Ok(json!({
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
@@ -1620,8 +1680,99 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool) -> Result<Val
         },
         "regions": regions,
         "region_count": found.len(),
+        "places": places,
+        "small_places": small,
+        "confirmed_within_mm": within,
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
     }))
+}
+
+fn middle(t: &[V3; 3]) -> V3 {
+    geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)
+}
+
+/// Facets that look off by no more than the model's mesh may be: points for SolidCraft to say.
+#[derive(Default)]
+struct Doubts {
+    points: Vec<V3>,
+    /// The facet, and what its points (the next one, or two) must be for it to fit.
+    of: Vec<(usize, Doubt)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Doubt {
+    /// One point: on the model it is off for certain, as it was measured from there.
+    OnModel,
+    /// Two points, a tolerance either side of the STL: inside and outside, the model fits here.
+    StandOff,
+}
+
+impl Doubts {
+    fn on_model(&mut self, facet: usize, p: V3) {
+        self.points.push(p);
+        self.of.push((facet, Doubt::OnModel));
+    }
+
+    fn stand_off(&mut self, facet: usize, p: V3, normal: Option<V3>, by: f64) {
+        let Some(n) = normal else { return };
+        self.points.extend([geom::sub(p, geom::scale(n, by)), geom::add(p, geom::scale(n, by))]);
+        self.of.push((facet, Doubt::StandOff));
+    }
+
+    /// Whether each of `count` facets is really off.
+    fn settle(&self, body: &str, count: usize, in_stl: impl Fn(V3) -> bool) -> Result<Vec<bool>, PluginError> {
+        let classes = if self.points.is_empty() { Vec::new() } else { features::classify(body, &self.points).map_err(PluginError::Unsupported)? };
+        Ok(self.judge(&classes, count, in_stl))
+    }
+
+    /// `in_stl`: whether a point is in the STL's solid, asked only where a side is not what a plain
+    /// face has: past a sharp edge, the point inside the face can be outside the part.
+    fn judge(&self, classes: &[String], count: usize, in_stl: impl Fn(V3) -> bool) -> Vec<bool> {
+        let (mut real, mut on) = (vec![true; count], vec![false; count]);
+        let mut at = classes.iter().map(String::as_str).zip(&self.points);
+        let same = |said: Option<(&str, &V3)>, side: &str| said.is_some_and(|(class, p)| class == side || class == "on" || (class == "inside") == in_stl(*p));
+        for &(facet, doubt) in &self.of {
+            match doubt {
+                Doubt::OnModel => on[facet] = at.next().is_some_and(|a| a.0 == "on"),
+                // One side alone "on" the surface is at the tolerance itself: it fits.
+                Doubt::StandOff => {
+                    let (inner, outer) = (at.next(), at.next());
+                    let fits = same(inner, "inside") && same(outer, "outside");
+                    real[facet] = on[facet] || !fits;
+                }
+            }
+        }
+        real
+    }
+}
+
+/// A place smaller than this many tolerances every way is a spot.
+const SPOT: f64 = 10.0;
+
+/// The most places a check describes, the largest first.
+pub const PLACES: usize = 100;
+
+/// Places as gaps: where, how big, which way they are off, and for material the STL doesn't have,
+/// the timeline feature whose face is there (`F5:top` is a face of feature 5).
+fn named_places(body: &str, places: &[residual::Place], on_model: impl Fn(V3) -> V3) -> Result<Value, PluginError> {
+    let places = &places[..places.len().min(PLACES)];
+    let on: Vec<V3> = places.iter().map(|p| if p.on_stl { on_model(p.at) } else { p.at }).collect();
+    // A little either side of the model's own faces: the same on both, it is a sheet of no thickness.
+    let own: Vec<&residual::Place> = places.iter().filter(|p| !p.on_stl).collect();
+    let sides: Vec<V3> = own.iter().flat_map(|p| [-0.01, 0.01].map(|s| geom::add(p.at, geom::scale(p.normal, s)))).collect();
+    let sides = if sides.is_empty() { Vec::new() } else { features::classify(body, &sides).map_err(PluginError::Unsupported)? };
+    let mut sides = sides.chunks(2).map(|c| c[0] == c[1] && matches!(c[0].as_str(), "inside" | "outside"));
+    let faces = if on.is_empty() { Vec::new() } else { features::classified(body, &on).map_err(PluginError::Unsupported)? };
+    Ok(places
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let made_by = faces.get(i).and_then(|c| c["face"].as_str()).and_then(|f| f.strip_prefix('F')).and_then(|f| f.split(':').next()).and_then(|f| f.parse::<u64>().ok());
+            let sheet = !p.on_stl && sides.next() == Some(true) && faces.get(i).is_some_and(|c| c["class"] == "on");
+            let kind = if sheet { "sheet" } else if p.missing >= 0.75 { "missing" } else if p.missing <= 0.25 { "extra" } else { "mixed" };
+            json!({"kind": kind, "area_mm2": round_len(p.area), "at": round3(p.at), "bbox": {"min": round3(p.lo), "max": round3(p.hi)}, "made_by": made_by})
+        })
+        .collect())
 }
 
 /// The area of `tris` whose facets' middles, put on the exact `surfaces`, lie farther than
@@ -1774,6 +1925,25 @@ mod tests {
     }
 
     #[test]
+    fn a_facet_in_doubt_is_off_only_where_solidcraft_says_so() {
+        let mut doubts = Doubts::default();
+        let up = Some([0.0, 0.0, 1.0]);
+        // 0: not asked. 1: the model has the STL's surface. 2: it lacks material there. 3: a point
+        // put on the wrong surface, beside an STL that fits. 4: a point of the model itself.
+        doubts.stand_off(1, [0.0; 3], up, 0.05);
+        doubts.stand_off(2, [0.0; 3], up, 0.05);
+        for facet in [3, 4] {
+            doubts.on_model(facet, [0.0, 0.0, 0.3]);
+            doubts.stand_off(facet, [0.0; 3], up, 0.05);
+        }
+        assert_eq!(doubts.points[0], [0.0, 0.0, -0.05]);
+        let said = ["inside", "outside", "outside", "outside", "outside", "inside", "outside", "on", "inside", "outside"].map(String::from);
+        assert_eq!(doubts.judge(&said, 5, |p| p[2] < 0.0), [true, false, true, false, true]);
+        // Past a sharp edge the STL has nothing there either.
+        assert_eq!(doubts.judge(&said, 5, |_| false), [true, false, false, false, true]);
+    }
+
+    #[test]
     fn a_tree_with_most_of_the_part_is_kept_unfinished() {
         let tree = |off: f64, missing: f64, extra: f64| json!({"body": "part", "verdict": "outside tolerance", "check": {"both_ways": {"volume_off_share": off, "volume_missing_mm3": missing, "volume_extra_mm3": extra}}});
         assert_eq!(design(&tree(0.37, 370.0, 0.0)), "unfinished");
@@ -1791,6 +1961,9 @@ mod tests {
         assert_eq!(with_route(far, "designer", 0.37, None)["notes"][0], "Unfinished: about 37% of the part's volume is missing");
         assert_eq!(design(&json!({"body": null, "verdict": "no body", "check": null})), "not usable");
         assert_eq!(design(&json!({"body": "part", "verdict": "within tolerance"})), "complete");
+        let mut doubted = tree(0.003, 3.0, 0.0);
+        doubted["check"]["confirmed"] = json!(true);
+        assert_eq!(design(&doubted), "complete");
     }
 
     #[test]

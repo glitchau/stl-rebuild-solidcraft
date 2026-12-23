@@ -388,7 +388,8 @@ def gates(r):
     g1 = r.get("mode") not in RETIRED_MODES and not any(any(x in k for x in RETIRED_KINDS) for k in kinds)
     orig_n = sum(r["original"]["features"].values())
     made_n = sum(v for k, v in r["rebuilt"]["features"].items() if "not made" not in k)
-    gaps = reply.get("gaps") or []
+    # Not those the check itself found (`off`, decision 160-p1.2): they excuse no part from its match.
+    gaps = [g for g in reply.get("gaps") or [] if "off" not in g]
     area = (r.get("plugin_check") or {}).get("beyond_area") or {}
     if gaps:
         # With gaps the solid is incomplete by design: what is built must not add material the

@@ -57,6 +57,33 @@ fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
     })
 }
 
+/// The gaps of the places where the model and the STL part (`rebuild::check_places`), after
+/// `count` others, each with what the Program's leftover says of it.
+fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>, PluginError> {
+    let mut ids: Vec<u64> = places.iter().filter_map(|p| p["made_by"].as_u64()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let made = if ids.is_empty() { Value::Null } else { host::run("timeline.inspect", &json!({"features": ids}))? };
+    let name = |id: &Value| made["features"].as_array().into_iter().flatten().find(|f| f["id"] == *id && !id.is_null()).and_then(|f| f["name"].as_str());
+    Ok(places.iter().enumerate().map(|(i, p)| {
+        let why = place_text(p["kind"].as_str().unwrap_or(""), name(&p["made_by"]));
+        (json!({"region": count + i, "area_mm2": p["area_mm2"], "faces": [], "at": p["at"], "bbox": p["bbox"], "off": p["kind"], "why": why}), why)
+    }).collect())
+}
+
+/// What is wrong at a place, which way it is off, and by which feature.
+fn place_text(kind: &str, made_by: Option<&str>) -> String {
+    match (kind, made_by) {
+        ("missing", _) => "the STL has material here that the model lacks".to_string(),
+        ("sheet", Some(f)) => format!("the model has a face of no thickness here, which the STL lacks: {f} may be wrong"),
+        ("sheet", None) => "the model has a face of no thickness here, which the STL lacks".to_string(),
+        ("extra", Some(f)) => format!("the model has material here that the STL lacks: {f} may be wrong, or a cut is missing"),
+        ("extra", None) => "the model has material here that the STL lacks".to_string(),
+        (_, Some(f)) => format!("the model's surface lies off the STL's here, both ways: {f} may be wrong"),
+        _ => "the model's surface lies off the STL's here, both ways".to_string(),
+    }
+}
+
 /// A candidate as `analyse` lists it.
 fn candidate_json(i: usize, c: &Candidate) -> Value {
     let mut faces = c.faces.clone();
@@ -399,13 +426,32 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
 
     host::progress(0.85, "Checking the rebuild against the STL");
-    let check = rebuild::check(&mesh, &body, tolerance)?;
+    let mut listed = vec![false; mesh.triangles.len()];
+    for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
+        f.triangles.iter().for_each(|&t| listed[t as usize] = true);
+    }
+    let mut check = rebuild::check_places(&mesh, &body, tolerance, &listed)?;
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
         let idle = |g: &Value| g["why"].as_str().is_some_and(|w| w.ends_with(IDLE));
         gaps.retain(|g| !idle(g));
         log.leftovers.retain(|l| !l.kind.ends_with(IDLE));
         explained = (explained + idle_area / all_area).min(1.0);
+    }
+    // Nothing is off without a gap: the places no gap has yet (decision 160-p1.2).
+    if let Value::Array(places) = check["places"].take() {
+        let small = check["small_places"].as_u64().unwrap_or(0);
+        if small > 0 {
+            notes.push(format!("the model and the STL also part in {small} spot(s) under {:.2} mm across", 10.0 * tolerance));
+        }
+        check["confirmed"] = json!(places.is_empty() && gaps.is_empty());
+        if places.len() == rebuild::PLACES {
+            notes.push(format!("the model and the STL part in {} places or more: `gaps` has the largest", rebuild::PLACES));
+        }
+        for (gap, kind) in place_gaps(&places, gaps.len())? {
+            log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind, area_mm2: gap["area_mm2"].as_f64().unwrap_or(0.0), faces: Vec::new(), centre: serde_json::from_value(gap["at"].clone()).ok() });
+            gaps.push(gap);
+        }
     }
     if !gaps.is_empty() {
         notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
