@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn a_ribs_other_arc_goes_with_the_wall() {
-        let [(a, b), (c, d)] = [30f64, 32.0].map(|r| (r * 0.8, r * 0.6)).into();
+        let [(a, b), (c, d)] = [30f64, 32.0].map(|r| (r * 0.8, r * 0.6));
         let rib = |inner: &str| {
             format!(
                 r#", {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"distance": 6, "direction": "positive"}},
