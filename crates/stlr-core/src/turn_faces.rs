@@ -14,7 +14,7 @@ use crate::mesh::Mesh;
 use crate::profile::{Loop, P2, Seg};
 use crate::surface::Surface;
 
-/// How many angular bins round the axis a face's vertices must reach (of [`BINS`]) to turn all
+/// How many angular bins round the axis a face's facets must reach (of [`BINS`]) to turn all
 /// the way round: holes and slots through it leave gaps, lugs and flats cover a part only.
 const BINS: usize = 36;
 const FULL_BINS: usize = 24;
@@ -157,17 +157,74 @@ struct Turn {
     faces: Vec<usize>,
     /// Their vertices in (radius, height).
     points: Vec<P2>,
-    /// Their triangles' middles in (radius, height), and areas.
-    middles: Vec<(P2, f64)>,
+    /// Their triangles: the corners in (radius, height), or on a flat face as they lie round the
+    /// axis, and the area.
+    triangles: Vec<([P2; 3], f64)>,
     /// The mean of `points`.
     mid: P2,
     lo: P2,
     hi: P2,
 }
 
+impl Turn {
+    /// The area of its faces from `lo` to `hi` along its curve. Each triangle is cut there: in most
+    /// programs' meshes one runs on past a corner of the profile (decision 129-p6.1).
+    fn between(&self, lo: f64, hi: f64) -> f64 {
+        let share = |(t, area): &([P2; 3], f64)| match self.curve {
+            Curve::Height(_) => (0..3).map(|k| (t[k], t[(k + 1) % 3])).map(|(a, b)| within(a, b, hi) - within(a, b, lo)).sum::<f64>().abs(),
+            _ => {
+                let mut at = t.map(|p| self.curve.param(p, self.mid));
+                let spread = at.iter().fold(f64::MIN, |m, x| m.max(*x)) - at.iter().fold(f64::MAX, |m, x| m.min(*x));
+                // Round a circle, a triangle across the seam opposite `mid` goes on past it.
+                if matches!(self.curve, Curve::Round { .. }) && spread > std::f64::consts::PI {
+                    at = at.map(|x| if x < 0.0 { x + std::f64::consts::TAU } else { x });
+                }
+                area * (below(at, hi) - below(at, lo))
+            }
+        };
+        self.triangles.iter().map(share).sum()
+    }
+}
+
+/// The share of a triangle below `x`, its corners at `at` along a direction it runs evenly in.
+fn below(mut at: [f64; 3], x: f64) -> f64 {
+    at.sort_by(f64::total_cmp);
+    let [a, b, c] = at;
+    if x <= a {
+        0.0
+    } else if x >= c {
+        1.0
+    } else if x < b {
+        (x - a) * (x - a) / ((b - a) * (c - a))
+    } else {
+        1.0 - (c - x) * (c - x) / ((c - b) * (c - a))
+    }
+}
+
+/// The area of the triangle from the axis to `a` and `b` that is within `r` of the axis, signed as
+/// the turn from `a` to `b`: a triangle's three sides add up to its own area there.
+fn within(a: P2, b: P2, r: f64) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let (dd, ad, aa) = (d[0] * d[0] + d[1] * d[1], a[0] * d[0] + a[1] * d[1], a[0] * a[0] + a[1] * a[1]);
+    // Where the side crosses the circle, if it does.
+    let root = (ad * ad - dd * (aa - r * r)).max(0.0).sqrt();
+    let cut = |t: f64| if dd > 0.0 { (t / dd).clamp(0.0, 1.0) } else { 0.0 };
+    let at = |t: f64| [a[0] + t * d[0], a[1] + t * d[1]];
+    [0.0, cut(-ad - root), cut(root - ad), 1.0].windows(2).map(|w| {
+        let (p, q, m) = (at(w[0]), at(w[1]), at(0.5 * (w[0] + w[1])));
+        let cross = p[0] * q[1] - p[1] * q[0];
+        if m[0].hypot(m[1]) <= r { 0.5 * cross } else { 0.5 * r * r * cross.atan2(p[0] * q[0] + p[1] * q[1]) }
+    }).sum()
+}
+
 fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec<Turn>, Meets) {
     let (ex, ey) = crate::prism::sketch_frame(d);
     let rh = |p: V3| rh_of(p, origin, d);
+    let round = |p: V3| {
+        let w = geom::sub(p, origin);
+        [geom::dot(w, ex), geom::dot(w, ey)]
+    };
+    let bin = |a: f64| ((a.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * BINS as f64) as usize).min(BINS - 1);
 
     // The faces on a curve about the axis, grouped by curve where their extents meet.
     let mut turns: Vec<Turn> = Vec::new();
@@ -176,17 +233,23 @@ fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec
         let Some(mut c) = f.surface.as_ref().and_then(|s| curve(s, origin, d, close)) else { continue };
         let mut seen = HashSet::new();
         let mut points = Vec::new();
-        let mut middles = Vec::new();
+        let mut triangles = Vec::new();
         let mut hit = [false; BINS];
         for t in &f.triangles {
             let Some(tri) = mesh.triangles.get(*t as usize) else { continue };
-            // The middles of the triangle's 16 sub-triangles (4 to a side), each a sixteenth of
-            // its area: a disk fanned from its rim has no vertex, and its triangles no middle,
-            // near the axis.
-            if let (Some([p, q, r]), Some((_, area))) = (mesh.corners(*t as usize), mesh.normal_area(*t as usize)) {
-                for (i, j) in SUBS {
-                    let at = |u: f64, v: f64| geom::add(p, geom::add(geom::scale(geom::sub(q, p), u), geom::scale(geom::sub(r, p), v)));
-                    middles.push((rh(at(i, j)), area / SUBS.len() as f64));
+            if let (Some(c), Some((_, area))) = (mesh.corners(*t as usize), mesh.normal_area(*t as usize)) {
+                let p = c.map(round);
+                triangles.push((if matches!(f.surface, Some(Surface::Plane { .. })) { p } else { c.map(rh) }, area));
+                // A facet's edge along a circle covers the angle between its ends, however few the
+                // facets: steps the face model takes for a smooth wall.
+                for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+                    let step = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
+                    if (a[0].hypot(a[1]) - b[0].hypot(b[1])).abs() <= close && step.abs() <= crate::segment::SHARP_DEG.to_radians() {
+                        let n = (step.abs() / std::f64::consts::TAU * BINS as f64).ceil() as usize;
+                        for k in 0..=n {
+                            hit[bin(a[1].atan2(a[0]) + step * k as f64 / n.max(1) as f64)] = true;
+                        }
+                    }
                 }
             }
             for v in tri {
@@ -194,12 +257,8 @@ fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec
                     continue;
                 }
                 let Some(p) = mesh.vertices.get(*v as usize) else { continue };
-                let w = geom::sub(*p, origin);
-                let a = geom::dot(w, ey).atan2(geom::dot(w, ex));
-                let k = (((a + std::f64::consts::PI) / std::f64::consts::TAU * BINS as f64) as usize).min(BINS - 1);
-                if let Some(b) = hit.get_mut(k) {
-                    *b = true;
-                }
+                let [x, y] = round(*p);
+                hit[bin(y.atan2(x))] = true;
                 points.push(rh(*p));
             }
         }
@@ -215,7 +274,7 @@ fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec
                 if let (Some(t), Some(b)) = (turns.get_mut(k), bins.get_mut(k)) {
                     t.faces.push(i);
                     t.points.extend(points);
-                    t.middles.extend(middles);
+                    t.triangles.extend(triangles);
                     t.lo = [t.lo[0].min(lo[0]), t.lo[1].min(lo[1])];
                     t.hi = [t.hi[0].max(hi[0]), t.hi[1].max(hi[1])];
                     for (x, y) in b.iter_mut().zip(hit) {
@@ -224,7 +283,7 @@ fn groups(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64) -> (Vec
                 }
             }
             None => {
-                turns.push(Turn { curve: c, faces: vec![i], points, middles, mid: [0.0; 2], lo, hi });
+                turns.push(Turn { curve: c, faces: vec![i], points, triangles, mid: [0.0; 2], lo, hi });
                 bins.push(hit);
             }
         }
@@ -406,7 +465,7 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
             let (Some(a), Some(b)) = (nodes.get(*x).copied(), nodes.get(*y).copied()) else { continue };
             let seg = segment(t, a, b);
             let (lo, hi) = (param(x), param(y));
-            let area: f64 = t.middles.iter().filter(|(m, _)| (lo..=hi).contains(&t.curve.param(*m, t.mid))).map(|(_, a)| a).sum();
+            let area = t.between(lo, hi);
             let whole = turned_area(&seg);
             let covered = if whole > 0.0 { area / whole } else { 0.0 };
             if covered >= COVERED {
@@ -602,10 +661,12 @@ fn alternatives(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64, f
                 let mut any = false;
                 for &tri in &face.triangles {
                     let Some(c) = mesh.corners(tri as usize) else { continue };
-                    let m = geom::scale(geom::add(c[0], geom::add(c[1], c[2])), 1.0 / 3.0);
-                    if !on(rh_of(m, origin, d), -close) {
+                    // The middle of its part on the path: it can run on past it.
+                    let part: Vec<V3> = SUBS.iter().map(|&(u, v)| geom::add(c[0], geom::add(geom::scale(geom::sub(c[1], c[0]), u), geom::scale(geom::sub(c[2], c[0]), v)))).filter(|m| on(rh_of(*m, origin, d), -close)).collect();
+                    if part.is_empty() {
                         continue;
                     }
+                    let m = geom::scale(part.iter().fold([0.0; 3], |s, p| geom::add(s, *p)), 1.0 / part.len() as f64);
                     any = true;
                     middles.push((angle(m), f as u32));
                     corners.extend(c.iter().filter(|q| on(rh_of(**q, origin, d), close)).map(|q| angle(*q)));
@@ -774,6 +835,85 @@ mod tests {
     }
 
     #[test]
+    fn a_tube_of_16_facets_turns_all_the_way_round() {
+        // Only 16 of the 36 bins have a corner in them.
+        let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 16, true), 1e-9);
+        let loops = half_profile(&mesh, &crate::faces::faces(&mesh), [0.0; 3], [0.0, 0.0, 1.0], 0.01).expect("a profile");
+        assert_eq!(loops.len(), 1);
+        assert!(loops[0].segs.len() == 4 && (loops[0].area() - 24.0).abs() < 1e-6, "{loops:?}");
+    }
+
+    #[test]
+    fn a_triangle_counts_for_what_it_covers() {
+        // A third of the way up from the side at 0, and from the corner at 0.
+        assert!((below([0.0, 0.0, 3.0], 1.0) - 5.0 / 9.0).abs() < 1e-12 && (below([3.0, 0.0, 3.0], 1.0) - 1.0 / 9.0).abs() < 1e-12);
+        assert!(below([1.0, 2.0, 3.0], 1.0) == 0.0 && below([1.0, 2.0, 3.0], 3.0) == 1.0);
+        // The ring between radii 2 and 5 of a flat square 20 wide, in two triangles.
+        let c = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]];
+        let mut flat = turn(Curve::Height(0.0), [0.0; 2], [10.0, 0.0]);
+        flat.triangles = vec![([c[0], c[1], c[2]], 200.0), ([c[0], c[2], c[3]], 200.0)];
+        assert!((flat.between(2.0, 5.0) - 21.0 * std::f64::consts::PI).abs() < 1e-9 && (flat.between(0.0, 20.0) - 400.0).abs() < 1e-9);
+    }
+
+    /// A turned ring about Z with a groove round it, and three stops 3° wide that fill the groove
+    /// out to its lower rim (radius 13.8). The groove's upper side slopes on to radius 16, and its
+    /// triangles run all the way, past where the stops end.
+    fn stopped_groove() -> Mesh {
+        const N: usize = 120;
+        let at = |i: usize, [r, z]: P2| {
+            let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        let stop = |i: usize| i.is_multiple_of(40);
+        let (rim, low, high, end, top) = ([13.8, 3.0], [12.0, 4.8], [12.0, 8.0], [13.8, 9.8], [16.0, 12.0]);
+        let mut soup = Soup::default();
+        for i in 0..N {
+            let mut quad = |a: P2, b: P2| soup.triangles.extend([[at(i, a), at(i + 1, a), at(i + 1, b)], [at(i, a), at(i + 1, b), at(i, b)]]);
+            for (a, b) in [([10.0, 0.0], [13.8, 0.0]), ([13.8, 0.0], rim), (top, [16.0, 20.0]), ([16.0, 20.0], [10.0, 20.0]), ([10.0, 20.0], [10.0, 0.0])] {
+                quad(a, b);
+            }
+            if stop(i) {
+                quad(rim, end);
+                quad(end, top);
+                let side = |k: usize| [rim, low, high, end].map(|q| at(k, q));
+                let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 1));
+                soup.triangles.extend([[a, c, b], [a, d, c], [e, f, g], [e, g, h]]);
+                continue;
+            }
+            quad(rim, low);
+            quad(low, high);
+            // Beside a stop the slope has the stop's corner on its side: three triangles from it.
+            let (p, q, r, s) = (at(i, high), at(i + 1, high), at(i + 1, top), at(i, top));
+            if stop(i + N - 1) {
+                let m = at(i, end);
+                soup.triangles.extend([[m, p, q], [m, q, r], [m, r, s]]);
+            } else if stop(i + 1) {
+                let m = at(i + 1, end);
+                soup.triangles.extend([[m, r, s], [m, s, p], [m, p, q]]);
+            } else {
+                soup.triangles.extend([[p, q, r], [p, r, s]]);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn stops_in_a_groove_are_a_path_beside_the_profile() {
+        let mesh = stopped_groove();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (loops, others) = half_profile_and_alternatives(&mesh, &crate::faces::faces(&mesh), [0.0; 3], [0.0, 0.0, 1.0], 0.05).expect("a profile");
+        // The profile is the ring's, groove and all; the stops fill the groove's 9 mm2.
+        assert!(loops.len() == 1 && (loops[0].area() - 87.02).abs() < 1e-3, "{loops:?}");
+        assert_eq!(others.len(), 1, "{others:?}");
+        assert!((others[0].region.area() - 9.0).abs() < 1e-3, "{:?}", others[0].region);
+        // They stand at 0, 120 and 240 degrees, 3 degrees wide each.
+        let mut at: Vec<i64> = others[0].corners.iter().map(|a| a.to_degrees().rem_euclid(360.0).round() as i64 % 360).collect();
+        at.sort_unstable();
+        at.dedup();
+        assert_eq!(at, [0, 3, 120, 123, 240, 243]);
+    }
+
+    #[test]
     fn a_branch_without_its_foot_closes_at_the_root() {
         let mesh = Mesh::weld(&tube(3.0, 5.0, 12.0, 48, false), 1e-9);
         let model = crate::faces::faces(&mesh);
@@ -819,7 +959,7 @@ mod tests {
     }
 
     fn turn(curve: Curve, lo: P2, hi: P2) -> Turn {
-        Turn { curve, faces: Vec::new(), points: vec![lo, hi], middles: Vec::new(), mid: [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])], lo, hi }
+        Turn { curve, faces: Vec::new(), points: vec![lo, hi], triangles: Vec::new(), mid: [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])], lo, hi }
     }
 
     #[test]
