@@ -419,6 +419,11 @@ impl Tester {
                 let mut step = blend_step(f, &fl.edges, r, self.band);
                 if let Tool::Bands { edges, reaches, .. } = &mut step.tool {
                     *reaches = edges.iter().map(|e| self.round_reach(e, r) + self.band).collect();
+                    // A setback corner's patch reaches further into the faces than the rounds do.
+                    for s in &fl.setbacks {
+                        edges.push(vec![s.vertex]);
+                        reaches.push(crate::assemble::setback::reach(size(&s.distance)?, r) + self.band);
+                    }
                 }
                 step
             }

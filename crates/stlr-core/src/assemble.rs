@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 pub mod search;
+pub(crate) mod setback;
 mod ties;
 
 use crate::blends::BlendKind;
@@ -2377,8 +2378,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     }
 
     // The gaps: faces nothing explains, in connected regions.
-    let mut unexplained: Vec<u32> = (0..n as u32).filter(|&f| part.sharp.kept(f) && !cover.explained(&ctx, f)).collect();
     let blend_faces: Vec<u32> = prog.features.iter().flat_map(|f| f.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default()).collect();
+    // Of the faces kept, a round has only the scraps of its setback corners.
+    let rounded: Vec<u32> = prog.features.iter().filter(|f| matches!(f.op, Op::Fillet(_))).flat_map(|f| f.explains.iter().flat_map(|e| e.faces.iter().copied())).collect();
+    let mut unexplained: Vec<u32> = (0..n as u32).filter(|&f| part.sharp.kept(f) && !cover.explained(&ctx, f) && !rounded.contains(&f)).collect();
     unexplained.extend((0..n as u32).filter(|&f| !part.sharp.kept(f) && !blend_faces.contains(&f)));
     if prog.features.is_empty() {
         unexplained = (0..n as u32).collect();
@@ -2487,6 +2490,15 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 faces.push(f as u32);
             }
         }
+        let first = &blends[members[0]];
+        let set_back = if let BlendKind::Fillet { r } = first.kind {
+            let corners = setback::corners(part, members);
+            let patches = setback::patches(part, &corners, r, snap_tol);
+            faces.extend(patches.into_iter().filter(|f| !faces.contains(f)).collect::<Vec<_>>());
+            corners
+        } else {
+            Vec::new()
+        };
         let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
         // The sharp edges themselves, thinned to at most 64 points each, for the tester's bands.
         let sharp_edges: Vec<Vec<V3>> = members
@@ -2502,7 +2514,6 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
             })
             .collect();
         let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges });
-        let first = &blends[members[0]];
         match (kind, &first.kind) {
             (0, BlendKind::Fillet { r }) => {
                 k.0 += 1;
@@ -2510,6 +2521,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 let label = format!("Fillet {fillet_k}");
                 let name = add_param(params, format!("fillet_{fillet_k}_radius"), snap(*r, snap_tol), "fillet.radius", Unit::Mm);
                 let mut fl = Fillet::new(edges, Size::Expr(name));
+                setback::set_back(&mut fl, &set_back, fillet_k, params);
                 fl.tangent_chain = chained;
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 1.0 });
                 kinds.push((label, "fillet"));
