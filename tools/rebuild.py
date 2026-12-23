@@ -54,6 +54,11 @@ def install(zip_path, stl_dir, plugins):
     return review["approval"]
 
 
+def is_older(zip_path, wasm):
+    """Whether the package was made before the plugin was last built: it holds an older plugin."""
+    return os.path.exists(wasm) and os.path.getmtime(zip_path) < os.path.getmtime(wasm)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="+")
@@ -78,6 +83,8 @@ def main():
     zip_path = os.environ.get("STLR_ZIP") or os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
     if not os.path.exists(zip_path):
         sys.exit(f"{zip_path} is missing: run ./build.sh --zip first")
+    if "STLR_ZIP" not in os.environ and is_older(zip_path, os.path.join(ROOT, "stl-rebuild", "stl-rebuild.wasm")):
+        sys.exit(f"{zip_path} is older than the built plugin: run ./build.sh --zip (and see that its tests pass)")
     os.makedirs(a.out, exist_ok=True)
     plugins = a.plugins or os.path.join(a.out, "plugins")
     failed = 0
