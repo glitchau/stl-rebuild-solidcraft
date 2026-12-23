@@ -7,7 +7,7 @@
 use super::same_axis;
 use crate::evaluate::{rotate, to_loop};
 use crate::geom::{self, V3};
-use crate::program::{Curve, Feature, Op, Operation, Pattern, Plane, Program, Size, Sketch, words};
+use crate::program::{Feature, Op, Operation, Pattern, Plane, Program, Size, Sketch, words};
 use std::collections::HashMap;
 
 /// How far apart, in degrees, a groove's end and its lug's may be drawn and still be one end: more
@@ -167,7 +167,7 @@ pub(super) fn past_open_ends(program: &mut Program, material: &dyn Fn(V3) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::program::{Axis, Copies};
+    use crate::program::{Axis, Copies, Curve};
 
     const Z: V3 = [0.0, 0.0, 1.0];
 
