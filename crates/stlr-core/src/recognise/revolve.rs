@@ -705,19 +705,15 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
             let h = geom::dot(w, d);
             [geom::norm(geom::sub(w, geom::scale(d, h))), h]
         };
-        let mut runs = Vec::new();
-        let mut ok = true;
-        for e in &outer.edges {
-            let Some(trace) = (e.other != u32::MAX).then(|| rh_trace(part, e.other, o, d)).flatten() else {
-                ok = false;
-                break;
-            };
-            runs.push(Run { trace, points: e.points.iter().map(|p| rh(*p)).collect(), own: !e.restored, push: 0.0 });
-        }
-        if !ok {
-            continue;
-        }
-        let Some(profile) = trace_loop(&runs, tol, (0.25 * part.size).max(10.0 * tol)) else { continue };
+        let traced = |edges: &mut dyn Iterator<Item = (u32, &[V3], bool)>| -> Option<Loop> {
+            let runs: Option<Vec<Run>> = edges.map(|(other, points, own)| Some(Run { trace: (other != u32::MAX).then(|| rh_trace(part, other, o, d)).flatten()?, points: points.iter().map(|p| rh(*p)).collect(), own, push: 0.0 })).collect();
+            trace_loop(&runs?, tol, (0.25 * part.size).max(10.0 * tol))
+        };
+        // Else its outline as the mesh has it: a blend's cone can carry on over the lug as its slope
+        // (a chamfer round a bore, lugs under it), and the sharp outline lacks that run (decision
+        // 9-p15.1).
+        let as_meshed = || part.model.loops.get(sides[0] as usize)?.iter().find(|l| l.outer).and_then(|l| traced(&mut l.edges.iter().map(|e| (e.other, e.points.as_slice(), true))));
+        let Some(profile) = traced(&mut outer.edges.iter().map(|e| (e.other, e.points.as_slice(), !e.restored))).or_else(as_meshed) else { continue };
         // Adds when the part has material just inside the span, at a point of the profile; cuts
         // when that is empty (a slot's or a window's walls).
         let Some(q) = profile.region_point(&[]) else { continue };
@@ -1161,6 +1157,46 @@ mod corner_tests {
         assert!(crate::turn_faces::half_profile_and_alternatives(part.mesh, part.model, [0.0; 3], [0.0, 0.0, 1.0], part.tol).is_err());
         let lugs = revolves(&part).into_iter().filter(|c| matches!(&c.shape, Shape::Revolve(r) if r.adds && r.angle.is_some_and(|a| (a - 30.0).abs() < 0.1))).count();
         assert_eq!(lugs, 3);
+    }
+
+    /// A tube, 35 to 40 and 40 high, its bore chamfered by 2.5 at the top. Three lugs in the bore, 20
+    /// degrees wide, slope back to it above along the chamfer's own cone.
+    fn lugs_under_a_chamfer() -> crate::mesh::Mesh {
+        const N: usize = 144;
+        let at = |j: usize, q: [f64; 2]| {
+            let t = std::f64::consts::TAU * (j % N) as f64 / N as f64;
+            [q[0] * t.cos(), q[0] * t.sin(), q[1]]
+        };
+        let ring = [[35.0, 0.0], [40.0, 0.0], [40.0, 40.0], [37.5, 40.0], [35.0, 37.5]];
+        let (bore, lug) = ([[35.0, 37.5], [35.0, 30.0], [35.0, 0.0]], [[35.0, 37.5], [32.5, 35.0], [32.5, 32.5], [35.0, 30.0], [35.0, 0.0]]);
+        let mut soup = Soup::default();
+        for j in 0..N {
+            for way in [&ring[..], if j % 48 < 8 { &lug[..] } else { &bore[..] }] {
+                for w in way.windows(2) {
+                    let (p, q, r, s) = (at(j, w[0]), at(j + 1, w[0]), at(j + 1, w[1]), at(j, w[1]));
+                    soup.triangles.extend([[p, q, r], [p, r, s]]);
+                }
+            }
+        }
+        for j in [0, 48, 96] {
+            let side = |k: usize| [[32.5, 32.5], [35.0, 30.0], [35.0, 37.5], [32.5, 35.0]].map(|q| at(k, q));
+            let ([a, b, c, d], [e, f, g, h]) = (side(j), side(j + 8));
+            soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_lug_that_slopes_back_along_a_chamfers_cone_is_proposed() {
+        let mesh = lugs_under_a_chamfer();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let t = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX).tree(Some(crate::assemble::search::WORK), "Tube", &[]).0;
+        assert!(t.gaps.is_empty(), "{:?}", t.gaps);
+        let turned: Vec<bool> = t.program.features.iter().filter_map(|f| if let crate::program::Op::Revolve { angle, .. } = &f.op { Some(angle.is_some()) } else { None }).collect();
+        assert_eq!(turned.iter().filter(|&&part_way| part_way).count(), 1, "{:?}", t.program.features);
+        // The mouth is chamfered before the lugs go on: they reach to the chamfer's very edge
+        // (decision 9-p15.2).
+        assert_eq!(t.kinds.iter().map(|k| k.1).nth(1), Some("chamfer"), "{:?}", t.kinds);
     }
 
     #[test]

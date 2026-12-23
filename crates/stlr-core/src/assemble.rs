@@ -1864,12 +1864,34 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         Shape::Prism(p) => all[i].kind == Kind::Boss && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
         _ => false,
     };
+    // And blends wholly on the base's own faces that a piece added later touches: the base was
+    // finished before the piece went on it (decision 9-p15.2).
+    let added = |i: usize| match &all[i].shape {
+        Shape::Prism(p) => p.adds,
+        Shape::Revolve(r) => r.adds,
+        Shape::Loft(l) => l.adds,
+        _ => all[i].kind == Kind::Sweep,
+    };
+    let of_base = |s: u32| order.first().is_some_and(|&i| all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s));
+    let built_on = |m: &[usize]| {
+        let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
+        let touches = |i: usize| all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| beside.contains(&f) && !of_base(f));
+        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| added(i) && touches(i))
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
         let before = order.split_last().map_or(&[][..], |x| x.1);
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
-        if shell_outer.is_empty() && split() { whole() } else { None }
+        if !shell_outer.is_empty() {
+            None
+        } else if built_on(m) {
+            order.first().copied()
+        } else if split() {
+            whole()
+        } else {
+            None
+        }
     };
     let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else { split_rim(m).map_or(Stage::Last, Stage::After) };
     let groups: Vec<(Stage, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (stage(&m), k, m)).collect();
@@ -4613,5 +4635,34 @@ mod tests {
         let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, _| n.to_string());
         assert!(pattern.is_none());
         assert_eq!(seed.len(), 3);
+    }
+
+    #[test]
+    fn a_blocks_chamfer_comes_before_the_rib_that_meets_it() {
+        // 40 x 30 x 20, its top front edge chamfered by 3, and a rib 10 wide on its front whose top
+        // meets the chamfer (decision 9-p15.2).
+        let block = [[30.0, 0.0], [30.0, 20.0], [3.0, 20.0], [0.0, 17.0], [0.0, 5.0], [0.0, 0.0]];
+        let ribbed = [[30.0, 0.0], [30.0, 20.0], [3.0, 20.0], [0.0, 17.0], [-5.0, 17.0], [-5.0, 5.0], [0.0, 5.0], [0.0, 0.0]];
+        let mut soup = crate::stl::Soup::default();
+        for (x0, x1, ring) in [(0.0, 15.0, &block[..]), (15.0, 25.0, &ribbed[..]), (25.0, 40.0, &block[..])] {
+            for (i, a) in ring.iter().enumerate() {
+                let b = ring[(i + 1) % ring.len()];
+                let at = |x: f64, q: [f64; 2]| [x, q[0], q[1]];
+                soup.triangles.extend([[at(x0, *a), at(x1, b), at(x1, *a)], [at(x0, *a), at(x0, b), at(x1, b)]]);
+            }
+        }
+        let rib = [[-5.0, 5.0], [0.0, 5.0], [0.0, 17.0], [-5.0, 17.0]];
+        for (low, high, ring) in [(0.0, 40.0, &block[..]), (15.0, 25.0, &rib[..])] {
+            for w in ring[1..].windows(2) {
+                let tri = |x: f64| [ring[0], w[0], w[1]].map(|q| [x, q[0], q[1]]);
+                let [a, b, c] = tri(low);
+                soup.triangles.extend([tri(high), [a, c, b]]);
+            }
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let t = Reading::new(&mesh, 0.05, u64::MAX).tree(Some(search::WORK), "Block", &[]).0;
+        assert!(t.gaps.is_empty(), "{:?}", t.gaps);
+        assert_eq!(t.kinds.iter().map(|k| k.1).nth(1), Some("chamfer"), "{:?}", t.kinds);
     }
 }
