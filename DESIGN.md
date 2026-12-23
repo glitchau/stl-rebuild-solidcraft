@@ -250,7 +250,7 @@ Each change is kept only if the test still passes:
 ### 4.9 Asking the person (decision 220)
 
 **When.** The plugin asks only when all of these hold:
-1. two or more complete trees each pass the two-sided test, or tie on it;
+1. two or more complete trees each pass the two-sided test (a part not wholly rebuilt never asks, decision 8-p1.2);
 2. the designer-likeness score and the conventions can't separate them;
 3. they differ in what a person would see when editing: the base feature (its kind, axis or profile), which features there are, or what is a pattern, shell or mirror. Sketch planes, dimensions and names never ask; conventions settle them;
 4. a person ran it in the app. Scripts, MCP calls and the golden runner never wait.
