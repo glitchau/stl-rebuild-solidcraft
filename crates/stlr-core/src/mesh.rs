@@ -120,6 +120,23 @@ impl Mesh {
         Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }
     }
 
+    /// One of [`Mesh::bodies`] as a mesh of its own, with only its vertices.
+    pub fn body(&self, body: &Body) -> Mesh {
+        let mut place = vec![u32::MAX; self.vertices.len()];
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::with_capacity(body.triangles.len());
+        for t in body.triangles.iter().filter_map(|&t| self.triangles.get(t as usize)) {
+            triangles.push(t.map(|v| {
+                if place[v as usize] == u32::MAX {
+                    place[v as usize] = vertices.len() as u32;
+                    vertices.push(self.vertices[v as usize]);
+                }
+                place[v as usize]
+            }));
+        }
+        Mesh { vertices, triangles, weld: self.weld, ..Mesh::default() }
+    }
+
     /// The mesh of only the given triangles (in that order), on the same vertices: an open piece
     /// of this one, for analysing a region (the plugin's blend builder fits faces only near the
     /// edges that need them).
@@ -363,6 +380,9 @@ pub(crate) mod tests {
         assert_eq!(what(&two), [(936, 1, 24), (125, 0, 12)]);
         assert_eq!(two.bodies()[0].bbox_min, [20.0; 3]);
         assert_eq!(two.bodies()[1].triangles, (12..24).collect::<Vec<u32>>());
+        // Each on its own: closed, with only its own vertices.
+        let own: Vec<_> = two.bodies().iter().map(|b| two.body(b).stats()).map(|s| (s.closed(), s.vertices, s.volume.round() as i64, s.bbox_min)).collect();
+        assert_eq!(own, [(true, 16, 936, [20.0; 3]), (true, 8, 125, [0.0; 3])]);
         // A ball in a cage: a body inside the hollow, with a hollow of its own.
         assert_eq!(what(&boxes(&[(0.0, 10.0, false), (1.0, 8.0, true), (3.0, 4.0, false), (4.0, 2.0, true)])), [(488, 1, 24), (56, 1, 24)]);
         // Two that touch at one corner stay two; one facing inwards on its own is a body.
