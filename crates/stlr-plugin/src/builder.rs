@@ -493,14 +493,15 @@ impl Sizes {
         Ok(json!(out))
     }
 
-    /// A size's value without adding anything: a number, or one parameter's (its own, or one
-    /// added before).
+    /// A size's value without adding anything: a number, or an expression of its own parameters
+    /// and those added before.
     fn value(&self, params: &Params, size: &Size) -> Option<f64> {
         match size {
             Size::Number(v) => Some(*v),
             Size::Expr(e) => {
-                let e = e.trim();
-                self.declared.iter().find(|p| p.name == e).map(|p| p.value).or_else(|| params.0.iter().find(|(n, _)| n == e).map(|(_, v)| *v))
+                // Its own go in last: they stand before one of that name added earlier.
+                let known = params.0.iter().map(|(n, v)| (n.as_str(), *v)).chain(self.declared.iter().map(|p| (p.name.as_str(), p.value)));
+                stlr_core::evaluate::expression(e, &known.collect()).ok()
             }
         }
     }
@@ -1354,6 +1355,20 @@ mod tests {
         assert!(!is_a_piece(&drawn[1], &drawn, [3.0, 2.0]));
         // Nothing drawn there: nothing to compare with.
         assert!(!is_a_piece(&drawn[1], &drawn, [20.0, 2.0]));
+    }
+
+    #[test]
+    fn a_plane_moved_by_an_expression_has_a_place() {
+        let wall = |name: &str, value: f64| Parameter { name: name.into(), value, role: String::new(), comment: String::new(), unit: Unit::Mm };
+        let mut params = Params::new("Part", 0.01);
+        params.0.push(("d".into(), 10.0));
+        params.0.push(("t".into(), 3.0));
+        // The feature's own `d`, and `t` from an earlier one.
+        let sizes = Sizes { declared: vec![wall("d", 64.0)], added: Vec::new() };
+        let plane = |by: &str| Plane::World { world: WorldPlane::YZ, offset: by.into() };
+        assert_eq!(frame(&params, &sizes, &plane("d / 2 - t - 1")).map(|f| f.0), Ok([28.0, 0.0, 0.0]));
+        assert_eq!(frame(&params, &sizes, &plane("-(d / 2)")).map(|f| f.0), Ok([-32.0, 0.0, 0.0]));
+        assert!(frame(&params, &sizes, &plane("other / 2")).is_err());
     }
 
     #[test]
