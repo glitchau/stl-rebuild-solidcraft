@@ -176,14 +176,14 @@ thread_local! {
 }
 
 /// The tree chosen for `mesh`, read once per run.
-fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) -> Read {
+fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str, work: u64) -> Read {
     let key = (rebuild::mesh_key(mesh), tolerance.to_bits(), body_name.to_string());
     if let Some((_, kept)) = READ.with(|c| c.borrow_mut().take()).filter(|(k, _)| *k == key) {
         return kept;
     }
     let reading = assemble::Reading::new(mesh, tolerance, FACE_WORK);
-    let (tree, searched) = reading.tree(Some(SEARCH_WORK), body_name, &[]);
-    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None, tie: None }
+    let (tree, searched) = reading.tree(Some(work), body_name, &[]);
+    Read { reading, tree: std::rc::Rc::new(tree), work: work.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None, tie: None }
 }
 
 /// Keeps `read` for the run's next build of the same mesh.
@@ -235,8 +235,14 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let file = match source {
         Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
         Source::Body(name) => name.clone(),
+        Source::Part(_) => String::new(),
     };
     let mut settings = Settings::from(params, &file)?;
+    let mut work = SEARCH_WORK;
+    if let Source::Part(part) = source {
+        settings.body_name = part.name.clone();
+        work = part.work;
+    }
     if let Source::Body(name) = source {
         if params.get("name").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
             settings.body_name = name.clone();
@@ -247,6 +253,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let mut mesh = match source {
         Source::File => entries::load(params)?.0,
         Source::Body(name) => entries::load_body(name)?,
+        Source::Part(part) => part.mesh.clone(),
     };
     outward(&mut mesh);
     let stats = mesh.stats();
@@ -260,11 +267,16 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         return Err(PluginError::Unsupported(why));
     }
     let tolerance = settings.tolerance;
+    let found = mesh.bodies();
+    let bodies = entries::bodies_json(&found);
+    if found.len() > 1 && given.is_none() {
+        return each_body(params, source, &file, &settings, &mesh, &found);
+    }
     host::progress(0.05, "Finding the faces and the features");
-    let mut read = read_once(&mesh, tolerance, &settings.body_name);
+    let mut read = read_once(&mesh, tolerance, &settings.body_name, work);
     // Two designs that fit as well (decision 8-p2.1): the one asked for, else the plugin's own.
     let asked = chosen_option(params)?;
-    if given.is_none() && read.tie.is_none() {
+    if given.is_none() && read.tie.is_none() && !matches!(source, Source::Part(_)) {
         read.tie = Some(read.reading.near_tie(&read.tree, &settings.body_name).map(|other| [read.tree.clone(), std::rc::Rc::new(other)]));
     }
     let tie = read.tie.clone().flatten().filter(|_| given.is_none());
@@ -275,8 +287,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         read.tree = designs[k].clone();
     }
     let mut tree = read.tree.clone();
-    let (bodies, several) = entries::bodies(&mesh);
-    let mut notes: Vec<String> = several.into_iter().collect();
+    let mut notes: Vec<String> = Vec::new();
     if !read.reading.model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
     }
@@ -286,23 +297,16 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
 
     // With a question, what the design holds before the run, so that `choose` can take it back.
     let held = tie.as_ref().map(|_| choices::held()).transpose()?;
-
-    // The STL in the design, hidden, as the reference.
-    let reference = match source {
-        Source::Body(name) => name.clone(),
-        Source::File => {
-            host::progress(0.1, "Inserting the STL as the reference mesh");
-            let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
-            let inserted = host::run(
-                "file.insert_mesh",
-                &json!({"path": rebuild::insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
-            )?;
-            inserted["created_bodies"][0].as_str().ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?.to_string()
+    let own_names = |program: &mut Program| {
+        if let Source::Part(part) = source {
+            program.of_body(part.place);
         }
     };
-    let reference_name = format!("{} (STL)", settings.body_name);
-    let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
-    let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
+    own_names(&mut program);
+
+    // The STL in the design, hidden, as the reference.
+    host::progress(0.1, "Inserting the STL as the reference mesh");
+    let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name)?;
 
     // The features, one by one.
     host::progress(0.2, "Building the feature tree");
@@ -326,6 +330,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             read.work = read.work.saturating_sub(used);
             let mut other = next.program.clone();
             other.body_name = settings.body_name.clone();
+            own_names(&mut other);
             features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
             back = true;
             let again = checkpoint()?;
@@ -573,8 +578,52 @@ fn given_is_none(built: &Program, proposed: &Program) -> bool {
     built.features == proposed.features
 }
 
+/// The most bodies of one STL that get a tree: SolidCraft gives a run 30 seconds of its own time.
+const MAX_TREES: usize = 10;
+
+/// An STL of several bodies (issue #128): a tree for each, the largest first, in one design. They
+/// share the search's work, and what one leaves goes to the next.
+fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, mesh: &Mesh, found: &[stlr_core::mesh::Body]) -> Result<Value, PluginError> {
+    if chosen_option(params)?.is_some() {
+        return Err(host::invalid("choices", format!("this STL holds {} separate bodies, and each is built its own way: there is no option to choose", found.len())));
+    }
+    let count = found.len().min(MAX_TREES);
+    let reference = rebuild::reference_mesh(params, source, file, &settings.body_name)?;
+    let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK);
+    for (k, body) in found.iter().take(count).enumerate() {
+        let work = left / (count - k) as u64;
+        let part = rebuild::Part { place: k + 1, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, k + 1), reference: reference.clone(), work };
+        let mut tree = run(params, &Source::Part(part), None)?;
+        // What its search did not use.
+        left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
+        tree["off_percent"] = json!(r2(100.0 * rebuild::off_share(&tree)));
+        trees.push(tree);
+    }
+    let off = trees.iter().filter(|t| t["verdict"].as_str() != Some("within tolerance")).count();
+    let mut notes = vec![format!("the STL holds {} separate bodies: each has a tree of its own, in `trees`, largest first", found.len())];
+    if off > 0 {
+        notes.push(format!("{off} of the {count} trees are outside the tolerance: see each one's `check` and `gaps`"));
+    }
+    if found.len() > count {
+        notes.push(format!("the {} smallest bodies were not built: a run builds at most {MAX_TREES}. Give them as an STL of their own", found.len() - count));
+    }
+    let reply = json!({
+        "mode": "designer", "route": "designer",
+        "bodies": entries::bodies_json(found),
+        "reference": trees[0]["reference"],
+        "verdict": if off == 0 && found.len() == count { "within tolerance" } else { "outside tolerance" },
+        "notes": notes,
+        "trees": trees,
+    });
+    save(&reply, source, file, settings.tolerance, Value::Null)?;
+    Ok(reply)
+}
+
 /// Kept in the design, so the run can be read back and built again.
 fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value) -> Result<(), PluginError> {
+    if matches!(source, Source::Part(_)) {
+        return Ok(()); // Its run keeps every body's Program.
+    }
     let mut saved = json!({
         "program": reply["program"].clone(),
         "file": if matches!(source, Source::File) { json!(file) } else { Value::Null },
@@ -586,6 +635,9 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value
     if !asked.is_null() {
         saved["choices"] = reply["choices"].clone();
         saved["asked"] = asked;
+    }
+    if let Some(trees) = reply["trees"].as_array() {
+        saved["programs"] = trees.iter().map(|t| t["program"].clone()).collect();
     }
     host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
     Ok(())

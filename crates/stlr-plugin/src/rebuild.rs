@@ -104,7 +104,7 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
 /// on the wrong side, the volume the two don't share over the STL's (an uncut slot shows only
 /// in these two; decisions 216 and 221), and the rebuild's area beyond tolerance (a sheet of no
 /// thickness shows only there; decision 13-p2.1).
-fn off_share(reply: &Value) -> f64 {
+pub fn off_share(reply: &Value) -> f64 {
     let check = &reply["check"];
     let stl_side = check["beyond_area"]["share"].as_f64().unwrap_or(1.0);
     let surface = check["both_ways"]["surface_off_share"].as_f64().unwrap_or(0.0);
@@ -119,6 +119,11 @@ fn off_share(reply: &Value) -> f64 {
 fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
     let start = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
     let designer = crate::designer::rebuild(params, source)?;
+    if designer["trees"].is_array() {
+        // Several bodies, each with its own tree: the routes can't read one of them.
+        features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
+        return Ok(designer);
+    }
     let d = off_share(&designer);
     if designer["verdict"].as_str() == Some("within tolerance") {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
@@ -131,13 +136,7 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let r = routes.as_ref().map_or(1.0, off_share);
     match routes {
         Ok(mut reply) if r < d - 0.001 => {
-            // The STL's bodies, and the note when there are several, as the designer reply had them.
             reply["bodies"] = designer["bodies"].clone();
-            if designer["bodies"]["count"].as_u64() > Some(1)
-                && let (Some(notes), Some(first)) = (reply["notes"].as_array_mut(), designer["notes"].get(0))
-            {
-                notes.insert(0, first.clone());
-            }
             features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
             Ok(with_route(reply, "routes", d, Some(r)))
         }
@@ -170,6 +169,42 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
 pub enum Source {
     File,
     Body(String),
+    /// One of the STL's several bodies (issue #128), only for the designer tree.
+    Part(Part),
+}
+
+/// One body of an STL that holds several.
+pub struct Part {
+    /// Its place among them, from 1: in its features' and parameters' names.
+    pub place: usize,
+    pub mesh: Mesh,
+    /// What the rebuilt body is called.
+    pub name: String,
+    /// The whole STL's mesh body in the design.
+    pub reference: String,
+    /// Its share of the search's work.
+    pub work: u64,
+}
+
+/// Why the routes don't build one body of several: they work from SolidCraft's sections of the
+/// whole reference mesh (decision 128-p2.1).
+const ONE_BODY: &str = "the routes read the whole STL, not one of its bodies";
+
+/// The STL in the design as the reference: the mesh body it is already, or the file inserted.
+pub fn reference_mesh(params: &Value, source: &Source, file: &str, body_name: &str) -> Result<String, PluginError> {
+    let reference = match source {
+        Source::Part(part) => return Ok(part.reference.clone()),
+        Source::Body(name) => name.clone(),
+        Source::File => {
+            let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
+            let inserted = host::run("file.insert_mesh", &json!({"path": insert_path(file, entries::folder(params)), "units": units, "name": format!("Reference: {body_name}")}))?;
+            inserted["created_bodies"][0].as_str().ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?.to_string()
+        }
+    };
+    // The mesh body is named after the file, which is the rebuilt body's default name too.
+    let name = format!("{body_name} (STL)");
+    let renamed = host::run("body.rename", &json!({"body": reference, "name": name}))?;
+    Ok(renamed["name"].as_str().map_or(name, str::to_string))
 }
 
 /// The `rebuild_mesh` entry: rebuilds the mesh body picked (or the design's only one), with the
@@ -208,6 +243,7 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
     let file = match source {
         Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
         Source::Body(name) => name.clone(),
+        Source::Part(_) => return Err(PluginError::Unsupported(ONE_BODY.to_string())),
     };
     let mut settings = Settings::from(params, &file)?;
     if let Source::Body(name) = source {
@@ -643,6 +679,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     let mesh = match source {
         Source::File => entries::load(params)?.0,
         Source::Body(name) => entries::load_body(name)?,
+        Source::Part(_) => return Err(PluginError::Unsupported(ONE_BODY.to_string())),
     };
     let stats = mesh.stats();
     if !stats.closed() {
@@ -678,25 +715,8 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
         )));
     }
 
-    let reference = match source {
-        Source::Body(name) => name.clone(),
-        Source::File => {
-            host::progress(0.05, "Inserting the STL as the reference mesh");
-            let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
-            let inserted = host::run(
-                "file.insert_mesh",
-                &json!({"path": insert_path(&file, entries::folder(params)), "units": units, "name": format!("Reference: {}", settings.body_name)}),
-            )?;
-            inserted["created_bodies"][0]
-                .as_str()
-                .ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?
-                .to_string()
-        }
-    };
-    // The mesh body is named after the file, which is the rebuilt body's default name too.
-    let reference_name = format!("{} (STL)", settings.body_name);
-    let renamed = host::run("body.rename", &json!({"body": reference, "name": reference_name}))?;
-    let reference = renamed["name"].as_str().map_or(reference_name, str::to_string);
+    host::progress(0.05, "Inserting the STL as the reference mesh");
+    let reference = reference_mesh(params, source, &file, &settings.body_name)?;
 
     let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true, keep_arcs: NO_ARCS };
     // The recipe that repeats this run: the route and direction actually used.

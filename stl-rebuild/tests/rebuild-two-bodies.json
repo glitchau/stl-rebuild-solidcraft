@@ -1,0 +1,73 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "two-bodies.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer",
+        "bodies": {
+          "count": 2
+        },
+        "trees": [
+          {
+            "verdict": "within tolerance",
+            "body": "two-bodies 1",
+            "off_percent": 0.0,
+            "check": {
+              "volume_mm3": {
+                "rebuilt": 5200.0
+              }
+            }
+          },
+          {
+            "verdict": "within tolerance",
+            "body": "two-bodies 2",
+            "off_percent": 0.0,
+            "features": [
+              {
+                "feature": "Base (2)",
+                "kind": "extrude"
+              }
+            ],
+            "parameters": [
+              {
+                "name": "body_2_base_length",
+                "value": 10.0
+              },
+              {
+                "name": "body_2_base_width",
+                "value": 10.0
+              },
+              {
+                "name": "body_2_base_height",
+                "value": 10.0
+              }
+            ],
+            "check": {
+              "volume_mm3": {
+                "rebuilt": 1000.0
+              }
+            }
+          }
+        ]
+      }
+    },
+    "tolerance": 0.05
+  }
+}

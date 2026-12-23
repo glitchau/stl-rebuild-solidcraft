@@ -748,6 +748,39 @@ impl Program {
         Program { schema: SCHEMA.to_string(), units: mm(), body_name: body_name.to_string(), parameters: Vec::new(), features: Vec::new(), leftovers: Vec::new() }
     }
 
+    /// The names of the tree of body `k`, where a design gets one tree for each of several bodies:
+    /// every parameter is `body_k_...`, and every feature and sketch ends in ` (k)`. The ids stay.
+    pub fn of_body(&mut self, k: usize) {
+        let new = |name: &str| format!("body_{k}_{name}");
+        let known: Vec<String> = self.parameters.iter().map(|p| p.name.clone()).collect();
+        for p in &mut self.parameters {
+            p.name = new(&p.name);
+        }
+        for f in &mut self.features {
+            f.name = Some(format!("{} ({k})", f.name.as_deref().unwrap_or(&f.id)));
+            for size in f.sizes_mut() {
+                if let Size::Expr(e) = size {
+                    // The new names hold none of the old ones as a word, so the order is free.
+                    for name in &known {
+                        *e = rename(e, name, &new(name));
+                    }
+                }
+            }
+            let sketches: Vec<&mut Sketch> = match &mut f.op {
+                Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => vec![sketch],
+                Op::Loft(l) => l.sections.iter_mut().collect(),
+                Op::Sweep(s) => vec![&mut s.sketch],
+                _ => Vec::new(),
+            };
+            for s in sketches {
+                s.name = s.name.as_ref().map(|name| format!("{name} ({k})"));
+                for d in s.dimensions.iter_mut().filter(|d| known.contains(&d.name)) {
+                    d.name = new(&d.name);
+                }
+            }
+        }
+    }
+
     pub fn from_json(text: &str) -> Result<Program, String> {
         serde_json::from_str(text).map_err(|e| e.to_string())
     }
@@ -1156,6 +1189,19 @@ mod tests {
         assert_eq!(p.features[2].confidence, 0.9);
         let again = Program::from_json(&p.to_json()).expect("its own JSON parses");
         assert_eq!(again, p);
+    }
+
+    #[test]
+    fn a_bodys_tree_has_names_of_its_own() {
+        let mut p = Program::from_json(&E14.replace(r#""sketch": {"#, r#""sketch": {"name": "Base sketch", "#)).expect("parses");
+        p.of_body(2);
+        assert_eq!(p.check(), Ok(()));
+        assert!(p.parameters.iter().all(|x| x.name.starts_with("body_2_")));
+        assert_eq!((p.features[0].id.as_str(), p.features[0].name.as_deref(), p.features[1].name.as_deref()), ("f1", Some("Base (2)"), Some("f2 (2)")));
+        let Op::Extrude { sketch, extent, .. } = &p.features[0].op else { panic!("an extrude") };
+        assert_eq!(sketch.name.as_deref(), Some("Base sketch (2)"));
+        assert_eq!((sketch.dimensions[0].name.as_str(), &extent.distance), ("body_2_plate_length", &Some("body_2_plate_height".into())));
+        assert!(matches!(&p.features[2].op, Op::Hole(Hole { pattern: Some(Pattern::Grid { spacing1: Size::Expr(e), .. }), .. }) if e == "body_2_plate_length - 20"));
     }
 
     #[test]
