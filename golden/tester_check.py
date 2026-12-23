@@ -46,6 +46,9 @@ def check(part):
         return None
     with open(os.path.join(out, f"{part}.json"), encoding="utf-8") as f:
         reply = json.load(f)
+    if reply.get("trees"):
+        print(f"{part}: left out, it has several bodies", flush=True)
+        return None
     if not reply.get("program") or not reply.get("body"):
         return None
     with tempfile.TemporaryDirectory() as d:
