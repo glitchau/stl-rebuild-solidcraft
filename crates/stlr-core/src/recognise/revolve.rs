@@ -308,11 +308,15 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
         }
         for g in (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g)) {
             let Some(side) = part.cap_side(g, d) else { continue };
-            // Something stands on it round the axis: a concave run of its boundary.
-            if !part.sharp.neighbours(g).iter().any(|(_, k)| *k == crate::faces::EdgeKind::Concave) {
+            // Something stands on it round the axis: a concave run of its boundary. Or it is the
+            // end of a piece behind it that carries on a swept tube (decision 9-p8e.1): a spigot
+            // whose bore is narrower than the tube's shows a ring of its end inside the tube.
+            let tube = carries_on(part, g, o, d);
+            let behind = tube.is_some();
+            if !behind && !part.sharp.neighbours(g).iter().any(|(_, k)| *k == crate::faces::EdgeKind::Concave) {
                 continue;
             }
-            let up = geom::scale(d, side);
+            let up = geom::scale(d, if behind { -side } else { side });
             let root = part.level(g, up) - geom::dot(o, up);
             let half = match crate::turn_faces::standing_profile(part.mesh, part.model, o, up, part.tol, root) {
                 Ok(h) => h,
@@ -330,14 +334,20 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
                 continue;
             }
             // Solid where it has a straight bore: the hole through it is a feature of its own.
-            let half = solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]);
+            // A piece that carries on a tube is drawn with its bore, as the tube is.
+            let half = if behind { half } else { solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]) };
             let Some(mut c) = revolve_of(part, o, up, &half) else { continue };
-            // The face it stands on is another's.
-            c.faces.retain(|&f| f != g);
+            // The face it stands on is another's. A piece that carries on a tube stands on no face:
+            // the ring is its own end, and it needs the tube.
+            if !behind {
+                c.faces.retain(|&f| f != g);
+            } else if !c.faces.contains(&g) {
+                c.faces.push(g);
+            }
             if c.faces.is_empty() || out.iter().any(|x| x.faces == c.faces) {
                 continue;
             }
-            c.needs = vec![g];
+            c.needs = vec![tube.unwrap_or(g)];
             if let Shape::Revolve(r) = &mut c.shape {
                 r.branch = true;
             }
@@ -345,6 +355,19 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// The bend whose end is flat face `g`, a ring square to the axis through `o` along `d`: the torus a
+/// run of its boundary is on, whose tube the axis leaves there.
+fn carries_on(part: &Part, g: u32, o: V3, d: V3) -> Option<u32> {
+    part.sharp.neighbours(g).iter().map(|(t, _)| *t).find(|t| match part.surface(*t) {
+        Some(Surface::Torus { centre, axis, major, .. }) => {
+            // The tube's middle where the axis meets the torus's plane, square to the torus's axis.
+            let w = geom::sub(geom::add(o, geom::scale(d, geom::dot(geom::sub(*centre, o), d))), *centre);
+            geom::dot(*axis, d).abs() <= super::WALL_SIN && (geom::norm(w) - major).abs() <= part.tol
+        }
+        _ => false,
+    })
 }
 
 /// A tube branch's profile made solid: its bore (a wall at the smaller radius at the root) taken

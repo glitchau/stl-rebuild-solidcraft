@@ -391,7 +391,10 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
-            if let Some(p) = t.curve.on_axis(near).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
+            // A cone whose faces run down to the root ends there, not at its tip on the axis (a
+            // spigot that flares to its tube, decision 9-p8e.2).
+            let foot = root.filter(|h| (t.lo[1] - h).abs() <= close && near[1] - h > close).and_then(|h| t.curve.at_height(h));
+            if let Some(p) = foot.or_else(|| t.curve.on_axis(near)).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
                 ids.push(nodes.len());
                 nodes.push(p);
             }
@@ -783,6 +786,26 @@ mod tests {
         // Both walls run down to the root, and a line joins them across it.
         assert!((lp.area() - 2.0 * 17.0).abs() < 1e-6, "{}", lp.area());
         assert!(lp.segs.iter().any(|s| (s.start()[1] + 5.0).abs() < 1e-9 && (s.end()[1] + 5.0).abs() < 1e-9), "{lp:?}");
+    }
+
+    #[test]
+    fn a_cone_that_runs_down_to_the_root_ends_there() {
+        // A spigot with a bore of radius 3, 5 outside, flaring to 7 where it meets its tube at 0.
+        let rh = [[7.0, 0.0], [5.0, 2.0], [5.0, 12.0], [3.0, 12.0], [3.0, 0.0]];
+        let at = |p: [f64; 2], i: usize| {
+            let t = std::f64::consts::TAU * (i % 48) as f64 / 48.0;
+            [p[0] * t.cos(), p[0] * t.sin(), p[1]]
+        };
+        let mut soup = Soup::default();
+        for (w, i) in rh.windows(2).flat_map(|w| (0..48).map(move |i| (w, i))) {
+            soup.triangles.extend([[at(w[0], i), at(w[0], i + 1), at(w[1], i + 1)], [at(w[0], i), at(w[1], i + 1), at(w[1], i)]]);
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let model = crate::faces::faces(&mesh);
+        let loops = standing_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01, 0.0).expect("a profile");
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].segs.len(), 5, "{loops:?}");
+        assert!((loops[0].area() - 26.0).abs() < 1e-4, "{}", loops[0].area());
     }
 
     #[test]

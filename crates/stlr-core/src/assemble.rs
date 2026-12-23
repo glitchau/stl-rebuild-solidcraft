@@ -3375,7 +3375,14 @@ mod tests {
     /// A tube (radii 27.5 and 30) bent a quarter turn about the line through [60, 0, 0] along Z,
     /// from the XY plane's side of it, with flat ends: an elbow's bend alone.
     fn bent_tube() -> crate::mesh::Mesh {
-        let (nb, nt) = (24, 48);
+        elbow(false, 1)
+    }
+
+    /// [`bent_tube`], with a `spigot` on its end at y 0: 27.3 outside and 24.8 inside, down to
+    /// y -16.7, flaring at 45 degrees to the tube's 30.
+    /// `fine` times as many facets each way as a coarse STL has.
+    fn elbow(spigot: bool, fine: usize) -> crate::mesh::Mesh {
+        let (nb, nt) = (24 * fine, 48 * fine);
         let at = |r: f64, i: usize, j: usize| {
             // `i` along the bend (0 to a quarter turn), `j` round the tube.
             let a = std::f64::consts::FRAC_PI_2 * i as f64 / nb as f64;
@@ -3405,11 +3412,23 @@ mod tests {
             }
         }
         // The ends face back along the bend at its start and on along it at its end.
-        for (i, out) in [(0, [0.0, -1.0, 0.0]), (nb, [1.0, 0.0, 0.0])] {
+        for (i, out) in [(0, [0.0, -1.0, 0.0]), (nb, [1.0, 0.0, 0.0])].into_iter().skip(usize::from(spigot)) {
             for j in 0..nt {
                 let k = (j + 1) % nt;
                 push([at(27.5, i, j), at(30.0, i, j), at(30.0, i, k)], out);
                 push([at(27.5, i, j), at(30.0, i, k), at(27.5, i, k)], out);
+            }
+        }
+        // The spigot, by (radius, y), each strip with the way it faces: out from the axis, along y.
+        let rings = [(30.0, 0.0), (27.3, -2.7), (27.3, -16.7), (24.8, -16.7), (24.8, 0.0), (27.5, 0.0)];
+        let faces = [(1.0, -1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0), (0.0, 1.0)];
+        for (w, (f, y)) in rings.windows(2).zip(faces).filter(|_| spigot) {
+            for j in 0..nt {
+                let ring = |(r, y): (f64, f64), j: usize| geom::add(at(r, 0, j % nt), [0.0, y, 0.0]);
+                let round = ring((1.0, 0.0), j);
+                let out = [f * round[0], y, f * round[2]];
+                push([ring(w[0], j), ring(w[1], j), ring(w[1], j + 1)], out);
+                push([ring(w[0], j), ring(w[1], j + 1), ring(w[0], j + 1)], out);
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
@@ -4213,6 +4232,24 @@ mod tests {
             soup.triangles.push([at(j, side[0]), at(j, side[k + 1]), at(j, side[k])]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_spigot_on_a_bends_end_is_a_turned_piece_that_carries_on() {
+        let mesh = elbow(true, 1);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Elbow");
+        let spigot = cands.iter().find_map(|c| if let Shape::Revolve(r) = &c.shape { (r.branch && r.angle.is_none()).then_some(r) } else { None }).expect("a spigot");
+        // Its own section, ending where the bend starts, with its bore.
+        assert_eq!(spigot.loops.len(), 1);
+        assert!((spigot.loops[0].area() - (2.5 * 16.7 + 0.5 * 2.7 * 2.7)).abs() < 1e-2, "{}", spigot.loops[0].area());
+        // The tree is the bend and the spigot, both turned, and it is the part.
+        let kinds: Vec<&str> = tree.kinds.iter().map(|k| k.1).collect();
+        assert_eq!(kinds, ["revolve", "revolve"]);
+        // Against finer facets: a few of the tester's volume points fall between a coarse facet and
+        // the round wall it stands for.
+        let (score, _) = crate::evaluate::score(&tree.program, &elbow(true, 4), 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 
     #[test]
