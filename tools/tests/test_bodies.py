@@ -23,6 +23,10 @@ class Bodies(unittest.TestCase):
         self.assertEqual((one["each"], one["check"], one["features"], one["notes"]), (["a", "b"], {"of": "b"}, ["a", "b"], ["two"]))
         self.assertEqual((len(one["flex_test"]["results"]), one["explained_share"], one["compared"]["designer_off_percent"]), (2, 0.95, 5.0))
 
+    def test_the_worst_body_says_what_the_design_is(self):
+        tree = lambda design: {"body": "a", "off_percent": 0.0, "design": design, "check": {}, "notes": [], "explained_share": 1.0}
+        self.assertEqual(one_reply({"notes": [], "trees": [tree("complete"), tree("unfinished")]})["design"], "unfinished")
+
     def test_bodies_of_one_volume_are_paired_by_where_they_are(self):
         a, b = box(0, 1.0), box(10, 1.0)
         self.assertEqual(pairs([a, b], [box(10.1, 1.0), box(0.1, 1.0)]), [(a, box(0.1, 1.0)), (b, box(10.1, 1.0))])

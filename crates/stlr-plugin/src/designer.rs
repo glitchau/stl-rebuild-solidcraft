@@ -597,6 +597,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
         tree["off_percent"] = json!(r2(100.0 * rebuild::off_share(&tree)));
+        tree["design"] = json!(rebuild::design(&tree));
         trees.push(tree);
     }
     let off = trees.iter().filter(|t| t["verdict"].as_str() != Some("within tolerance")).count();
@@ -604,9 +605,17 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     if off > 0 {
         notes.push(format!("{off} of the {count} trees are outside the tolerance: see each one's `check` and `gaps`"));
     }
+    for t in &trees {
+        if let Some(why) = rebuild::unusable(t) {
+            notes.push(format!("no usable design was found for {}: {why}", t["body"].as_str().unwrap_or("one of the bodies")));
+        }
+    }
     if found.len() > count {
         notes.push(format!("the {} smallest bodies were not built: a run builds at most {MAX_TREES}. Give them as an STL of their own", found.len() - count));
     }
+    // What is far off comes first.
+    let far = trees.iter().filter_map(|t| Some(format!("Unfinished, {}: {}", t["body"].as_str().unwrap_or("one of the bodies"), rebuild::far_off(t)?)));
+    notes.splice(0..0, far);
     let reply = json!({
         "mode": "designer", "route": "designer",
         "bodies": entries::bodies_json(found),

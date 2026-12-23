@@ -113,9 +113,85 @@ pub fn off_share(reply: &Value) -> f64 {
     stl_side.max(surface).max(volume).max(rebuilt_side).min(1.0)
 }
 
-/// Both pipelines, the better kept (decision 208): the designer tree, and when it isn't within
-/// the tolerance, the route-based rebuild too (0.8.0's turned, extrusion, sides and sections
-/// routes). The one whose solid is nearer the STL is kept; on a near tie, the designer tree.
+/// How much of the STL's volume a tree may get wrong, both ways, and still be one to finish by
+/// hand: most of the part is there (decision 160-p1.1).
+const USABLE_OFF: f64 = 0.50;
+/// Of it, how much may be material the STL doesn't have: a wrong feature is harder to put right
+/// than a missing one. Not less, as a cut that is missing leaves extra material too. By volume:
+/// one missing round is 5% of a small block's surface.
+const USABLE_EXTRA: f64 = 0.25;
+
+/// The shares of the STL's volume that a reply's solid lacks and that it has too much of.
+fn volume_shares(reply: &Value) -> (f64, f64) {
+    let both = &reply["check"]["both_ways"];
+    let off = both["volume_off_share"].as_f64().unwrap_or(1.0);
+    let (missing, extra) = (both["volume_missing_mm3"].as_f64().unwrap_or(0.0), both["volume_extra_mm3"].as_f64().unwrap_or(0.0));
+    let extra = if missing + extra > 0.0 { off * extra / (missing + extra) } else { 0.0 };
+    (off - extra, extra)
+}
+
+/// An unfinished tree with more than this share of the volume wrong says so before all else.
+const FAR_OFF: f64 = 0.10;
+
+/// An unfinished tree of at most this many features gives way to a solid of the routes that fits
+/// and is as short: that one is as easy to edit, and whole (golden block-setback-corners).
+const SHORT: usize = 5;
+
+/// How much of the part is wrong in an unfinished tree that is far off, in plain words.
+pub fn far_off(reply: &Value) -> Option<String> {
+    let (missing, extra) = volume_shares(reply);
+    if design(reply) != "unfinished" || missing + extra <= FAR_OFF {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if missing >= 0.005 {
+        parts.push(format!("about {:.0}% of the part's volume is missing", 100.0 * missing));
+    }
+    if extra >= 0.005 {
+        parts.push(format!("the model has extra material the STL doesn't have, about {:.0}% of the part's volume", 100.0 * extra));
+    }
+    Some(parts.join(", and "))
+}
+
+/// Why a designer tree is no model for a person or an agent to finish; `None`: it is one. A
+/// feature SolidCraft refused is not in it (its faces are a gap), so none of its features fails.
+pub fn unusable(reply: &Value) -> Option<String> {
+    if reply["body"].is_null() {
+        return Some("no feature could be made, so there is no body".to_string());
+    }
+    let (missing, extra) = volume_shares(reply);
+    let off = missing + extra;
+    if off > USABLE_OFF {
+        return Some(format!("{:.0}% of the STL's volume is missing or extra in it (at most {:.0}%)", 100.0 * off, 100.0 * USABLE_OFF));
+    }
+    (extra > USABLE_EXTRA).then(|| format!("it has {:.0}% more material than the STL in the wrong places (at most {:.0}%)", 100.0 * extra, 100.0 * USABLE_EXTRA))
+}
+
+/// What a designer tree is, for the reply's `design`: `complete` (within tolerance), `unfinished`
+/// (usable, with its gaps to fill) or `not usable`.
+pub fn design(reply: &Value) -> &'static str {
+    if reply["verdict"].as_str() == Some("within tolerance") {
+        "complete"
+    } else if unusable(reply).is_none() {
+        "unfinished"
+    } else {
+        "not usable"
+    }
+}
+
+/// An unfinished tree's note: what to do with it.
+fn unfinished(reply: &Value) -> String {
+    let gaps = reply["gaps"].as_array().map_or(0, Vec::len);
+    format!(
+        "this design is unfinished: its features explain {:.0}% of the STL's surface, and `gaps` lists {gaps} place(s) where something is still missing. It can be finished by hand or by an agent, one gap at a time",
+        100.0 * reply["explained_share"].as_f64().unwrap_or(0.0)
+    )
+}
+
+/// The designer tree where it is usable, else the better of both pipelines (decisions 208 and
+/// 160-p1.1): a usable tree is kept with its gaps, however near the routes would come, for a
+/// person or an agent to finish. Without one, the route-based rebuild runs too (0.8.0's turned,
+/// extrusion, sides and sections routes), and the solid nearer the STL is kept.
 fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
     let start = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
     let designer = crate::designer::rebuild(params, source)?;
@@ -130,12 +206,19 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
         crate::choices::ask(&designer, params)?;
         return Ok(with_route(designer, "designer", d, None));
     }
+    let why = unusable(&designer);
+    let length = |r: &Value| r["features"].as_array().map_or(0, Vec::len);
+    let long = length(&designer);
+    if why.is_none() && long > SHORT {
+        features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
+        return Ok(with_route(designer, "designer", d, None));
+    }
     features::step("edit.restore_checkpoint", json!({"checkpoint": start})).map_err(PluginError::Unsupported)?;
     let before_routes = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
     let routes = run(params, intent, source);
     let r = routes.as_ref().map_or(1.0, off_share);
     match routes {
-        Ok(mut reply) if r < d - 0.001 => {
+        Ok(mut reply) if if why.is_none() { reply["verdict"] == "within tolerance" && length(&reply) <= long } else { r < d - 0.001 } => {
             reply["bodies"] = designer["bodies"].clone();
             features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
             Ok(with_route(reply, "routes", d, Some(r)))
@@ -144,7 +227,11 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
             // The designer tree was nearer: made again (it is the same each time).
             features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes})).map_err(PluginError::Unsupported)?;
             let again = crate::designer::rebuild(params, source)?;
-            Ok(with_route(again, "designer", d, Some(r)))
+            let mut again = with_route(again, "designer", d, why.is_some().then_some(r));
+            if let (Some(why), Some(notes)) = (why, again["notes"].as_array_mut()) {
+                notes.insert(0, json!(format!("no usable design was found for this STL: {why}. What there is was kept, because the older routes came no nearer")));
+            }
+            Ok(again)
         }
     }
 }
@@ -152,14 +239,22 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
 /// The reply, saying which pipeline made it and how far off each was.
 fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>) -> Value {
     let pct = |x: f64| (x * 1e4).round() / 1e2;
+    let design = if route == "routes" { "routes" } else { design(&reply) };
+    let unfinished = unfinished(&reply);
+    let far = far_off(&reply).filter(|_| design == "unfinished");
     reply["route"] = json!(route);
+    reply["design"] = json!(design);
     reply["compared"] = json!({"designer_off_percent": pct(designer), "routes_off_percent": routes.map(pct)});
     if let Some(notes) = reply["notes"].as_array_mut() {
         notes.push(json!(match (route, routes) {
             ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off both ways, against the designer tree's {}%", pct(r), pct(designer)),
             (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off both ways, against the routes' {}%", pct(designer), pct(r)),
+            _ if design == "unfinished" => unfinished,
             _ => "the designer tree is within tolerance".to_string(),
         }));
+        if let Some(far) = far {
+            notes.insert(0, json!(format!("Unfinished: {far}")));
+        }
     }
     reply
 }
@@ -1676,6 +1771,26 @@ mod tests {
         ];
         let (beyond, all) = rebuilt_beyond(&tris, &[], 0.0, &tree, 0.05);
         assert!((beyond - 2.0).abs() < 1e-12 && (all - 3.0).abs() < 1e-12, "{beyond} of {all}");
+    }
+
+    #[test]
+    fn a_tree_with_most_of_the_part_is_kept_unfinished() {
+        let tree = |off: f64, missing: f64, extra: f64| json!({"body": "part", "verdict": "outside tolerance", "check": {"both_ways": {"volume_off_share": off, "volume_missing_mm3": missing, "volume_extra_mm3": extra}}});
+        assert_eq!(design(&tree(0.37, 370.0, 0.0)), "unfinished");
+        // Little of the part is there.
+        assert_eq!(design(&tree(0.94, 940.0, 0.0)), "not usable");
+        // As much off, but with material the STL doesn't have.
+        assert_eq!(design(&tree(0.37, 70.0, 300.0)), "not usable");
+        assert!(unusable(&tree(0.37, 70.0, 300.0)).is_some_and(|w| w.contains("30% more material")));
+        // Far off, it says so first, what is missing apart from what is extra.
+        assert_eq!(far_off(&tree(0.37, 370.0, 0.0)).as_deref(), Some("about 37% of the part's volume is missing"));
+        assert_eq!(far_off(&tree(0.22, 150.0, 70.0)).as_deref(), Some("about 15% of the part's volume is missing, and the model has extra material the STL doesn't have, about 7% of the part's volume"));
+        assert_eq!(far_off(&tree(0.07, 70.0, 0.0)), None);
+        let mut far = tree(0.37, 370.0, 0.0);
+        far["notes"] = json!(["another note"]);
+        assert_eq!(with_route(far, "designer", 0.37, None)["notes"][0], "Unfinished: about 37% of the part's volume is missing");
+        assert_eq!(design(&json!({"body": null, "verdict": "no body", "check": null})), "not usable");
+        assert_eq!(design(&json!({"body": "part", "verdict": "within tolerance"})), "complete");
     }
 
     #[test]

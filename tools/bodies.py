@@ -4,6 +4,10 @@ The plugin's reply to one has `trees`: a reply for each body, the largest first.
 """
 
 
+# What a reply's `design` can be, the best first ("": a reply from before it was there).
+DESIGNS = ["complete", "unfinished", "routes", "not usable", ""]
+
+
 def together(bodies):
     """Several bodies measured as one: their volumes, areas and faces added, and the box round all."""
     out = {"volume_mm3": sum(b["volume_mm3"] for b in bodies), "area_mm2": sum(b["area_mm2"] for b in bodies),
@@ -25,6 +29,7 @@ def one_reply(reply):
     return {**reply, "body": trees[0]["body"], "each": [t["body"] for t in trees], "check": worst["check"],
             "features": all_of("features"), "parameters": all_of("parameters"), "gaps": all_of("gaps"), "notes": reply["notes"] + all_of("notes"),
             "flex_test": {"results": [x for t in trees for x in (t.get("flex_test") or {}).get("results", [])]},
+            "design": max((t.get("design", "") for t in trees), key=DESIGNS.index),
             "explained_share": min(t["explained_share"] for t in trees), "compared": {"designer_off_percent": worst["off_percent"]}}
 
 
