@@ -1,7 +1,8 @@
 //! Fitting analytic surfaces to points of a mesh face (E1, WP1.1): planes, cylinders, cones,
 //! spheres and tori. A CAD STL's vertices lie on the true surface (up to float32), so every fit is
 //! to the vertices, and is judged by its largest vertex residual. Facet normals only give the
-//! starting guess: a facet's plane is a chord, which leans by the chord angle.
+//! starting guess: a facet's plane is a chord, which leans by the chord angle. The facets' edges
+//! are chords too, and a fit under which one is a long chord is refused ([`CHORD_SAG`]).
 //!
 //! Every surface of revolution has normal lines that cross its axis. So one start serves all of
 //! them: the axis direction from the normals (square to it for a cylinder, at a fixed angle for a
@@ -108,10 +109,41 @@ pub fn plane(points: &[V3]) -> Option<Surface> {
     (vals[1] > 1e-18 * (1.0 + vals[2])).then_some(Surface::Plane { point: c, normal: vecs[0] })
 }
 
-/// A sample of a face: its vertices, and its facets' centroids, unit normals and areas.
+/// How far an edge's middle may lie from the surface its ends are on, as a share of its length: the
+/// sag of a chord over 50° of a circle, tan(50°/4)/2. Two facets of a smooth patch bend less than
+/// [`crate::segment::SHARP_DEG`] (25°) where they meet, so neither spans more than twice that of
+/// their surface. The vertices alone can't tell: any two rows of points lie on a cylinder lying
+/// down between them (the user's Dyson mount had its 84 mm high walls on cylinders of radius 42 mm),
+/// and the four corners of any one facet of a wall on a torus (#121, decision 121-p1.1).
+pub const CHORD_SAG: f64 = 0.1108;
+
+/// A facet's edge as a chord of its surface: its middle, and how far the surface may be from it.
+pub type Chord = (V3, f64);
+
+/// The edge from `a` to `b` as a chord.
+pub fn chord(a: V3, b: V3) -> Chord {
+    (geom::scale(geom::add(a, b), 0.5), CHORD_SAG * geom::norm(geom::sub(b, a)))
+}
+
+/// A sample of a face: its vertices, its facets' centroids, unit normals and areas, and its
+/// facets' edges.
 pub struct Sample<'a> {
     pub points: &'a [V3],
     pub facets: &'a [Facet],
+    pub chords: &'a [Chord],
+}
+
+impl Sample<'_> {
+    /// `c`'s largest vertex residual, when `c` fits: that is within `eps`, and every facet's edge
+    /// is a short chord of `c`.
+    pub fn judge(&self, c: &Surface, eps: f64) -> Option<f64> {
+        let r = max_residual(c, self.points);
+        if r > eps {
+            return None;
+        }
+        WORK.with(|w| w.set(w.get() + self.chords.len() as u64));
+        self.chords.iter().all(|(m, sag)| c.distance(*m) <= sag + eps).then_some(r)
+    }
 }
 
 /// The point nearest every normal line (the line through each facet's centroid along its
@@ -517,14 +549,14 @@ pub fn about_axis_kinds(s: &Sample, p: V3, a: V3, eps: f64, below: u8) -> Vec<(S
             out.push(make(&refine(start, s.points, &make)));
         }
     }
-    out.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| r.is_finite() && *r <= eps).map(|(r, c)| (c, r)).collect()
+    out.into_iter().filter_map(|c| s.judge(&c, eps).map(|r| (c, r))).collect()
 }
 
 /// The simplest surface of a kind ranked below `below` (plane 0, cylinder 1, cone 2, sphere 3,
 /// torus 4) that fits every point within `eps`: each kind is tried in turn, simplest first, and
 /// the first that fits is the answer.
 pub fn simplest_below(s: &Sample, eps: f64, below: u8) -> Option<Surface> {
-    let fits = |cands: Vec<Surface>| cands.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| *r <= eps).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c);
+    let fits = |cands: Vec<Surface>| cands.into_iter().filter_map(|c| s.judge(&c, eps).map(|r| (r, c))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c);
     if below > 0 && let Some(p) = fits(plane(s.points).into_iter().collect()) {
         return Some(p);
     }
@@ -544,12 +576,7 @@ pub fn simplest_below(s: &Sample, eps: f64, below: u8) -> Option<Surface> {
 /// plane, a cylinder, a sphere, a cone, a torus. Each with its largest residual.
 pub fn candidates(s: &Sample, eps: f64) -> Vec<(Surface, f64)> {
     let pick = |cands: Vec<Surface>| -> Option<(Surface, f64)> {
-        cands
-            .into_iter()
-            .map(|c| (max_residual(&c, s.points), c))
-            .filter(|(r, _)| r.is_finite() && *r <= eps)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(r, c)| (c, r))
+        cands.into_iter().filter_map(|c| s.judge(&c, eps).map(|r| (c, r))).min_by(|a, b| a.1.total_cmp(&b.1))
     };
     let mut out = Vec::new();
     if let Some(p) = plane(s.points) {
@@ -609,7 +636,7 @@ pub fn refit(like: &Surface, s: &Sample, eps: f64) -> Option<(Surface, f64)> {
         Surface::Cone { .. } => cone(s),
         Surface::Torus { .. } => torus(s),
     };
-    cands.into_iter().map(|c| (max_residual(&c, s.points), c)).filter(|(r, _)| *r <= eps).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(r, c)| (c, r))
+    cands.into_iter().filter_map(|c| s.judge(&c, eps).map(|r| (c, r))).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// The simplest surface that fits every point within `eps` (the first of [`candidates`]).
@@ -684,7 +711,7 @@ mod tests {
             ("torus", revolved(O, A, 1.5, |t| (20.0 + 4.0 * (0.5 + 2.0 * t).cos(), 4.0 * (0.5 + 2.0 * t).sin()))),
         ];
         for (name, (pts, facets)) in &cases {
-            let s = Sample { points: pts, facets };
+            let s = Sample { points: pts, facets, chords: &[] };
             let (found, r) = best(&s, eps).unwrap_or_else(|| panic!("{name}: no fit"));
             let kind = match found {
                 Surface::Plane { .. } => "plane",
@@ -701,7 +728,7 @@ mod tests {
     #[test]
     fn the_fitted_parameters_are_the_true_ones() {
         let (pts, facets) = revolved(O, A, 2.0, |t| (6.0, 10.0 * t));
-        match best(&Sample { points: &pts, facets: &facets }, 1e-4) {
+        match best(&Sample { points: &pts, facets: &facets, chords: &[] }, 1e-4) {
             Some((Surface::Cylinder { radius, axis, .. }, _)) => {
                 assert!((radius - 6.0).abs() < 1e-5, "{radius}");
                 assert!(geom::dot(axis, A).abs() > 1.0 - 1e-9);
@@ -709,7 +736,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let (pts, facets) = revolved(O, A, 1.5, |t| (20.0 + 4.0 * (0.5 + 2.0 * t).cos(), 4.0 * (0.5 + 2.0 * t).sin()));
-        match best(&Sample { points: &pts, facets: &facets }, 1e-4) {
+        match best(&Sample { points: &pts, facets: &facets, chords: &[] }, 1e-4) {
             Some((Surface::Torus { major, minor, .. }, _)) => assert!((major - 20.0).abs() < 1e-4 && (minor - 4.0).abs() < 1e-4, "{major} {minor}"),
             other => panic!("{other:?}"),
         }
@@ -718,7 +745,7 @@ mod tests {
     #[test]
     fn a_flat_grid_is_a_plane() {
         let pts: Vec<V3> = (0..30).map(|i| [f64::from(i % 6), f64::from(i / 6), 2.0]).collect();
-        let (s, r) = best(&Sample { points: &pts, facets: &[] }, 1e-6).unwrap_or_else(|| panic!("no fit"));
+        let (s, r) = best(&Sample { points: &pts, facets: &[], chords: &[] }, 1e-6).unwrap_or_else(|| panic!("no fit"));
         assert!(matches!(s, Surface::Plane { .. }) && r < 1e-12);
     }
 }
