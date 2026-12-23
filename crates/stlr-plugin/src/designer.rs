@@ -53,7 +53,7 @@ fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
         "surfaces": g.kinds,
         "centre": round3(g.centre),
         "bbox": {"min": round3(g.min), "max": round3(g.max)},
-        "why": why.unwrap_or("no designer feature explains these faces"),
+        "why": why.or(g.why.as_deref()).unwrap_or("no designer feature explains these faces"),
     })
 }
 

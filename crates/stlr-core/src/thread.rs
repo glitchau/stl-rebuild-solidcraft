@@ -282,7 +282,7 @@ fn helix(polar: &[Polar]) -> Option<(f64, bool, f64)> {
 
 /// The connected pieces of `tris` (sharing a vertex), each its triangles and vertices, the
 /// most vertices first.
-fn pieces(mesh: &Mesh, tris: &[u32]) -> Vec<(Vec<u32>, Vec<u32>)> {
+pub(crate) fn pieces(mesh: &Mesh, tris: &[u32]) -> Vec<(Vec<u32>, Vec<u32>)> {
     let mut parent: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
     fn root(parent: &mut [u32], mut v: u32) -> u32 {
         while let Some(&p) = parent.get(v as usize)
