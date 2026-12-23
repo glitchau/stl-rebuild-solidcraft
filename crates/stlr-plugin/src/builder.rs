@@ -878,6 +878,21 @@ fn following(params: &mut Params, sizes: &mut Sizes, plane: &Plane, mut value: V
     Ok(value)
 }
 
+/// Where a hole starts: on a world plane a size moves, that coordinate is the size, so the hole goes
+/// with the face it is drilled in (decision 131-p3.1).
+fn position(params: &mut Params, sizes: &mut Sizes, plane: Option<&Plane>, at: V3) -> Result<Value, String> {
+    let mut p = json!(round3(at));
+    if let Some(Plane::World { world, offset: offset @ Size::Expr(_) }) = plane {
+        let n = world.axes().0;
+        if let Some(i) = (0..3).find(|i| n[*i] != 0.0)
+            && sizes.value(params, offset).is_some_and(|v| (v - at[i]).abs() <= 1e-5)
+        {
+            p[i] = sizes.get(params, offset)?;
+        }
+    }
+    Ok(p)
+}
+
 /// The plane as `sketch.create` takes it.
 fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
     match plane {
@@ -1216,7 +1231,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // face (the level can sit a hair off the face that was built: the user's perno stond and
         // Dyson mount).
         let at = onto_surface(body, &[first], into, limit)?[0];
-        cmd["position"] = json!(round3(at));
+        cmd["position"] = position(params, sizes, h.plane.as_ref(), at)?;
         step("solid.hole", cmd)?
     } else {
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
