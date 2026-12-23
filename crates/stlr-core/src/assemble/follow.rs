@@ -48,8 +48,15 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
     let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
     let radius = |q: [f64; 2]| Some(off_axis(world_of(&sketch.plane, q)?, (axis.origin, axis.dir)));
     let sizes = || sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Distance && !program::words(&d.name).is_empty());
+    // Whether a dimension is measured across the axis: one along it is no radius and no step.
+    let across = |d: &Dimension| {
+        d.along.is_none_or(|a| {
+            let q = if a == program::SketchAxis::XAxis { [1.0, 0.0] } else { [0.0, 1.0] };
+            world_of(&sketch.plane, [0.0; 2]).zip(world_of(&sketch.plane, q)).is_some_and(|(o, q)| geom::dot(geom::sub(q, o), axis.dir).abs() < 1e-6)
+        })
+    };
     // From the axis, then a wall from one of those.
-    for d in sizes().filter(|d| d.to.is_none()) {
+    for d in sizes().filter(|d| d.to.is_none() && across(d)) {
         if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
             && let Some(r) = radius(c.end())
             && (r - v).abs() <= 1e-6
@@ -64,7 +71,7 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
         let (Some(c), Some(from), Some(v)) = (curves.get(d.curve), d.to.and_then(|t| curves.get(t)), value(&d.name)) else { continue };
         let slope = sketch.dimensions.iter().any(|a| a.curve == d.curve && a.kind == DimensionKind::Angle && value(&a.name) == Some(45.0));
         let apart = |r: Option<f64>, s: Option<f64>| r.zip(s).filter(|(r, s)| ((r - s).abs() - v).abs() <= 1e-6);
-        if let Some((r, s)) = apart(radius(c.end()), radius(from.end())).or_else(|| apart(radius(c.start()), radius(c.end())).filter(|_| slope)) {
+        if let Some((r, s)) = apart(radius(c.end()), radius(from.end())).filter(|_| across(d)).or_else(|| apart(radius(c.start()), radius(c.end())).filter(|_| slope)) {
             steps.push((r, s, &d.name));
         }
     }
@@ -311,7 +318,8 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
     let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&plane, q));
     let (o, x, y) = (o?, x?, y?);
     let n = geom::cross(geom::sub(x, o), geom::sub(y, o));
-    let (mut own, mut sides): (Vec<(usize, DimensionKind, f64)>, Vec<(usize, f64)>) = (Vec::new(), Vec::new());
+    let mut own: Vec<(usize, DimensionKind, f64)> = Vec::new();
+    let mut sides: Vec<(usize, f64)> = Vec::new();
     for (i, c) in sketch.loops.iter().flatten().enumerate() {
         match c {
             Curve::Arc { center, radius, .. } if center[0].hypot(center[1]) <= 1e-6 => own.push((i, DimensionKind::Radius, *radius)),
