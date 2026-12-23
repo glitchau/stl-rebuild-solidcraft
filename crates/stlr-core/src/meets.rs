@@ -16,7 +16,7 @@ fn lines(sketch: &Sketch) -> (Vec<(V3, V3)>, V3) {
             let (_, x, y) = world.axes();
             ([0.0; 3], x, y)
         }
-        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
+        Plane::Frame { origin, x_dir, y_dir } | Plane::Moved { origin, x_dir, y_dir, .. } => (*origin, *x_dir, *y_dir),
     };
     let at = |q: [f64; 2]| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
     (sketch.loops.iter().flatten().filter_map(|c| if let Curve::Line([a, b]) = c { Some((at(*a), at(*b))) } else { None }).collect(), geom::cross(x, y))

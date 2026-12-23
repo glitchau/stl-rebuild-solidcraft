@@ -159,6 +159,10 @@
             },
             "y_dir": {
               "$ref": "#/$defs/p3"
+            },
+            "offset": {
+              "$ref": "#/$defs/size",
+              "description": "How far the plane is from the origin given, along x_dir × y_dir. Left out: none."
             }
           }
         }
