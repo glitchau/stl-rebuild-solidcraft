@@ -129,7 +129,14 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let routes = run(params, intent, source);
     let r = routes.as_ref().map_or(1.0, off_share);
     match routes {
-        Ok(reply) if r < d - 0.001 => {
+        Ok(mut reply) if r < d - 0.001 => {
+            // The STL's bodies, and the note when there are several, as the designer reply had them.
+            reply["bodies"] = designer["bodies"].clone();
+            if designer["bodies"]["count"].as_u64() > Some(1)
+                && let (Some(notes), Some(first)) = (reply["notes"].as_array_mut(), designer["notes"].get(0))
+            {
+                notes.insert(0, first.clone());
+            }
             features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
             Ok(with_route(reply, "routes", d, Some(r)))
         }

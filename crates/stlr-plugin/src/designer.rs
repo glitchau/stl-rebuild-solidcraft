@@ -274,7 +274,8 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         read.tree = designs[k].clone();
     }
     let mut tree = read.tree.clone();
-    let mut notes: Vec<String> = Vec::new();
+    let (bodies, several) = entries::bodies(&mesh);
+    let mut notes: Vec<String> = several.into_iter().collect();
     if !read.reading.model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
     }
@@ -378,7 +379,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         host::progress(1.0, "Done");
         notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
         let reply = json!({
-            "body": Value::Null, "reference": reference, "mode": "designer", "features": made, "parameters": [],
+            "body": Value::Null, "reference": reference, "mode": "designer", "bodies": bodies, "features": made, "parameters": [],
             "notes": notes, "flex_test": Value::Null, "verdict": "no body", "check": Value::Null,
             "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
             "explained_share": 0.0, "proposed": proposed,
@@ -409,6 +410,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "body": body,
         "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
         "mode": "designer",
+        "bodies": bodies,
         "features": made,
         "parameters": built.0.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": features::unit_of(n)})).collect::<Vec<_>>(),
         "notes": notes,

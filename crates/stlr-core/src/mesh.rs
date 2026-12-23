@@ -44,6 +44,19 @@ impl Stats {
     }
 }
 
+/// One of the separate bodies of a mesh ([`Mesh::bodies`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// Its triangles, its hollows' among them, in the mesh's order.
+    pub triangles: Vec<u32>,
+    /// How many closed hollows it has inside.
+    pub hollows: usize,
+    pub bbox_min: V3,
+    pub bbox_max: V3,
+    /// Its volume, less its hollows'.
+    pub volume: f64,
+}
+
 impl Mesh {
     /// Weld corners closer than `rel_tol` times the box diagonal (CAD exports share exact
     /// coordinates, so a tiny tolerance only merges float noise).
@@ -176,8 +189,13 @@ impl Mesh {
     /// Whether `p` is inside the closed mesh: its winding number, the triangles' solid angles
     /// seen from `p` summed (Van Oosterom and Strackee), is about one inside and zero outside.
     pub fn contains(&self, p: V3) -> bool {
+        self.winding(0..self.triangles.len(), p) > 0.5
+    }
+
+    /// How many times the given triangles go round `p`.
+    fn winding(&self, triangles: impl Iterator<Item = usize>, p: V3) -> f64 {
         let mut total = 0.0;
-        for t in 0..self.triangles.len() {
+        for t in triangles {
             let Some([a, b, c]) = self.corners(t) else { continue };
             let (a, b, c) = (crate::geom::sub(a, p), crate::geom::sub(b, p), crate::geom::sub(c, p));
             let (la, lb, lc) = (crate::geom::norm(a), crate::geom::norm(b), crate::geom::norm(c));
@@ -185,7 +203,63 @@ impl Mesh {
             let div = la * lb * lc + crate::geom::dot(a, b) * lc + crate::geom::dot(b, c) * la + crate::geom::dot(c, a) * lb;
             total += 2.0 * det.atan2(div);
         }
-        total / (4.0 * std::f64::consts::PI) > 0.5
+        total / (4.0 * std::f64::consts::PI)
+    }
+
+    /// The separate bodies of a closed mesh that faces outwards, largest first (decision
+    /// 128-p1.1): its closed surfaces, each joined edge to edge. One that faces inwards and lies
+    /// inside another is that body's hollow; any other is a body, one inside a hollow too.
+    pub fn bodies(&self) -> Vec<Body> {
+        let neighbours = self.neighbours();
+        let mut shell = vec![u32::MAX; self.triangles.len()];
+        let mut shells: Vec<Body> = Vec::new();
+        for first in 0..self.triangles.len() {
+            if shell[first] != u32::MAX {
+                continue;
+            }
+            let id = shells.len() as u32;
+            shell[first] = id;
+            let mut triangles = vec![first as u32];
+            let mut next = 0;
+            while let Some(&t) = triangles.get(next) {
+                next += 1;
+                for &n in neighbours[t as usize].iter().flatten() {
+                    if shell[n as usize] == u32::MAX {
+                        shell[n as usize] = id;
+                        triangles.push(n);
+                    }
+                }
+            }
+            triangles.sort_unstable();
+            let corners = || triangles.iter().filter_map(|&t| self.corners(t as usize));
+            let (bbox_min, bbox_max) = geom::bounds(corners().flatten()).unwrap_or(([0.0; 3], [0.0; 3]));
+            // Relative to the box corner, as `stats` does.
+            let volume = corners().map(|c| c.map(|p| geom::sub(p, bbox_min))).map(|[a, b, c]| geom::dot(a, geom::cross(b, c)) / 6.0).sum();
+            shells.push(Body { triangles, hollows: 0, bbox_min, bbox_max, volume });
+        }
+        let (mut out, inward): (Vec<Body>, Vec<Body>) = shells.into_iter().partition(|s| s.volume >= 0.0);
+        out.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+        let outer: Vec<Body> = out.clone();
+        for h in inward {
+            // The smallest body round it.
+            let inside = |b: &Body| {
+                (0..3).all(|k| b.bbox_min[k] <= h.bbox_min[k] && h.bbox_max[k] <= b.bbox_max[k])
+                    && h.triangles.first().and_then(|&t| self.corners(t as usize)).is_some_and(|c| self.winding(b.triangles.iter().map(|&t| t as usize), c[0]) > 0.5)
+            };
+            match outer.iter().rposition(inside) {
+                Some(k) => {
+                    out[k].triangles.extend(&h.triangles);
+                    out[k].hollows += 1;
+                    out[k].volume += h.volume;
+                }
+                None => out.push(Body { volume: -h.volume, ..h }),
+            }
+        }
+        for b in &mut out {
+            b.triangles.sort_unstable();
+        }
+        out.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+        out
     }
 
     pub fn stats(&self) -> Stats {
@@ -267,6 +341,33 @@ pub(crate) mod tests {
         assert!((s.volume - 100.0).abs() < 1e-9, "{}", s.volume);
         assert!((s.area - 2.0 * (50.0 + 20.0 + 10.0)).abs() < 1e-9);
         assert!(mesh.neighbours().iter().flatten().all(Option::is_some));
+    }
+
+    #[test]
+    fn separate_bodies_are_told_apart_and_a_hollow_is_its_bodys() {
+        let boxes = |list: &[(f64, f64, bool)]| {
+            let mut soup = Soup::default();
+            for &(at, size, inwards) in list {
+                let mut b = box_soup([at; 3], [at + size; 3]);
+                if inwards {
+                    b.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+                }
+                soup.triangles.extend(b.triangles);
+            }
+            Mesh::weld(&soup, 1e-9)
+        };
+        let what = |m: &Mesh| m.bodies().iter().map(|b| (b.volume.round() as i64, b.hollows, b.triangles.len())).collect::<Vec<_>>();
+        assert_eq!(what(&boxes(&[(0.0, 10.0, false)])), [(1000, 0, 12)]);
+        // A small box, and a larger one with a hollow, listed hollow first.
+        let two = boxes(&[(22.0, 4.0, true), (0.0, 5.0, false), (20.0, 10.0, false)]);
+        assert_eq!(what(&two), [(936, 1, 24), (125, 0, 12)]);
+        assert_eq!(two.bodies()[0].bbox_min, [20.0; 3]);
+        assert_eq!(two.bodies()[1].triangles, (12..24).collect::<Vec<u32>>());
+        // A ball in a cage: a body inside the hollow, with a hollow of its own.
+        assert_eq!(what(&boxes(&[(0.0, 10.0, false), (1.0, 8.0, true), (3.0, 4.0, false), (4.0, 2.0, true)])), [(488, 1, 24), (56, 1, 24)]);
+        // Two that touch at one corner stay two; one facing inwards on its own is a body.
+        assert_eq!(what(&boxes(&[(0.0, 5.0, false), (5.0, 10.0, false)])), [(1000, 0, 12), (125, 0, 12)]);
+        assert_eq!(what(&boxes(&[(0.0, 5.0, true), (20.0, 10.0, false)])), [(1000, 0, 12), (125, 0, 12)]);
     }
 
     #[test]
