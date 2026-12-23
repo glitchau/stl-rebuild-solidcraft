@@ -35,8 +35,8 @@ better than it is.
 - When the STL is already open in SolidCraft (a mesh body in the design), use
   `stl-rebuild.rebuild-mesh`: just `tolerance`, and `mesh: [{"type": "body", "name": ...}]` when
   the design has more than one mesh. It takes meshes of up to 16,384 triangles.
-- Each plugin call is one undo step. Undo the last rebuild or build before building again, or the
-  design keeps the old part beside the new one.
+- Each plugin call is one undo step. Undo the last rebuild or build before building again. Without
+  that, the build can fail, or the design keeps the old part in the same place as the new one.
 - Never add a feature only to close a gap. Add one only when you can say what kind of feature is
   missing there. Leave a gap you can't name, and tell the user where it is.
 - Which of two equally good designs to build is the user's decision, not yours. Ask when the reply's
@@ -108,8 +108,7 @@ refine in SolidCraft, not through the Program.
   1. Take the `program` of the last reply. Add the feature to `features`, after those it needs and
      before the fillets and chamfers, and add its sizes to `parameters`.
   2. Undo the last run (`edit.undo`), then run `stl-rebuild.build` with that Program and the same
-     `file`, `units` and `tolerance`. Without the undo it also works, and builds a second part
-     beside the first, with ` (2)` after its names.
+     `file`, `units` and `tolerance`.
 - **In SolidCraft**, for a feature a Program can't hold, or when the user has changed the design
   since the rebuild: draw it with SolidCraft's own commands on the rebuilt body (`body` in the
   reply), with a fully defined sketch and named parameters like the others.
