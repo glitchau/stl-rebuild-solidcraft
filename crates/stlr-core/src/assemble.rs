@@ -12,9 +12,9 @@
 
 use std::collections::HashMap;
 
-mod open_ends;
 pub mod search;
 mod ties;
+mod open_ends;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
