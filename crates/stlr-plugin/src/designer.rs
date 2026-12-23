@@ -16,6 +16,7 @@ use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
 
 use crate::builder::{self, Outcome, Params};
+use crate::choices;
 use crate::craft::plugin::types::PluginError;
 use crate::entries;
 use crate::features;
@@ -282,6 +283,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     program.body_name = settings.body_name.clone();
     let proposed = given_is_none(&program, &tree.program);
 
+    // With a question, what the design holds before the run, so that `choose` can take it back.
+    let held = tie.as_ref().map(|_| choices::held()).transpose()?;
+
     // The STL in the design, hidden, as the reference.
     let reference = match source {
         Source::Body(name) => name.clone(),
@@ -383,7 +387,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
             "explained_share": 0.0, "proposed": proposed,
         });
-        save(&reply, source, &file, tolerance)?;
+        save(&reply, source, &file, tolerance, Value::Null)?;
         keep(read, &mesh, tolerance, &settings.body_name);
         return Ok(reply);
     };
@@ -422,7 +426,11 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "proposed": proposed,
         "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
     });
-    save(&reply, source, &file, tolerance)?;
+    let asked = match &held {
+        Some(before) if !reply["choices"].is_null() => choices::record(before, &choices::held()?, params, source, &reference, &settings.body_name),
+        _ => Value::Null,
+    };
+    save(&reply, source, &file, tolerance, asked)?;
     keep(read, &mesh, tolerance, &settings.body_name);
     Ok(reply)
 }
@@ -564,8 +572,8 @@ fn given_is_none(built: &Program, proposed: &Program) -> bool {
 }
 
 /// Kept in the design, so the run can be read back and built again.
-fn save(reply: &Value, source: &Source, file: &str, tolerance: f64) -> Result<(), PluginError> {
-    let saved = json!({
+fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value) -> Result<(), PluginError> {
+    let mut saved = json!({
         "program": reply["program"].clone(),
         "file": if matches!(source, Source::File) { json!(file) } else { Value::Null },
         "mesh_body": if let Source::Body(n) = source { json!(n) } else { Value::Null },
@@ -573,6 +581,10 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64) -> Result<()
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
     });
+    if !asked.is_null() {
+        saved["choices"] = reply["choices"].clone();
+        saved["asked"] = asked;
+    }
     host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
     Ok(())
 }

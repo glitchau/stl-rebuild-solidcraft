@@ -258,7 +258,7 @@ Each change is kept only if the test still passes:
 **How:**
 - The plugin always finishes building its best tree first, so nothing waits half-built, and one Undo goes back.
 - It asks at most one question a run, the closest call, with two or three options. Other near-ties are listed in the reply as alternatives, not asked.
-- **In the app,** the question is SolidCraft's documented follow-up form (`forms@0.1`, in SolidCraft since 0.50.0): a plugin may ask for a filled-in form that opens after a successful interactive run. The form says what was built and what the alternative is, in plain words, with the features that differ. Apply rebuilds with the chosen option; Cancel keeps what was built.
+- **In the app,** the question is SolidCraft's documented follow-up form (`forms@0.1`, in SolidCraft since 0.50.0): a plugin may ask for a filled-in form that opens after a successful interactive run. The form says what was built and what the alternative is, in plain words, with the features that differ. Apply rebuilds with the chosen option; Cancel keeps what was built. The rebuild forms ask only while their "Ask when two designs fit equally well" box is ticked, as it is at first; a script leaves it out (decision 8-p3.1).
 - **Over MCP or in the Assistant,** the reply's `choices` lists the question and its options and marks the one built. The agent asks the person only when the reply says a person is needed, then calls `rebuild` again with `choices`.
 - The same STL with the same choices always gives the same tree, and `choices` can be given up front.
 
@@ -292,7 +292,7 @@ Each change is kept only if the test still passes:
 | `rebuild`, `rebuild-mesh` | The search and verification (§4). Until the search wins on the user board, the 0.8.0 routes also run when the tree isn't within tolerance, and the solid nearer the STL both ways is kept (decision 208). `choices` answers questions up front. `legacy_routes: true` runs the routes alone. |
 | `analyse` | Returns the face model, the proposals, the trees considered with their scores, the Program and the gaps. Changes nothing. |
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
-| `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply rebuilds with the chosen one. Not in the menus. |
+| `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply takes out the design built before and builds the chosen one, as one undo step. SolidCraft lists every entry in its Plugins menu, so there it says when there is nothing to choose. |
 | `help` | The entries, the agent workflow and the choices. |
 
 **The reply:**
