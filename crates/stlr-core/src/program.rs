@@ -766,18 +766,38 @@ impl Program {
     /// The names of the tree of body `k`, where a design gets one tree for each of several bodies:
     /// every parameter is `body_k_...`, and every feature and sketch ends in ` (k)`. The ids stay.
     pub fn of_body(&mut self, k: usize) {
-        let new = |name: &str| format!("body_{k}_{name}");
-        let known: Vec<String> = self.parameters.iter().map(|p| p.name.clone()).collect();
+        self.call(|p| format!("body_{k}_{p}"), |n| format!("{n} ({k})"));
+    }
+
+    /// The names of the design's `k`th tree, where those of an earlier run are still in it: every
+    /// parameter ends in `_k`, and every feature and sketch in ` (k)`. The ids stay.
+    pub fn of_run(&mut self, k: usize) {
+        self.call(|p| format!("{p}_{k}"), |n| format!("{n} ({k})"));
+    }
+
+    /// Takes [`Program::of_run`]'s names back.
+    pub fn without_run(&mut self, k: usize) {
+        let strip = |s: &str, end: String| s.strip_suffix(&end).unwrap_or(s).to_string();
+        self.call(|p| strip(p, format!("_{k}")), |n| strip(n, format!(" ({k})")));
+    }
+
+    /// Gives every parameter and every feature and sketch a new name.
+    fn call(&mut self, parameter: impl Fn(&str) -> String, name: impl Fn(&str) -> String) {
+        // Each old name, a stand-in and the new one: a new name can be another's old one.
+        let known: Vec<(String, String, String)> = self.parameters.iter().enumerate().map(|(i, p)| (p.name.clone(), format!("stand_in_{i}_"), parameter(&p.name))).collect();
+        let new = |old: &str| known.iter().find(|k| k.0 == old).map(|k| k.2.clone());
         for p in &mut self.parameters {
-            p.name = new(&p.name);
+            p.name = parameter(&p.name);
         }
         for f in &mut self.features {
-            f.name = Some(format!("{} ({k})", f.name.as_deref().unwrap_or(&f.id)));
+            f.name = Some(name(f.name.as_deref().unwrap_or(&f.id)));
             for size in f.sizes_mut() {
                 if let Size::Expr(e) = size {
-                    // The new names hold none of the old ones as a word, so the order is free.
-                    for name in &known {
-                        *e = rename(e, name, &new(name));
+                    for (old, stand_in, _) in &known {
+                        *e = rename(e, old, stand_in);
+                    }
+                    for (_, stand_in, new) in &known {
+                        *e = rename(e, stand_in, new);
                     }
                 }
             }
@@ -788,9 +808,9 @@ impl Program {
                 _ => Vec::new(),
             };
             for s in sketches {
-                s.name = s.name.as_ref().map(|name| format!("{name} ({k})"));
-                for d in s.dimensions.iter_mut().filter(|d| known.contains(&d.name)) {
-                    d.name = new(&d.name);
+                s.name = s.name.as_deref().map(&name);
+                for d in &mut s.dimensions {
+                    d.name = new(&d.name).unwrap_or_else(|| d.name.clone());
                 }
             }
         }
@@ -1209,6 +1229,23 @@ mod tests {
         assert_eq!(sketch.name.as_deref(), Some("Base sketch (2)"));
         assert_eq!((sketch.dimensions[0].name.as_str(), &extent.distance), ("body_2_plate_length", &Some("body_2_plate_height".into())));
         assert!(matches!(&p.features[2].op, Op::Hole(Hole { pattern: Some(Pattern::Grid { spacing1: Size::Expr(e), .. }), .. }) if e == "body_2_plate_length - 20"));
+    }
+
+    #[test]
+    fn a_later_runs_names_are_free_and_can_be_taken_back() {
+        // One parameter has the name that another gets.
+        let mut p = Program::from_json(&E14.replace("plate_height", "plate_length_2")).expect("parses");
+        p.of_run(2);
+        assert_eq!(p.check(), Ok(()));
+        let first = p.clone();
+        let Op::Extrude { sketch, extent, .. } = &first.features[0].op else { panic!("an extrude") };
+        assert_eq!((sketch.dimensions[0].name.as_str(), &extent.distance), ("plate_length_2", &Some("plate_length_2_2".into())));
+        assert_eq!(first.features[0].name.as_deref(), Some("Base (2)"));
+        p.without_run(2);
+        assert_eq!(p.check(), Ok(()));
+        assert_eq!((p.parameters.iter().any(|x| x.name == "plate_length"), p.features[0].name.as_deref()), (true, Some("Base")));
+        p.of_run(2);
+        assert_eq!(p, first);
     }
 
     #[test]

@@ -290,19 +290,63 @@ pub struct Part {
 /// whole reference mesh (decision 128-p2.1).
 const ONE_BODY: &str = "the routes read the whole STL, not one of its bodies";
 
+/// What a mesh body is called once a run has read it.
+const REFERENCE: &str = " (STL)";
+
+/// What the part built from the mesh body `name` is called: an earlier run may have renamed it.
+pub fn part_name(name: &str) -> &str {
+    name.strip_suffix(REFERENCE).unwrap_or(name)
+}
+
+/// The mesh body among `bodies` that is `mesh`, corner for corner, as an earlier run left it
+/// (decision 160-p4b.1). One of more triangles than a plugin can read is never taken for it.
+fn already_there(bodies: &[Value], mesh: &Mesh) -> Option<String> {
+    let size = geom::norm(geom::sub(mesh.stats().bbox_max, mesh.stats().bbox_min));
+    let near = |a: V3, b: V3| geom::norm(geom::sub(a, b)) <= 1e-6 * size.max(1.0);
+    let same = |b: &Mesh| b.triangles.len() == mesh.triangles.len() && (0..mesh.triangles.len()).all(|t| b.corners(t).zip(mesh.corners(t)).is_some_and(|(x, y)| (0..3).all(|k| near(x[k], y[k]))));
+    let corner = |v: &Value| serde_json::from_value::<V3>(v.clone()).ok();
+    bodies
+        .iter()
+        .filter(|b| b["face_types"].as_object().is_some_and(|t| t.len() == 1 && t.contains_key("mesh")))
+        .filter(|b| b["faces"].as_u64().is_some_and(|n| n <= entries::MAX_BODY_TRIANGLES))
+        // In its place too: a body can be moved with its component.
+        .filter(|b| corner(&b["bbox"]["min"]).zip(corner(&b["bbox"]["max"])).is_some_and(|(lo, hi)| near(lo, mesh.stats().bbox_min) && near(hi, mesh.stats().bbox_max)))
+        .filter_map(|b| b["name"].as_str())
+        .find(|name| {
+            entries::load_body(name).is_ok_and(|mut b| {
+                crate::designer::outward(&mut b);
+                same(&b)
+            })
+        })
+        .map(str::to_string)
+}
+
+/// `name`, or with the first number that makes it one `taken` hasn't.
+fn free_name(name: String, taken: &[&str]) -> String {
+    let free = |n: &String| !taken.contains(&n.as_str());
+    std::iter::once(name.clone()).chain((2..).map(|k| format!("{name} {k}"))).find(free).unwrap_or(name)
+}
+
 /// The STL in the design as the reference: the mesh body it is already, or the file inserted.
-pub fn reference_mesh(params: &Value, source: &Source, file: &str, body_name: &str) -> Result<String, PluginError> {
+pub fn reference_mesh(params: &Value, source: &Source, file: &str, body_name: &str, mesh: &Mesh) -> Result<String, PluginError> {
+    let mut taken = Value::Null;
     let reference = match source {
         Source::Part(part) => return Ok(part.reference.clone()),
+        Source::Body(name) if part_name(name) != name => return Ok(name.clone()),
         Source::Body(name) => name.clone(),
         Source::File => {
+            taken = host::run("document.inspect", &json!({"measure": true, "timeline": "summary", "bodies": true}))?["bodies"].take();
+            if let Some(there) = already_there(taken.as_array().map_or(&[][..], Vec::as_slice), mesh) {
+                return Ok(there);
+            }
             let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
             let inserted = host::run("file.insert_mesh", &json!({"path": insert_path(file, entries::folder(params)), "units": units, "name": format!("Reference: {body_name}")}))?;
             inserted["created_bodies"][0].as_str().ok_or_else(|| host::invalid("file", "the STL inserted no mesh body"))?.to_string()
         }
     };
     // The mesh body is named after the file, which is the rebuilt body's default name too.
-    let name = format!("{body_name} (STL)");
+    let taken: Vec<&str> = taken.as_array().into_iter().flatten().filter_map(|b| b["name"].as_str()).collect();
+    let name = free_name(format!("{body_name}{REFERENCE}"), &taken);
     let renamed = host::run("body.rename", &json!({"body": reference, "name": name}))?;
     Ok(renamed["name"].as_str().map_or(name, str::to_string))
 }
@@ -349,7 +393,7 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
     if let Source::Body(name) = source {
         // The body's own name, whole: a mesh body's name is not a file name with an extension.
         if params.get("name").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
-            settings.body_name = name.clone();
+            settings.body_name = part_name(name).to_string();
         }
         // The user's own mesh is never deleted, only hidden.
         settings.keep_reference = true;
@@ -818,7 +862,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     }
 
     host::progress(0.05, "Inserting the STL as the reference mesh");
-    let reference = reference_mesh(params, source, &file, &settings.body_name)?;
+    let reference = reference_mesh(params, source, &file, &settings.body_name, &mesh)?;
 
     let ctx = Context { mesh: &mesh, prism: &prism, reference: &reference, settings: &settings, rounds, fillets: true, keep_arcs: NO_ARCS };
     // The recipe that repeats this run: the route and direction actually used.
@@ -1451,13 +1495,30 @@ pub fn stl_tree(mesh: &Mesh) -> std::rc::Rc<Tree> {
 ///   largest distance from a facet's middle to the rebuilt surface, among facets whose corners
 ///   all lie within tolerance of it).
 pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, None)
+    check_with(mesh, body, tolerance, true, Listed::Nothing)
 }
 
 /// [`check`], whose reply also has `places`, everywhere the two solids part beyond tolerance
 /// apart from the STL's triangles in `listed`: a gap has those already (decision 160-p1.2).
 pub fn check_places(mesh: &Mesh, body: &str, tolerance: f64, listed: &[bool]) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Some(listed))
+    check_with(mesh, body, tolerance, true, Listed::Triangles(listed))
+}
+
+/// As [`check_places`], for a design that may have what the gaps lacked: the faces of the STL with
+/// a gap so far, each by its triangles. The check's `still` says which of them the model really
+/// lacks, by more than half their area; what is off in the others is a place like any.
+pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Listed::Faces(faces))
+}
+
+/// What a check knows of the gaps there are already.
+enum Listed<'a> {
+    /// No places are asked for.
+    Nothing,
+    /// Which of the STL's triangles have one.
+    Triangles(&'a [bool]),
+    /// The faces that had one, to be looked at again.
+    Faces(&'a [&'a [u32]]),
 }
 
 /// [`check`] for a trial that only compares means and volumes (`multi::better`, the lugs'
@@ -1465,7 +1526,7 @@ pub fn check_places(mesh: &Mesh, body: &str, tolerance: f64, listed: &[bool]) ->
 /// mean) and the residual regions. Most of a check's work on a big STL; a run of the
 /// several-sides route makes many trials (golden arch-rack ran out of fuel; decision 128).
 pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, false, None)
+    check_with(mesh, body, tolerance, false, Listed::Nothing)
 }
 
 /// Facets meeting at less than this bend are one smooth surface (a curved face's facets); more is
@@ -1475,7 +1536,7 @@ const SMOOTH_DEG: f64 = 30.0;
 /// The most faces whose surfaces the check lists (see [`check_with`]).
 const MAX_FACES_LISTED: u64 = 1500;
 
-fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Option<&[bool]>) -> Result<Value, PluginError> {
+fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Listed) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     let stl_volume = mesh.stats().volume.abs();
@@ -1606,8 +1667,9 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Optio
     let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
     let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let (mut small, mut within) = (0, tolerance);
-    let places = match listed.filter(|_| !ok) {
-        Some(listed) => {
+    let mut still = vec![false; if let Listed::Faces(faces) = &listed { faces.len() } else { 0 }];
+    let places = match listed {
+        Listed::Triangles(_) | Listed::Faces(_) if !ok => {
             let limit = tolerance + sag;
             // Which side of the model a point of the STL lies on: outside it, the model lacks material.
             let beyond = |p: V3| {
@@ -1616,18 +1678,46 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Optio
             // The model's mesh lies up to its chord off the model, a point put on the wrong surface
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = limit + 3.0 * chord;
+            // How far a triangle of the STL is off, where it is off at all.
+            let off_by = |t: usize, tri: &[V3; 3]| {
+                let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
+                let mid = exact(middle(tri)).unwrap_or(0.0);
+                let fits = corners.iter().filter(|d| **d > limit).count() < 2 && corners.iter().all(|d| *d <= sure) && mid <= limit;
+                (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
+            };
+            let listed = match listed {
+                Listed::Nothing => Vec::new(),
+                Listed::Triangles(listed) => listed.to_vec(),
+                Listed::Faces(faces) => {
+                    let mut doubts = Doubts::default();
+                    let mut found: Vec<(usize, f64)> = Vec::new();
+                    let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
+                    for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
+                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
+                        if by <= sure {
+                            doubts.stand_off(found.len(), middle(tri), mesh.normal_area(t as usize).map(|n| n.0), limit);
+                        }
+                        found.push((f, area(t)));
+                    }
+                    let real = doubts.settle(body, found.len(), |p| mesh.contains(p))?;
+                    let mut lacking = vec![0.0; faces.len()];
+                    found.iter().zip(&real).filter(|(_, real)| **real).for_each(|((f, a), _)| lacking[*f] += a);
+                    let mut listed = vec![false; stl_tris.len()];
+                    for ((ts, lacks), still) in faces.iter().zip(&lacking).zip(&mut still) {
+                        *still = *lacks > 0.5 * ts.iter().map(|t| area(*t)).sum::<f64>();
+                        ts.iter().filter(|t| *still && (**t as usize) < stl_tris.len()).for_each(|t| listed[*t as usize] = true);
+                    }
+                    listed
+                }
+            };
             let mut doubts = Doubts::default();
             let mut off: Vec<residual::Off> = Vec::new();
             // Where each off triangle of the STL is in the list; a listed one is in no place.
             let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
             for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
-                let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
-                let mid = exact(middle(tri)).unwrap_or(0.0);
-                if corners.iter().filter(|d| **d > limit).count() < 2 && corners.iter().all(|d| *d <= sure) && mid <= limit {
-                    continue;
-                }
+                let Some(by) = off_by(t, tri) else { continue };
                 index[t] = Some(off.len());
-                if corners.iter().fold(mid, |m, d| m.max(*d)) <= sure {
+                if by <= sure {
                     doubts.stand_off(off.len(), middle(tri), mesh.normal_area(t).map(|n| n.0), limit);
                 }
                 off.push(residual::Off { corners: *tri, middle: middle(tri), missing: beyond(middle(tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
@@ -1652,9 +1742,10 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Optio
             within = limit;
             named_places(body, &places, |p| surface::onto(rebuilt_tree.nearest_triangle(p).map_or(p, |n| n.1), &surfaces, chord))?
         }
-        None => Value::Null,
+        _ => Value::Null,
     };
     Ok(json!({
+        "still": still,
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {

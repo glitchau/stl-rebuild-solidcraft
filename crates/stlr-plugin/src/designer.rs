@@ -293,7 +293,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     }
     if let Source::Body(name) = source {
         if params.get("name").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
-            settings.body_name = name.clone();
+            settings.body_name = rebuild::part_name(name).to_string();
         }
         settings.keep_reference = true;
     }
@@ -339,22 +339,30 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     if !read.reading.model.complete {
         notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
     }
+    let is_given = given.is_some();
     let mut program = given.unwrap_or_else(|| tree.program.clone());
     program.body_name = settings.body_name.clone();
     let proposed = given_is_none(&program, &tree.program);
 
     // With a question, what the design holds before the run, so that `choose` can take it back.
     let held = tie.as_ref().map(|_| choices::held()).transpose()?;
+    // Names of its own: for each of several bodies, and where an earlier run's are in the design
+    // (with that run's number, to take them back).
+    let taken = if matches!(source, Source::Part(_)) { Default::default() } else { taken()? };
     let own_names = |program: &mut Program| {
         if let Source::Part(part) = source {
             program.of_body(part.place);
+            return None;
         }
+        let k = free_run(program, &taken)?;
+        program.of_run(k);
+        Some(k)
     };
-    own_names(&mut program);
+    let mut nth = own_names(&mut program);
 
     // The STL in the design, hidden, as the reference.
     host::progress(0.1, "Inserting the STL as the reference mesh");
-    let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name)?;
+    let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name, &mesh)?;
 
     // The features, one by one.
     host::progress(0.2, "Building the feature tree");
@@ -378,7 +386,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             read.work = read.work.saturating_sub(used);
             let mut other = next.program.clone();
             other.body_name = settings.body_name.clone();
-            own_names(&mut other);
+            let other_nth = own_names(&mut other);
             features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
             back = true;
             let again = checkpoint()?;
@@ -391,7 +399,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
                 } else {
                     format!("SolidCraft refused {what} of the first tree, so the STL was read another way")
                 });
-                (done, program, tree) = (second, other, std::rc::Rc::new(next));
+                (done, program, tree, nth) = (second, other, std::rc::Rc::new(next), other_nth);
                 read.tree = tree.clone();
             } else {
                 // It comes out no nearer: the first tree again.
@@ -416,20 +424,23 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     }
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let (mut missing_area, mut idle_area) = (0.0, 0.0);
+    let mut log = built.1.program.clone();
+    log.leftovers = program.leftovers.clone();
+    // A feature that was not made, with the faces it leaves.
+    let refuse = |gaps: &mut Vec<Value>, log: &mut Program, id: &str, faces: &[u32], why: &str| {
+        let area = r2(faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum());
+        gaps.push(json!({"region": gaps.len(), "area_mm2": area, "faces": faces, "at": on_surface(&mesh, model, faces), "feature": id, "why": format!("{id} could not be built: {why}")}));
+        log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind: format!("{id} not built: {why}"), area_mm2: area, faces: faces.to_vec(), centre: None });
+    };
     for (id, faces, why) in &not_made {
         let area: f64 = faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
         missing_area += area;
         if why == IDLE {
             idle_area += area;
         }
-        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "at": on_surface(&mesh, model, faces), "feature": id, "why": format!("{id} could not be built: {why}")}));
+        refuse(&mut gaps, &mut log, id, faces, why);
     }
     let mut explained = (tree.explained - missing_area / all_area).max(0.0);
-    let mut log = built.1.program.clone();
-    log.leftovers = program.leftovers.clone();
-    for (id, faces, why) in &not_made {
-        log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind: format!("{id} not built: {why}"), area_mm2: r2(faces.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum()), faces: faces.clone(), centre: None });
-    }
 
     let Some(body) = body else {
         // Nothing recognised (or the base refused): no body, only the gaps (decision 170).
@@ -451,11 +462,45 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
 
     host::progress(0.85, "Checking the rebuild against the STL");
-    let mut listed = vec![false; mesh.triangles.len()];
-    for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
-        f.triangles.iter().for_each(|&t| listed[t as usize] = true);
+    let mut check = if is_given {
+        // Only what this design still lacks is a gap, whoever built it (decision 160-p4b.1): the
+        // reading's own gaps are looked at again, and so are the features SolidCraft refused.
+        let refused = |f: &u32| not_made.iter().any(|n| n.1.contains(f));
+        let own: Vec<u32> = tree.gaps.iter().flat_map(|g| g.faces.iter().copied()).filter(|f| !refused(f)).collect();
+        let mut faces: Vec<u32> = own.iter().chain(not_made.iter().flat_map(|n| &n.1)).copied().filter(|f| (*f as usize) < model.faces.len()).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        let triangles: Vec<&[u32]> = faces.iter().map(|&f| &model.faces[f as usize].triangles[..]).collect();
+        let check = rebuild::check_faces(&mesh, &body, tolerance, &triangles)?;
+        let lacks = |f: &u32| faces.binary_search(f).is_ok_and(|i| check["still"][i] == true);
+        gaps.clear();
+        log.leftovers.clear();
+        let own = read.reading.gaps(&own.into_iter().filter(lacks).collect::<Vec<_>>());
+        // One with no faces (a knurl) stays while something is off in its place.
+        let off_at = |g: &Gap| check["places"].as_array().into_iter().flatten().any(|p| (0..3).all(|i| p["bbox"]["min"][i].as_f64() <= Some(g.max[i]) && p["bbox"]["max"][i].as_f64() >= Some(g.min[i])));
+        for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
+            log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
+            let mut gap = gap_json(gaps.len(), g, None);
+            gap["at"] = on_surface(&mesh, model, &g.faces);
+            gaps.push(gap);
+        }
+        for (id, faces, why) in &not_made {
+            let faces: Vec<u32> = faces.iter().copied().filter(lacks).collect();
+            if !faces.is_empty() {
+                refuse(&mut gaps, &mut log, id, &faces, why);
+            }
+        }
+        check
+    } else {
+        let mut listed = vec![false; mesh.triangles.len()];
+        for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
+            f.triangles.iter().for_each(|&t| listed[t as usize] = true);
+        }
+        rebuild::check_places(&mesh, &body, tolerance, &listed)?
+    };
+    if let Some(c) = check.as_object_mut() {
+        c.remove("still");
     }
-    let mut check = rebuild::check_places(&mesh, &body, tolerance, &listed)?;
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
         let idle = |g: &Value| g["why"].as_str().is_some_and(|w| w.ends_with(IDLE));
@@ -477,6 +522,14 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             log.leftovers.push(stlr_core::program::Leftover { region: log.leftovers.len() as u32, kind, area_mm2: gap["area_mm2"].as_f64().unwrap_or(0.0), faces: Vec::new(), centre: serde_json::from_value(gap["at"].clone()).ok() });
             gaps.push(gap);
         }
+    }
+    if is_given {
+        explained = (1.0 - gaps.iter().filter_map(|g| g["area_mm2"].as_f64()).sum::<f64>() / all_area).max(0.0);
+    }
+    if let Some(k) = nth {
+        notes.push(format!("the design has features or parameters of these names already, so the new ones end in ({k}) and _{k}"));
+        // The reply's Program has the names without the number, to be built again.
+        log.without_run(k);
     }
     if !gaps.is_empty() {
         notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
@@ -512,6 +565,29 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     save(&reply, source, &file, tolerance, asked)?;
     keep(read, &mesh, tolerance, &settings.body_name);
     Ok(reply)
+}
+
+/// The names of the design's features and sketches, and of its parameters.
+fn taken() -> Result<(Vec<String>, Vec<String>), PluginError> {
+    let doc = host::run("document.inspect", &json!({"measure": false, "timeline": "summary", "bodies": false}))?;
+    let list = host::run("parameters.list", &json!({}))?;
+    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(str::to_string)).collect::<Vec<_>>();
+    Ok(([names(&doc["timeline"]), names(&doc["sketches"])].concat(), names(&list["parameters"])))
+}
+
+/// The number that gives `program` names of its own in a design with the names `taken` (features,
+/// parameters); `None` where its names are free as they are.
+fn free_run(program: &Program, taken: &(Vec<String>, Vec<String>)) -> Option<usize> {
+    // The builder names a feature's further sketches and patterns after it.
+    let after = |rest: &str| matches!(rest, " sketch" | " points" | " path" | " pattern") || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok());
+    let clashes = |name: &str| taken.0.iter().any(|t| t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || after(rest)));
+    let sketches = |f: &Feature| match &f.op {
+        Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.name.clone(),
+        _ => None,
+    };
+    let clash = program.features.iter().any(|f| clashes(f.name.as_deref().unwrap_or(&f.id)) || sketches(f).is_some_and(|s| clashes(&s))) || program.parameters.iter().any(|p| taken.1.contains(&p.name));
+    // Free for any Program: a tree read again must have its number too.
+    clash.then(|| (2..).find(|k| !taken.0.iter().any(|t| t.contains(&format!(" ({k})"))) && !taken.1.iter().any(|t| t.ends_with(&format!("_{k}")))).unwrap_or(2))
 }
 
 /// A point of the design to go back to.
@@ -660,7 +736,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         return Err(host::invalid("choices", format!("this STL holds {} separate bodies, and each is built its own way: there is no option to choose", found.len())));
     }
     let count = found.len().min(MAX_TREES);
-    let reference = rebuild::reference_mesh(params, source, file, &settings.body_name)?;
+    let reference = rebuild::reference_mesh(params, source, file, &settings.body_name, mesh)?;
     let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK);
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
@@ -870,6 +946,20 @@ mod tests {
         assert_eq!(chosen_option(&json!({"choices": " 2 "})).ok(), Some(Some(1)));
         assert_eq!(chosen_option(&json!({"choices": ""})).ok(), Some(None));
         assert!(chosen_option(&json!({"choices": "3"})).is_err());
+    }
+
+    #[test]
+    fn a_later_run_gets_names_the_design_does_not_have() {
+        let program = Program::from_json(r#"{"schema": "stl-rebuild.program/1", "body_name": "Part", "parameters": [{"name": "base_width", "value": 5}],
+            "features": [{"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": "base_width", "direction": "positive"}, "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": []}}]}"#).expect("a Program");
+        let run = |features: &[&str], parameters: &[&str]| free_run(&program, &(features.iter().map(|x| x.to_string()).collect(), parameters.iter().map(|x| x.to_string()).collect()));
+        assert_eq!(run(&[], &[]), None);
+        assert_eq!(run(&["Base plate", "Holes 1"], &["base_width_1"]), None);
+        assert_eq!(run(&["Base sketch"], &[]), Some(2));
+        assert_eq!(run(&[], &["base_width"]), Some(2));
+        assert_eq!(run(&["Base", "Base (2)"], &["base_width", "base_width_2"]), Some(3));
+        // A size of the first run ends in _2 of its own.
+        assert_eq!(run(&["Base"], &["base_width", "lug_width_2"]), Some(3));
     }
 
     #[test]
