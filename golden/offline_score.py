@@ -53,7 +53,8 @@ def main():
         items = [(os.path.splitext(os.path.basename(p))[0], p) for p in USER_STLS if os.path.exists(p)]
         report = os.path.join(USER_RUNS, "offline.json")
     else:
-        names = args or sorted(n for n in os.listdir(OUT) if os.path.exists(os.path.join(OUT, n, f"{n}.stl")))
+        # A part of several bodies is left out: here an STL is read as one part (issue #128).
+        names = args or sorted(n for n in os.listdir(OUT) if os.path.exists(os.path.join(OUT, n, f"{n}.stl")) and n != "bracket-pair")
         items = [(n, os.path.join(OUT, n, f"{n}.stl")) for n in names]
         report = os.path.join(HERE, "reports", "offline.json")
     built = subprocess.run(["cargo", "build", "--release", "-p", "stlr-core", "--example", "tree", "--quiet"], cwd=ROOT)

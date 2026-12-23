@@ -22,6 +22,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from bodies import one_reply  # noqa: E402
+
 DEFAULT_CLI = os.path.join(
     ROOT, "..", "solidcraft-0.69.1", "cli", "solidcraft-cli-0.69.1-windows-x64", "solidcraft-cli.exe"
 )
@@ -143,6 +146,9 @@ def main():
                 result["usage"] = usage  # kept with the reply, to calibrate the plugin's work budget
             with open(reply_path, "w", encoding="utf-8") as r:
                 json.dump(result, r, indent=1)
+            if result.get("trees"):
+                print(f"{name}: {len(result['trees'])} bodies; the check below is of the one furthest off")
+                result = one_reply(result)
             check = result.get("check") or {}
             dev = check.get("deviation", {})
             vol = check.get("volume_mm3", {})

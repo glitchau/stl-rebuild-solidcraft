@@ -2,7 +2,7 @@
 `python -I golden/check_parts.py [part ...]`. For checking a new definition before it is frozen
 with golden/freeze.py; the tests themselves use the frozen originals.
 
-Each must make exactly one closed body; its volume and box are printed for checking against the
+Each must make as many closed bodies as it says (one, but in tier G); its volume and box are printed for checking against the
 numbers worked out by hand.
 """
 import json
@@ -29,9 +29,9 @@ for n in names:
         b = d["bodies"]
         box = b[0]["bbox"]
         size = [round(box["max"][k] - box["min"][k], 3) for k in range(3)]
-        ok = len(b) == 1 and b[0].get("closed", True)
+        ok = len(b) == parts.PARTS[n]["bodies"] and all(x.get("closed", True) for x in b)
         bad += not ok
-        print(f"{'ok ' if ok else 'BAD'} {n}: {len(b)} body, volume {d['total']['volume_mm3']:.2f}, size {size}, faces {b[0].get('face_types')}")
+        print(f"{'ok ' if ok else 'BAD'} {n}: {len(b)} bod{"y" if len(b) == 1 else "ies"}, volume {d['total']['volume_mm3']:.2f}, size {size}, faces {b[0].get('face_types')}")
     except Exception:
         bad += 1
         print(f"BAD {n}: {(done.stderr or done.stdout).strip()[-300:]}")

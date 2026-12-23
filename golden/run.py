@@ -79,6 +79,7 @@ def load_module(name, folder):
 
 face_kinds = load_module("face_kinds", HERE)  # G2's measure
 long_dims = load_module("long_dims", os.path.join(ROOT, "tools"))  # G9's measure
+several = load_module("bodies", os.path.join(ROOT, "tools"))  # parts of several bodies
 
 
 def load_holds():
@@ -160,7 +161,8 @@ def run_part(name, spec):
         f.write(data)
     cli("run", "--in", original, "--quiet", *STYLES[STYLE], "--out", stl)
     cli("run", "--in", original, "--quiet", "--chord", str(FINE), "--out", fine_a)
-    orig = next(iter(measure(original, os.path.join(out, "original-measure.json")).values()))
+    originals = list(measure(original, os.path.join(out, "original-measure.json")).values())
+    orig = originals[0] if len(originals) == 1 else several.together(originals)
 
     start = time.time()
     done = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "rebuild.py"), stl, "--tolerance", str(TOL),
@@ -178,9 +180,9 @@ def run_part(name, spec):
         result["error"] = line or done.stderr.strip()[-800:]
         return result
     with open(reply_path, encoding="utf-8") as f:
-        reply = json.load(f)
-    body = reply["body"]
-    if not body:
+        reply = several.one_reply(json.load(f))
+    each = reply.get("each") or [reply["body"]]
+    if not all(each):
         # Nothing recognised: no body, only gaps (decision 170).
         result.update({"status": "ok", "plugin_verdict": reply.get("verdict"), "mode": reply.get("mode"),
                        "rebuilt": {"volume_mm3": 0.0, "area_mm2": 0.0, "bbox": None, "faces": {}, "features": {},
@@ -193,7 +195,9 @@ def run_part(name, spec):
                        "flex_test": None, "notes": reply.get("notes", []), "plugin_check": {}, "golden": "differs"})
         result["metrics"] = metrics(result)
         return result
-    rebuilt = measure(rebuilt_sc, os.path.join(out, "rebuilt-measure.json"))[body]
+    measured = measure(rebuilt_sc, os.path.join(out, "rebuilt-measure.json"))
+    bodies = [measured[b] for b in each]
+    rebuilt = bodies[0] if len(bodies) == 1 else several.together(bodies)
     fine_b = os.path.join(out, "rebuilt-fine.stl")
     # SolidCraft can't tessellate every face at any chord, and can take very long over some
     # (golden rail-frame): then its own "fine" quality, and failing that the plugin's own check.
@@ -201,7 +205,7 @@ def run_part(name, spec):
     for how in ({"chord": FINE}, {"quality": "fine"}):
         try:
             cli("run", script(os.path.join(out, "export.json"),
-                              [{"command": "file.export_stl", "params": {"path": fine_b.replace("\\", "/"), "bodies": [body], **how}}]),
+                              [{"command": "file.export_stl", "params": {"path": fine_b.replace("\\", "/"), "bodies": each, **how}}]),
                 "--in", rebuilt_sc, "--quiet", timeout=180)
             exported = True
             break
@@ -215,6 +219,12 @@ def run_part(name, spec):
     params = reply.get("parameters", [])
     found = dims_found(spec["dims"], params)
     vol_pct = 100.0 * (rebuilt["volume_mm3"] - orig["volume_mm3"]) / orig["volume_mm3"]
+    if len(originals) > 1 or len(bodies) > 1:
+        # Body by body: the volume furthest off, and a body that was not rebuilt is all missing. The
+        # surfaces are compared all at once: the bodies stand further apart than the tolerance.
+        off = [100.0 * ((b["volume_mm3"] if b else 0.0) - o["volume_mm3"]) / o["volume_mm3"] for o, b in several.pairs(originals, bodies)]
+        vol_pct = max(off + [100.0] * (len(bodies) - len(originals)), key=abs)
+        result["bodies"] = {"original": len(originals), "rebuilt": len(bodies), "volume_difference_percent": off}
     dev = max(cmp["a_to_b"]["max_mm"], cmp["b_to_a"]["max_mm"])
     bbox_err = max(abs(rebuilt["bbox"][k][i] - orig["bbox"][k][i]) for k in ("min", "max") for i in range(3))
     result.update({
@@ -294,12 +304,19 @@ def face_kinds_of(r):
     out = os.path.join(OUT, r["part"])
     try:
         with open(os.path.join(out, f"{r['part']}.json"), encoding="utf-8") as f:
-            body = json.load(f)["body"]
+            reply = several.one_reply(json.load(f))
+        names = reply.get("each") or [reply["body"]]
         with open(os.path.join(out, "original-measure.json"), encoding="utf-8") as f:
             m = json.load(f)
-        original_body = m["bodies"][0]["name"] if "bodies" in m else next(iter(m))
-        return face_kinds.agreement(os.path.join(out, "original.sc"), original_body, os.path.join(out, f"{r['part']}.sc"), body,
-                                    lambda args: cli(*args, timeout=300))
+        agree = lambda original_body, body: face_kinds.agreement(os.path.join(out, "original.sc"), original_body, os.path.join(out, f"{r['part']}.sc"), body,
+                                                                 lambda args: cli(*args, timeout=300))
+        if len(m["bodies"]) == 1 and len(names) == 1:
+            return agree(m["bodies"][0]["name"], names[0])
+        # Several bodies: the one that agrees least.
+        with open(os.path.join(out, "rebuilt-measure.json"), encoding="utf-8") as f:
+            made = [b for b in json.load(f)["bodies"] if b["name"] in names]
+        found = [agree(o["name"], b["name"]) if b else {"share": 0.0} for o, b in several.pairs(m["bodies"], made)]
+        return min(found, key=lambda x: x["share"] or 0.0)
     except (OSError, KeyError, ValueError, RuntimeError) as e:
         return {"share": None, "error": str(e)[-300:]}
 
@@ -431,11 +448,12 @@ def gates_summary(results):
 
 
 # The tiers of the golden set (golden/README.md): small parts, blends, feature types, the hydroponic
-# system's complex parts (decision 215), repeated features in several patterns (issue #16), and
-# lofts and sweeps (issue #9).
+# system's complex parts (decision 215), repeated features in several patterns (issue #16),
+# lofts and sweeps (issue #9), and files of several separate bodies (issue #128).
 TIERS = (("A", 1, 60, "small parts"), ("B", 61, 80, "blends"), ("C", 81, 96, "feature types"),
          ("D", 97, 108, "hydroponic system, complex parts"),
-         ("E", 109, 110, "repeated features in several patterns"), ("F", 111, None, "lofts and sweeps"))
+         ("E", 109, 110, "repeated features in several patterns"), ("F", 111, 114, "lofts and sweeps"),
+         ("G", 115, None, "several bodies in one file"))
 
 
 def tier_of(name):
@@ -469,7 +487,7 @@ def reply_of(r):
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return several.one_reply(json.load(f))
 
 
 def metrics(r):

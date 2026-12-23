@@ -6,7 +6,7 @@ each part defined in golden/definitions/ that the manifest doesn't have yet (or 
 which must be new), it:
 
 1. builds the part from its command script with the SolidCraft CLI and saves it as original.sc;
-2. checks that it makes exactly one closed body;
+2. checks that it makes as many closed bodies as it says (one, but in tier G);
 3. writes parts/NN-<name>/ (original.sc, build.json, design.json, measure.json), numbered after
    the last part, and adds the part to manifest.json with its SHA-256.
 
@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "definitions"))
 import parts as definitions  # noqa: E402
-from run import CLI, GOLDENS, cli  # noqa: E402
+from run import CLI, GOLDENS, cli, several  # noqa: E402
 
 
 def dump(path, value):
@@ -67,14 +67,19 @@ def main():
         with open(measured, encoding="utf-8") as f:
             bodies = json.load(f)["bodies"]
         os.remove(measured)
-        if len(bodies) != 1 or not bodies[0].get("closed", True):
+        if len(bodies) != spec["bodies"] or not all(b.get("closed", True) for b in bodies):
             for leftover in os.listdir(folder):
                 os.remove(os.path.join(folder, leftover))
             os.rmdir(folder)
-            sys.exit(f"{name} makes {len(bodies)} body(ies), not one closed body: fix its definition first")
+            sys.exit(f"{name} makes {len(bodies)} body(ies), not {spec['bodies']} closed: fix its definition first")
         body = bodies[0]
-        dump(os.path.join(folder, "design.json"), {"name": name, "what": spec["what"], "dims": spec["dims"], "features": spec["features"]})
-        dump(os.path.join(folder, "measure.json"), {k: body[k] for k in ("name", "volume_mm3", "area_mm2", "bbox", "face_types", "faces", "edges", "closed") if k in body})
+        design = {"name": name, "what": spec["what"], "dims": spec["dims"], "features": spec["features"]}
+        kept = [{k: b[k] for k in ("name", "volume_mm3", "area_mm2", "bbox", "face_types", "faces", "edges", "closed") if k in b} for b in bodies]
+        if len(bodies) > 1:
+            design["bodies"] = len(bodies)
+            body = several.together(bodies)
+        dump(os.path.join(folder, "design.json"), design)
+        dump(os.path.join(folder, "measure.json"), kept if len(bodies) > 1 else kept[0])
         with open(original, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
         manifest["parts"].append({"number": number, "name": name, "folder": rel, "what": spec["what"], "original_sha256": sha,

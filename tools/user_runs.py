@@ -43,6 +43,9 @@ FIELDS = [
 _spec = importlib.util.spec_from_file_location("long_dims", os.path.join(HERE, "long_dims.py"))
 long_dims = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(long_dims)
+_spec = importlib.util.spec_from_file_location("bodies", os.path.join(HERE, "bodies.py"))
+several = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(several)
 
 
 def main():
@@ -90,7 +93,7 @@ def main():
                 row.update(status="failed", error=(done.stdout.strip() or done.stderr.strip()).splitlines()[-1][:300] if (done.stdout or done.stderr) else "")
                 return row
             if True:
-                r = json.load(open(reply_path, encoding="utf-8"))
+                r = several.one_reply(json.load(open(reply_path, encoding="utf-8")))
                 check = r.get("check") or {}
                 dev = check.get("deviation", {})
                 s2r, r2s = dev.get("stl_to_rebuilt", {}), dev.get("rebuilt_to_stl", {})
