@@ -567,16 +567,18 @@ fn alternatives(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, close: f64, f
         if to == from {
             continue;
         }
-        // The profile's own way between the two corners: the one closing the smaller region. It
-        // must be partial too, about as much as the path is not: a lug's tooth beside a slot's
-        // floor. A whole wall beside a path (the floor of spokes across a bore) is no such pair.
+        // The profile's own way between the two corners: the one closing the smaller region.
+        // Somewhere it must be partial too, about as much as the path is not: a lug's tooth beside
+        // a slot's floor. The rest of it can turn all the way, as a cone does that a lug reaches
+        // with a narrow tooth alone (decision 129-p10.1). A way whole all along (the floor of
+        // spokes across a bore) is no such pair.
         let least = used.iter().map(|&j| left[j].covered).fold(1.0, f64::min);
         let region = kept
             .iter()
             .enumerate()
             .filter(|(_, q)| q.a == from || q.b == from)
             .filter_map(|(j, _)| walk(&kept, from, j, &|n| n == to))
-            .filter(|(_, way, _)| way.iter().all(|&j| kept[j].covered <= 1.0 - 0.5 * least))
+            .filter(|(_, way, _)| way.iter().any(|&j| kept[j].covered <= 1.0 - 0.5 * least))
             .map(|(back, _, _)| Loop { segs: path.iter().cloned().chain(back.iter().rev().map(Seg::reversed)).collect() })
             .filter(|lp| lp.area() > close * close)
             .min_by(|a, b| a.area().total_cmp(&b.area()));
@@ -771,6 +773,59 @@ mod tests {
             let p = s.start();
             assert!([3.0, 5.0].iter().any(|r| (p[0] - r).abs() < 1e-6) && [0.0, 12.0].iter().any(|h| (p[1] - h).abs() < 1e-6), "{p:?}");
         }
+    }
+
+    /// A tube flaring to a wider head at 45 degrees, with three lugs on its wall 90 degrees wide,
+    /// each of its own height. A tooth 9 degrees wide on each goes on up to the flare.
+    fn toothed_lugs() -> Mesh {
+        const N: usize = 120;
+        const Z: [f64; 5] = [0.0, 3.0, 3.5, 4.0, 6.0];
+        let at = |i: usize, [r, z]: P2| {
+            let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        // The bands beside the wall that a step's lug fills, from the foot up; the fifth is the
+        // corner under the flare.
+        let filled = |i: usize| match i % 40 {
+            0..3 => 5,
+            3..30 => i % N / 40 + 1,
+            _ => 0,
+        };
+        let band = |k: usize| if k < 4 { vec![[10.0, Z[k]], [13.0, Z[k]], [13.0, Z[k + 1]], [10.0, Z[k + 1]]] } else { vec![[10.0, 6.0], [13.0, 6.0], [13.0, 9.0]] };
+        let mut soup = Soup::default();
+        for i in 0..N {
+            let n = filled(i);
+            let mut way = vec![([8.0, 0.0], [10.0, 0.0]), ([13.0, 9.0], [16.0, 12.0]), ([16.0, 12.0], [16.0, 20.0]), ([16.0, 20.0], [8.0, 20.0]), ([8.0, 20.0], [8.0, 0.0])];
+            way.extend((0..5).filter(|&k| k >= n).map(|k| if k < 4 { ([10.0, Z[k]], [10.0, Z[k + 1]]) } else { ([10.0, 6.0], [13.0, 9.0]) }));
+            way.extend((0..n).map(|k| (band(k)[1], band(k)[2])));
+            if n > 0 {
+                way.push(([10.0, 0.0], [13.0, 0.0]));
+            }
+            if (1..5).contains(&n) {
+                way.push(([13.0, Z[n]], [10.0, Z[n]]));
+            }
+            for (a, b) in way {
+                soup.triangles.extend([[at(i, a), at(i + 1, a), at(i + 1, b)], [at(i, a), at(i + 1, b), at(i, b)]]);
+            }
+            // The lug's side where this step has more of it than the one before, or less.
+            let m = filled(i + N - 1);
+            for k in m.min(n)..m.max(n) {
+                let c: Vec<V3> = band(k).into_iter().map(|q| at(i, q)).collect();
+                soup.triangles.extend((1..c.len() - 1).map(|j| if n > m { [c[0], c[j], c[j + 1]] } else { [c[0], c[j + 1], c[j]] }));
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_lug_that_reaches_a_whole_cone_with_a_tooth_is_a_path_beside_the_profile() {
+        let mesh = toothed_lugs();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (loops, others) = half_profile_and_alternatives(&mesh, &crate::faces::faces(&mesh), [0.0; 3], [0.0, 0.0, 1.0], 0.01).expect("a profile");
+        // The profile is the tube's and the head's; the lugs' path goes round what they fill of it.
+        assert!(loops.len() == 1 && (loops[0].area() - 106.0).abs() < 1e-3, "{loops:?}");
+        assert_eq!(others.len(), 1, "{others:?}");
+        assert!((others[0].region.area() - 22.5).abs() < 1e-3, "{:?}", others[0].region);
     }
 
     #[test]
