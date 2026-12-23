@@ -1,6 +1,6 @@
 # SolidCraft: what a command plugin can and can't do
 
-Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on **SolidCraft 0.69.1** (2026-12-23) where a line says so. The rest was last checked on 0.58.1. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
+Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on **SolidCraft 0.70.0** (2026-12-24) where a line says so. The rest was last checked on 0.58.1. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
 
 ## The plugin runtime
 
@@ -56,46 +56,55 @@ No new workaround is added.
 
 ## Commands that fail
 
-- **A command SolidCraft refuses returns its error to the plugin, and the run carries on** (since #25682 was fixed; checked on 0.69.1 with a fillet too large, wrong parameters, a body that isn't there, an extrude of an open sketch, a mesh too fine and 13 variants). Before, it ended the whole run.
+- **A command SolidCraft refuses returns its error to the plugin, and the run carries on** (since #25682 was fixed; checked on 0.70.0 with a fillet too large, wrong parameters, a body that isn't there, an extrude of an open sketch, a mesh too fine and 13 variants). Before, it ended the whole run.
   - The plugin still works as if it did: what can fail goes through a trial, and placements are checked before they are sent.
-- **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.69.1).
+- **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.70.0).
 - **`timeline.add` refuses a number for an extrude's `extent.distance`** (0.69.1). Send it as text (`builder::extent_text`).
 - **A fillet setback's `vertex` stays at its coordinates.** A size that moves the corner by more than about 5% of the body fails the fillet (SolidCraft #37630, 0.70.0).
 - **A chamfer that just reaches patterned pieces is refused** ("the largest distance that fits" is a thousandth less), though it is made beside one such piece (SolidCraft #37905, 0.70.0).
 - **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing 1 to 16 parameters (0.69.1). It is the flex test.
   - It rebuilds only what a change reaches. A size set to the value it has gives no warnings at all.
   - `ok` is true when a feature only warns, such as a cut that no longer reaches the part.
-- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. The spikes are in `tools/probe/spikes/`; rerun them on each release. On 0.69.1 their 0.01 mm and 2 mm fillets beside a 5 µm face build, so those files no longer show a failure.
+- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. The spikes are in `tools/probe/spikes/`; rerun them on each release. On 0.69.1 and 0.70.0 their 0.01 mm and 2 mm fillets beside a 5 µm face build, so those files no longer show a failure.
 
 ## Checkpoints
 
 - `edit.checkpoint` and `edit.restore_checkpoint` go back exactly.
 - Restoring one uses it up, and every checkpoint made after it too.
-- SolidCraft keeps only the last 16 (0.69.1), so forget unused ones (`"forget": true`), or a caller's own may be dropped.
+- SolidCraft keeps only the last 16 (0.70.0), so forget unused ones (`"forget": true`), or a caller's own may be dropped.
 
 ## Meshes
 
-- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and the error gives the count it would take (0.69.1; #22706).
+- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and the error gives the count it would take (0.70.0; #22706).
   - The count jumps by about 3 times between nearby chords (#25864).
   - The check therefore refines its mesh in steps of at most 15% while the last reply is under 2/7 of the cap.
   - "Rebuild open STL" can read a mesh body of at most 16,384 triangles.
 - **A body of more than about 3,500 faces can't be meshed for the check** within that cap, and the check refuses it.
+
+## New in 0.70.0 (its release notes, 2026-12-24)
+
+- **A ball is saved as STL with about a third of the triangles** (PR #36353). Golden round-end-pin's mesh changed, and that showed a fault in the plugin (decision 155-p3.1).
+- **Fillet:** a round that would swallow a hole or boss is refused, and the message says where (PR #34293). `fit: "reduce"` can come out larger than on 0.69: that one made some rounds smaller than they had to be.
+- **Fillet at the foot of a wall** is refused where a tube, or a boss with a hole through it, stands inside its width (#37977). SolidCraft's advice is to make the fillet first.
+- **Fillet or chamfer on both edges of a narrow strip** can cut past the ends of those edges (#36478). One feature for each edge came out right.
+- **Loft** through three or more curved sections no longer changes shape with where it lies (PR #33721).
+- **Unchanged:** `timeline.add` still refuses a number for `extent.distance`, and `inspect.parameter_variants` still takes up to 12 sets.
 
 ## Geometry and the kernel
 
 - **Near-coincident geometry is refused.** Faces whose corners nearly match but don't (microns or less apart) make booleans fail with `certified_vertex_gaps`.
   - #22139 was partly fixed in 0.57.0 (PR #26521): a single displaced corner builds, but 3 of 30 cases with every corner slightly off still fail.
   - Features that meet must share exact numbers.
-- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Cuts are drawn as read all the same (decision 221). A plain pocket open at a side builds right on 0.69.1.
+- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Cuts are drawn as read all the same (decision 221). A plain pocket open at a side builds right on 0.70.0.
 - **A section plane that grazes a surface is refused.** Skip planes within half the tolerance of the part's extent.
-- **`solid.hole` moves a start point that isn't on a face** to the first face along the axis, and says so in `note` (0.69.1; 0.56.0 refused it). The plugin moves the point itself, with a `view.pick` ray along the drill direction.
+- **`solid.hole` moves a start point that isn't on a face** to the first face along the axis, and says so in `note` (0.70.0; 0.56.0 refused it). The plugin moves the point itself, with a `view.pick` ray along the drill direction.
 - **`inspect.classify_points`** says inside, outside or on for each point against a body's exact faces.
 
 ## Used from M1a (checked on 0.58.1)
 
 - **`solid.extrude`** takes `taper` (degrees; positive widens the far end), `to` (a point on a face parallel to the sketch: up to it), `distance2` or `through_all2` (two sides) and `operation: intersect`. Through `timeline.add` these sizes go as text, as a distance does.
 - **`sketch.dimension`** takes `value: "<expression>"` (a parameter's name), `type` (length, diameter...), `if_redundant: "driven"` (a dimension the sketch already fixes is placed as driven instead of refused) and `scale_sketch: false`.
-- **`solid.hole` takes a `name`** (0.69.1; 0.58.1 did not), as the patterns and `solid.mirror` do.
+- **`solid.hole` takes a `name`** (0.70.0; 0.58.1 did not), as the patterns and `solid.mirror` do.
 - **`solid.pattern.rectangular`** and **`solid.pattern.circular`** pattern any features by name.
 
 ## Model data
