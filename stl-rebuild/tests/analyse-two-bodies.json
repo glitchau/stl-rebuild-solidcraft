@@ -40,7 +40,7 @@
           ]
         },
         "notes": [
-          "the STL holds 2 separate bodies, and they are read as one part: a rebuild of each on its own needs an STL of each"
+          "the STL holds 2 separate bodies: rebuild makes a tree for each, while this proposal reads them as one part"
         ]
       }
     },
