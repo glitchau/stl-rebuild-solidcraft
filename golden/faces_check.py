@@ -2,12 +2,8 @@
 
     python -I golden/faces_check.py [--jobs N] [part ...]
 
-A mesh's triangles depend on the program that wrote it, and the faces found must not:
-- standard: SolidCraft's own export, which golden/run.py rebuilds. Its triangles are kept from being
-  thin, so a wall has points all over it;
-- strips: only the triangles the chord needs. A wall is one row of long thin triangles with points at
-  its two ends alone, as most other CAD programs write an STL;
-- coarse: the same at a chord of 0.1 mm.
+A mesh's triangles depend on the program that wrote it, and the faces found must not. The three
+meshes, standard, strips and coarse, are golden/run.py's STYLES.
 
 Builds the faces example, so a count is never an older build's. Needs the frozen originals (a
 submodule at golden/originals) and their face counts by SolidCraft (golden/reports/results.json). The
@@ -23,8 +19,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 EXE = os.path.join(ROOT, "target", "release", "examples", "faces.exe" if os.name == "nt" else "faces")
-STRIPS = ["--curved-faces", "chord", "--flat-faces", "compact"]
-STYLES = {"standard": [], "strips": STRIPS, "coarse": [*STRIPS, "--chord", "0.1"]}
 
 
 def same_faces(want, got):
@@ -50,7 +44,7 @@ def found(run, name, style):
     stl = os.path.join(HERE, "out", name, f"{name}-{style}.stl")
     if not os.path.exists(stl) or os.path.getmtime(stl) < os.path.getmtime(original):
         os.makedirs(os.path.dirname(stl), exist_ok=True)
-        run.cli("run", "--in", original, "--quiet", *STYLES[style], "--out", stl)
+        run.cli("run", "--in", original, "--quiet", *run.STYLES[style], "--out", stl)
     return json.loads(subprocess.run([EXE, stl, "--json"], capture_output=True, text=True, check=True).stdout)
 
 
@@ -68,14 +62,14 @@ def main():
     names = args or [n for n in run.PARTS if n in want]
     if subprocess.run(["cargo", "build", "--release", "-p", "stlr-core", "--example", "faces", "--quiet"], cwd=ROOT).returncode != 0:
         sys.exit("the faces example does not build")
-    todo = [(n, s) for n in names for s in STYLES]
+    todo = [(n, s) for n in names for s in run.STYLES]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         got = dict(zip(todo, pool.map(lambda t: found(run, *t), todo)))
     same = {(n, s): same_faces(want[n], got[n, s]["faces"]) for n, s in todo}
     for n, s in todo:
         if not same[n, s]:
             print(f"{n} ({s}): original {want[n]} / found {got[n, s]['faces']}")
-    for s in STYLES:
+    for s in run.STYLES:
         agree, seconds = sum(same[n, s] for n in names), sum(got[n, s]["ms"] for n in names) / 1000
         print(f"{s}: {agree} of {len(names)} parts have the original's faces ({seconds:.1f} s in all)")
 

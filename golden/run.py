@@ -38,6 +38,15 @@ ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 REPORTS = os.path.join(HERE, "reports")
 GOLDENS = os.environ.get("STLR_GOLDENS", os.path.join(HERE, "originals"))
+# How a golden's STL is meshed (--style), as the SolidCraft CLI's options (#129):
+# - standard: SolidCraft's own export. Its triangles are kept from being thin, so a wall has points
+#   all over it;
+# - strips: only the triangles the chord needs. A wall is one row of long thin triangles with points
+#   at its two ends alone, as most other CAD programs write an STL;
+# - coarse: the same at a chord of 0.1 mm.
+STRIPS = ["--curved-faces", "chord", "--flat-faces", "compact"]
+STYLES = {"standard": [], "strips": STRIPS, "coarse": [*STRIPS, "--chord", "0.1"]}
+STYLE = "standard"
 
 
 def load_parts():
@@ -149,7 +158,7 @@ def run_part(name, spec):
         raise RuntimeError(f"{spec['original']} does not match the manifest's SHA-256: the goldens must never change")
     with open(original, "wb") as f:
         f.write(data)
-    cli("run", "--in", original, "--quiet", "--out", stl)
+    cli("run", "--in", original, "--quiet", *STYLES[STYLE], "--out", stl)
     cli("run", "--in", original, "--quiet", "--chord", str(FINE), "--out", fine_a)
     orig = next(iter(measure(original, os.path.join(out, "original-measure.json")).values()))
 
@@ -541,7 +550,7 @@ def report(results):
     results = [r for r in results if r["part"] not in HOLDS]
     lines = ["# Golden parts: rebuilt against the original", "",
              f"{len(PARTS)} parts drawn in SolidCraft with named design dimensions (frozen in stl-rebuild-goldens), exported as STL at",
-             "SolidCraft's standard quality, rebuilt by the plugin's file route at 0.05 mm, and compared with",
+             f"SolidCraft's standard quality{'' if STYLE == 'standard' else f' (mesh style {STYLE})'}, rebuilt by the plugin's file route at 0.05 mm, and compared with",
              f"the original solid. Deviation is measured both ways on fine exports (chord {FINE} mm), with",
              "stlr-core's own nearest-point search, apart from the plugin's check. **Match** means within",
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
@@ -614,7 +623,7 @@ def saved(name):
 
 
 def main():
-    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K] [--jobs N]`
+    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K] [--jobs N] [--style S]`
 
     Each part's result is kept in golden/out/<part>/result.json, so parts can be run in small
     portions and only the ones with problems run again; the report is put together from every
@@ -625,11 +634,22 @@ def main():
     (golden/holds.json, decision 217) are left out unless named or --held is given; --held runs
     only them, to see whether a new SolidCraft release has fixed them. --jobs N runs N parts at
     once (each in its own folder and SolidCraft process); the parts' times are then noisier, so
-    leave it at 1 when the timings matter.
+    leave it at 1 when the timings matter. --style strips or coarse rebuilds the parts from another
+    mesh of them (STYLES); its results and report go to golden/out/<style>/, never golden/reports/.
     """
     # The report's lines have arrows and dashes; a console or a redirected log may not be UTF-8.
+    global OUT, REPORTS, STYLE
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
+    if "--style" in args:
+        k = args.index("--style")
+        STYLE = args[k + 1] if k + 1 < len(args) else ""
+        del args[k:k + 2]
+        if STYLE not in STYLES:
+            sys.exit(f"--style takes one of {', '.join(STYLES)}")
+        if STYLE != "standard":
+            OUT = REPORTS = os.path.join(OUT, STYLE)
+            os.makedirs(OUT, exist_ok=True)
     flag = lambda f: f in args and (args.remove(f) or True)
     value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
     failing = flag("--failing")
@@ -706,6 +726,11 @@ def main():
     for line in tiers_summary(results):
         if line.startswith("| ") and not line.startswith("| Tier"):
             print(line)
+    if STYLE != "standard":
+        usual = {r["part"] for r in committed_results() if r.get("golden") == "match"}
+        lost = [r["part"] for r in results if r.get("golden") != "match" and r["part"] in usual]
+        print(f"match in master's committed results (standard mesh) but not on {STYLE}: {', '.join(lost) or 'none'}")
+        return
     more = more_long_dims(results, committed_results())
     if more:
         print("more long dimensions than in master's committed results: " + ", ".join(f"{n} {a} → {b}" for n, a, b in more))
