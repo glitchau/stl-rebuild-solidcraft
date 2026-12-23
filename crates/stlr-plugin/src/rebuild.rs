@@ -1863,7 +1863,7 @@ fn named_places(body: &str, places: &[residual::Place], on_model: impl Fn(V3) ->
             let made_by = faces.get(i).and_then(|c| c["face"].as_str()).and_then(|f| f.strip_prefix('F')).and_then(|f| f.split(':').next()).and_then(|f| f.parse::<u64>().ok());
             let sheet = !p.on_stl && sides.next() == Some(true) && faces.get(i).is_some_and(|c| c["class"] == "on");
             let kind = if sheet { "sheet" } else if p.missing >= 0.75 { "missing" } else if p.missing <= 0.25 { "extra" } else { "mixed" };
-            json!({"kind": kind, "area_mm2": round_len(p.area), "at": round3(p.at), "bbox": {"min": round3(p.lo), "max": round3(p.hi)}, "made_by": made_by})
+            json!({"kind": kind, "area_mm2": round_len(p.area), "at": round3(p.at), "bbox": {"min": round3(p.lo), "max": round3(p.hi)}, "made_by": made_by, "triangles": p.triangles})
         })
         .collect())
 }

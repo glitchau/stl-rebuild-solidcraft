@@ -15,6 +15,7 @@ pub mod index;
 pub mod knurl;
 pub mod meets;
 pub mod mesh;
+pub mod missing;
 pub mod prism;
 pub mod profile;
 pub mod program;
