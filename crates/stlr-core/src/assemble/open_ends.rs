@@ -144,7 +144,7 @@ mod tests {
 
     /// Three lugs, the first from 0 to 90.002 degrees, and a groove in the lug a third of a turn on.
     fn grooved(h: [f64; 2], from: f64, to: f64) -> Program {
-        let mut p = Program::empty("Part");
+        let mut p = Program::new("Part");
         p.features.push(part_turn("Lug 1", Operation::Join, [10.0, 13.0], [0.0, 8.0], 0.0, 90.002));
         let pattern = Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: Z }, count: 3, angle: None };
         p.features.push(Feature { op: Op::Pattern(Copies { features: vec!["Lug 1".into()], pattern }), ..part_turn("Lug 1 pattern", Operation::Join, [1.0; 2], [0.0; 2], 0.0, 1.0) });
