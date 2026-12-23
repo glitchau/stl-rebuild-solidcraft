@@ -79,12 +79,13 @@ pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
         .collect()
 }
 
-/// Every turned wall of `f`: a revolve's ([`turned_walls`]) and a sweep's round its legs, those no
+/// Every turned wall of `f`: a full revolve's ([`turned_walls`]; a lug's own faces are no wall) and a sweep's round its legs, those no
 /// size names by their number, and the inside a shell gives each wall `before` it.
 fn walls_of(f: &Feature, before: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f64>) -> Vec<Wall> {
-    let mut own = turned_walls(f, value);
+    let mut own = Vec::new();
     match &f.op {
-        Op::Revolve { sketch, axis, .. } => {
+        Op::Revolve { sketch, axis, angle: None, .. } => {
+            own = turned_walls(f, value);
             for c in sketch.loops.iter().flatten() {
                 let Curve::Line([a, b]) = c else { continue };
                 let r = [a, b].map(|q| world_of(&sketch.plane, *q).map(|p| off_axis(p, (axis.origin, axis.dir))));
@@ -221,7 +222,7 @@ fn wall_of(walls: &[Vec<Wall>], axis: &Axis, lo: f64, hi: f64) -> Option<Wall> {
     let at = |r: f64| move |w: &&&Wall| (w.2 - r).abs() <= SAME;
     let end = |w: &&&Wall| at(lo)(w) || at(hi)(w);
     let between = |w: &&&Wall| w.2 > lo && w.2 < hi;
-    let first = |f: &dyn Fn(&&&Wall) -> bool| about.iter().filter(|w| f(w)).max_by_key(|w| named(w)).map(|w| (*w).clone());
+    let first = |f: &dyn Fn(&&&Wall) -> bool| about.iter().filter(|w| f(w)).min_by_key(|w| !named(w)).map(|w| (*w).clone());
     first(&end).or_else(|| first(&between))
 }
 
@@ -299,6 +300,9 @@ mod tests {
         let (dims, params) = followed(on_tube(named, &format!("{lug}{slot}")), 2);
         assert_eq!(dims, ["d / 2", "d / 2 - wall"]);
         assert_eq!(params.len(), 3);
+        // On the tube's outside.
+        let outside = ring("Lug 1", "join", PART, (30.0, 32.0), ("d", "b"));
+        assert_eq!(followed(on_tube(r#", {"name": "b", "value": 64}"#, &outside), 1).0, ["d / 2 + lug_1_depth", "d / 2"]);
         // A lug about another axis, or clear of every wall, keeps its diameters.
         let aside = lug.replace(r#""origin": [0, 0, 0]"#, r#""origin": [0, 0, 1]"#);
         assert_eq!(followed(on_tube(named, &aside), 1).0, ["b / 2", "a / 2"]);
