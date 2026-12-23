@@ -3112,6 +3112,7 @@ impl Reading {
                 t.program = from_axis;
             }
         }
+        follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
         follow::from_walls(&mut t.program);
@@ -3278,8 +3279,10 @@ pub(crate) fn cut_from(program: &mut Program) {
             {
                 places.push(off(o).1);
             }
-            for c in sketch.loops.iter().flatten() {
+            for (i, c) in sketch.loops.iter().flatten().enumerate() {
+                // One drawn from the wall goes with it ([`follow::cuts_follow`]).
                 if let program::Curve::Arc { center, radius, .. } | program::Curve::Circle { center, radius } = c
+                    && !sketch.dimensions.iter().any(|d| d.curve == i && d.kind == DimensionKind::Radius)
                     && let Some(w) = world_of(plane, *center)
                     && off(w).0 <= 1e-6
                 {
