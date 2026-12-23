@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+mod follow;
 pub mod search;
 mod ties;
 
@@ -3113,6 +3114,7 @@ impl Reading {
         }
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
+        follow::from_walls(&mut t.program);
         thread_features(t, &self.threads);
         if let Some(k) = &self.knurl {
             knurl_gap(t, k, self.mesh.stats().area);
@@ -3369,41 +3371,10 @@ fn from_the_axis(program: &mut Program) -> bool {
 /// say, in place of a length of its own. Golden funnel-spoked's spokes no longer reached the spout
 /// 10% wider.
 fn ends_follow(program: &mut Program) {
-    // Each radius a revolve's dimensions give: its axis, value and expression.
     let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
     let value = |e: &str| crate::evaluate::expression(e, &values).ok();
-    let mut walls: Vec<Vec<(V3, V3, f64, String)>> = Vec::new();
-    for f in &program.features {
-        let mut own: Vec<(V3, V3, f64, String)> = Vec::new();
-        if let Op::Revolve { sketch, axis, .. } = &f.op {
-            let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
-            let radius = |q: [f64; 2]| {
-                let w = geom::sub(world_of(&sketch.plane, q)?, axis.origin);
-                Some(geom::norm(geom::sub(w, geom::scale(axis.dir, geom::dot(w, axis.dir)))))
-            };
-            let sizes = || sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Distance && !program::words(&d.name).is_empty());
-            // From the axis, then a wall from one of those.
-            for d in sizes().filter(|d| d.to.is_none()) {
-                if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
-                    && let Some(r) = radius(c.end())
-                    && (r - v).abs() <= 1e-6
-                {
-                    own.push((axis.origin, axis.dir, r, d.name.clone()));
-                }
-            }
-            for d in sizes() {
-                let Some(from) = d.to.and_then(|t| curves.get(t)) else { continue };
-                if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
-                    && let (Some(r), Some(r0)) = (radius(c.end()), radius(from.end()))
-                    && ((r - r0).abs() - v).abs() <= 1e-6
-                    && let Some(base) = own.iter().find(|w| (w.2 - r0).abs() <= 1e-6).map(|w| w.3.clone())
-                {
-                    own.push((axis.origin, axis.dir, r, format!("{base} {} {}", if r > r0 { "+" } else { "-" }, d.name)));
-                }
-            }
-        }
-        walls.push(own);
-    }
+    // Each radius a revolve's dimensions give: its axis, value and expression.
+    let walls: Vec<Vec<(V3, V3, f64, String)>> = program.features.iter().map(|f| follow::turned_walls(f, &value)).collect();
     // Joins out to the middle of a wall: their length's parameter, and what it is instead.
     let mut lengths: Vec<(usize, String, String)> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
@@ -3464,22 +3435,7 @@ fn ends_follow(program: &mut Program) {
 /// of a cut's arcs lies on, centred on a leg's line or on the line out of a bend's end. A bore
 /// drawn by its tube's wall gives up the wall, and stays where it is; an outside gives up both.
 fn swept_from(sw: &program::Swept, later: &[Feature]) -> Vec<String> {
-    let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for c in &sw.path.curves {
-        match c {
-            Curve::Line([a, b]) => lines.push((*a, *b)),
-            Curve::Arc { center, start, end, .. } => lines.extend([start, end].map(|p| (*p, [p[0] - (p[1] - center[1]), p[1] + (p[0] - center[0])]))),
-            Curve::Circle { .. } => {}
-        }
-    }
-    let axes: Vec<(V3, V3)> = lines
-        .iter()
-        .filter_map(|(a, b)| {
-            let (a, b) = (world_of(&sw.path.plane, *a)?, world_of(&sw.path.plane, *b)?);
-            let d = geom::sub(b, a);
-            Some((a, geom::scale(d, 1.0 / geom::norm(d).max(1e-12))))
-        })
-        .collect();
+    let axes = follow::leg_axes(sw);
     let on_axis = |p: V3| {
         axes.iter().any(|(o, d)| {
             let q = geom::sub(p, *o);
