@@ -907,7 +907,7 @@ type TurnedSize = (String, DimensionKind, usize, f64, bool, (Option<usize>, Opti
 /// `at` and `dir`: the axis in the sketch's coordinates, a point on it and its direction. The
 /// distance is measured from the sketch's origin, so `None` when the axis misses the origin. A
 /// profile with a slanted line or an arc: [`sloped_sizes`].
-fn turned_profile(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSize>, Loop)> {
+fn turned_profile(lp: &Loop, at: [f64; 2], dir: [f64; 2], base: bool) -> Option<(Vec<TurnedSize>, Loop)> {
     let n = dir[0].hypot(dir[1]);
     if n < 1e-9 {
         return None;
@@ -948,9 +948,35 @@ fn turned_profile(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedS
     let mut radii: Vec<f64> = along.iter().map(|l| l.2).filter(|&r| r > 1e-6).collect();
     radii.sort_by(|a, b| b.total_cmp(a));
     radii.dedup_by(|a, b| key(*a) == key(*b));
-    for (k, r) in radii.iter().enumerate() {
-        let name = if k == 0 { "diameter".to_string() } else { format!("diameter_{}", k + 1) };
-        for l in along.iter().filter(|l| key(l.2) == key(*r)) {
+    // The line further out that a line along the axis faces, where 10% more on its diameter would
+    // reach it: golden dish-hole-rings' 60 mm inside in its 64 mm rim (decision 131-p4.1). In the
+    // `base` alone: a lug's or a groove's two radii stand on the walls of the features before it.
+    let rim = |l: &(usize, f64, f64, f64, f64)| {
+        let over = |m: &(usize, f64, f64, f64, f64)| l.3.max(l.4).min(m.3.max(m.4)) - l.3.min(l.4).max(m.3.min(m.4));
+        along.iter().filter(|m| m.2 > l.2 + 1e-6 && m.2 <= 1.1 * l.2 && over(m) > 1e-6).min_by(|m, k| m.2.total_cmp(&k.2)).filter(|m| ((m.2 - l.2) * 100.0 - ((m.2 - l.2) * 100.0).round()).abs() <= 1e-4).map(|m| (m.0, m.2 - l.2))
+    };
+    let across_axis = if dir[0].abs() < 1e-9 { SketchAxis::XAxis } else { SketchAxis::YAxis };
+    let square_to_sketch = dir[0].abs() < 1e-9 || dir[1].abs() < 1e-9;
+    let mut walls: Vec<i64> = Vec::new();
+    let mut k = 0;
+    for r in &radii {
+        let lines: Vec<_> = along.iter().filter(|l| key(l.2) == key(*r)).collect();
+        // Named by the wall round it: every line at this radius has one.
+        let rims: Vec<(usize, f64)> = lines.iter().filter_map(|l| rim(l)).collect();
+        if base && square_to_sketch && *r > 1e-6 && rims.len() == lines.len() {
+            for (l, (outer, wall)) in lines.iter().zip(rims) {
+                let at = walls.iter().position(|w| *w == key(wall)).unwrap_or_else(|| {
+                    walls.push(key(wall));
+                    walls.len() - 1
+                });
+                let name = if at == 0 { "wall".to_string() } else { format!("wall_{}", at + 1) };
+                out.push((name, DimensionKind::Distance, l.0, wall, false, (Some(outer), Some(across_axis))));
+            }
+            continue;
+        }
+        k += 1;
+        let name = if k == 1 { "diameter".to_string() } else { format!("diameter_{k}") };
+        for l in lines {
             out.push((name.clone(), DimensionKind::Distance, l.0, 2.0 * r, true, (None, None)));
         }
     }
@@ -994,7 +1020,7 @@ fn turned_profile(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedS
 /// [`turned_profile`]'s sizes alone.
 #[cfg(test)]
 fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize>> {
-    turned_profile(lp, at, dir).map(|t| t.0)
+    turned_profile(lp, at, dir, true).map(|t| t.0)
 }
 
 /// The sizes a designer gives a turned profile with slopes or arcs (issue #9, part 4c; decision
@@ -1004,6 +1030,8 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
 /// - the diameters of the lines along the axis, as a square profile's ([`turned_sizes`]);
 /// - each arc's radius (an arc's centre must lie on the axis, where the builder holds it);
 /// - the longest round line along the axis (the overall length);
+/// - each shoulder inside a thin wall, from the one round it at the same angle (decision
+///   131-p4.1);
 /// - each slope at a round angle (a whole or half degree), from the axis or from across it,
 ///   whichever is smaller: a chamfer's 45°, a V groove's flank;
 /// - the other round lengths along the axis, shortest first;
@@ -1250,6 +1278,31 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             break;
         }
     };
+    // The wide end of a slope inside a thin wall, with the wide end of the slope round it at the
+    // same angle.
+    let shoulders = |pts: &[profile::P2], i: usize| -> Option<(usize, usize)> {
+        let wide = |i: usize| if rt(pts[i]).0 > rt(pts[next(i)]).0 { (i, next(i)) } else { (next(i), i) };
+        let steep = |i: usize| {
+            let (a, b) = wide(i);
+            let ((ra, ta), (rb, tb)) = (rt(pts[a]), rt(pts[b]));
+            (ta - tb) / (ra - rb)
+        };
+        if kinds[i] != Piece::Slope || !on_bore.contains(&wide(i).0) {
+            return None;
+        }
+        let (p, s) = (wide(i).0, steep(i));
+        let (r, t) = rt(pts[p]);
+        // How far out the other slope's line is, at the place of this one's wide end.
+        let wall = |j: usize| rt(pts[wide(j).0]).0 + (t - rt(pts[wide(j).0]).1) / s - r;
+        (0..n)
+            .filter(|&j| j != i && kinds[j] == Piece::Slope && (steep(j).atan() - s.atan()).abs() <= 0.01f64.to_radians())
+            .filter(|&j| {
+                let (o, w) = (rt(pts[wide(j).0]), wall(j));
+                w > 1e-6 && w < 0.2 * o.0 && (o.1 - t).abs() <= w && round((o.1 - t).abs())
+            })
+            .min_by(|&j, &k| wall(j).total_cmp(&wall(k)))
+            .map(|j| (p, wide(j).0))
+    };
     // The slopes and arcs, then the lengths: the overall first, then the shortest up.
     let mut along: Vec<(usize, f64)> = (0..n).filter(|&i| kinds[i] == Piece::Along).map(|i| (i, (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs())).filter(|l| round(l.1)).collect();
     along.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1257,10 +1310,24 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         along.insert(0, longest);
     }
     settle(&mut uf, &mut pts, &mut out);
-    for &(i, len) in &along {
+    for (k, &(i, len)) in along.iter().enumerate() {
         if tie(&mut uf, n + i, n + next(i)) {
             let name = named(&out, "length");
             out.push((name, DimensionKind::Length, i, len, false, (None, None)));
+            settle(&mut uf, &mut pts, &mut out);
+        }
+        // Once the overall length is there: each inner shoulder from the outer one round it, so
+        // the inside follows the outside. By lengths of its own it went its own way: golden
+        // reducer-coupler's bore, 10% longer, came out through its 45° cone (decision 131-p4.1).
+        for i in (0..n).filter(|_| k == 0) {
+            let Some((p, q)) = shoulders(&pts, i) else { continue };
+            if !tie(&mut uf, n + p, n + q) {
+                continue;
+            }
+            let apart = (rt(pts[p]).1 - rt(pts[q]).1).abs();
+            // Level with each other: no size ([`name_turned`]).
+            let name = if apart <= 1e-6 { "0".to_string() } else { name_of(&out, "shoulder", DimensionKind::Distance, apart) };
+            out.push((name, DimensionKind::Distance, (p + n - 1) % n, if apart <= 1e-6 { 0.0 } else { apart }, false, (Some((q + n - 1) % n), Some(along_axis))));
             settle(&mut uf, &mut pts, &mut out);
         }
     }
@@ -1423,7 +1490,7 @@ fn level_lines(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Vec<[usize; 2]> {
 /// 9-p4b.1), so a lug's root is the body's spigot.
 #[allow(clippy::too_many_arguments)]
 pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f64; 2]), key: &str, snap_tol: f64, params: &mut Vec<Parameter>, diameters: &mut Vec<(V3, V3, f64, String)>, axis: (V3, V3)) -> bool {
-    let Some((sizes, typed_lp)) = turned_profile(lp, at, dir) else { return false };
+    let Some((sizes, typed_lp)) = turned_profile(lp, at, dir, key == "base") else { return false };
     // A slope named by its angle has its far end moved onto it, by less than 0.01 mm.
     if typed_lp != *lp
         && let Some(first) = sk.loops.first_mut()
@@ -1434,6 +1501,11 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
     let mut named: HashMap<String, String> = HashMap::new();
     let mut new_diameters = 0;
     for (name, kind, curve, value, half, (to, along)) in sizes {
+        // Two shoulders at one place along the axis.
+        if let (true, Some(to), Some(along)) = (value == 0.0, to, along) {
+            sk.constraints.push(Constraint::Level { ends: [curve, to], along });
+            continue;
+        }
         // A point held where it is: no parameter.
         if name.parse::<f64>().is_ok() {
             sk.dimensions.push(Dimension { name, kind, curve, to, along });
@@ -4257,7 +4329,7 @@ mod tests {
                                        ("angle", 2, 20.0, x), ("angle", 4, 20.0, x), ("length", 9, 22.0, None), ("length_2", 1, 2.0, None), ("length_3", 5, 2.0, None), ("length_4", 7, 8.0, None)]);
         assert!(sizes.iter().filter(|s| s.0 == "angle").all(|s| s.1 == DimensionKind::Angle && !s.4));
         // The flanks' far ends move onto 20°, the bottom's ends 0.00024 mm along the axis.
-        let typed = turned_profile(&pulley, [0.0, 0.0], [0.0, 1.0]).unwrap().1;
+        let typed = turned_profile(&pulley, [0.0, 0.0], [0.0, 1.0], true).unwrap().1;
         let rise = |k: usize| typed.segs[k].end()[1] - typed.segs[k].start()[1];
         assert!((rise(2) - 8.0 * 20f64.to_radians().tan()).abs() < 1e-9 && (rise(4) - 8.0 * 20f64.to_radians().tan()).abs() < 1e-9, "{typed:?}");
         assert!(typed.segs.iter().zip(&pulley.segs).all(|(a, b)| (a.start()[0] - b.start()[0]).abs() < 1e-12 && (a.start()[1] - b.start()[1]).abs() < 3e-4));
@@ -4307,8 +4379,35 @@ mod tests {
         let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
         assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 54.6).abs() < 1e-9)), "{:?}", sized(&sizes));
         assert!(sizes.iter().any(|s| s.0 == "wall" && s.2 == 2 && s.5.0 == Some(4) && (s.3 - 2.5).abs() < 1e-9), "{:?}", sized(&sizes));
-        // Nothing is held: every point's radius is named or follows.
-        assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+        // Nothing is held: every point's radius is named or follows. The shoulder inside is level
+        // with the one outside, so the 28 mm bore follows from the other lengths.
+        assert_eq!(sizes.iter().filter(|s| s.0.parse::<f64>().is_ok()).map(|s| (s.2, s.3, s.5.0)).collect::<Vec<_>>(), [(0, 0.0, Some(5))], "{:?}", sized(&sizes));
+        assert!(sizes.iter().all(|s| (s.3 - 28.0).abs() > 1e-9), "{:?}", sized(&sizes));
+        let (mut sk, mut params) = (program::Sketch::new(Plane::World { world: program::WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves(&p)]), Vec::new());
+        assert!(name_turned(&mut sk, &p, ([0.0, 0.0], [0.0, 1.0]), "base", 0.01, &mut params, &mut Vec::new(), ([0.0; 3], [0.0, 0.0, 1.0])));
+        assert!(sk.constraints.contains(&Constraint::Level { ends: [0, 5], along: SketchAxis::YAxis }) && sk.dimensions.iter().all(|d| d.name != "0"));
+    }
+
+    #[test]
+    fn inner_shoulders_are_measured_from_the_ones_round_them() {
+        // Golden reducer-coupler: a 60 tube down to a 40 one through a 45° cone, and a step in the
+        // 40 one's end. The bore's own lengths, 10% longer, took it out through the cone.
+        let p = poly(&[[30.0, 35.0], [30.0, 70.0], [27.5, 70.0], [27.5, 37.5], [17.5, 27.5], [17.5, 17.0], [15.0, 14.5], [15.0, 0.0], [17.3, 0.0], [17.3, 14.0], [20.0, 16.7], [20.0, 25.0]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let from: Vec<_> = sizes.iter().filter(|s| s.0.starts_with("shoulder")).map(|s| (s.0.as_str(), s.2, (s.3 * 1e6).round() / 1e6, s.5.0)).collect();
+        assert_eq!(from, [("shoulder", 2, 2.5, Some(11)), ("shoulder_2", 4, 0.3, Some(9))], "{:?}", sized(&sizes));
+        assert!(sizes.iter().all(|s| s.1 != DimensionKind::Length || ![32.5, 10.5].contains(&((s.3 * 1e6).round() / 1e6))), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn an_inside_that_10_percent_more_takes_through_its_rim_is_named_by_the_rim() {
+        // Golden dish-hole-rings: a 64 dish 16 high, 60 inside, a 3 mm floor with a 6 mm hole.
+        let dish = |inside: f64| poly(&[[32.0, 0.0], [32.0, 16.0], [inside, 16.0], [inside, 3.0], [3.0, 3.0], [3.0, 0.0]]);
+        let names = |inside: f64| turned_sizes(&dish(inside), [0.0, 0.0], [0.0, 1.0]).unwrap().iter().map(|s| (s.0.clone(), s.3, s.5.0)).collect::<Vec<_>>();
+        let n = |s: &str, v: f64, to: Option<usize>| (s.to_string(), v, to);
+        assert_eq!(names(30.0)[..3], [n("diameter", 64.0, None), n("wall", 2.0, Some(0)), n("diameter_2", 6.0, None)]);
+        // A 4 mm rim takes 10% more.
+        assert_eq!(names(28.0)[..3], [n("diameter", 64.0, None), n("diameter_2", 56.0, None), n("diameter_3", 6.0, None)]);
     }
 
     #[test]
@@ -4331,7 +4430,7 @@ mod tests {
     fn a_line_split_at_a_point_is_one_line() {
         // A 45° cone from 20 mm to 36 mm across, split at 28 mm where a slot's edge crosses it.
         let split = poly(&[[10.0, 0.0], [10.0, 10.0], [14.0, 14.0], [18.0, 18.0], [18.0, 40.0], [0.0, 40.0], [0.0, 0.0]]);
-        let (sizes, lp) = turned_profile(&split, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let (sizes, lp) = turned_profile(&split, [0.0, 0.0], [0.0, 1.0], true).unwrap();
         assert_eq!(lp.segs.len(), 6);
         assert!(sizes.iter().all(|s| (s.3 - 28.0).abs() > 1e-6), "{:?}", sized(&sizes));
         // Started at the split point, the last line and the first are the one line.

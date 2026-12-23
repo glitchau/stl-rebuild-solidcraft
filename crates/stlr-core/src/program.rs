@@ -474,6 +474,8 @@ pub enum Constraint {
     Equal([usize; 2]),
     /// Two lines along one straight line (decision 9-p4d.1).
     Collinear([usize; 2]),
+    /// Two curves' ends at one place along one of the sketch's axes (decision 131-p4.1).
+    Level { ends: [usize; 2], along: SketchAxis },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1114,7 +1116,7 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     }
     for c in &s.constraints {
         let used: Vec<usize> = match c {
-            Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) => curves.to_vec(),
+            Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
             Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
         };
         if used.iter().any(|&u| u >= count) {
