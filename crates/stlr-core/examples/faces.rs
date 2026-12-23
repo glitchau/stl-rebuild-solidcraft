@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used)]
 //! An STL's face model (WP1.1): `cargo run --release --example faces -- FILE.stl [--json]`.
-//! Prints each face's kind, triangle count, area and surface, or with --json the counts by kind.
+//! Prints each face's kind, triangle count, area and surface, or with --json the counts by kind,
+//! or with --sag how far each face's facets lie from its surface.
 use std::time::Instant;
 use stlr_core::{faces, mesh::Mesh, stl};
 
@@ -48,6 +49,26 @@ fn main() {
         println!("{} faces, {} slivers under {tol} mm wide, {area:.1} mm2 of {:.1}", model.faces.len(), slivers.len(), model.faces.iter().map(|f| f.area).sum::<f64>());
         for (i, w, a) in slivers.iter().take(if args.iter().any(|a| a == "--all") { usize::MAX } else { 12 }) {
             println!("{i:5} {:9} {:5} tris {a:9.3} mm2 width {w:.4}", model.faces[*i].kind(), model.faces[*i].triangles.len());
+        }
+        return;
+    }
+    // --sag: how far each face's flat facets lie from its surface at their edges' middles, at most,
+    // and the most degrees of the surface one edge spans as a chord. A surface through every corner
+    // can still be far from the facets between them (#121).
+    if args.iter().any(|a| a == "--sag") {
+        for (i, f) in model.faces.iter().enumerate() {
+            let Some(s) = &f.surface else { continue };
+            let (mut far, mut turn) = (0.0f64, 0.0f64);
+            for &t in &f.triangles {
+                let c = mesh.corners(t as usize).expect("a triangle");
+                for k in 0..3 {
+                    let (a, b) = (c[k], c[(k + 1) % 3]);
+                    let d = s.distance(std::array::from_fn(|k| 0.5 * (a[k] + b[k])));
+                    let long = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                    (far, turn) = (far.max(d), turn.max(4.0 * (2.0 * d / long.max(1e-12)).atan().to_degrees()));
+                }
+            }
+            println!("{i:4} {:9} {:6} tris {:10.3} mm2 sag {far:.4} mm over {turn:.1} deg  {:?}", f.kind(), f.triangles.len(), f.area, f.surface);
         }
         return;
     }

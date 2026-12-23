@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::fit3d::{self, Facet, Sample};
+use crate::fit3d::{self, Chord, Facet, Sample};
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
 use crate::surface::Surface;
@@ -131,6 +131,26 @@ const FIT_POINTS: usize = 1500;
 /// The vertices a seed's neighbourhood gathers before the first fit.
 const SEED_POINTS: usize = 24;
 
+/// Some triangles' vertices, and an even sample of them, of the facets and of the facets' edges for
+/// fitting.
+struct Taken {
+    pts: Vec<V3>,
+    points: Vec<V3>,
+    facets: Vec<Facet>,
+    chords: Vec<Chord>,
+}
+
+impl Taken {
+    fn sample(&self) -> Sample<'_> {
+        Sample { points: &self.points, facets: &self.facets, chords: &self.chords }
+    }
+
+    /// Whether `s` goes through every vertex.
+    fn through(&self, s: &Surface, eps: f64) -> bool {
+        fit3d::max_residual(s, &self.pts) <= eps
+    }
+}
+
 struct Ctx<'a> {
     mesh: &'a Mesh,
     /// The axes of the surfaces of revolution found so far (a point on each and its direction).
@@ -176,30 +196,31 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    /// The vertices of `tris`, all of them, and an even sample of them and of their facets for
-    /// fitting.
-    fn sample(&self, tris: &[u32]) -> (Vec<V3>, Vec<V3>, Vec<Facet>) {
+    /// The vertices of `tris`, and what of them is fitted.
+    fn take(&self, tris: &[u32]) -> Taken {
         let pts = self.vertices(tris);
         let step = pts.len().div_ceil(FIT_POINTS).max(1);
-        let sample: Vec<V3> = pts.iter().step_by(step).copied().collect();
+        let points: Vec<V3> = pts.iter().step_by(step).copied().collect();
         let tstep = tris.len().div_ceil(FIT_POINTS).max(1);
-        let facets: Vec<Facet> = tris.iter().step_by(tstep).filter_map(|&t| self.facets.get(t as usize).copied().flatten()).collect();
-        (pts, sample, facets)
+        let some = || tris.iter().step_by(tstep).map(|&t| t as usize);
+        let facets: Vec<Facet> = some().filter_map(|t| self.facets.get(t).copied().flatten()).collect();
+        let chords: Vec<Chord> = some().filter_map(|t| self.mesh.corners(t)).flat_map(|c| [fit3d::chord(c[0], c[1]), fit3d::chord(c[1], c[2]), fit3d::chord(c[2], c[0])]).collect();
+        Taken { pts, points, facets, chords }
     }
 
     /// Surfaces of revolution about the axes found so far, through every vertex of `tris`.
     fn about_axes(&self, tris: &[u32]) -> Vec<Surface> {
-        let (pts, sample, facets) = self.sample(tris);
-        let s = Sample { points: &sample, facets: &facets };
+        let taken = self.take(tris);
+        let s = taken.sample();
         // Only axes the facets' normal lines pass near (every normal line of a surface of
         // revolution crosses its axis): the rest are not this face's, and each try refines a fit.
-        let (lo, hi) = geom::bounds(sample.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let (lo, hi) = geom::bounds(s.points.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
         let reach = 0.5 * geom::norm(geom::sub(hi, lo)) + 10.0 * self.eps;
         // The median over facets whose normals are not nearly parallel to the axis (those lie
         // the radius away from it, as on the flat top of a torus or a shallow cone, and in a mean
         // they dropped the right axis: the user's HYDRO_5 split into 397 faces; decision 132).
         let near = |p: V3, a: V3| {
-            let mut d: Vec<f64> = facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
+            let mut d: Vec<f64> = s.facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
             if d.is_empty() {
                 return true;
             }
@@ -221,7 +242,7 @@ impl<'a> Ctx<'a> {
         axes.iter()
             .flat_map(|(p, a)| fit3d::about_axis(&s, *p, *a, self.eps))
             .map(|(s, _)| s)
-            .filter(|s| fit3d::max_residual(s, &pts) <= self.eps)
+            .filter(|s| taken.through(s, self.eps))
             .collect()
     }
 
@@ -250,28 +271,34 @@ impl<'a> Ctx<'a> {
 
     /// Every kind of surface through every vertex of `tris`, simplest first.
     fn candidates(&self, tris: &[u32]) -> Vec<Surface> {
-        let (pts, sample, facets) = self.sample(tris);
-        fit3d::candidates(&Sample { points: &sample, facets: &facets }, self.eps)
-            .into_iter()
-            .map(|(s, _)| s)
-            .filter(|s| fit3d::max_residual(s, &pts) <= self.eps)
-            .collect()
+        let taken = self.take(tris);
+        fit3d::candidates(&taken.sample(), self.eps).into_iter().map(|(s, _)| s).filter(|s| taken.through(s, self.eps)).collect()
     }
 
     /// `like`'s kind refitted through every vertex of `tris`: first polished from `like` itself,
     /// and only if that misses, fitted from scratch.
     fn refit(&self, like: &Surface, tris: &[u32]) -> Option<Surface> {
-        let (pts, sample, facets) = self.sample(tris);
-        let polished = fit3d::polish(like, &sample);
-        if fit3d::max_residual(&polished, &pts) <= self.eps {
+        let taken = self.take(tris);
+        let s = taken.sample();
+        let polished = fit3d::polish(like, s.points);
+        if taken.through(&polished, self.eps) && s.judge(&polished, self.eps).is_some() {
             return Some(polished);
         }
-        let (s, _) = fit3d::refit(like, &Sample { points: &sample, facets: &facets }, self.eps)?;
-        (fit3d::max_residual(&s, &pts) <= self.eps).then_some(s)
+        let (again, _) = fit3d::refit(like, &s, self.eps)?;
+        taken.through(&again, self.eps).then_some(again)
     }
 
+    /// Whether facet `t` is on `s`: its corners are, and it runs along it.
     fn on(&self, s: &Surface, t: u32) -> bool {
-        self.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| s.distance(*p) <= self.eps))
+        self.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| s.distance(*p) <= self.eps)) && self.along(s, t)
+    }
+
+    /// Whether each edge of facet `t` is a short chord of `s` ([`fit3d::CHORD_SAG`]).
+    fn along(&self, s: &Surface, t: u32) -> bool {
+        self.mesh.corners(t as usize).is_some_and(|c| {
+            let chords = [fit3d::chord(c[0], c[1]), fit3d::chord(c[1], c[2]), fit3d::chord(c[2], c[0])];
+            Sample { points: &[], facets: &[], chords: &chords }.judge(s, self.eps).is_some()
+        })
     }
 }
 
@@ -676,16 +703,16 @@ fn simplify(ctx: &Ctx, model: &mut FaceModel) {
         if below == 0 {
             continue;
         }
-        let (pts, sample, facets) = ctx.sample(&f.triangles);
-        let s = Sample { points: &sample, facets: &facets };
-        let all = |c: &Surface| fit3d::max_residual(c, &pts) <= ctx.eps;
+        let taken = ctx.take(&f.triangles);
+        let s = taken.sample();
+        let all = |c: &Surface| taken.through(c, ctx.eps);
         // Free fits first, simplest first; then about the known axes.
         let free = fit3d::simplest_below(&s, ctx.eps, below).filter(all);
         // Only the axes the facets' normal lines pass near (as `Ctx::about_axes`).
-        let (lo, hi) = geom::bounds(sample.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
+        let (lo, hi) = geom::bounds(s.points.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
         let reach = 0.5 * geom::norm(geom::sub(hi, lo)) + 10.0 * ctx.eps;
         let near = |p: V3, a: V3| {
-            let mut d: Vec<f64> = facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
+            let mut d: Vec<f64> = s.facets.iter().filter(|(_, nn, _)| geom::dot(*nn, a).abs() < 0.95).map(|(c, nn, _)| lines_apart(*c, *nn, p, a)).collect();
             if d.is_empty() {
                 return true;
             }
@@ -849,9 +876,14 @@ fn absorb_once(ctx: &Ctx, model: &mut FaceModel) -> bool {
         if !verts.iter().all(|p| surfaces.iter().any(|(_, s)| on(s, p))) {
             continue;
         }
-        for &t in &tris {
-            let Some(c) = ctx.mesh.corners(t as usize) else { continue };
-            let Some(&(to, _)) = surfaces.iter().max_by_key(|(_, s)| c.iter().filter(|p| on(s, p)).count()) else { continue };
+        // A wall between two flat ends has every corner on the ends, and stands square to both: it
+        // goes to neither (#121).
+        let home = |t: u32| {
+            let c = ctx.mesh.corners(t as usize)?;
+            surfaces.iter().filter(|(_, s)| ctx.along(s, t)).max_by_key(|(_, s)| c.iter().filter(|p| on(s, p)).count()).map(|(to, _)| *to)
+        };
+        let Some(homes) = tris.iter().map(|&t| home(t)).collect::<Option<Vec<u32>>>() else { continue };
+        for (&t, to) in tris.iter().zip(homes) {
             model.of[t as usize] = to;
             model.faces[to as usize].triangles.push(t);
             model.faces[to as usize].area += ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
@@ -933,6 +965,7 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
         free[t as usize] = true;
     }
     let area = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
+    let size = |tris: &[u32]| tris.iter().map(|&t| area(t)).sum::<f64>();
     let mut order: Vec<u32> = members.to_vec();
     order.sort_by(|a, b| area(*b).total_cmp(&area(*a)).then(a.cmp(b)));
     let scrap = (members.len() / 100).max(32);
@@ -974,6 +1007,15 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
             cands.retain(|s| ctx.on(s, seed));
             want /= 2;
         }
+        // No plane and no cylinder: the neighbourhood may hold two faces' facets, as where a wall
+        // with points only at its two ends runs into a fillet. Facets of the seed's size alone are
+        // the wall's.
+        if !cands.iter().any(|c| rank(c) <= 1) {
+            let hood = alike_facets(ctx, seed, &free, SEED_POINTS);
+            if hood.len() >= 4 {
+                cands.extend(ctx.candidates(&hood).into_iter().filter(|s| ctx.on(s, seed)));
+            }
+        }
         // Each kind that fits is grown, and the one that grows furthest is the face (a narrow
         // band of a cone fits a cylinder too, but the cylinder soon stops; golden keyed-shaft's
         // chamfers). A more complex kind (`rank`) must grow clearly further than a simpler one: a
@@ -982,7 +1024,9 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
         let mut best: Option<(Surface, Vec<u32>)> = None;
         for c in cands {
             let (surface, face) = grow(ctx, seed, c, &free);
-            let better = |b: &Vec<u32>| face.len() as f64 > 1.05 * b.len() as f64 + 2.0;
+            // Further in triangles and in area: a strip of a fillet has as many triangles as the
+            // wall it was taken in with, and little of its area.
+            let better = |b: &Vec<u32>| face.len() as f64 > 1.05 * b.len() as f64 + 2.0 && size(&face) > 1.05 * size(b);
             if best.as_ref().is_none_or(|(_, b)| better(b)) {
                 best = Some((surface, face));
             }
@@ -1175,6 +1219,18 @@ fn neighbourhood(ctx: &Ctx, seed: u32, free: &[bool], want: usize) -> Vec<u32> {
     out
 }
 
+/// A facet is of the seed's size when its area is within this factor of the seed's.
+const ALIKE_FACET: f64 = 1.25;
+
+/// The free triangles of about `seed`'s area that join it through one another, breadth first,
+/// until they have `want` vertices.
+fn alike_facets(ctx: &Ctx, seed: u32, free: &[bool], want: usize) -> Vec<u32> {
+    let area = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
+    let own = area(seed);
+    let alike: Vec<bool> = free.iter().enumerate().map(|(t, f)| *f && (own / ALIKE_FACET..=own * ALIKE_FACET).contains(&area(t as u32))).collect();
+    neighbourhood(ctx, seed, &alike, want)
+}
+
 /// Alike pieces' areas differ by at most this share of the bigger.
 const ALIKE_AREA: f64 = 0.1;
 
@@ -1228,7 +1284,13 @@ fn alike_pieces(ctx: &Ctx, model: &mut FaceModel) -> bool {
         if j - i >= 2 {
             let run: Vec<usize> = order[i..j].to_vec();
             let tris: Vec<u32> = run.iter().flat_map(|&p| pieces[p].iter().flat_map(|&f| model.faces[f].triangles.iter().copied())).collect();
-            if let Some(s) = ctx.fit(&tris).filter(|s| !matches!(s, Surface::Plane { .. })) {
+            // A torus or a sphere only where no piece holds a cylinder or a cone: a circle goes
+            // through the ends of any two equal walls side by side, so one torus goes through
+            // every corner of a thin tube's bore and outside, and lies far off both between them
+            // (#121).
+            let ruled = |s: &Surface| matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. });
+            let held = run.iter().flat_map(|&p| &pieces[p]).any(|&f| model.faces[f].surface.as_ref().is_some_and(ruled));
+            if let Some(s) = ctx.fit(&tris).filter(|s| ruled(s) || !(held || matches!(s, Surface::Plane { .. }))) {
                 found.push((run, s));
             }
         }
@@ -1474,6 +1536,129 @@ mod tests {
         for f in &model.faces {
             let Some(Surface::Cone { apex, axis, half_angle }) = f.surface else { panic!("{:?}", f.surface) };
             assert!(axis[2].abs() > 1.0 - 1e-6 && geom::norm(geom::sub(apex, [0.0, 0.0, 20.0])) < 1e-3 && (half_angle - 60f64.to_radians()).abs() < 1e-4, "{:?}", f.surface);
+        }
+    }
+
+    /// The solid that `profile` ((radius, height) points in order, the first and last on the axis)
+    /// turns, meshed as most exporters do: `n` facets round, and points only at the profile's.
+    fn turned(profile: &[(f64, f64)], n: usize) -> Soup {
+        let mut soup = Soup::default();
+        let at = |i: usize, (r, z): (f64, f64)| {
+            let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        for w in profile.windows(2) {
+            for i in 0..n {
+                let (a, b, c, d) = (at(i, w[0]), at(i + 1, w[0]), at(i + 1, w[1]), at(i, w[1]));
+                if w[0].0 > 0.0 {
+                    soup.triangles.push([a, b, c]);
+                }
+                if w[1].0 > 0.0 {
+                    soup.triangles.push([a, c, d]);
+                }
+            }
+        }
+        soup
+    }
+
+    #[test]
+    fn a_thin_tubes_two_walls_are_two_cylinders() {
+        // Bore and outside differ in area by 5%, and their four rings of points lie on one torus
+        // too (#121): 3.8 mm off a tall tube's walls at mid height, and a ring lower than it is
+        // wide has the walls of a shallow groove.
+        let n = 48;
+        let at = |i: usize, r: f64, z: f64| {
+            let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        for h in [8.0, 0.2] {
+            let mut soup = Soup::default();
+            for i in 0..n {
+                for ((r0, z0), (r1, z1)) in [((9.0, 0.0), (9.5, 0.0)), ((9.5, 0.0), (9.5, h)), ((9.5, h), (9.0, h)), ((9.0, h), (9.0, 0.0))] {
+                    soup.triangles.push([at(i, r0, z0), at(i + 1, r0, z0), at(i + 1, r1, z1)]);
+                    soup.triangles.push([at(i, r0, z0), at(i + 1, r1, z1), at(i, r1, z1)]);
+                }
+            }
+            let m = faces(&Mesh::weld(&soup, 1e-9));
+            assert_eq!(m.counts(), vec![("cylinder", 2), ("plane", 2)], "{h} high: {:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn alike_walls_with_their_chamfers_are_never_one_torus() {
+        // The two halves two flats leave of a round head and its chamfer (#121): each a cylinder
+        // and a cone, 90° of turn, with points at three heights, all on one torus.
+        let rings = [(20.0, 10.0), (20.0, 29.0), (19.0, 30.0)];
+        let at = |deg: f64, (r, z): (f64, f64)| [r * deg.to_radians().cos(), r * deg.to_radians().sin(), z];
+        let mut soup = Soup::default();
+        for half in 0..2 {
+            for w in rings.windows(2) {
+                for i in 0..24 {
+                    let (a, b) = (180.0 * half as f64 - 45.0 + 3.75 * i as f64, 180.0 * half as f64 - 45.0 + 3.75 * (i + 1) as f64);
+                    soup.triangles.push([at(a, w[0]), at(b, w[0]), at(b, w[1])]);
+                    soup.triangles.push([at(a, w[0]), at(b, w[1]), at(a, w[1])]);
+                }
+            }
+        }
+        let m = faces(&Mesh::weld(&soup, 1e-9));
+        assert_eq!(m.counts(), vec![("cone", 2), ("cylinder", 2)], "{:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_plain_wall_on_a_fillet_is_a_cylinder() {
+        // A boss 30 mm high on a round plate, its foot rounded. Its wall has points at its top and
+        // its foot only, and one torus goes through those and the round's next ring, 0.5 mm off
+        // the wall at mid height.
+        let mut profile = vec![(0.0, 0.0), (40.0, 0.0), (40.0, 5.0)];
+        profile.extend((0..=12).map(|k| (7.5 * k as f64).to_radians()).map(|t| (25.0 - 5.0 * t.sin(), 10.0 - 5.0 * t.cos())));
+        profile.extend([(20.0, 40.0), (0.0, 40.0)]);
+        let m = faces(&Mesh::weld(&turned(&profile, 96), 1e-9));
+        assert_eq!(m.counts(), vec![("cylinder", 2), ("plane", 3), ("torus", 1)], "{:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_low_wall_between_two_rounds_is_a_cylinder() {
+        // A disc 10 mm thick, its rims rounded 2 mm in 12 steps. The wall between is 6 mm high, its
+        // facets 0.35 mm wide with points at their ends only, so the points nearest any facet are
+        // the rounds' as much as the wall's (a half-round end of the user's perno stond, read as
+        // dozens of small tori).
+        let round = |from: f64, z: f64| (0..=12).map(move |k| (from + 7.5 * k as f64).to_radians()).map(move |t| (18.0 + 2.0 * t.cos(), z + 2.0 * t.sin()));
+        let mut profile = vec![(0.0, 0.0)];
+        profile.extend(round(-90.0, 2.0));
+        profile.extend(round(0.0, 8.0));
+        profile.push((0.0, 10.0));
+        let m = faces(&Mesh::weld(&turned(&profile, 360), 1e-9));
+        assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 2), ("torus", 2)], "{:?}", m.faces.iter().map(|f| (f.triangles.len(), &f.surface)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_flat_wall_is_never_a_long_chord_of_its_surface() {
+        // An elliptical post 84 mm high, with points at its two ends only. Any two rows of points
+        // lie on one cylinder lying down, as wide as the wall is high: each facet would then span
+        // half a turn of it (the user's Dyson mount).
+        let n = 60;
+        let at = |i: usize, z: f64| {
+            let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            [30.0 * t.cos(), 20.0 * t.sin(), z]
+        };
+        let mut soup = Soup::default();
+        for i in 0..n {
+            soup.triangles.push([at(i, 0.0), at(i + 1, 0.0), at(i + 1, 84.0)]);
+            soup.triangles.push([at(i, 0.0), at(i + 1, 84.0), at(i, 84.0)]);
+            soup.triangles.push([[0.0, 0.0, 0.0], at(i + 1, 0.0), at(i, 0.0)]);
+            soup.triangles.push([[0.0, 0.0, 84.0], at(i, 84.0), at(i + 1, 84.0)]);
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let m = faces(&mesh);
+        for f in &m.faces {
+            let Some(s) = &f.surface else { continue };
+            for &t in &f.triangles {
+                let Some(c) = mesh.corners(t as usize) else { continue };
+                for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+                    let (off, long) = (s.distance(geom::scale(geom::add(a, b), 0.5)), geom::norm(geom::sub(b, a)));
+                    assert!(off < 0.12 * long, "an edge of {long:.1} mm is {off:.1} mm off {s:?}");
+                }
+            }
         }
     }
 
