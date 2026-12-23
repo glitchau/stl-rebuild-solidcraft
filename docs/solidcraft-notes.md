@@ -60,6 +60,7 @@ No new workaround is added.
   - The plugin still works as if it did: what can fail goes through a trial, and placements are checked before they are sent.
 - **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.69.1).
 - **`timeline.add` refuses a number for an extrude's `extent.distance`** (0.69.1). Send it as text (`builder::extent_text`).
+- **A fillet setback's `vertex` stays at its coordinates.** A size that moves the corner by more than about 5% of the body fails the fillet (SolidCraft #37630, 0.70.0).
 - **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing 1 to 16 parameters (0.69.1). It is the flex test.
   - It rebuilds only what a change reaches. A size set to the value it has gives no warnings at all.
   - `ok` is true when a feature only warns, such as a cut that no longer reaches the part.
