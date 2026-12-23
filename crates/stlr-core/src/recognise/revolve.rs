@@ -55,6 +55,7 @@ fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
         };
         // Snapped to a world axis when within a hair of one, either way round as one.
         let k = (0..3).max_by(|&a, &b| d[a].abs().total_cmp(&d[b].abs())).unwrap_or(2);
+        let own = d;
         let mut d = if d[k] < 0.0 { geom::scale(d, -1.0) } else { d };
         if d[k] > 1.0 - 1e-6 {
             d = [0.0; 3];
@@ -63,7 +64,7 @@ fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
         // The point of the axis nearest the world origin.
         // Snapped to the round numbers a designer typed, within a fifth of the tolerance (the fits
         // leave the axis a few microns off).
-        let o = geom::sub(o, geom::scale(d, geom::dot(o, d))).map(|v| profile::snap(v, (0.2 * tol).min(0.01)));
+        let o = crate::axes::foot_near(o, own, d).map(|v| profile::snap(v, (0.2 * tol).min(0.01)));
         let area = part.area(f as u32);
         match out.iter_mut().find(|(p, e, _)| geom::dot(*e, d) > 1.0 - 1e-6 && geom::norm(geom::sub(*p, o)) <= tol) {
             Some(x) => x.2 += area,
@@ -1148,6 +1149,22 @@ mod corner_tests {
             soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_wall_read_as_a_cone_a_kilometre_tall_is_still_turned_about_its_axis() {
+        // A stepped shaft whose wide wall is read as a cone leaning a millionth of a radian.
+        let mesh = turned(&[[0.0, 0.0], [20.0, 0.0], [20.0, 30.0], [8.0, 30.0], [8.0, 40.0], [0.0, 40.0]]);
+        let (_, mut model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Shaft");
+        let own = geom::unit([0.0, 1e-6, 1.0]).expect("a direction");
+        let wall = model.faces.iter_mut().find(|f| matches!(f.surface, Some(Surface::Cylinder { radius, .. }) if radius > 15.0)).expect("the wide wall");
+        wall.surface = Some(Surface::Cone { apex: geom::scale(own, -1.6e6), axis: own, half_angle: 20.0 / 1.6e6 });
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let found = axes(&part);
+        assert!(found.len() == 1 && found[0].0 == [0.0; 3] && found[0].1 == [0.0, 0.0, 1.0], "{found:?}");
+        assert!(revolves(&part).iter().any(|c| matches!(&c.shape, Shape::Revolve(r) if r.adds && r.angle.is_none())));
     }
 
     #[test]

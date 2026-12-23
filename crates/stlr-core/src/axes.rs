@@ -60,6 +60,14 @@ fn foot(p: V3, d: V3) -> V3 {
     geom::sub(p, geom::scale(d, geom::dot(p, d)))
 }
 
+/// The point nearest the world origin of the line through `p` along `own`, moved onto the direction
+/// `d` that `own` was snapped to. The line's own direction finds it first: a wall read as a cone
+/// that is nearly a cylinder has its apex a kilometre away, and from there the snapped direction
+/// passes the part millimetres off the axis (decision 9-p17.1).
+pub(crate) fn foot_near(p: V3, own: V3, d: V3) -> V3 {
+    foot(geom::unit(own).map_or(p, |own| foot(p, own)), d)
+}
+
 /// The line a turning surface turns about, and whether it is a torus.
 fn turning_line(s: &Surface) -> Option<(V3, V3, bool)> {
     match *s {
@@ -78,8 +86,9 @@ pub fn axes_of<'a>(faces: impl IntoIterator<Item = (u32, &'a Surface, f64)>, tol
     let mut out: Vec<Axis> = Vec::new();
     for (f, s, area) in faces {
         let Some((p, d, torus)) = turning_line(s) else { continue };
-        let Some(d) = canonical(d) else { continue };
-        let o = foot(p, d);
+        let own = d;
+        let Some(d) = canonical(own) else { continue };
+        let o = foot_near(p, own, d);
         // The same line: parallel, and this line's foot within `near` of the other line.
         let same = out.iter_mut().find(|a| geom::dot(a.dir, d).abs() >= cos && geom::norm(foot(geom::sub(o, a.origin), a.dir)) <= near);
         match same {
@@ -171,6 +180,17 @@ mod tests {
         assert_eq!(found[1].dir, [1.0, 0.0, 0.0]);
         assert!((found[1].origin[1] - 20.0).abs() < 1e-9 && found[1].origin[0].abs() < 1e-9);
         assert_eq!(found[1].faces, vec![4, 5]);
+    }
+
+    #[test]
+    fn a_wall_read_as_a_cone_a_kilometre_tall_keeps_its_axis() {
+        // A wall of radius 57.5 about Z, read as a cone leaning a millionth of a radian off it.
+        let own = geom::unit([0.0, 1e-6, 1.0]).expect("a direction");
+        let wall = Surface::Cone { apex: geom::scale(own, -1.6e6), axis: own, half_angle: 3.6e-5 };
+        let faces = [wall, cyl([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], 47.6)];
+        let found = axes_of(faces.iter().enumerate().map(|(i, s)| (i as u32, s, 1000.0 - i as f64)), 0.05);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].dir == [0.0, 0.0, 1.0] && geom::norm(found[0].origin) < 1e-6, "{found:?}");
     }
 
     #[test]
