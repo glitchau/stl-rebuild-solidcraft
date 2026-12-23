@@ -426,10 +426,12 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
         }
     }
     // Most explained first; on a tie, the larger footprint (a box is sketched on its largest
-    // face), so the first of equal trees is the one a designer draws.
+    // face), so the first of equal trees is the one a designer draws. Of equal footprints, one
+    // sketched on the ground: a cube is drawn on XY and pulled up (decision 8-p1.1).
     let footprint = |i: usize| if let Shape::Prism(p) = &all[i].shape { p.outer.area() } else { 0.0 };
+    let raised = |i: usize| !matches!(&all[i].shape, Shape::Prism(p) if p.frame.normal[2].abs() > 1.0 - 1e-6);
     let step = 0.002 * ctx.total;
-    bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(footprint(b.0).total_cmp(&footprint(a.0))));
+    bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(((footprint(b.0) / step).round()).total_cmp(&(footprint(a.0) / step).round())).then(raised(a.0).cmp(&raised(b.0))));
     let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
     bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
 }
@@ -3407,6 +3409,25 @@ fn swept_from(sw: &program::Swept, later: &[Feature]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Decision 8-p1.1: a cube is as good an extrude along any axis, and is drawn on the ground,
+    /// whichever of its faces the STL lists first.
+    #[test]
+    fn a_cube_is_drawn_on_the_ground() {
+        let soup = crate::mesh::tests::box_soup([5.0, 0.0, 2.0], [35.0, 30.0, 32.0]);
+        for first in (0..soup.triangles.len()).step_by(2) {
+            let mut turned = soup.clone();
+            turned.triangles.rotate_left(first);
+            let mesh = crate::mesh::Mesh::weld(&turned, 1e-9);
+            let t = Reading::new(&mesh, 0.05, u64::MAX).tree(Some(search::WORK), "Cube", &[]).0;
+            let [Feature { op: Op::Extrude { sketch, .. }, .. }] = t.program.features.as_slice() else { panic!("{:?}", t.program.features) };
+            let n = match &sketch.plane {
+                Plane::World { world, .. } => world.axes().0,
+                Plane::Frame { x_dir, y_dir, .. } => geom::cross(*x_dir, *y_dir),
+            };
+            assert!(n[2].abs() > 1.0 - 1e-9, "listed from triangle {first}: drawn square to {n:?}");
+        }
+    }
 
     /// A tube (radii 27.5 and 30) bent a quarter turn about the line through [60, 0, 0] along Z,
     /// from the XY plane's side of it, with flat ends: an elbow's bend alone.
