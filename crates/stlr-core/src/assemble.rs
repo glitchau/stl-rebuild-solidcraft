@@ -3106,7 +3106,8 @@ impl Reading {
         // Each branch from the base's axis, and each groove past its lug's end, where the tree is no
         // further off the STL for it.
         let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
-        for redraw in [from_the_axis, open_ends::past_open_ends] {
+        let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
+        for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends] {
             let mut redrawn = t.program.clone();
             if redraw(&mut redrawn) {
                 let (now, then) = (off(&t.program), off(&redrawn));
