@@ -3869,13 +3869,19 @@ mod tests {
     /// 3), its mouth a 45° cone out to the tube's edge, and three lugs 30° wide in the bore (in to
     /// radius 8, from height 4) whose tops carry the cone on.
     fn lugged_socket() -> crate::mesh::Mesh {
+        let plain: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [10.0, 4.0], [10.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [8.0, 6.0], [8.0, 4.0], [10.0, 4.0], [10.0, 0.0]];
+        lugged(plain, lug, [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]])
+    }
+
+    /// The profile `plain` turned about Z, but `lug` over three stretches of 30°, whose two ends are
+    /// closed by `end`.
+    fn lugged(plain: &[[f64; 2]], lug: &[[f64; 2]], end: [[f64; 2]; 4]) -> crate::mesh::Mesh {
         const N: usize = 120;
         let at = |i: usize, q: [f64; 2]| {
             let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
             [q[0] * t.cos(), q[0] * t.sin(), q[1]]
         };
-        let plain: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [10.0, 4.0], [10.0, 0.0]];
-        let lug: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [8.0, 6.0], [8.0, 4.0], [10.0, 4.0], [10.0, 0.0]];
         let mut soup = crate::stl::Soup::default();
         for i in 0..N {
             for w in (if i % 40 < 10 { lug } else { plain }).windows(2) {
@@ -3884,7 +3890,7 @@ mod tests {
             }
         }
         for i in [0, 40, 80] {
-            let side = |k: usize| [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]].map(|q| at(k, q));
+            let side = |k: usize| end.map(|q| at(k, q));
             let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 10));
             soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
         }
@@ -3899,6 +3905,21 @@ mod tests {
         let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained, gaps {:?}", tree.explained, tree.gaps);
+    }
+
+    #[test]
+    fn lugs_on_a_ledge_in_a_turned_ring_are_lugs() {
+        // A ring from radius 10 to 12, 10 high, with a ledge in to radius 8 up to 4 high, and three
+        // lugs on the ledge, 2 high. The room above the ledge is no pocket: the ring has none of it.
+        let plain = [[8.0, 0.0], [12.0, 0.0], [12.0, 10.0], [10.0, 10.0], [10.0, 6.0], [10.0, 4.0], [8.0, 4.0], [8.0, 0.0]];
+        let lug = [[8.0, 0.0], [12.0, 0.0], [12.0, 10.0], [10.0, 10.0], [10.0, 6.0], [8.5, 6.0], [8.5, 4.0], [8.0, 4.0], [8.0, 0.0]];
+        let mesh = lugged(&plain, &lug, [[8.5, 4.0], [10.0, 4.0], [10.0, 6.0], [8.5, 6.0]]);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Ring");
+        let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        let ids: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+        assert!(c.surface_share.max(c.volume_share) <= 1e-3 && tree.gaps.is_empty(), "{c:?} {ids:?} {:?}", tree.gaps);
+        assert!(!tree.kinds.iter().any(|k| k.1 == "pocket" || k.1 == "step"), "{ids:?} {:?}", tree.kinds);
     }
 
     #[test]

@@ -348,7 +348,9 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span, steep) = match bridge(h) {
+    // Bridged across a wall the cap reaches out to, two sides can meet on its other side: a lug in
+    // a bore then reads as the sector inside it (decision 129-p8f.1). The profile holds its cap.
+    let (found, span, steep) = match bridge(h).filter(|x| within(part, frame, c, &x.0)) {
         Some(x) => (Some(x), false, false),
         None => match spanning(h, false) {
             Some(x) => (Some(x), true, false),
