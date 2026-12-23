@@ -259,7 +259,7 @@ Each change is kept only if the test still passes:
 - The plugin always finishes building its best tree first, so nothing waits half-built, and one Undo goes back.
 - It asks at most one question a run, the closest call, with two or three options. Other near-ties are listed in the reply as alternatives, not asked.
 - **In the app,** the question is SolidCraft's documented follow-up form (`forms@0.1`, in SolidCraft since 0.50.0): a plugin may ask for a filled-in form that opens after a successful interactive run. The form says what was built and what the alternative is, in plain words, with the features that differ. Apply rebuilds with the chosen option; Cancel keeps what was built. The rebuild forms ask only while their "Ask when two designs fit equally well" box is ticked, as it is at first; a script leaves it out (decision 8-p3.1).
-- **Over MCP or in the Assistant,** the reply's `choices` lists the question and its options and marks the one built. The agent asks the person only when the reply says a person is needed, then calls `rebuild` again with `choices`.
+- **Over MCP or in the Assistant,** the reply's `choices` lists the question and its options and marks the one built. The agent asks the person only when the reply says a person is needed, then calls `choose` with the answer.
 - The same STL with the same choices always gives the same tree, and `choices` can be given up front.
 
 **Kept rare:**
@@ -297,7 +297,8 @@ Each change is kept only if the test still passes:
 
 **The reply:**
 - keeps `features`, `parameters`, `verdict`, `check`, `flex_test`, `notes`, `gaps`, `program` and `route`;
-- says in `bodies` how many separate bodies the STL holds and how big each is, as `analyse` does too; several are still read as one part (issue #128);
+- says in `bodies` how many separate bodies the STL holds and how big each is, as `analyse` does too;
+- with several, has a reply like this for each of the 10 largest in `trees`, and no routes run (decision 128-p2.1);
 - adds `choices` (the question, its options, the one built, and whether a person is needed) and `alternatives` (near-ties settled by convention).
 
 The last run's Program is saved in the design.
@@ -315,8 +316,8 @@ The last run's Program is saved in the design.
   - drop a low-confidence feature, whose faces then become a gap;
   - add a feature for a gap, when it can say which faces that feature explains.
 - `build` rebuilds the edited Program and checks it at the user's tolerance. An edit that makes the part worse is reported as worse, and no agent raises the tolerance.
-- An agent asks the person only when the reply's `choices` says a person is needed (decision 220), then calls `rebuild` with their answer.
-- The agent skill (`agent/skills/stl-rebuild/SKILL.md`) and the Assistant prompt (`agent/assistant-prompt.md`) are updated in T5 for choices.
+- An agent asks the person only when the reply's `choices` says a person is needed (decision 220), then calls `choose` with their answer.
+- The agent skill (`agent/skills/stl-rebuild/SKILL.md`) and the Assistant prompt (`agent/assistant-prompt.md`) say when to ask and how to pass the answer.
 
 ## 7. Measuring success
 
