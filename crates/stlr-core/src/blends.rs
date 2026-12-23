@@ -83,6 +83,8 @@ struct Touch {
     convex: usize,
     concave: usize,
     points: Vec<V3>,
+    /// How much of the shared edges each point stands for: half of each piece it ends.
+    weights: Vec<f64>,
 }
 
 fn polyline_length(p: &[V3]) -> f64 {
@@ -104,6 +106,36 @@ fn on_both(a: &Surface, b: &Surface, p: V3) -> Option<V3> {
     (b.distance(q) < 1e-6 && a.distance(q) < 1e-6).then_some(q)
 }
 
+/// Whether most of an edge (80% of its length: where the faces' boundary bends near a corner a
+/// little strays) falls on one point of a flat view along a line or circle, measured from its
+/// median. By length, not by points: a straight edge can have its two ends alone, with a few
+/// stray points at the corners beside them (decision 129-p8.1).
+fn mostly_one_point(flat: &[[f64; 2]], weights: &[f64]) -> bool {
+    let total: f64 = weights.iter().sum();
+    let median = |k: usize| -> f64 {
+        let mut v: Vec<(f64, f64)> = flat.iter().map(|q| q[k]).zip(weights.iter().copied()).collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut sum = 0.0;
+        v.iter()
+            .find(|x| {
+                sum += x.1;
+                sum >= 0.5 * total
+            })
+            .map_or(0.0, |x| x.0)
+    };
+    let mid = [median(0), median(1)];
+    let on: f64 = flat.iter().zip(weights).filter(|(q, _)| (q[0] - mid[0]).hypot(q[1] - mid[1]) <= 1e-3).map(|(_, w)| w).sum();
+    total > 0.0 && on >= 0.8 * total
+}
+
+/// Whether an edge of a chamfer keeps its distance `d` from the sharp edge of `a` and `b`, within a
+/// tenth, for most of its length (80%, as in `mostly_one_point`).
+fn steady(edge: &Touch, d: f64, a: &Surface, b: &Surface) -> bool {
+    let near = |p: &V3| on_both(a, b, *p).is_some_and(|q| (geom::norm(geom::sub(*p, q)) - d).abs() <= 0.1 * d);
+    let on: f64 = edge.points.iter().zip(&edge.weights).filter(|(p, _)| near(p)).map(|(_, w)| w).sum();
+    on >= 0.8 * edge.weights.iter().sum::<f64>()
+}
+
 /// The blends of a face model.
 pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     // Each face's neighbours.
@@ -123,6 +155,8 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 EdgeKind::Tangent => {}
             }
             t.points.extend(e.polyline.iter().copied());
+            let step = |i: usize| e.polyline.get(i..i + 2).map_or(0.0, |w| 0.5 * geom::norm(geom::sub(w[1], w[0])));
+            t.weights.extend((0..e.polyline.len()).map(|i| step(i) + i.checked_sub(1).map_or(0.0, step)));
         }
     }
     let facets = |f: usize| -> Vec<(V3, V3)> {
@@ -205,40 +239,26 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 // its axis, a torus along circles about its axis. Other tangent neighbours meet it
                 // across its ends (a fillet run over it: golden round-top-plate's top round over
                 // its corner rounds), and are not supports.
-                // Most of the shared edge's points (80%: where the faces' boundary bends near a
-                // corner a few stray) on one such line or circle, measured from their median.
-                let median = |mut v: Vec<f64>| -> f64 {
-                    v.sort_by(f64::total_cmp);
-                    v.get(v.len() / 2).copied().unwrap_or(0.0)
-                };
                 let along = |t: &Touch| -> bool {
-                    let pts = &t.points;
-                    if pts.is_empty() {
-                        return false;
-                    }
-                    let most = |ok: usize| ok * 5 >= pts.len() * 4;
-                    match surface {
+                    let flat: Vec<[f64; 2]> = match surface {
+                        // Each point square to the axis, in a frame across it.
                         Surface::Cylinder { axis, .. } => {
-                            // Each point square to the axis, in a frame across it.
                             let (u, v) = geom::frame(*axis);
-                            let across: Vec<[f64; 2]> = pts.iter().map(|p| [geom::dot(*p, u), geom::dot(*p, v)]).collect();
-                            let mid = [median(across.iter().map(|q| q[0]).collect()), median(across.iter().map(|q| q[1]).collect())];
-                            most(across.iter().filter(|q| (q[0] - mid[0]).hypot(q[1] - mid[1]) <= 1e-3).count())
+                            t.points.iter().map(|p| [geom::dot(*p, u), geom::dot(*p, v)]).collect()
                         }
-                        Surface::Torus { centre, axis, .. } => {
-                            let hs: Vec<(f64, f64)> = pts
-                                .iter()
-                                .map(|p| {
-                                    let v = geom::sub(*p, *centre);
-                                    let h = geom::dot(v, *axis);
-                                    (h, geom::norm(geom::sub(v, geom::scale(*axis, h))))
-                                })
-                                .collect();
-                            let (mh, mr) = (median(hs.iter().map(|x| x.0).collect()), median(hs.iter().map(|x| x.1).collect()));
-                            most(hs.iter().filter(|x| (x.0 - mh).abs() <= 1e-3 && (x.1 - mr).abs() <= 1e-3).count())
-                        }
-                        _ => true,
-                    }
+                        // Its height along the axis and its distance from it.
+                        Surface::Torus { centre, axis, .. } => t
+                            .points
+                            .iter()
+                            .map(|p| {
+                                let v = geom::sub(*p, *centre);
+                                let h = geom::dot(v, *axis);
+                                [h, geom::norm(geom::sub(v, geom::scale(*axis, h)))]
+                            })
+                            .collect(),
+                        _ => return !t.points.is_empty(),
+                    };
+                    mostly_one_point(&flat, &t.weights)
                 };
                 let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(_, t)| t.tangent && along(t)).collect();
                 if tangent.len() < 2 {
@@ -323,6 +343,11 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     Some(ds[ds.len() / 2])
                 };
                 let (Some(d1), Some(d2)) = (d(&e1.points), d(&e2.points)) else { continue };
+                // A cone between two flat faces is a turned cut across their edge, not a chamfer, when
+                // its width changes along it (golden hex-cone-chamfer; decision 129-p8.2).
+                if matches!((surface, &a, &b), (Surface::Cone { .. }, Surface::Plane { .. }, Surface::Plane { .. })) && !(steady(e1, d1, &a, &b) && steady(e2, d2, &a, &b)) {
+                    continue;
+                }
                 // Not a sliver where the tessellation passes between two faces (the user's STLs
                 // had dozens, 0.0-0.2 mm and lopsided): both sizes at least `smallest`, and
                 // within 10:1 of each other.
@@ -596,6 +621,28 @@ mod tests {
         assert!(mesh_is_outward(), "the test block faces out");
         // The sharp edge runs along y = 0, z = 10.
         assert!(f.sharp_edge.iter().all(|p| p[1].abs() < 1e-6 && (p[2] - 10.0).abs() < 1e-6), "{:?}", f.sharp_edge);
+    }
+
+    /// A straight edge with points at its ends alone, and a corner's stray points beside it: the
+    /// edge is judged by its length. Two edges at different places are not one.
+    #[test]
+    fn an_edge_is_judged_by_its_length_not_its_points() {
+        let edge = [[0.0, 0.0], [0.0, 0.0], [0.01, 0.0], [0.04, 0.01], [0.09, 0.02]];
+        assert!(mostly_one_point(&edge, &[10.0, 10.0, 0.1, 0.1, 0.1]));
+        assert!(!mostly_one_point(&edge, &[1.0; 5]));
+        assert!(!mostly_one_point(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]], &[1.0; 4]));
+        assert!(!mostly_one_point(&[], &[]));
+    }
+
+    /// A flat chamfer's edge stays at one distance from the sharp edge; a turned cut's does not.
+    #[test]
+    fn a_chamfers_edge_keeps_its_distance_and_a_turned_cuts_does_not() {
+        let a = Surface::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+        let b = Surface::Plane { point: [0.0; 3], normal: [0.0, 1.0, 0.0] };
+        let edge = |ds: [f64; 5]| Touch { points: ds.iter().enumerate().map(|(i, d)| [i as f64, *d, 0.0]).collect(), weights: vec![0.5, 1.0, 1.0, 1.0, 0.5], ..Touch::default() };
+        assert!(steady(&edge([0.5; 5]), 0.5, &a, &b));
+        assert!(steady(&edge([0.5, 0.5, 0.5, 0.52, 0.0]), 0.5, &a, &b));
+        assert!(!steady(&edge([0.0, 0.8, 1.1, 0.8, 0.0]), 1.1, &a, &b));
     }
 
     #[test]
