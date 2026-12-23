@@ -673,10 +673,16 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
 /// edge (the edges that take it are kept, as one feature each).
 /// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
 /// mount: its slot cut, decision 241), or one that removes nothing (decision 7-p3c.2), is undone
-/// and left out, as SolidCraft's refusals are.
+/// and left out, as SolidCraft's refusals are. So is a join that ends as a body of its own, loose
+/// beside the part (decision 7-p3e.1).
 fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
-    let cuts = matches!(&feature.op, Op::Extrude { operation: Operation::Cut, .. } | Op::Revolve { operation: Operation::Cut, .. }) || matches!(&feature.op, Op::Loft(l) if l.operation == Operation::Cut) || matches!(&feature.op, Op::Sweep(sw) if sw.operation == Operation::Cut);
-    if !cuts || body.is_empty() {
+    let operation = match &feature.op {
+        Op::Extrude { operation, .. } | Op::Revolve { operation, .. } => Some(*operation),
+        Op::Loft(l) => Some(l.operation),
+        Op::Sweep(sw) => Some(sw.operation),
+        _ => None,
+    };
+    if !matches!(operation, Some(Operation::Cut | Operation::Join)) || body.is_empty() {
         return make(built, body, feature, program, notes);
     }
     let before = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
@@ -688,23 +694,39 @@ fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &
         return Ok(outcome);
     }
     let after = volumes()?;
-    let alive = after.iter().any(|(n, _)| n == body);
-    let all = |v: &[(String, f64)]| v.iter().map(|x| x.1).sum::<f64>();
-    let cut = all(&full) - all(&after);
-    if alive && cut > NOTHING {
+    let why = undone(operation == Some(Operation::Join), body, &full, &after);
+    if why.is_none() {
         features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
         return Ok(outcome);
     }
     // Back to before the cut (`forget` would only drop the checkpoint).
     features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
     built.restore(mark);
-    Ok(Outcome::Refused(if alive { IDLE } else { "it would take the whole body away" }.to_string()))
+    Ok(Outcome::Refused(why.unwrap_or_default().to_string()))
 }
+
+/// Why a cut or a join into `body` is undone, by every body's volume before and after it: `None`
+/// for one that did its work. A join that adds to the part stays, whatever else it makes.
+fn undone(join: bool, body: &str, before: &[(String, f64)], after: &[(String, f64)]) -> Option<&'static str> {
+    let of = |v: &[(String, f64)]| v.iter().find(|x| x.0 == body).map(|x| x.1);
+    let all = |v: &[(String, f64)]| v.iter().map(|x| x.1).sum::<f64>();
+    if join {
+        let added = of(after).unwrap_or(0.0) - of(before).unwrap_or(0.0);
+        return (after.len() > before.len() && added <= NOTHING).then_some(LOOSE);
+    }
+    if of(after).is_none() {
+        return Some("it would take the whole body away");
+    }
+    (all(before) - all(after) <= NOTHING).then_some(IDLE)
+}
+
+/// Why a join that stays a body of its own is left out.
+const LOOSE: &str = "it doesn't join the part: at most an edge or a corner of it touches, so SolidCraft keeps it as a body of its own";
 
 /// Why a cut that removes nothing is left out.
 const IDLE: &str = "it removes nothing";
 
-/// The least a cut takes away, in mm3: under it, it cuts only air.
+/// The least a cut takes away or a join adds, in mm3: under it, it does nothing to the part.
 const NOTHING: f64 = 1e-6;
 
 /// Every body's name and volume.
@@ -767,6 +789,23 @@ mod tests {
         assert_eq!(chosen_option(&json!({"choices": " 2 "})).ok(), Some(Some(1)));
         assert_eq!(chosen_option(&json!({"choices": ""})).ok(), Some(None));
         assert!(chosen_option(&json!({"choices": "3"})).is_err());
+    }
+
+    #[test]
+    fn a_cut_or_a_join_that_does_nothing_to_the_part_is_undone() {
+        let bodies = |v: &[(&str, f64)]| v.iter().map(|(n, x)| (n.to_string(), *x)).collect::<Vec<_>>();
+        let part = bodies(&[("Part", 100.0), ("Part (STL)", 120.0)]);
+        let after = |v: f64| bodies(&[("Part", v), ("Part (STL)", 120.0)]);
+        // A join: its material in the part, inside it already, or loose beside it.
+        assert_eq!(undone(true, "Part", &part, &after(110.0)), None);
+        assert_eq!(undone(true, "Part", &part, &after(100.0)), None);
+        let loose = |v: f64| bodies(&[("Part", v), ("Part (STL)", 120.0), ("Body1", 10.0)]);
+        assert_eq!(undone(true, "Part", &part, &loose(100.0)), Some(LOOSE));
+        // A piece of it joined.
+        assert_eq!(undone(true, "Part", &part, &loose(105.0)), None);
+        assert_eq!(undone(false, "Part", &part, &after(90.0)), None);
+        assert_eq!(undone(false, "Part", &part, &after(100.0)), Some(IDLE));
+        assert_eq!(undone(false, "Part", &part, &bodies(&[("Part (STL)", 120.0)])), Some("it would take the whole body away"));
     }
 
     #[test]
