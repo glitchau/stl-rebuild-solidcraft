@@ -215,9 +215,25 @@ fn flat_at(shape: &Shape, n: V3, q: V3, tol: f64) -> bool {
     }
 }
 
-/// Marks as explained each flat face that several features make together: every part of it is a
-/// flat of one of them (decision 9-p1.2). Golden funnel-spoked's bottom is the turned rim's,
-/// the hub's and the four spokes' feet in one plane, and none of them makes it all.
+/// Whether `shape`, a revolve it adds, has a wall at the world point `q`: a line or arc of its
+/// profile, within its turn.
+fn wall_at(shape: &Shape, q: V3, tol: f64) -> bool {
+    let Shape::Revolve(r) = shape else { return false };
+    // Part of a turn is drawn at its middle.
+    let turned = r.angle.is_none_or(|a| {
+        let w = geom::sub(q, r.origin);
+        let out = geom::sub(w, geom::scale(r.dir, geom::dot(w, r.dir)));
+        let from_middle = geom::dot(out, geom::cross(r.dir, r.radial)).atan2(geom::dot(out, r.radial)).abs();
+        geom::norm(out) * (from_middle - 0.5 * a.to_radians()) <= tol
+    });
+    let at = turned_onto(r, q);
+    r.adds && turned && r.loops.iter().flat_map(|l| &l.segs).any(|s| crate::recognise::revolve::seg_distance(s, at) <= tol)
+}
+
+/// Marks as explained each face that several features make together: every part of it is a flat
+/// (decision 9-p1.2) or a turned wall (decision 9-p2g.1) of one of them. Golden funnel-spoked's
+/// bottom is the turned rim's, the hub's and the four spokes' feet in one plane, and none of them
+/// makes it all; a socket's sloped mouth can carry on over the lugs inside it.
 fn made_together(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &mut Cover) {
     let part = ctx.part;
     let tol = part.same_level();
@@ -225,7 +241,22 @@ fn made_together(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &mut Cov
         if !ctx.wanted[f] || cover.explained(ctx, f as u32) {
             continue;
         }
-        let Some(crate::surface::Surface::Plane { normal, .. }) = part.surface(f as u32) else { continue };
+        let Some(surface) = part.surface(f as u32) else { continue };
+        let flat = match surface {
+            crate::surface::Surface::Plane { normal, .. } => Some(*normal),
+            _ => None,
+        };
+        let maker = |q: V3| {
+            chosen.iter().copied().find(|&i| match flat {
+                Some(n) => flat_at(&all[i].shape, n, q, tol),
+                // The point of the surface itself: a mesh cuts inside a round face.
+                None => wall_at(&all[i].shape, surface.project(q), tol),
+            })
+        };
+        // Most round faces nothing explains have a corner on no feature's wall: they end here.
+        if flat.is_none() && part.verts[f].iter().any(|&p| maker(p).is_none()) {
+            continue;
+        }
         let mut makers = Vec::new();
         let mut made = 0.0;
         for &t in &part.model.faces[f].triangles {
@@ -246,7 +277,7 @@ fn made_together(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &mut Cov
             for (u, v) in points {
                 let (u, v) = (u / f64::from(k), v / f64::from(k));
                 let q = geom::add(a, geom::add(geom::scale(geom::sub(b, a), u), geom::scale(geom::sub(c, a), v)));
-                if let Some(&i) = chosen.iter().find(|&&i| flat_at(&all[i].shape, *normal, q, tol)) {
+                if let Some(i) = maker(q) {
                     made += each;
                     if !makers.contains(&i) {
                         makers.push(i);
@@ -3787,6 +3818,72 @@ mod tests {
         assert!(!draws(&bar, &round(14.5, 12.0), 1e-3) && !draws(&ring, &[], 1e-3));
         // Another way round, neither has an end.
         assert!(!flat_at(&ring, [1.0, 0.0, 0.0], [13.0, 10.0, 0.0], 1e-3));
+    }
+
+    /// A turned socket about Z: a tube (radii 10 and 12, height 10) on a flange (radius 14, height
+    /// 3), its mouth a 45° cone out to the tube's edge, and three lugs 30° wide in the bore (in to
+    /// radius 8, from height 4) whose tops carry the cone on.
+    fn lugged_socket() -> crate::mesh::Mesh {
+        const N: usize = 120;
+        let at = |i: usize, q: [f64; 2]| {
+            let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+            [q[0] * t.cos(), q[0] * t.sin(), q[1]]
+        };
+        let plain: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [10.0, 4.0], [10.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [8.0, 6.0], [8.0, 4.0], [10.0, 4.0], [10.0, 0.0]];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..N {
+            for w in (if i % 40 < 10 { lug } else { plain }).windows(2) {
+                let (p, q, r, s) = (at(i, w[0]), at(i + 1, w[0]), at(i + 1, w[1]), at(i, w[1]));
+                soup.triangles.extend([[p, q, r], [p, r, s]]);
+            }
+        }
+        for i in [0, 40, 80] {
+            let side = |k: usize| [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]].map(|q| at(k, q));
+            let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 10));
+            soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_cone_a_socket_and_its_lugs_make_together_is_no_gap() {
+        let mesh = lugged_socket();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Socket");
+        let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
+        assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained, gaps {:?}", tree.explained, tree.gaps);
+    }
+
+    #[test]
+    fn a_part_turns_wall_ends_where_its_turn_does() {
+        // A lug about Z, 30° either side of X, of radius 8 to 10 with a sloped top.
+        let pts = [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]];
+        let lug = |angle: Option<f64>, adds: bool| {
+            Shape::Revolve(crate::recognise::revolve::RevolveShape {
+                plane: Plane::Frame { origin: [0.0; 3], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.0, 1.0] },
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 0.0, 1.0],
+                loops: vec![Loop { segs: (0..4).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % 4] }).collect() }],
+                origin: [0.0; 3],
+                dir: [0.0, 0.0, 1.0],
+                up: true,
+                angle,
+                adds,
+                radial: [1.0, 0.0, 0.0],
+                branch: false,
+                opening: None,
+            })
+        };
+        let at = |deg: f64, r: f64, z: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin(), z];
+        let part = lug(Some(60.0), true);
+        // On its sloped top and its inner wall within the turn, at its very end, and not past it.
+        assert!([-30.0, -12.0, 29.0].iter().all(|&d| wall_at(&part, at(d, 9.0, 7.0), 1e-3) && wall_at(&part, at(d, 8.0, 5.0), 1e-3)));
+        assert!([-31.0, 31.0, 180.0].iter().all(|&d| !wall_at(&part, at(d, 9.0, 7.0), 1e-3)));
+        // Not inside it, nor off its walls. A whole turn has them all round, a cut has none.
+        assert!(!wall_at(&part, at(0.0, 9.0, 5.0), 1e-3) && !wall_at(&part, at(0.0, 9.0, 7.1), 1e-3));
+        assert!(wall_at(&lug(None, true), at(180.0, 9.0, 7.0), 1e-3) && !wall_at(&lug(Some(60.0), false), at(0.0, 9.0, 7.0), 1e-3));
     }
 
     #[test]
