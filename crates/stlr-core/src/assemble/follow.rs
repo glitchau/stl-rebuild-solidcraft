@@ -249,8 +249,7 @@ pub(super) fn from_walls(program: &mut Program) {
                     let Some(Curve::Arc { center, radius, .. }) = curves.get(d.curve) else { continue };
                     if center[0].hypot(center[1]) <= 1e-6 && (radius - w.r).abs() <= 0.2 * w.r {
                         d.name = depths.from(&w, *radius);
-                        let ends = curves.iter().enumerate().filter_map(|(i, c)| Some((i, off_line(c)?)));
-                        sides = ends.filter(|e| e.1 > SAME).map(|(i, r)| Dimension { name: text(r), kind: DimensionKind::Distance, curve: i, to: None, along: None }).collect();
+                        sides = curves.iter().enumerate().filter_map(|(i, c)| held(i, c)).collect();
                     }
                 }
                 for (i, c) in curves.iter().enumerate() {
@@ -303,19 +302,16 @@ pub(super) fn cuts_follow(program: &mut Program) {
         let key = key_of(&program.features[k], "width");
         if let Op::Extrude { sketch, extent, operation: Operation::Cut } = &program.features[k].op
             && sketch.dimensions.is_empty()
-            && let Some(dims) = cut_round(sketch, extent, &program.parameters, &walls, &value)
+            && let Some((dims, sides)) = cut_round(sketch, extent, &program.parameters, &walls, &value)
         {
             let mut depths = Depths { key, params: &mut program.parameters, made: Vec::new() };
             let dims: Vec<Dimension> = dims
                 .into_iter()
-                .map(|(curve, kind, r, w, place)| {
-                    let name = match place {
-                        Place::Cut => depths.from(&w, r),
-                        Place::Air => format!("{} {} {}", w.by, if r > w.r { "+" } else { "-" }, text((r - w.r).abs())),
-                        Place::Side => text(r),
-                    };
+                .map(|(curve, kind, r, w, air)| {
+                    let name = if air { format!("{} {} {}", w.by, if r > w.r { "+" } else { "-" }, text((r - w.r).abs())) } else { depths.from(&w, r) };
                     Dimension { name, kind, curve, to: None, along: None }
                 })
+                .chain(sides)
                 .collect();
             if let Op::Extrude { sketch, .. } = &mut program.features[k].op {
                 sketch.dimensions = dims;
@@ -329,11 +325,14 @@ pub(super) fn cuts_follow(program: &mut Program) {
 /// The turned wall a thread is cut in keeps its number (decision 131-p2b.1): the thread is of that
 /// size and follows nothing, and a wall no size gives moves when another one does.
 pub(super) fn threads_hold(program: &mut Program) {
-    let threads: Vec<(Axis, f64)> = program.features.iter().filter_map(|f| if let Op::Thread(t) = &f.op { Some((Axis { origin: t.from, dir: t.dir }, 0.5 * t.diameter)) } else { None }).collect();
+    // A thread's axis is read from its flanks: to a hundredth of a mm.
+    const NEAR: f64 = 0.01;
+    let threads: Vec<(V3, V3, f64)> = program.features.iter().filter_map(|f| if let Op::Thread(t) = &f.op { Some((t.from, t.dir, 0.5 * t.diameter)) } else { None }).collect();
     for f in &mut program.features {
         let Op::Revolve { sketch, axis, angle: None, .. } = &mut f.op else { continue };
-        for (about, r) in threads.iter().filter(|t| same_axis(t.0.origin, t.0.dir, axis.origin, axis.dir)) {
-            let on = |q: [f64; 2]| world_of(&sketch.plane, q).is_some_and(|p| (off_axis(p, (about.origin, about.dir)) - r).abs() <= SAME);
+        let about = (axis.origin, axis.dir);
+        for (.., r) in threads.iter().filter(|t| off_axis(t.0, about) <= NEAR && geom::dot(t.1, axis.dir).abs() > 1.0 - 1e-6) {
+            let on = |q: [f64; 2]| world_of(&sketch.plane, q).is_some_and(|p| (off_axis(p, about) - r).abs() <= SAME);
             let wall = sketch.loops.iter().flatten().position(|c| matches!(c, Curve::Line([a, b]) if on(*a) && on(*b)));
             let sized = |i: usize| sketch.dimensions.iter().any(|d| d.kind == DimensionKind::Distance && (d.curve == i || d.to == Some(i)));
             if let Some(i) = wall.filter(|i| !sized(*i)) {
@@ -343,27 +342,19 @@ pub(super) fn threads_hold(program: &mut Program) {
     }
 }
 
-/// Where a curve of a cut round a wall lies: in the wall or on it, in the air beside it, or along
-/// the cut's side, which stays as far from the axis as it is.
-enum Place {
-    Cut,
-    Air,
-    Side,
-}
+/// A size of a cut round a wall: its curve, its kind, how far from the axis it is, the wall, and
+/// whether it lies in the air beside the wall.
+type Round = (usize, DimensionKind, f64, Wall, bool);
 
-/// A size of a cut round a wall: its curve, its kind, how far from the axis it is, the wall and its
-/// place.
-type Round = (usize, DimensionKind, f64, Wall, Place);
-
-/// The sizes across the axis of a cut round one of `walls` ([`cuts_follow`]). `None`: it is drawn
-/// round no wall a size names, or not from the wall's axis.
-fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[Parameter], walls: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f64>) -> Option<Vec<Round>> {
+/// The sizes across the axis of a cut round one of `walls` ([`cuts_follow`]), and what holds its
+/// sides. `None`: it is drawn round no wall a size names, or not from the wall's axis.
+fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[Parameter], walls: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f64>) -> Option<(Vec<Round>, Vec<Dimension>)> {
     let plane = super::numbered(parameters, &sketch.plane);
     let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&plane, q));
     let (o, x, y) = (o?, x?, y?);
     let n = geom::cross(geom::sub(x, o), geom::sub(y, o));
     let mut own: Vec<(usize, DimensionKind, f64)> = Vec::new();
-    let mut sides: Vec<(usize, f64)> = Vec::new();
+    let mut sides: Vec<Dimension> = Vec::new();
     for (i, c) in sketch.loops.iter().flatten().enumerate() {
         match c {
             Curve::Arc { center, radius, .. } if center[0].hypot(center[1]) <= 1e-6 => own.push((i, DimensionKind::Radius, *radius)),
@@ -372,12 +363,10 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
                 None => {
                     // A floor that only touches the round one at its end goes as deep as that one.
                     let u = [b[0] - a[0], b[1] - a[1]];
-                    let len = u[0].hypot(u[1]).max(1e-9);
-                    let (t, r) = (-(a[0] * u[0] + a[1] * u[1]) / (len * len), (a[0] * b[1] - a[1] * b[0]).abs() / len);
-                    if (-0.01..=1.01).contains(&t) && r > SAME {
-                        own.push((i, DimensionKind::Distance, r));
-                    } else {
-                        sides.push((i, r));
+                    let t = -(a[0] * u[0] + a[1] * u[1]) / (u[0] * u[0] + u[1] * u[1]).max(1e-18);
+                    match off_line(c).filter(|r| (-0.01..=1.01).contains(&t) && *r > SAME) {
+                        Some(r) => own.push((i, DimensionKind::Distance, r)),
+                        None => sides.extend(held(i, c)),
                     }
                 }
             },
@@ -414,10 +403,8 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
     let out = !beside.iter().any(|v| v.r > w.r + SAME);
     let within = !out && !beside.iter().any(|v| v.r < w.r - SAME);
     let w = (**w).clone();
-    // Auto-constrain sized a slot's sides by their lengths, and a changed wall then conflicted.
-    let sides: Vec<Round> = sides.into_iter().filter(|s| s.1 > SAME).map(|(i, r)| (i, DimensionKind::Distance, r, w.clone(), Place::Side)).collect();
-    let across = own.into_iter().map(|(i, kind, r)| (i, kind, r, w.clone(), if (out && r > w.r + SAME) || (within && r < w.r - SAME) { Place::Air } else { Place::Cut }));
-    Some(across.chain(sides).collect())
+    let across = own.into_iter().map(|(i, kind, r)| (i, kind, r, w.clone(), (out && r > w.r + SAME) || (within && r < w.r - SAME)));
+    Some((across.collect(), sides))
 }
 
 /// A sketch plane beside a wall follows the wall (decision 131-p3.1), and what starts on such a plane
@@ -683,6 +670,21 @@ fn off_line(c: &Curve) -> Option<f64> {
     Some((a[0] * b[1] - a[1] * b[0]).abs() / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9))
 }
 
+/// What holds a side of a cut or a rib, the line `c` (the sketch's curve `i`), while the wall moves:
+/// its distance from the axis, or the direction of one that points at the axis. Auto-constrain gave
+/// such a line its length, and a changed wall or depth then conflicted.
+fn held(i: usize, c: &Curve) -> Option<Dimension> {
+    let Curve::Line([a, b]) = c else { return None };
+    let r = off_line(c)?;
+    if r > SAME {
+        return Some(Dimension { name: text(r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
+    }
+    // From x or y, whichever is nearer, as a turned profile's slopes are.
+    let turn = (b[1] - a[1]).abs().atan2((b[0] - a[0]).abs()).to_degrees();
+    let (along, angle) = if turn <= 45.0 + SAME { (program::SketchAxis::XAxis, turn) } else { (program::SketchAxis::YAxis, 90.0 - turn) };
+    (angle > 0.01).then(|| Dimension { name: text(angle), kind: DimensionKind::Angle, curve: i, to: None, along: Some(along) })
+}
+
 /// How far a line that faces the sketch's origin is from it: the nearest point lies within the
 /// line, clear of its ends.
 fn facing(c: &Curve) -> Option<f64> {
@@ -828,9 +830,12 @@ mod tests {
             )
         };
         let (dims, params) = followed(on_tube("", &rib("32")), 1);
-        // The end drawn towards the axis has no distance from it.
-        let side = text(off_line(&Curve::Line([[c, 12.0], [a, 10.0]])).unwrap());
-        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), side]);
+        // The end drawn towards the axis is held by its direction, from y.
+        let side = |p: [f64; 2], q: [f64; 2]| held(0, &Curve::Line([p, q])).unwrap();
+        let (to_axis, other) = (side([b, a], [d, c]), side([c, 12.0], [a, 10.0]));
+        assert_eq!((to_axis.kind, to_axis.name.as_str(), to_axis.along), (DimensionKind::Angle, "36.869898", Some(program::SketchAxis::YAxis)));
+        assert_eq!(other.kind, DimensionKind::Distance);
+        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name, other.name]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 2.0)));
         // One a size gives already stays with it.
         assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2", "d / 2 + wall"]);
@@ -878,10 +883,10 @@ mod tests {
                 {{"arc": {{"center": [0, 0], "radius": 30, "start": [{x}, 8], "end": [{far}, {far}], "ccw": true}}}}, {{"line": [[{far}, {far}], [{c}, {c}]]}},
                 {{"arc": {{"center": [0, 0], "radius": 28.5, "start": [{c}, {c}], "end": [28.5, 0], "ccw": false}}}}, {{"line": [[28.5, 0], [28.5, 8]]}}]]}}}}"#
         );
-        // By name, whatever their order; the side through the axis has no distance.
+        // By name, whatever their order; the side through the axis has its direction.
         let mut dims = cut(on_tube("", &groove)).0;
         dims.sort();
-        assert_eq!(dims, ["8", "d / 2", "d / 2 - step_1_width", "d / 2 - step_1_width"]);
+        assert_eq!(dims, ["45", "8", "d / 2", "d / 2 - step_1_width", "d / 2 - step_1_width"]);
     }
 
     #[test]
@@ -900,7 +905,7 @@ mod tests {
 
     #[test]
     fn a_threaded_bore_keeps_its_size() {
-        let thread = r#", {"id": "Thread 1", "kind": "thread", "face": [27.5, 25, 0], "from": [0, 0, 0], "dir": [0, 1, 0], "length": 50, "size": "M55x2", "diameter": 55, "pitch": 2}"#;
+        let thread = r#", {"id": "Thread 1", "kind": "thread", "face": [27.501, 25, 0], "from": [0.001, 0, 0], "dir": [0, 1, 0], "length": 50, "size": "M55x2", "diameter": 55, "pitch": 2}"#;
         let bore = |named: bool| {
             let mut p = on_tube("", thread);
             if let Op::Revolve { sketch, .. } = &mut p.features[0].op
