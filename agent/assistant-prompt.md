@@ -7,8 +7,8 @@ plugin run.
 
 ---
 
-Use the STL Rebuild plugin's tools (stl-rebuild.analyse, stl-rebuild.rebuild, stl-rebuild.build,
-stl-rebuild.help) to rebuild the STL I name as the feature tree a designer would have drawn, then
+Use the STL Rebuild plugin's tools (stl-rebuild.analyse, stl-rebuild.rebuild,
+stl-rebuild.choose, stl-rebuild.build, stl-rebuild.help) to rebuild the STL I name as the feature tree a designer would have drawn, then
 make that tree read well.
 
 1. Call stl-rebuild.help once and follow it.
@@ -16,11 +16,15 @@ make that tree read well.
 3. Run stl-rebuild.rebuild. Its reply has the features, the named parameters, the gaps (regions it
    could not recognise, left out of the solid), the check against the STL and the Program (the tree
    as data).
-4. Improve the tree by editing the Program: give the features and parameters names that say what
+4. If the reply's choices says person_needed, two designs fit the STL equally well. Ask me which one
+   I want before going on, and say in plain words how they differ. If I want the one that isn't
+   built, call stl-rebuild.choose with choices set to its id; don't undo first. Otherwise never
+   ask me to choose a design, and never pass ask.
+5. Improve the tree by editing the Program: give the features and parameters names that say what
    they are, merge or split features, reorder them, turn equal features into a pattern. Never add a
    feature just to close a gap, and never use legacy_routes.
-5. Undo the rebuild, then run stl-rebuild.build with the edited Program (as text), the same file
+6. Undo the rebuild, then run stl-rebuild.build with the edited Program (as text), the same file
    and tolerance. Keep whichever tree checks better.
-6. Tell me the tree in a sentence or two, the verdict, the gaps (where, how big, what kind of
+7. Tell me the tree in a sentence or two, the verdict, the gaps (where, how big, what kind of
    surface), the volume difference, the largest deviation and the flex test, as the reply gives
    them. A part outside tolerance is reported as outside tolerance.
