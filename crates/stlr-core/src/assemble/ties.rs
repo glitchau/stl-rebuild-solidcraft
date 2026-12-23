@@ -91,7 +91,9 @@ impl Reading {
         if rivals.is_empty() || self.off(&own, &[]) > FITS {
             return None;
         }
-        rivals.into_iter().find(|t| self.off(t, &[]) <= FITS)
+        let mut rival = rivals.into_iter().find(|t| self.off(t, &[]) <= FITS)?;
+        self.finish(&mut rival);
+        Some(rival)
     }
 }
 

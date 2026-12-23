@@ -158,7 +158,13 @@ struct Read {
     settled: bool,
     /// Why the tree isn't the first one read, for the notes of every build of it.
     reread: Option<String>,
+    /// The two designs that tie, the plugin's own first, once looked for (issue #8).
+    tie: Option<Option<Tie>>,
 }
+
+/// The plugin's own tree and the one that ties with it.
+type Tie = [std::rc::Rc<assemble::Tree>; 2];
+
 /// What a [`Read`] was read from: the mesh, the tolerance and the body's name.
 type ReadKey = (rebuild::MeshKey, u64, String);
 
@@ -176,13 +182,38 @@ fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) -> R
     }
     let reading = assemble::Reading::new(mesh, tolerance, FACE_WORK);
     let (tree, searched) = reading.tree(Some(SEARCH_WORK), body_name, &[]);
-    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None }
+    Read { reading, tree: std::rc::Rc::new(tree), work: SEARCH_WORK.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None, tie: None }
 }
 
 /// Keeps `read` for the run's next build of the same mesh.
 fn keep(read: Read, mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str) {
     let key = (rebuild::mesh_key(mesh), tolerance.to_bits(), body_name.to_string());
     READ.with(|c| *c.borrow_mut() = Some((key, read)));
+}
+
+/// The option `choices` asks for, from 0: an id an earlier reply's `choices` listed.
+fn chosen_option(params: &Value) -> Result<Option<usize>, PluginError> {
+    match params.get("choices").and_then(Value::as_str).map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("1") => Ok(Some(0)),
+        Some("2") => Ok(Some(1)),
+        Some(other) => Err(host::invalid("choices", format!("`{other}` is not an option: give the id of one that an earlier reply's `choices` lists, 1 or 2"))),
+    }
+}
+
+/// The question of a run that had two designs to choose from (DESIGN.md §4.9): a person is needed
+/// until one of them was asked for.
+fn choices_json(designs: &Tie, asked: Option<usize>) -> Value {
+    let option = |(k, t): (usize, &std::rc::Rc<assemble::Tree>)| {
+        let names: Vec<&str> = t.program.features.iter().map(|f| f.name.as_deref().unwrap_or(&f.id)).collect();
+        json!({"id": format!("{}", k + 1), "features": names, "kinds": t.kinds.iter().map(|x| x.1).collect::<Vec<_>>()})
+    };
+    json!({
+        "question": "Two designs fit this STL equally well. Which one should be built?",
+        "options": designs.iter().enumerate().map(option).collect::<Vec<_>>(),
+        "built": format!("{}", asked.unwrap_or(0) + 1),
+        "person_needed": asked.is_none(),
+    })
 }
 
 /// What building a Program's features came to.
@@ -230,6 +261,18 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let tolerance = settings.tolerance;
     host::progress(0.05, "Finding the faces and the features");
     let mut read = read_once(&mesh, tolerance, &settings.body_name);
+    // Two designs that fit as well (decision 8-p2.1): the one asked for, else the plugin's own.
+    let asked = chosen_option(params)?;
+    if given.is_none() && read.tie.is_none() {
+        read.tie = Some(read.reading.near_tie(&read.tree, &settings.body_name).map(|other| [read.tree.clone(), std::rc::Rc::new(other)]));
+    }
+    let tie = read.tie.clone().flatten().filter(|_| given.is_none());
+    if let (None, Some(k @ 1..)) = (&tie, asked) {
+        return Err(host::invalid("choices", format!("this STL has one design at this tolerance, so there is no option {}", k + 1)));
+    }
+    if let (Some(designs), Some(k), false) = (&tie, asked, read.settled) {
+        read.tree = designs[k].clone();
+    }
     let mut tree = read.tree.clone();
     let mut notes: Vec<String> = Vec::new();
     if !read.reading.model.complete {
@@ -370,6 +413,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "parameters": built.0.iter().map(|(n, v)| json!({"name": n, "value": v, "unit": features::unit_of(n)})).collect::<Vec<_>>(),
         "notes": notes,
         "flex_test": flex,
+        "choices": tie.as_ref().filter(|_| read.reread.is_none() && check["verdict"].as_str() == Some("within tolerance")).map(|designs| choices_json(designs, asked)),
         "verdict": check["verdict"].clone(),
         "check": check,
         "gaps": gaps,
@@ -642,6 +686,22 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_asks_until_an_option_is_chosen() {
+        let design = |kind: &'static str| {
+            std::rc::Rc::new(assemble::Tree { program: Program::new("Part"), gaps: Vec::new(), explained: 1.0, kinds: vec![("Base".to_string(), kind)], chosen: vec![0] })
+        };
+        let designs = [design("extrude"), design("revolve")];
+        let open = choices_json(&designs, None);
+        assert_eq!((&open["built"], &open["person_needed"]), (&json!("1"), &json!(true)));
+        assert_eq!(open["options"][1], json!({"id": "2", "features": [], "kinds": ["revolve"]}));
+        let answered = choices_json(&designs, Some(1));
+        assert_eq!((&answered["built"], &answered["person_needed"]), (&json!("2"), &json!(false)));
+        assert_eq!(chosen_option(&json!({"choices": " 2 "})).ok(), Some(Some(1)));
+        assert_eq!(chosen_option(&json!({"choices": ""})).ok(), Some(None));
+        assert!(chosen_option(&json!({"choices": "3"})).is_err());
+    }
 
     #[test]
     fn the_feature_that_made_most_of_the_differing_points_is_the_one_built_differently() {

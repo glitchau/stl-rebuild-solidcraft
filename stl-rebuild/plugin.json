@@ -113,6 +113,12 @@
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
             },
+            "choices": {
+              "type": "string",
+              "title": "Design choice",
+              "description": "Only when an earlier run's reply had `choices`: the id of the option to build, 1 or 2",
+              "default": ""
+            },
             "legacy_routes": {
               "type": "boolean",
               "title": "Old slice routes",
@@ -183,6 +189,12 @@
               "title": "Round edges",
               "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
               "default": true
+            },
+            "choices": {
+              "type": "string",
+              "title": "Design choice",
+              "description": "Only when an earlier run's reply had `choices`: the id of the option to build, 1 or 2",
+              "default": ""
             },
             "legacy_routes": {
               "type": "boolean",
