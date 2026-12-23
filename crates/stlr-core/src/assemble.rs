@@ -348,8 +348,10 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     !adders.into_iter().any(|(k, s)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, s)))
 }
 
-/// Whether the prism `a` and the solid `b` (a prism or a revolve) share some space, by a grid of points over `a`, close to its
-/// sides and ends too: one may reach only a little way into the other.
+/// Whether the prism `a` and the solid `b` (a prism or a revolve) share some space, by a grid of
+/// points over `a`, close to its sides and ends too: one may reach only a little way into the
+/// other. The middles of chords across `a` come after the grid, which can miss a thin `a` (the
+/// segment a flat cuts off a round).
 fn meets(a: &crate::recognise::Prism, b: &Shape) -> bool {
     let inside = |q: V3| match b {
         // A sloped side reaches past its sketch, or stops short: anywhere between its ends counts.
@@ -365,12 +367,13 @@ fn meets(a: &crate::recognise::Prism, b: &Shape) -> bool {
     }).collect();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
     const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
-    AT.iter().any(|u| {
-        AT.iter().any(|v| {
-            let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
-            a.outer.contains(q) && AT.iter().any(|w| inside(a.frame.to3(q, a.sketch + w * (to - a.sketch))))
-        })
-    })
+    let shared = |q: [f64; 2]| a.outer.contains(q) && AT.iter().any(|w| inside(a.frame.to3(q, a.sketch + w * (to - a.sketch))));
+    if AT.iter().any(|u| AT.iter().any(|v| shared([lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])]))) {
+        return true;
+    }
+    let rim = a.outer.polygon();
+    let some: Vec<[f64; 2]> = rim.iter().copied().step_by(rim.len().div_ceil(24).max(1)).collect();
+    some.iter().enumerate().any(|(i, p)| some[..i].iter().any(|q| shared([0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])])))
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
@@ -3929,6 +3932,12 @@ mod tests {
         // The whole bore meets the lug and not the ring; a wider cut meets both.
         assert!(!meets(&cut(0.0, 10.0, 0.0), &ring) && meets(&cut(0.0, 10.0, 0.0), &lug));
         assert!(meets(&cut(0.0, 11.0, 0.0), &ring));
+        // The thin segment a flat cuts off the ring, turned 17° from X.
+        let at = |deg: f64| frame.to2([12.0 * deg.to_radians().cos(), 12.0 * deg.to_radians().sin(), 0.0]);
+        let (a, b, c) = (at(12.0), at(22.0), frame.to2([0.0; 3]));
+        let ccw = (a[0] - c[0]) * (b[1] - c[1]) > (a[1] - c[1]) * (b[0] - c[0]);
+        let flat = Loop { segs: vec![Seg::Arc { c, r: 12.0, a, b, ccw }, Seg::Line { a: b, b: a }] };
+        assert!(meets(&crate::recognise::Prism { outer: flat, ..cut(0.0, 1.0, 0.0) }, &ring));
         // Above the lug, and across from it: nothing.
         assert!(!meets(&cut(0.0, 10.0, 8.5), &lug) && !meets(&cut(-9.0, 1.0, 0.0), &lug) && meets(&cut(9.0, 1.0, 0.0), &lug));
     }
