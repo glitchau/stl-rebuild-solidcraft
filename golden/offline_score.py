@@ -30,6 +30,15 @@ USER_STLS = [os.path.join(DOWNLOADS, n) for n in ("18 DP.stl", "20mm.stl", "3-Wa
 ENV = dict(os.environ, STLR_SEARCH="1", STLR_WORK="5000000000")
 
 
+def originals(name):
+    """The bodies of a part's original, as its last run measured them."""
+    path = os.path.join(OUT, name, "original-measure.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["bodies"]
+
+
 def score(stl):
     done = subprocess.run([EXE, stl, "0.05", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=900, env=ENV)
     if done.returncode != 0:
@@ -54,6 +63,10 @@ def main():
         report = os.path.join(USER_RUNS, "offline.json")
     else:
         names = args or sorted(n for n in os.listdir(OUT) if os.path.exists(os.path.join(OUT, n, f"{n}.stl")))
+        # Here an STL is read as one part (issue #128).
+        for n in [n for n in names if len(originals(n)) > 1]:
+            print(f"{n}: left out, it has several bodies")
+            names.remove(n)
         items = [(n, os.path.join(OUT, n, f"{n}.stl")) for n in names]
         report = os.path.join(HERE, "reports", "offline.json")
     built = subprocess.run(["cargo", "build", "--release", "-p", "stlr-core", "--example", "tree", "--quiet"], cwd=ROOT)

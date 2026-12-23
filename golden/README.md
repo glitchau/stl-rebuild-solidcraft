@@ -1,6 +1,6 @@
 # The golden set
 
-Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do; tier E (109–110) are small parts whose equal holes make several patterns; tier F (111–114) are small parts with a loft between two sections or a round section swept along legs and bends. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do; tier E (109–110) are small parts whose equal holes make several patterns; tier F (111–114) are small parts with a loft between two sections or a round section swept along legs and bends; tier G (115) is a file of two separate bodies. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
 
 [reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the numbers of the last release's run on `master` (only a release PR commits them; CONTRIBUTING.md, "Releases"): the gates for the whole set and for each tier, each part's result, and the parts on hold. A part is judged on whether its tree reads as designed, not on whether it is the original's own tree (decision 218).
 
@@ -14,7 +14,7 @@ The retired slice-based design's numbers on tiers A–C stay as the baseline to 
 | Path | What's there |
 |---|---|
 | `originals/` | The frozen parts: a submodule of [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens). Each part's `original.sc`, the script it was built from, its design dimensions and its measurement, listed with a SHA-256 in `manifest.json`. These never change. |
-| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch11.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16), `batch10.py` tier F's lofts (111–112, issue #9) and `batch11.py` its sweeps (113–114). Only used to add new parts. |
+| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch12.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16), `batch10.py` tier F's lofts (111–112, issue #9) and `batch11.py` its sweeps (113–114). `batch12.py` is tier G (several bodies in one file, 115, issue #128). Only used to add new parts. |
 | `reports/` | `REPORT.md` and `results.json`, which the runner rewrites. Commit them only in a release PR. |
 | `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
 | `freeze.py` | Adds newly defined parts to the frozen set. |
@@ -52,7 +52,7 @@ For each part, the runner:
 3. rebuilds that STL with the plugin's file route at a 0.05 mm tolerance.
 4. compares the rebuild with the original on fine exports (0.01 mm chord), using `crates/stlr-core/examples/compare.rs`, separately from the plugin's own check.
 
-A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A shape match alone is not success: a stack of slab extrudes can pass it.
+A part's **shape matches** when it is within 0.05 mm everywhere and its volume is within 0.1%. A part of several bodies (tier G) matches when each body does: each rebuilt body is compared with the original nearest it. The tester check and the offline score leave it out, as they read an STL as one part. A shape match alone is not success: a stack of slab extrudes can pass it.
 
 The runner already reports how close the tree is to the original's (`tree_similarity`, the Jaccard index of feature-kind counts) and whether the slab fallback was used. M1a adds the rest of the gates and makes them the report's headline.
 
@@ -69,7 +69,7 @@ When a SolidCraft release comes out:
 ## Adding parts
 
 1. Define the part in a file under `definitions/`, with its design dimensions and the features it is made from.
-2. `python -I golden/check_parts.py <name>` builds it and checks it.
+2. `python -I golden/check_parts.py <name>` builds it and checks it. A part of several bodies says so with `bodies=`.
 3. `python -I golden/freeze.py <name>` saves it into `originals/` as the next number.
 4. Commit and push in `golden/originals`, then commit the submodule's new commit here.
 

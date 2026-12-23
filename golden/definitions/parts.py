@@ -20,8 +20,9 @@ def P(name, value, comment=''):
 PARTS = {}
 
 
-def part(name, what, dims, features, steps):
-    PARTS[name] = {"what": what, "dims": dims, "features": features,
+def part(name, what, dims, features, steps, bodies=1):
+    """`bodies`: how many separate bodies the part is (more than one: tier G)."""
+    PARTS[name] = {"what": what, "dims": dims, "features": features, "bodies": bodies,
                    "steps": [P(k, v) for k, v in dims.items()] + steps}
 
 
@@ -269,6 +270,7 @@ import batch8  # noqa: E402
 import batch9  # noqa: E402
 import batch10  # noqa: E402
 import batch11  # noqa: E402
+import batch12  # noqa: E402
 
 batch2.add(part)
 batch3.add(part)
@@ -280,6 +282,7 @@ batch8.add(part)
 batch9.add(part)
 batch10.add(part)
 batch11.add(part)
+batch12.add(part)
 
 
 def main():
