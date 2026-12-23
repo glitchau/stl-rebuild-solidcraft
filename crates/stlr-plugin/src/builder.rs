@@ -653,6 +653,16 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
         step("sketch.constraint.collinear", json!({"a": a, "b": b}))?;
     }
+    // Two corners at one place along an axis (decision 131-p4.1).
+    for c in &sk.constraints {
+        let program::Constraint::Level { ends: [a, b], along } = c else { continue };
+        if !same_axes {
+            break;
+        }
+        let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| point_of(c.end())), curves.get(*b).and_then(|c| point_of(c.end()))) else { continue };
+        let kind = if *along == program::SketchAxis::YAxis { "horizontal" } else { "vertical" };
+        step(&format!("sketch.constraint.{kind}"), json!({"points": [a, b]}))?;
+    }
     for d in &sk.dimensions {
         let Some(c) = curves.get(d.curve) else { continue };
         let Some(id) = id_of(c) else { continue };
