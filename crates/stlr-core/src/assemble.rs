@@ -1690,6 +1690,16 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         }
         patterns.push((members[k], members.clone(), named_pattern(pattern, &spacing)));
     }
+    // Equal ones one behind another along their own direction: the first and a row of it
+    // (decision 7-p4d.1).
+    for &i in order.iter().skip(1) {
+        let free = |j: usize| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
+        let prisms: Vec<(usize, &crate::recognise::Prism)> = order.iter().skip(1).filter(|&&j| free(j) && all[j].kind == all[i].kind).filter_map(|&j| if let Shape::Prism(q) = &all[j].shape { Some((j, q)) } else { None }).collect();
+        if let Some((members, dir, step)) = row_behind(i, &prisms) {
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None };
+            patterns.push((i, members, pattern));
+        }
+    }
     // Equal branches turned about an axis (the base's, then the axis finder's, largest first): the
     // first and a circular pattern of it (decision 235).
     let branch = |j: usize| -> Option<&crate::recognise::Prism> {
@@ -2489,6 +2499,32 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
             };
             sizes(&a.outer).iter().zip(sizes(&b.outer)).all(|(x, y)| close(*x, y))
         }
+}
+
+/// The row prism `i` begins: three or more of `prisms` that are it moved evenly along its own
+/// direction, whichever end each was drawn from. Their places in order, the way the row runs and
+/// its step; `None` when `i` is not at an end of its row.
+fn row_behind(i: usize, prisms: &[(usize, &crate::recognise::Prism)]) -> Option<(Vec<usize>, V3, f64)> {
+    let p = prisms.iter().find(|(j, _)| *j == i)?.1;
+    p.to?;
+    // How far along its direction each copy is. A tapered or drafted one has two unlike ends.
+    let along = |q: &crate::recognise::Prism| {
+        let turned_round = geom::dot(p.frame.normal, q.frame.normal) < 0.0;
+        if turned_round && (q.taper != 0.0 || q.draft.is_some()) {
+            return None;
+        }
+        let mut q = if turned_round { flipped(q) } else { q.clone() };
+        let step = q.sketch - p.sketch;
+        q.sketch = p.sketch;
+        q.to = q.to.map(|t| t - step);
+        let same_axes = geom::norm(geom::sub(q.frame.x, p.frame.x)) < 1e-9 && geom::norm(geom::sub(q.frame.y, p.frame.y)) < 1e-9;
+        (same_axes && alike_prisms(p, &q) && same_loop(&p.outer, &q.outer)).then_some(step)
+    };
+    let mut row: Vec<(f64, usize)> = prisms.iter().filter_map(|&(j, q)| Some((along(q)?, j))).collect();
+    row.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+    let step = row.get(1)?.0;
+    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * k as f64).abs() <= 1e-3);
+    (row.len() >= 3 && step.abs() > 1e-3 && even).then(|| (row.iter().map(|r| r.1).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
 }
 
 /// The turn (radians) about the line through `o` along unit `d` that makes prism `p` into `q`,
@@ -3810,6 +3846,30 @@ mod tests {
         // Seen from its other side, it is the seed turned 30 degrees.
         let t = turn_between(&a, &flipped(&b), y.0, y.1, 1e-3).expect("a turn");
         assert!((t.abs() - 30f64.to_radians()).abs() < 1e-9, "{t}");
+    }
+
+    #[test]
+    fn equal_ribs_one_behind_another_are_a_rib_and_a_row() {
+        let rib = |from: f64, back: bool| {
+            let mut p = slot(0.0, false);
+            (p.adds, p.sketch, p.to) = (true, from, Some(from + 4.0));
+            if back { flipped(&p) } else { p }
+        };
+        let row = |ribs: &[crate::recognise::Prism], i: usize| row_behind(i, &ribs.iter().enumerate().collect::<Vec<_>>());
+        // At 8, 48 and 28, the last drawn from its other end.
+        let ribs = [rib(8.0, false), rib(48.0, false), rib(28.0, true)];
+        let (members, dir, step) = row(&ribs, 0).expect("a row");
+        assert_eq!(members, [0, 2, 1]);
+        assert!((step - 20.0).abs() < 1e-9 && geom::dot(dir, ribs[0].frame.normal) > 0.999);
+        // From the far end the row runs back; from the middle there is none.
+        assert!(row(&ribs, 1).is_some_and(|(m, d, _)| m == [1, 2, 0] && geom::dot(d, ribs[0].frame.normal) < -0.999));
+        assert!(row(&ribs, 2).is_none());
+        // Uneven, only two, or one of another thickness: no row.
+        assert!(row(&[rib(8.0, false), rib(48.0, false), rib(20.0, false)], 0).is_none());
+        assert!(row(&ribs[..2], 0).is_none());
+        let mut thick = rib(28.0, false);
+        thick.to = Some(33.0);
+        assert!(row(&[rib(8.0, false), rib(48.0, false), thick], 0).is_none());
     }
 
     #[test]
