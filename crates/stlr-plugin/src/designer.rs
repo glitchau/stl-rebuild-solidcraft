@@ -112,6 +112,40 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
     }
 }
 
+/// [`say`] for the gaps of a finished reply that nothing has described yet, whatever found them: a
+/// solid of the routes has no tree of features for a gap to sit on.
+pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
+    let Some(gaps) = reply["gaps"].as_array_mut().filter(|g| g.iter().any(undescribed)) else { return reply };
+    let mesh = match source {
+        Source::File => entries::load(params).ok().map(|m| m.0),
+        Source::Body(name) => entries::load_body(name).ok(),
+        Source::Part(_) => None,
+    };
+    if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
+        let model = stlr_core::faces::faces_within(&mesh, crate::blend_build::FACE_WORK);
+        say(gaps, &mesh, &model, &Program::new(""));
+    }
+    gaps.iter_mut().for_each(unsaid);
+    reply
+}
+
+fn undescribed(gap: &Value) -> bool {
+    gap["text"].is_null()
+}
+
+/// A gap that could not be described says what the check found there.
+fn unsaid(gap: &mut Value) {
+    if let Some(o) = gap.as_object_mut() {
+        o.remove("triangles");
+    }
+    if undescribed(gap) {
+        gap["kind"] = json!("unknown");
+        gap["on"] = Value::Null;
+        gap["text"] = gap["why"].clone();
+        gap["part_of"] = gap["region"].clone();
+    }
+}
+
 /// What is wrong at a place, which way it is off, and by which feature.
 fn place_text(kind: &str, made_by: Option<&str>) -> String {
     match (kind, made_by) {
@@ -973,6 +1007,17 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_nothing_described_says_what_the_check_found() {
+        let mut found = json!({"region": 3, "why": "the STL has material here that the model lacks", "triangles": [1, 2]});
+        unsaid(&mut found);
+        assert_eq!(found, json!({"region": 3, "why": "the STL has material here that the model lacks", "kind": "unknown", "on": null, "text": "the STL has material here that the model lacks", "part_of": 3}));
+        let told = json!({"region": 1, "why": "x", "text": "a round hole", "kind": "round hole", "on": "Base", "part_of": 0});
+        let mut same = told.clone();
+        unsaid(&mut same);
+        assert_eq!(same, told);
+    }
 
     #[test]
     fn a_run_asks_until_an_option_is_chosen() {

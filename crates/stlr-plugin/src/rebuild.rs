@@ -94,7 +94,7 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         ..Intent::default()
     };
     if !crate::designer::legacy(params) {
-        return combined(params, intent, &Source::File);
+        return combined(params, intent, &Source::File).map(|reply| crate::designer::say_rest(reply, params, &Source::File));
     }
     run(params, intent, &Source::File)
 }
@@ -360,7 +360,8 @@ pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
         ..Intent::default()
     };
     if !crate::designer::legacy(params) {
-        return combined(params, intent, &Source::Body(body));
+        let source = Source::Body(body);
+        return combined(params, intent, &source).map(|reply| crate::designer::say_rest(reply, params, &source));
     }
     run(params, intent, &Source::Body(body))
 }
