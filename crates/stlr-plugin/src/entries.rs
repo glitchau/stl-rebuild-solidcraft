@@ -14,7 +14,7 @@ the part into stacked extrudes. What it can't recognise is left out of the solid
 for a person or an agent to finish. When nothing is recognised there is no body, only the gaps.\n\
 \n\
 Entries:\n\
-- rebuild: inserts the STL as a hidden reference mesh, builds the plugin's tree and checks it against the STL (volume, and how far each surface is from the other). The reply has `features`, `parameters`, `gaps`, the `check`, a `flex_test` and the `program`: the tree as data. When two designs fit the STL equally well, `choices` lists both and says which was built; when it says `person_needed`, ask the person, undo, and run rebuild again with `choices` set to the id they pick.\n\
+- rebuild: inserts the STL as a hidden reference mesh, builds the plugin's tree and checks it against the STL (volume, and how far each surface is from the other). The reply has `features`, `parameters`, `gaps`, the `check`, a `flex_test` and the `program`: the tree as data. When two designs fit the STL equally well, `choices` lists both and says which was built; when it says `person_needed`, ask the person, and if they want the other one run choose with its id. An STL of several separate bodies gets a tree for each: `trees` holds a reply like this for each body.\n\
 - rebuild-mesh: the same for an STL already open in SolidCraft (File > Open, or File > Insert > Mesh): the mesh body picked in `mesh` (a list with one `{\"type\": \"body\", \"name\": ...}`), or the design's only mesh body. SolidCraft hands a plugin at most 16,384 triangles of a mesh in the design; for a finer mesh use rebuild.\n\
 - analyse: reads the STL and returns the face model, the recognised `candidates` (kind, faces explained, sizes, confidence), the proposed `program` and the `gaps`. Changes nothing.\n\
 - choose: after a rebuild whose reply had `choices`, takes that design out and builds the other one (`choices`: its id). In the app its form opens by itself when there is such a question.\n\
@@ -214,18 +214,15 @@ pub fn size_problem(stats: &stlr_core::mesh::Stats) -> Option<String> {
 /// The most bodies a reply lists; it always gives their number.
 const MAX_BODIES_LISTED: usize = 50;
 
-/// The separate bodies of a closed mesh, for a reply (decision 128-p1.1), and the note for more
-/// than one.
-pub fn bodies(mesh: &Mesh) -> (Value, Option<String>) {
-    let found = mesh.bodies();
+/// The separate bodies of a closed mesh, for a reply (decision 128-p1.1).
+pub fn bodies_json(found: &[stlr_core::mesh::Body]) -> Value {
     let r = |v: f64| (v * 1e4).round() / 1e4;
     let each: Vec<Value> = found
         .iter()
         .take(MAX_BODIES_LISTED)
         .map(|b| json!({"volume_mm3": r(b.volume), "size_mm": ([0, 1, 2].map(|k| r(b.bbox_max[k] - b.bbox_min[k]))), "min_mm": b.bbox_min.map(r), "triangles": b.triangles.len(), "hollows": b.hollows}))
         .collect();
-    let note = (found.len() > 1).then(|| format!("the STL holds {} separate bodies, and they are read as one part: a rebuild of each on its own needs an STL of each", found.len()));
-    (json!({"count": found.len(), "largest_first": each}), note)
+    json!({"count": found.len(), "largest_first": each})
 }
 
 pub fn analyse(params: &Value) -> Result<Value, PluginError> {
@@ -251,9 +248,11 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     let bodies = if s.closed() {
         let mut out = mesh.clone();
         crate::designer::outward(&mut out);
-        let (found, note) = bodies(&out);
-        notes.extend(note);
-        found
+        let found = out.bodies();
+        if found.len() > 1 {
+            notes.push(format!("the STL holds {} separate bodies: rebuild makes a tree for each, while this proposal reads them as one part", found.len()));
+        }
+        bodies_json(&found)
     } else {
         Value::Null
     };

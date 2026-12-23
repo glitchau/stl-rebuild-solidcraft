@@ -16,8 +16,8 @@ faces). It never fills a gap with slices or stacked extrudes. When nothing is re
 no body, only the gaps.
 
 You drive it through SolidCraft's MCP server. Its entries are tools named `stl-rebuild.analyse`,
-`stl-rebuild.rebuild`, `stl-rebuild.rebuild-mesh`, `stl-rebuild.build` and `stl-rebuild.help`. If
-they aren't listed, the plugin isn't installed or enabled: tell the user, and don't rebuild the
+`stl-rebuild.rebuild`, `stl-rebuild.rebuild-mesh`, `stl-rebuild.choose`, `stl-rebuild.build` and
+`stl-rebuild.help`. If they aren't listed, the plugin isn't installed or enabled: tell the user, and don't rebuild the
 part by hand instead.
 
 **The plugin proposes, you refine.** Its own tree is complete without you. Your job is to make it
@@ -38,6 +38,9 @@ better than it is.
   design ends up with two bodies.
 - Never add a feature only to close a gap. Add one for a gap only when you can say which of the
   gap's faces it explains and what kind of feature made them.
+- Which of two equally good designs to build is the user's decision, not yours. Ask when the reply's
+  `choices` has `person_needed: true`, and only then (see "When two designs fit").
+- Never pass `ask`. It is for SolidCraft's own form, and a run of yours that would open a form fails.
 - Don't use `legacy_routes: true`. It runs the retired slice-based routes, kept for comparison only.
 
 ## Workflow
@@ -52,6 +55,7 @@ better than it is.
      and `why`;
    - `verdict` and `check`: how far the solid is from the STL (gaps count as off);
    - `flex_test`: whether the tree rebuilds with each parameter 10% larger;
+   - `choices`: `null`, or two designs that fit the STL equally well (see "When two designs fit");
    - `program`: the tree as data (schema `stl-rebuild.program/1`).
 3. Refine the Program where it helps a person read and edit the part:
    - rename features (`name`) and parameters (rename the parameter and every expression using it):
@@ -71,6 +75,24 @@ better than it is.
 5. Report to the user: the tree in a sentence or two, the verdict, the gaps (where and what kind of
    surface), the volume difference, the largest deviation and the flex test, as the reply gives
    them.
+
+## When two designs fit
+
+Rarely, an STL can be drawn in two ways that fit it equally well, such as one revolve or two stacked
+extrudes. The plugin builds its own choice, and the reply's `choices` lists both: `options` (each
+with its `id`, `features` and `kinds`), the id `built`, and `person_needed`.
+
+- **When `person_needed` is true**, ask the user before you refine anything. Say which design is
+  built and how the other differs, in their words ("one turned profile, or a disc with a boss on
+  it"), not by its id.
+- **If they keep the one built**, carry on.
+- **If they want the other**, call `stl-rebuild.choose` with `choices` set to its id. It takes out
+  the design built before and builds the other, as one undo step, so don't undo first. For a file
+  over 1 MB, pass `folder` too. If it refuses because the part has been changed since, undo back
+  to before the rebuild and run `stl-rebuild.rebuild` with the same `choices`.
+- **If the user already told you** which design they want, call `choose` without asking.
+- **If you can't ask** (nobody is there to answer), keep the one built and report that there was a
+  choice.
 
 ## The Program, briefly
 
