@@ -359,6 +359,9 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     absorb(&ctx, &mut model);
     swallow(&ctx, &mut model);
     merge(&ctx, &mut model);
+    // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
+    give_back(&ctx, &mut model);
+    merge(&ctx, &mut model);
     simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
     if alike_pieces(&ctx, &mut model) {
@@ -740,6 +743,113 @@ fn sag(ctx: &Ctx, f: &Face) -> f64 {
     f.triangles.iter().step_by(step).filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|(c, _, _)| s.distance(c)).fold(0.0, f64::max)
 }
 
+/// Takes apart each torus that is mostly a wall (decision 129-p8d.1): a circle goes through any
+/// three points, so one torus goes through a wall's last two rows of points and the first row of the
+/// round beside it (golden reducer-coupler from strips), or through a low wall and a row on either
+/// side (turned-pin-blends). The wall is a plane, cylinder or cone that holds more than half of the
+/// torus's area: a face beside it, or the surface of its largest facets. Where those lie on a flat
+/// (a coarse wall's facets are not all of one width), it is the wall about the torus's own axis
+/// through their points. The rest goes to the faces it lies on; where a piece lies on none, the
+/// torus stays whole. Only a torus that goes all the way round its axis: part of a turn stays as it
+/// is (the lugs in the user's HYDRO_4, 20° each, whose tree is drawn from that torus).
+fn give_back(ctx: &Ctx, model: &mut FaceModel) {
+    let area = |ts: &[u32]| ts.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|f| f.2).sum::<f64>();
+    let mut alike = vec![false; ctx.mesh.triangles.len()];
+    let mut changed = false;
+    for id in 0..model.faces.len() {
+        let Some(Surface::Torus { centre, axis, .. }) = model.faces[id].surface else { continue };
+        let tris = model.faces[id].triangles.clone();
+        if !all_round(ctx, &tris, centre, axis) {
+            continue;
+        }
+        let mut around: Vec<u32> = tris.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f as usize != id).collect();
+        around.sort_unstable();
+        around.dedup();
+        let near: Vec<(u32, Surface)> = around.into_iter().filter(|&f| trusted(ctx, &model.faces[f as usize])).filter_map(|f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
+        let most = |s: &Surface| Some(tris.iter().copied().filter(|&t| ctx.on(s, t)).collect::<Vec<u32>>()).filter(|on| 2.0 * area(on) > area(&tris));
+        let beside = near.iter().filter(|(_, s)| rank(s) <= 2).find_map(|(f, s)| Some((Some(*f), s.clone(), most(s)?)));
+        let Some((wall, surface, back)) = beside.or_else(|| {
+            let seed = tris.iter().copied().max_by(|a, b| area(&[*a]).total_cmp(&area(&[*b])).then(b.cmp(a)))?;
+            let like = |t: &u32| (area(&[seed]) / ALIKE_FACET..=area(&[seed]) * ALIKE_FACET).contains(&area(&[*t]));
+            tris.iter().filter(|t| like(t)).for_each(|&t| alike[t as usize] = true);
+            let hood = neighbourhood(ctx, seed, &alike, SEED_POINTS);
+            tris.iter().for_each(|&t| alike[t as usize] = false);
+            let own = ctx.fit(&hood).filter(|s| rank(s) <= 2).and_then(|s| Some((None, s.clone(), most(&s)?)));
+            own.or_else(|| {
+                let largest = ctx.take(&tris.iter().copied().filter(like).collect::<Vec<u32>>());
+                let found = fit3d::about_axis_kinds(&largest.sample(), centre, axis, ctx.eps, 3);
+                found.into_iter().map(|(s, _)| s).min_by_key(rank).and_then(|s| Some((None, s.clone(), most(&s)?)))
+            })
+        }) else {
+            continue;
+        };
+        // What is left, in connected pieces, each with the face it lies on.
+        let mut left: HashSet<u32> = tris.iter().copied().collect();
+        for t in &back {
+            left.remove(t);
+        }
+        let mut homes: Vec<(Option<u32>, Vec<u32>)> = Vec::new();
+        for &seed in &tris {
+            if !left.remove(&seed) {
+                continue;
+            }
+            let mut piece = vec![seed];
+            let mut k = 0;
+            while k < piece.len() {
+                piece.extend(ctx.neighbours[piece[k] as usize].iter().flatten().copied().filter(|u| left.remove(u)));
+                k += 1;
+            }
+            homes.push((near.iter().find(|(_, s)| piece.iter().all(|&t| ctx.on(s, t))).map(|(f, _)| *f), piece));
+        }
+        if homes.iter().any(|(home, _)| home.is_none()) {
+            continue;
+        }
+        match wall {
+            Some(_) => {
+                model.faces[id].triangles.clear();
+                model.faces[id].area = 0.0;
+                homes.push((wall, back));
+            }
+            None => model.faces[id] = Face { surface: Some(surface), area: area(&back), triangles: back },
+        }
+        for (home, piece) in homes {
+            let Some(to) = home else { continue };
+            for &t in &piece {
+                model.of[t as usize] = to;
+            }
+            model.faces[to as usize].area += area(&piece);
+            model.faces[to as usize].triangles.extend(piece);
+        }
+        changed = true;
+    }
+    if changed {
+        drop_empty(ctx, model);
+    }
+}
+
+/// Whether the corners of `tris` go all the way round the axis: no gap between them wider than 45°.
+fn all_round(ctx: &Ctx, tris: &[u32], centre: V3, axis: V3) -> bool {
+    let (x, y) = geom::frame(axis);
+    let mut at: Vec<f64> = tris.iter().filter_map(|&t| ctx.mesh.corners(t as usize)).flatten().map(|p| geom::sub(p, centre)).map(|w| geom::dot(w, y).atan2(geom::dot(w, x))).collect();
+    at.sort_by(f64::total_cmp);
+    let (Some(first), Some(last)) = (at.first().copied(), at.last().copied()) else { return false };
+    at.push(first + std::f64::consts::TAU);
+    last > first && at.windows(2).all(|w| w[1] - w[0] <= std::f64::consts::FRAC_PI_4)
+}
+
+/// Drops the faces left with no triangles, and numbers the rest again.
+fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
+    let old = std::mem::take(&mut model.faces);
+    model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
+    for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
+        let id = model.faces.len() as u32;
+        for &t in &f.triangles {
+            model.of[t as usize] = id;
+        }
+        model.faces.push(f);
+    }
+}
+
 /// Hands a small face to a much bigger neighbour (four times its triangles) that it lies on: every
 /// vertex within ε of the neighbour's surface, and every facet's middle no farther from it than
 /// the neighbour's own facets' (with ε to spare). Seeded before the neighbour was found, part of
@@ -796,15 +906,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
         changed = true;
     }
     if changed {
-        let old = std::mem::take(&mut model.faces);
-        model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
-        for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
-            let id = model.faces.len() as u32;
-            for &t in &f.triangles {
-                model.of[t as usize] = id;
-            }
-            model.faces.push(f);
-        }
+        drop_empty(ctx, model);
     }
 }
 
@@ -892,16 +994,7 @@ fn absorb_once(ctx: &Ctx, model: &mut FaceModel) -> bool {
         model.faces[id].area = 0.0;
         changed = true;
     }
-    // Drop the emptied faces and renumber.
-    let old = std::mem::take(&mut model.faces);
-    model.of = vec![u32::MAX; ctx.mesh.triangles.len()];
-    for f in old.into_iter().filter(|f| !f.triangles.is_empty()) {
-        let id = model.faces.len() as u32;
-        for &t in &f.triangles {
-            model.of[t as usize] = id;
-        }
-        model.faces.push(f);
-    }
+    drop_empty(ctx, model);
     changed
 }
 
@@ -1542,9 +1635,15 @@ mod tests {
     /// The solid that `profile` ((radius, height) points in order, the first and last on the axis)
     /// turns, meshed as most exporters do: `n` facets round, and points only at the profile's.
     fn turned(profile: &[(f64, f64)], n: usize) -> Soup {
+        turned_at(profile, &(0..n).map(|i| std::f64::consts::TAU * i as f64 / n as f64).collect::<Vec<f64>>())
+    }
+
+    /// [`turned`], with the facets' edges at `angles`.
+    fn turned_at(profile: &[(f64, f64)], angles: &[f64]) -> Soup {
+        let n = angles.len();
         let mut soup = Soup::default();
         let at = |i: usize, (r, z): (f64, f64)| {
-            let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            let t = angles[i % n];
             [r * t.cos(), r * t.sin(), z]
         };
         for w in profile.windows(2) {
@@ -1629,6 +1728,103 @@ mod tests {
         profile.push((0.0, 10.0));
         let m = faces(&Mesh::weld(&turned(&profile, 360), 1e-9));
         assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 2), ("torus", 2)], "{:?}", m.faces.iter().map(|f| (f.triangles.len(), &f.surface)).collect::<Vec<_>>());
+    }
+
+    /// The face of each band of `rows` ((radius, height), turned) after [`give_back`], and each face's
+    /// kind. `of`: each band's face before; a face is fitted afresh, or is what `given` says.
+    fn given_back(rows: &[(f64, f64)], of: &[u32], given: &[(usize, Option<Surface>)]) -> (Vec<u32>, Vec<&'static str>) {
+        given_back_at(rows, &(0..96).map(|i| std::f64::consts::TAU * i as f64 / 96.0).collect::<Vec<f64>>(), of, given)
+    }
+
+    /// [`given_back`], with the facets' edges at `angles`.
+    fn given_back_at(rows: &[(f64, f64)], angles: &[f64], of: &[u32], given: &[(usize, Option<Surface>)]) -> (Vec<u32>, Vec<&'static str>) {
+        let n = angles.len();
+        let mesh = Mesh::weld(&turned_at(rows, angles), 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        for f in 0..=*of.iter().max().unwrap() {
+            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| of[*t as usize / (2 * n)] == f).collect();
+            let surface = given.iter().find(|g| g.0 == f as usize).map_or_else(|| ctx.fit(&tris), |g| g.1.clone());
+            push(&mut model, &ctx, surface, tris);
+        }
+        assert_eq!(model.faces[1].kind(), "torus", "the face the test is about");
+        give_back(&ctx, &mut model);
+        assert!((model.faces.iter().map(|f| f.area).sum::<f64>() - (0..mesh.triangles.len()).map(|t| ctx.facets[t].unwrap().2).sum::<f64>()).abs() < 1e-6);
+        ((0..of.len()).map(|b| model.of[b * 2 * n]).collect(), model.faces.iter().map(Face::kind).collect())
+    }
+
+    /// A wall 20 mm in radius with rows of points 3.5 mm apart, on a 3 mm round in rows of 7.5°
+    /// (golden reducer-coupler from strips).
+    fn wall_on_a_round() -> Vec<(f64, f64)> {
+        let mut rows = vec![(20.0, 0.0), (20.0, 3.5)];
+        rows.extend((0..=6).map(|k| (7.5 * k as f64).to_radians()).map(|t| (23.0 - 3.0 * t.cos(), 7.0 + 3.0 * t.sin())));
+        rows
+    }
+
+    #[test]
+    fn a_torus_through_a_wall_and_a_rounds_first_row_goes_back_to_both() {
+        let (of, kinds) = given_back(&wall_on_a_round(), &[0, 1, 1, 2, 2, 2, 2, 2], &[]);
+        assert_eq!((of, kinds), (vec![0, 0, 1, 1, 1, 1, 1, 1], vec!["cylinder", "torus"]));
+    }
+
+    /// A neck 5 mm in radius and 2 mm high between two 0.5 mm rounds (golden turned-pin-blends).
+    fn neck_between_rounds() -> Vec<(f64, f64)> {
+        let round = |deg: f64| (5.5 - 0.5 * deg.to_radians().cos(), 0.5 * deg.to_radians().sin());
+        let mut rows: Vec<(f64, f64)> = (0..=6).rev().map(|k| round(15.0 * k as f64)).map(|(r, h)| (r, -h)).collect();
+        rows.extend((0..=6).map(|k| round(15.0 * k as f64)).map(|(r, h)| (r, 2.0 + h)));
+        rows
+    }
+
+    #[test]
+    fn a_coarse_neck_of_wide_and_narrow_facets_is_the_wall() {
+        // Each quarter has facets of 20°, four of 10°, 20° and 10°: the widest are never
+        // beside each other, and each alone is a flat.
+        let angles: Vec<f64> = (0..4).flat_map(|q| [5.0, 25.0, 35.0, 45.0, 55.0, 65.0, 85.0].map(|a| f64::to_radians(a + 90.0 * q as f64))).collect();
+        let (of, kinds) = given_back_at(&neck_between_rounds(), &angles, &[0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2], &[]);
+        assert_eq!((of, kinds), (vec![0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2], vec!["torus", "cylinder", "torus"]));
+    }
+
+    #[test]
+    fn a_torus_over_a_whole_low_wall_and_a_row_either_side_is_the_wall() {
+        let (of, kinds) = given_back(&neck_between_rounds(), &[0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2], &[]);
+        assert_eq!((of, kinds), (vec![0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2], vec!["torus", "cylinder", "torus"]));
+    }
+
+    #[test]
+    fn a_round_of_few_rows_stays_a_torus() {
+        // Two rows, one of them most of its area: that row alone lies on a cone, and the other on no
+        // face beside it.
+        let at = |deg: f64| (23.0 - 3.0 * f64::cos(deg.to_radians()), 7.0 + 3.0 * f64::sin(deg.to_radians()));
+        let rows = [(20.0, 0.0), at(0.0), at(28.0), at(45.0), (24.0, 12.0)];
+        let (of, kinds) = given_back(&rows, &[0, 1, 1, 2], &[]);
+        assert_eq!((of, &kinds[..2]), (vec![0, 1, 1, 2], &["cylinder", "torus"][..]));
+    }
+
+    #[test]
+    fn a_torus_part_of_the_way_round_is_not_all_round() {
+        let mesh = Mesh::weld(&turned(&neck_between_rounds(), 96), 1e-9);
+        let ctx = Ctx::new(&mesh);
+        // The first 80 or all 96 of the neck's facets.
+        let part = |n: u32| (0..mesh.triangles.len() as u32).filter(|t| t / 192 == 6 && t % 192 < 2 * n).collect::<Vec<u32>>();
+        assert!(all_round(&ctx, &part(96), [0.0; 3], [0.0, 0.0, 1.0]));
+        assert!(!all_round(&ctx, &part(80), [0.0; 3], [0.0, 0.0, 1.0]) && !all_round(&ctx, &[], [0.0; 3], [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_shallow_round_beside_a_wall_stays_a_torus() {
+        // A waist 300 mm in radius: its second row of points leaves the wall by 0.015 mm.
+        let mut rows = vec![(20.0, 0.0)];
+        rows.extend((0..=3).map(|k| 3.0 * k as f64).map(|h| (320.0 - (300.0f64 * 300.0 - h * h).sqrt(), 5.0 + h)));
+        let (of, kinds) = given_back(&rows, &[0, 1, 1, 1], &[]);
+        assert_eq!((of, kinds), (vec![0, 1, 1, 1], vec!["cylinder", "torus"]));
+    }
+
+    #[test]
+    fn a_torus_whose_rest_has_no_home_stays_whole() {
+        // Beyond it is a face with no surface, and two rows of the round are on nothing simpler.
+        let torus = Surface::Torus { centre: [0.0, 0.0, 5.0], axis: [0.0, 0.0, 1.0], major: 50.0, minor: 30.0 };
+        let (of, kinds) = given_back(&wall_on_a_round(), &[0, 1, 1, 1, 2, 2, 2, 2], &[(1, Some(torus)), (2, None)]);
+        assert_eq!((of, kinds), (vec![0, 1, 1, 1, 2, 2, 2, 2], vec!["cylinder", "torus", "freeform"]));
     }
 
     #[test]
