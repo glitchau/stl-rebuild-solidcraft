@@ -28,8 +28,8 @@ make that tree read well.
    - Check that the gap is gone and that there is no new one. If not, undo it. After a build, read
      its gaps. After adding a feature by hand, run inspect.compare with the rebuilt body as a, the
      STL's mesh body (reference in the reply) as b, and my tolerance, and read regions.
-   - A note on the annotation plane "Missing features" marks each gap. Delete the note of a gap you
-     filled by hand.
+   - A note on the annotation plane "Missing features" marks each missing feature. Delete the note
+     of one you added by hand.
 6. Improve the tree by editing the Program: give the features and parameters names that say what
    they are, merge or split features, reorder them, turn equal features into a pattern. Never add a
    feature just to close a gap, and never use legacy_routes. If you finished the design by hand,

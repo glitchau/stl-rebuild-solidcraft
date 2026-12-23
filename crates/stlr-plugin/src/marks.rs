@@ -18,50 +18,67 @@ pub struct Mark {
     text: String,
 }
 
-/// What a gap's note says to someone who never saw the reply. `body`: whose gap it is, in a design
-/// of several.
-pub fn text(gap: &Value, body: Option<&str>) -> String {
+/// What a gap's note says to someone who never saw the reply: the gap's `text` (decision 160-p2.1),
+/// else its faces and size. `body`: whose gap it is, in a design of several. `area`: that of all
+/// the gaps the note stands for, in mm².
+fn text(gap: &Value, body: Option<&str>, area: f64) -> String {
     let of = body.map(|b| format!(" in {b}")).unwrap_or_default();
+    // A shape read from the STL is what the model lacks, also a hole, where it has too much material.
+    let named = gap["kind"].as_str().is_some_and(|k| k != "unknown");
     // Which way it is off, where the check found it (decision 160-p1.2).
     let word = match gap["off"].as_str() {
-        Some("extra") => "Too much material",
+        Some("extra") if !named => "Too much material",
         Some("mixed") => "Off",
         Some("sheet") => "Wrong",
         _ => "Missing",
     };
-    let size: Vec<String> = (0..3).filter_map(|i| Some(gap["bbox"]["max"][i].as_f64()? - gap["bbox"]["min"][i].as_f64()?)).map(|d| format!("{d:.1}")).collect();
-    let within = if size.len() == 3 { format!(" within {} mm", size.join(" x ")) } else { String::new() };
+    let sides: Vec<String> = (0..3).filter_map(|i| Some(gap["bbox"]["max"][i].as_f64()? - gap["bbox"]["min"][i].as_f64()?)).map(|d| format!("{d:.1}")).collect();
+    let within = if sides.len() == 3 { format!(" within {} mm", sides.join(" x ")) } else { String::new() };
     let kinds: Vec<&str> = gap["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let what = match (gap["feature"].as_str(), gap["faces"].as_array().map_or(0, Vec::len)) {
-        (Some(name), _) => name.to_string(),
-        (None, 0) => format!("a place{within}"),
-        (None, faces) => format!("{faces} face(s) of the STL ({}){within}", kinds.join(", ")),
+    let what = match (gap["text"].as_str().filter(|t| gap["why"].as_str() != Some(t)), gap["feature"].as_str(), gap["faces"].as_array().map_or(0, Vec::len)) {
+        (Some(said), ..) => said.to_string(),
+        (None, Some(name), _) => name.to_string(),
+        (None, None, 0) => format!("a place{within}"),
+        (None, None, faces) => format!("{faces} face(s) of the STL ({}){within}", kinds.join(", ")),
     };
+    let size = format!("{area:.0} mm\u{b2} of its surface");
+    // Which way it is off adds nothing to a shape that is missing.
+    if named && gap["feature"].is_null() && matches!(gap["off"].as_str(), Some("extra" | "missing")) {
+        return format!("{word}{of}: {what}, {size}.");
+    }
     let mut why = gap["why"].as_str().unwrap_or("the plugin could not tell what it is").trim_end_matches('.').to_string();
     if let Some(first) = why.get(..1).map(str::to_uppercase) {
         why.replace_range(..1, &first);
     }
-    format!("{word}{of}: {what}, {:.0} mm\u{b2} of its surface. {why}.", gap["area_mm2"].as_f64().unwrap_or(0.0))
+    format!("{word}{of}: {what}, {size}. {why}.")
 }
 
-/// The marks of a reply's gaps, or of its trees'. A tree within the tolerance has nothing missing.
+/// The marks of a reply's gaps, or of its trees': one for the gaps of one missing feature, at the
+/// largest of them. A tree within the tolerance has nothing missing.
 pub fn of_reply(reply: &Value) -> Vec<Mark> {
     let several = reply["trees"].as_array();
     let trees = several.map_or_else(|| vec![reply], |t| t.iter().collect());
-    let mut gaps: Vec<(&Value, Option<&str>)> = trees
-        .into_iter()
-        .filter(|t| t["verdict"].as_str() != Some("within tolerance"))
-        .flat_map(|t| t["gaps"].as_array().into_iter().flatten().map(move |g| (g, t["body"].as_str().filter(|_| several.is_some()))))
-        // A cut that removed nothing: there is no material to take away.
-        .filter(|(g, _)| g["at"].is_array() && !g["why"].as_str().is_some_and(|w| w.ends_with(crate::designer::IDLE)))
-        .collect();
     let area = |g: &Value| g["area_mm2"].as_f64().unwrap_or(0.0);
-    gaps.sort_by(|a, b| area(b.0).total_cmp(&area(a.0)));
+    let mut gaps: Vec<(&Value, Option<&str>, f64)> = Vec::new();
+    for tree in trees.into_iter().filter(|t| t["verdict"].as_str() != Some("within tolerance")) {
+        let body = tree["body"].as_str().filter(|_| several.is_some());
+        // A cut that removed nothing: there is no material to take away.
+        let mut own: Vec<&Value> = tree["gaps"].as_array().into_iter().flatten().filter(|g| g["at"].is_array() && !g["why"].as_str().is_some_and(|w| w.ends_with(crate::designer::IDLE))).collect();
+        own.sort_by(|a, b| area(b).total_cmp(&area(a)));
+        let from = gaps.len();
+        for g in own {
+            match gaps[from..].iter_mut().find(|x| !g["part_of"].is_null() && x.0["part_of"] == g["part_of"]) {
+                Some(same) => same.2 += area(g),
+                None => gaps.push((g, body, area(g))),
+            }
+        }
+    }
+    gaps.sort_by(|a, b| b.2.total_cmp(&a.2));
     // One left over gets a note of its own, not a note that counts it.
     let shown = if gaps.len() > MOST + 1 { MOST } else { gaps.len() };
-    let mut marks: Vec<Mark> = gaps[..shown].iter().map(|(g, b)| Mark { at: g["at"].clone(), text: text(g, *b) }).collect();
-    if let Some((next, _)) = gaps.get(shown) {
-        let rest: f64 = gaps[shown..].iter().map(|(g, _)| area(g)).sum();
+    let mut marks: Vec<Mark> = gaps[..shown].iter().map(|(g, b, all)| Mark { at: g["at"].clone(), text: text(g, *b, *all) }).collect();
+    if let Some((next, ..)) = gaps.get(shown) {
+        let rest: f64 = gaps[shown..].iter().map(|g| g.2).sum();
         marks.push(Mark { at: next["at"].clone(), text: format!("{} smaller places more, {rest:.0} mm\u{b2} of the surface in all. The rebuild's reply lists each one in `gaps`.", gaps.len() - shown) });
     }
     marks
@@ -140,11 +157,30 @@ mod tests {
 
     #[test]
     fn a_note_says_what_is_missing_on_its_own() {
-        assert_eq!(text(&gap(151.2), None), "Missing: 2 face(s) of the STL (cylinder, plane) within 12.0 x 12.0 x 3.0 mm, 151 mm\u{b2} of its surface. No designer feature explains these faces.");
+        assert_eq!(text(&gap(151.2), None, 151.2), "Missing: 2 face(s) of the STL (cylinder, plane) within 12.0 x 12.0 x 3.0 mm, 151 mm\u{b2} of its surface. No designer feature explains these faces.");
         let extra = json!({"area_mm2": 40.0, "faces": [], "off": "extra", "bbox": {"min": [0.0, 0.0, 0.0], "max": [5.0, 8.0, 0.0]}, "why": "the model has material here that the STL lacks: Boss 1 may be wrong, or a cut is missing"});
-        assert_eq!(text(&extra, None), "Too much material: a place within 5.0 x 8.0 x 0.0 mm, 40 mm\u{b2} of its surface. The model has material here that the STL lacks: Boss 1 may be wrong, or a cut is missing.");
+        assert_eq!(text(&extra, None, 40.0), "Too much material: a place within 5.0 x 8.0 x 0.0 mm, 40 mm\u{b2} of its surface. The model has material here that the STL lacks: Boss 1 may be wrong, or a cut is missing.");
         let refused = json!({"area_mm2": 80.0, "faces": [3], "feature": "Boss 2", "why": "Boss 2 could not be built: it ends apart from the part"});
-        assert_eq!(text(&refused, Some("part 2")), "Missing in part 2: Boss 2, 80 mm\u{b2} of its surface. Boss 2 could not be built: it ends apart from the part.");
+        assert_eq!(text(&refused, Some("part 2"), 80.0), "Missing in part 2: Boss 2, 80 mm\u{b2} of its surface. Boss 2 could not be built: it ends apart from the part.");
+    }
+
+    #[test]
+    fn a_note_names_the_missing_feature_once_however_many_gaps_it_has() {
+        let told = |region: u64, part_of: u64, area: f64, kind: &str, text: &str| {
+            let mut g = gap(area);
+            (g["region"], g["part_of"], g["off"]) = (json!(region), json!(part_of), json!("extra"));
+            (g["kind"], g["text"], g["why"]) = (json!(kind), json!(text), json!("the model has material here that the STL lacks"));
+            g
+        };
+        let hole = "a round hole, 22 mm across and 30 mm long, in Base, around (0, 15, 30)";
+        let gaps = [told(0, 0, 90.0, "round hole", hole), told(1, 1, 50.0, "unknown", "something the plugin can't name"), told(2, 0, 30.0, "round hole", hole)];
+        let marks = of_reply(&json!({"verdict": "outside tolerance", "gaps": gaps}));
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0], Mark { at: json!([90.0, 0.0, 0.0]), text: format!("Missing: {hole}, 120 mm\u{b2} of its surface.") });
+        assert!(marks[1].text.starts_with("Too much material: something the plugin can't name, 50 mm"));
+        // The same `part_of` in another body is another feature.
+        let tree = json!({"verdict": "outside tolerance", "gaps": [told(0, 0, 90.0, "round hole", hole)]});
+        assert_eq!(of_reply(&json!({"trees": [tree, tree]})).len(), 2);
     }
 
     #[test]
