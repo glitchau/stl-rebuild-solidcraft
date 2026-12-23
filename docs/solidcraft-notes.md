@@ -1,6 +1,6 @@
 # SolidCraft: what a command plugin can and can't do
 
-Facts about SolidCraft that shape how STL Rebuild builds features, checked up to **SolidCraft 0.58.1**. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
+Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on **SolidCraft 0.69.1** (2026-12-23) where a line says so. The rest was last checked on 0.58.1. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
 
 ## The plugin runtime
 
@@ -54,30 +54,26 @@ Removed in T1 (decision 221), with the parts that need them on hold in `golden/h
 
 No new workaround is added.
 
-## Commands that fail end the run
+## Commands that fail
 
-- **Until #25682 was closed (2026-12-19), any command SolidCraft refused ended the whole plugin run**, even when the plugin would handle the error. This happened with `model.faces`, `solid.shell` and invalid parameters too. The plugin still works as if it did:
-  - So everything that can fail goes through a trial, and placements are checked before they are sent.
-- **`timeline.add` is a safe trial** (since 0.54.0, #24815 fixed by #24906).
-  - A feature added suppressed, then switched on, comes back with its `error`, and the run carries on.
-  - The failing feature must then be deleted, or the run is refused when it commits.
-  - Direct feature commands (`solid.fillet` and the like) are not safe this way.
-- **`timeline.add` refuses a number for an extrude's `extent.distance`.** Send it as text (`builder::extent_text`).
-- **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing up to 16 parameters.
-  - The parked trial for joins and cuts uses it: the sketch is placed by an offset parameter that parks it far away, and a copy is rebuilt with the offset at 0.
-  - It is also the flex test.
-- **`config.preview` of a failing configuration row ends the run.** It is not a safe trial.
-- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. Without it, a 0.01 mm fillet beside a 5 µm face is refused and the run ends. The spikes are in `tools/probe/spikes/`; rerun them on each release.
+- **A command SolidCraft refuses returns its error to the plugin, and the run carries on** (since #25682 was fixed; checked on 0.69.1 with a fillet too large, wrong parameters, a body that isn't there, an extrude of an open sketch, a mesh too fine and 13 variants). Before, it ended the whole run.
+  - The plugin still works as if it did: what can fail goes through a trial, and placements are checked before they are sent.
+- **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.69.1).
+- **`timeline.add` refuses a number for an extrude's `extent.distance`** (0.69.1). Send it as text (`builder::extent_text`).
+- **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing 1 to 16 parameters (0.69.1). It is the flex test.
+  - It rebuilds only what a change reaches. A size set to the value it has gives no warnings at all.
+  - `ok` is true when a feature only warns, such as a cut that no longer reaches the part.
+- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. The spikes are in `tools/probe/spikes/`; rerun them on each release. On 0.69.1 their 0.01 mm and 2 mm fillets beside a 5 µm face build, so those files no longer show a failure.
 
 ## Checkpoints
 
 - `edit.checkpoint` and `edit.restore_checkpoint` go back exactly.
 - Restoring one uses it up, and every checkpoint made after it too.
-- SolidCraft keeps only the last 16, so forget unused ones (`"forget": true`), or a caller's own may be dropped.
+- SolidCraft keeps only the last 16 (0.69.1), so forget unused ones (`"forget": true`), or a caller's own may be dropped.
 
 ## Meshes
 
-- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and that ends the run (#22706).
+- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and the error gives the count it would take (0.69.1; #22706).
   - The count jumps by about 3 times between nearby chords (#25864).
   - The check therefore refines its mesh in steps of at most 15% while the last reply is under 2/7 of the cap.
   - "Rebuild open STL" can read a mesh body of at most 16,384 triangles.
@@ -88,16 +84,16 @@ No new workaround is added.
 - **Near-coincident geometry is refused.** Faces whose corners nearly match but don't (microns or less apart) make booleans fail with `certified_vertex_gaps`.
   - #22139 was partly fixed in 0.57.0 (PR #26521): a single displaced corner builds, but 3 of 30 cases with every corner slightly off still fail.
   - Features that meet must share exact numbers.
-- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Push such a side 0.05 mm past the face.
+- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Cuts are drawn as read all the same (decision 221). A plain pocket open at a side builds right on 0.69.1.
 - **A section plane that grazes a surface is refused.** Skip planes within half the tolerance of the part's extent.
-- **`solid.hole` refuses a start point that isn't on a face** (since 0.56.0). Move the point onto the face with a `view.pick` ray along the drill direction.
+- **`solid.hole` moves a start point that isn't on a face** to the first face along the axis, and says so in `note` (0.69.1; 0.56.0 refused it). The plugin moves the point itself, with a `view.pick` ray along the drill direction.
 - **`inspect.classify_points`** says inside, outside or on for each point against a body's exact faces.
 
 ## Used from M1a (checked on 0.58.1)
 
 - **`solid.extrude`** takes `taper` (degrees; positive widens the far end), `to` (a point on a face parallel to the sketch: up to it), `distance2` or `through_all2` (two sides) and `operation: intersect`. Through `timeline.add` these sizes go as text, as a distance does.
 - **`sketch.dimension`** takes `value: "<expression>"` (a parameter's name), `type` (length, diameter...), `if_redundant: "driven"` (a dimension the sketch already fixes is placed as driven instead of refused) and `scale_sketch: false`.
-- **`solid.hole` takes no `name`:** rename the feature with `timeline.rename` afterwards. The patterns and `solid.mirror` take `name`.
+- **`solid.hole` takes a `name`** (0.69.1; 0.58.1 did not), as the patterns and `solid.mirror` do.
 - **`solid.pattern.rectangular`** and **`solid.pattern.circular`** pattern any features by name.
 
 ## Model data
@@ -115,7 +111,7 @@ No new workaround is added.
 - **`sketch.auto_constrain_from_datum`** leaves a sketch fully defined (dof 0). It used to round dimensions to 6 decimals; that was fixed by PR #26191 (#26188).
 - **`sketch.dimension`** takes `value: "name = expression"`, which creates a named parameter as it dimensions.
 - **The XZ world plane's frame:** x along +X, y down −Z, normal +Y.
-- **A feature on a sketch with no closed profile is refused**, which ends the run. Count a sketch's profiles before using it.
+- **A feature on a sketch with no closed profile is refused.** Count a sketch's profiles before using it.
 - **Two loops that both fit a `{"type": "curves"}` pick are refused as ambiguous.**
 
 ## Building and testing
@@ -130,7 +126,7 @@ No new workaround is added.
   - open files with `encoding="utf-8"` (the default is cp1252);
   - write bytes, or pass `newline=""`, where line endings matter;
   - `-I` ignores `PYTHONIOENCODING`, so call `sys.stdout.reconfigure(encoding="utf-8")` instead.
-- **Scripts and plugins differ.** `solidcraft-cli run` returns a failing command's error, whereas in a plugin it ends the run. So try a new command from a script, or with the probe plugin (`crates/probe-plugin`, `tools/probe`), before using it in the plugin.
+- **Try a new command first** from a script, or with the probe plugin (`crates/probe-plugin`, `tools/probe`), before using it in the plugin.
 - **Golden part definitions:**
   - parameters are lengths, so write counts as `x / 1 mm` and angles as `x / 1 mm * 1 deg`;
   - a sketch plane needs both `x_dir` and `y_dir`;
