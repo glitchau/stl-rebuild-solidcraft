@@ -444,7 +444,7 @@ pub(super) fn planes_follow(program: &mut Program) {
                         sketch.plane = match sketch.plane {
                             program::Plane::World { world, .. } => program::Plane::World { world, offset },
                             program::Plane::Frame { origin, x_dir, y_dir } | program::Plane::Moved { origin, x_dir, y_dir, .. } => {
-                                program::Plane::Moved { origin: geom::sub(origin, geom::scale(n, v)).map(super::round6), x_dir, y_dir, offset }
+                                program::Plane::Moved { origin: geom::sub(origin, geom::scale(n, v)).map(tidy), x_dir, y_dir, offset }
                             }
                         };
                         moved = true;
