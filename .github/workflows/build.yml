@@ -1,0 +1,60 @@
+# The build of every pull request, and of master after each merge: ./build.sh, as the maintainers run
+# it (issue #123). Four pull requests that each built on their own once met on master and left it not
+# compiling (#67). Not a required check: a maintainer reads a failure and decides.
+name: Build
+
+on:
+  # Never pull_request_target: a pull request's own code runs here, with a read-only token.
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request ends the run of the one before; every commit on master runs whole.
+  group: build-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # The compiler the maintainers build with: a newer clippy brings new lints, which would fail a
+  # pull request that did nothing wrong. Raise it in a pull request of its own.
+  RUST: 1.99.1
+  WASM_TOOLS: 1.263.0
+  WASM_TOOLS_SHA256: 21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431
+  # The Linux command line of the SolidCraft version build.sh names: changed together with it.
+  SOLIDCRAFT_CLI_SHA256: 7a074ace7f8bfff90c2e603c7e943d2888ae869f528a641fb73c448349562912
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # On a pull request, GitHub's merge of it into master: what a merge would leave there.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and wasm-tools
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default "$RUST"
+          name="wasm-tools-$WASM_TOOLS-x86_64-linux"
+          curl -sSfL -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/bytecodealliance/wasm-tools/releases/download/v$WASM_TOOLS/$name.tar.gz"
+          echo "$WASM_TOOLS_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Install SolidCraft's command line
+        run: |
+          version=$(sed -n 's/.*solidcraft-cli-\([0-9.]*\)-windows.*/\1/p' build.sh | head -1)
+          name="solidcraft-cli-$version-linux-x86_64"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/tangency-labs/solidcraft/releases/download/v$version/$name.tar.gz"
+          echo "$SOLIDCRAFT_CLI_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/solidcraft"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/solidcraft"
+          cli=$(find "$RUNNER_TEMP/solidcraft" -type f -name solidcraft-cli)
+          "$cli" --version
+          echo "SOLIDCRAFT_CLI=$cli" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: bash build.sh
