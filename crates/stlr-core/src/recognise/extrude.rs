@@ -871,29 +871,7 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
     if walls.len() < 5 {
         return None;
     }
-    // The polygon: a big square clipped by each wall's half-plane.
-    let big = 4.0 * part.size + 1.0;
-    let mut poly: Vec<P2> = vec![[-big, -big], [big, -big], [big, big], [-big, big]];
-    for (_, q, n) in &walls {
-        let s = |p: P2| (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1];
-        let mut next = Vec::new();
-        for (i, &a) in poly.iter().enumerate() {
-            let b = poly[(i + 1) % poly.len()];
-            let (sa, sb) = (s(a), s(b));
-            if sa <= 0.0 {
-                next.push(a);
-            }
-            if (sa < 0.0) != (sb < 0.0) && (sa - sb).abs() > 1e-12 {
-                let t = sa / (sa - sb);
-                next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-            }
-        }
-        poly = next;
-    }
-    // Closed by the walls alone, every side one of them, and some corner cut away.
-    if poly.len() < 3 || poly.len() != walls.len() || poly.iter().any(|p| p[0].abs() >= big - 1.0 || p[1].abs() >= big - 1.0) {
-        return None;
-    }
+    let poly = clipped(part, &walls.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>())?;
     let (lo, hi) = walls.iter().map(|w| part.sharp_span(w.0, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s.0), hi.max(s.1)));
     if hi - lo <= tol {
         return None;
@@ -927,9 +905,223 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
     })
 }
 
+/// The convex polygon the half-planes of `walls` (a point, an outward normal) leave, where they
+/// close one alone and each is a side of it.
+fn clipped(part: &Part, walls: &[(P2, P2)]) -> Option<Vec<P2>> {
+    let big = 4.0 * part.size + 1.0;
+    let mut poly: Vec<P2> = vec![[-big, -big], [big, -big], [big, big], [-big, big]];
+    for (q, n) in walls {
+        let s = |p: P2| (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1];
+        let mut next = Vec::new();
+        for (i, &a) in poly.iter().enumerate() {
+            let b = poly[(i + 1) % poly.len()];
+            let (sa, sb) = (s(a), s(b));
+            if sa <= 0.0 {
+                next.push(a);
+            }
+            if (sa < 0.0) != (sb < 0.0) && (sa - sb).abs() > 1e-12 {
+                let t = sa / (sa - sb);
+                next.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+        poly = next;
+    }
+    let closed = poly.len() >= 3 && poly.len() == walls.len() && !poly.iter().any(|p| p[0].abs() >= big - 1.0 || p[1].abs() >= big - 1.0);
+    closed.then_some(poly)
+}
+
+/// A tapered block read from its walls (decision 9-p14.1): planes that all lean from `d` by one
+/// angle the same way, with every point of the part between their ends behind them, cut each
+/// other into a convex polygon at their foot. Channels down its sides can leave no cap that shows
+/// the outline. An end chamfered off is carried on to the part's own flat end beside it.
+pub fn tapered(part: &Part, d: V3) -> Vec<Candidate> {
+    let frame = Frame::along(d);
+    let e = frame.normal;
+    let tol = part.tol.max(1e-3);
+    let same = part.same_level();
+    let at = |p: V3| [geom::dot(p, frame.x), geom::dot(p, frame.y)];
+    let kept = || (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f));
+    // The leaning planes: the face, a point, the outward normal, and that normal's part along `e`.
+    let leaning: Vec<(u32, V3, V3, f64)> = kept()
+        .filter_map(|f| match part.surface(f) {
+            Some(crate::surface::Surface::Plane { point, normal }) => {
+                let n = if geom::dot(*normal, part.outward[f as usize]) < 0.0 { geom::scale(*normal, -1.0) } else { *normal };
+                let s = geom::dot(n, e);
+                (s.abs() > super::WALL_SIN && s.abs() <= STEEP.sin()).then_some((f, *point, n, s))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut done: Vec<f64> = Vec::new();
+    for &(_, _, _, s) in &leaning {
+        if done.iter().any(|x| (x - s).abs() <= 1e-3) {
+            continue;
+        }
+        done.push(s);
+        let group: Vec<&(u32, V3, V3, f64)> = leaning.iter().filter(|w| (w.3 - s).abs() <= 1e-3).collect();
+        let (mut lo, mut hi) = group.iter().map(|w| part.sharp_span(w.0, e)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x.0), b.max(x.1)));
+        // Behind a wall: every vertex between the walls' ends.
+        let behind = |w: &(u32, V3, V3, f64)| part.mesh.vertices.iter().all(|v| !(lo..=hi).contains(&geom::dot(*v, e)) || geom::dot(geom::sub(*v, w.1), w.2) <= tol);
+        let walls: Vec<&(u32, V3, V3, f64)> = group.into_iter().filter(|w| behind(w)).collect();
+        let mut sides: Vec<&(u32, V3, V3, f64)> = Vec::new();
+        for w in &walls {
+            if !sides.iter().any(|x| geom::dot(x.2, w.2) > 1.0 - 1e-6) {
+                sides.push(w);
+            }
+        }
+        if sides.len() < 3 {
+            continue;
+        }
+        // A cap whose whole outline is these walls gives the same block (`prisms`).
+        let shown = |c: u32| {
+            let outer = part.sharp.loops.get(c as usize).and_then(|ls| ls.iter().find(|l| l.outer));
+            outer.is_some_and(|l| l.edges.iter().all(|x| walls.iter().any(|w| w.0 == x.other)))
+        };
+        if kept().any(|c| part.cap_side(c, e).is_some() && shown(c)) {
+            continue;
+        }
+        // The part's own flat end, past a chamfer or round that takes the walls' end off.
+        let (from, to) = part.extent(e);
+        let reach = 0.1 * (hi - lo);
+        for (end, level) in [(&mut lo, from), (&mut hi, to)] {
+            let flat = kept().any(|c| part.cap_side(c, e).is_some() && (part.level(c, e) - level).abs() <= same);
+            if flat && (*end - level).abs() <= reach {
+                *end = level;
+            }
+        }
+        if hi - lo <= tol {
+            continue;
+        }
+        let outline = |level: f64| {
+            let half: Vec<(P2, P2)> = sides
+                .iter()
+                .filter_map(|w| {
+                    let n = at(w.2);
+                    let len = n[0].hypot(n[1]);
+                    // The point of the wall's plane at this level, straight up or down its slope.
+                    let k = -(level - geom::dot(w.1, e)) * w.3 / (len * len);
+                    let q = at(w.1);
+                    (len > 1e-6).then_some(([q[0] + k * n[0], q[1] + k * n[1]], [n[0] / len, n[1] / len]))
+                })
+                .collect();
+            clipped(part, &half).map(|p| Loop { segs: (0..p.len()).map(|i| Seg::Line { a: p[i], b: p[(i + 1) % p.len()] }).collect() })
+        };
+        let (Some(near), Some(far)) = (outline(lo), outline(hi)) else { continue };
+        let caps = kept().filter(|&g| {
+            part.cap_side(g, e).is_some_and(|s| {
+                let (level, lp) = if s > 0.0 { (hi, &far) } else { (lo, &near) };
+                (part.level(g, e) - level).abs() <= same && within(part, &frame, g, lp)
+            })
+        });
+        let tp = taper(s.abs().asin(), &near, &far);
+        out.push(Candidate {
+            kind: Kind::Prism,
+            shape: Shape::Prism(Prism { frame, outer: near.clone(), islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: tp, draft: None }),
+            faces: caps.collect(),
+            walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 0.8,
+        });
+    }
+    out
+}
+
+/// The sloping channels: a flat floor between two facing walls, whose open ends run out over
+/// faces that lean too far to be walls along the floor's normal, as one down a tapered block's side
+/// does (decision 9-p14.1). `floor_cut` makes those whose ends are walls. The cut is as wide as
+/// the walls are apart, as long as they are, and open at both ends and outwards.
+pub fn channels(part: &Part) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let plane = |f: u32| match part.surface(f) {
+        Some(crate::surface::Surface::Plane { point, normal }) => Some((*point, *normal)),
+        _ => None,
+    };
+    let channel = |f: u32| -> Option<Candidate> {
+        // One way round for a direction and its opposite, as `directions` has them.
+        let n = plane(f)?.1;
+        let k = (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap_or(0);
+        let d = if n[k] < 0.0 { geom::scale(n, -1.0) } else { n };
+        let s = part.cap_side(f, d)?;
+        let outer = part.sharp.loops.get(f as usize)?.iter().find(|l| l.outer)?;
+        let (sides, ends): (Vec<_>, Vec<_>) = outer.edges.iter().partition(|x| x.kind == EdgeKind::Concave);
+        let ([a, b], [_, _]) = (&sides[..], &ends[..]) else { return None };
+        if outer.edges.iter().any(|x| x.other == u32::MAX) || ends.iter().all(|x| part.lean(x.other, d).is_some()) {
+            return None;
+        }
+        let ((pa, na), (pb, nb)) = (plane(a.other)?, plane(b.other)?);
+        if geom::dot(na, nb).abs() < super::CAP_COS || geom::dot(na, d).abs() > super::WALL_SIN {
+            return None;
+        }
+        // `y` across the channel, `x` along it.
+        let y = geom::unit(geom::sub(na, geom::scale(d, geom::dot(na, d))))?;
+        let frame = Frame { normal: d, x: geom::cross(y, d), y };
+        let (ya, yb) = (geom::dot(pa, y), geom::dot(pb, y));
+        let spans = |v: V3| {
+            let (p, q) = (part.sharp_span(a.other, v), part.sharp_span(b.other, v));
+            (p.0.min(q.0), p.1.max(q.1))
+        };
+        let gap = past(part);
+        let along = spans(frame.x);
+        let floor = part.sharp_span(f, frame.x);
+        let (x0, x1) = (along.0.min(floor.0) - gap, along.1.max(floor.1) + gap);
+        let (y0, y1) = (ya.min(yb), ya.max(yb));
+        let h = part.level(f, d);
+        let deep = spans(d);
+        let mouth = if s > 0.0 { deep.1 + gap } else { deep.0 - gap };
+        if y1 - y0 <= tol || (mouth - h) * s <= tol {
+            return None;
+        }
+        let q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let outer = Loop { segs: (0..4).map(|i| Seg::Line { a: q[i], b: q[(i + 1) % 4] }).collect() };
+        Some(Candidate {
+            kind: Kind::Step,
+            shape: Shape::Prism(Prism { frame, outer, islands: Vec::new(), sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: None, taper: 0.0, draft: None }),
+            faces: vec![f],
+            walls: [a.other, b.other].map(|w| WallSpan { face: w, dir: d, lo: h.min(mouth), hi: h.max(mouth) }).to_vec(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 0.9,
+        })
+    };
+    (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)).filter_map(channel).collect()
+}
+
 #[cfg(test)]
 mod walled_tests {
     use super::*;
+
+    /// A block 28 square tapering to 18 square, 22 high, with a channel 12 wide down the middle of
+    /// each side, its floor sloping in from the bottom edge to 7 from the axis at the top.
+    fn channelled() -> crate::mesh::Mesh {
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..4 {
+            // The quarter round the +x side, turned round z.
+            let at = |p: [f64; 3]| (0..k).fold(p, |[x, y, z], _| [-y, x, z]);
+            let mut face = |ps: &[[f64; 3]]| (1..ps.len() - 1).for_each(|i| soup.triangles.push([at(ps[0]), at(ps[i]), at(ps[i + 1])]));
+            // The channel's floor, the post's two sides, and the walls of the channels beside it.
+            face(&[[14.0, -6.0, 0.0], [14.0, 6.0, 0.0], [7.0, 6.0, 22.0], [7.0, -6.0, 22.0]]);
+            face(&[[14.0, 6.0, 0.0], [14.0, 14.0, 0.0], [9.0, 9.0, 22.0], [9.0, 6.0, 22.0]]);
+            face(&[[14.0, 14.0, 0.0], [6.0, 14.0, 0.0], [6.0, 9.0, 22.0], [9.0, 9.0, 22.0]]);
+            face(&[[14.0, 6.0, 0.0], [9.0, 6.0, 22.0], [7.0, 6.0, 22.0]]);
+            face(&[[6.0, 14.0, 0.0], [6.0, 7.0, 22.0], [6.0, 9.0, 22.0]]);
+            // The top, middle and post, and the bottom.
+            face(&[[0.0, 0.0, 22.0], [7.0, -6.0, 22.0], [7.0, 6.0, 22.0], [6.0, 7.0, 22.0]]);
+            face(&[[7.0, 6.0, 22.0], [9.0, 6.0, 22.0], [9.0, 9.0, 22.0], [6.0, 9.0, 22.0], [6.0, 7.0, 22.0]]);
+            face(&[[0.0; 3], [6.0, 14.0, 0.0], [14.0, 14.0, 0.0], [14.0, 6.0, 0.0], [14.0, -6.0, 0.0]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_tapered_block_with_a_channel_down_each_side_is_one_extrude_and_a_cut_for_each() {
+        let mesh = channelled();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Nut");
+        assert!(off < 0.01 && t.gaps.is_empty(), "{off} {:?}", t.gaps);
+        assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "cut", "cut", "cut", "cut"], "{:?}", t.kinds);
+    }
 
     /// The cells of a grid that `solid` keeps, as one closed mesh. `solid` is false outside the grid.
     fn cells(xs: &[f64], ys: &[f64], zs: &[f64], solid: &dyn Fn(i32, i32, i32) -> bool) -> crate::mesh::Mesh {

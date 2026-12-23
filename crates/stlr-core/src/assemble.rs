@@ -312,6 +312,9 @@ fn valid(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> bool {
 /// A prism or revolve whose axis is within about 25 degrees of the base's is along it, not a branch.
 const BRANCH_COS: f64 = 0.9;
 
+/// The least share of what the largest base explains that another one tried must (9-p14.3).
+const SMALL_BASE: f64 = 0.2;
+
 /// A candidate's axis: a prism's direction, a revolve's axis.
 fn axis_of(c: &Candidate) -> Option<V3> {
     match &c.shape {
@@ -509,6 +512,10 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let raised = |i: usize| !matches!(&all[i].shape, Shape::Prism(p) if p.frame.normal[2].abs() > 1.0 - 1e-6);
     let step = 0.002 * ctx.total;
     bases.sort_by(|a, b| ((b.1 / step).round()).total_cmp(&(a.1 / step).round()).then(((footprint(b.0) / step).round()).total_cmp(&(footprint(a.0) / step).round())).then(raised(a.0).cmp(&raised(b.0))));
+    // A part is started from its main body: a piece that explains far less than the largest does is
+    // a post or a rib on it (decision 9-p14.3).
+    let main = SMALL_BASE * bases.first().map_or(0.0, |b| b.1);
+    bases.retain(|b| b.1 >= main);
     let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
     bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
 }
@@ -1698,7 +1705,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps)).or_else(|| turn_between(p, &from_behind(q), o, d, eps))
                 };
                 // Three or more: two cuts are drawn in one sketch where they can be (decision 189).
-                if let Some((members, axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
+                if let Some((members, mut axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
+                    // Where a designer put it: a fitted axis a hair off the centre turns the copies
+                    // as far off the edges they should meet (decision 9-p14.1).
+                    axis.origin = axis.origin.map(|v| snap(v, snap_tol));
                     let count = members.len() as u32;
                     cut_rings.push((i, members, Pattern::Circular { axis, count, angle: None }));
                 }
