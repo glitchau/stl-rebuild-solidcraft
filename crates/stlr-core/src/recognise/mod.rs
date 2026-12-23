@@ -399,7 +399,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
+        out.extend(extrude::tapered(part, d));
     }
+    // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
+    let mut channels = extrude::channels(part);
+    channels.retain(|c| !out.iter().any(|o| o.adds() && o.walls.iter().any(|w| c.faces.contains(&w.face))));
+    out.extend(channels);
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
     let rails = rail::rails(part);

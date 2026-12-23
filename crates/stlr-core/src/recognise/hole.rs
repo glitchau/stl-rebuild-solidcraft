@@ -63,6 +63,14 @@ fn ends(part: &Part, f: u32, a: V3) -> Vec<End> {
     ends_of(part, &[f], a)
 }
 
+/// Whether the faces a bore of radius `r` meets at `end` are all curved pieces that turn in over
+/// it, but for slivers the mesh left between them.
+fn domed(part: &Part, end: &End, r: f64) -> bool {
+    let curved = |f: u32| !matches!(part.surface(f), Some(Surface::Plane { .. } | Surface::Cylinder { .. }));
+    let sliver = |f: u32| part.area(f) < 0.05 * r * r;
+    end.others.iter().all(|&(f, k)| f != u32::MAX && k == EdgeKind::Concave && (curved(f) || sliver(f))) && end.others.iter().any(|&(f, _)| curved(f))
+}
+
 /// The two outermost rims of the faces `fs` (pieces of one wall, cut apart where another hole
 /// crosses it) along `a`, lowest first; the rims in between, where other holes cross, are left
 /// out. Fewer than two: no rims to read.
@@ -328,6 +336,11 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                 faces.push(g);
                 (Some((wall_end - level).abs()), Some(angle))
             }
+            // A bore closed by a dome of curved pieces ends flat where its straight wall does; the
+            // dome past it stays a gap (decision 9-p14.2).
+            Kind2::Unknown if domed(part, if geom::dot(into, a) > 0.0 { &es[1] } else { &es[0] }, r) && first_crossing(part, along(wall_end), into, 0.0, skip).is_some() => {
+                (Some((bottom_level - level).abs()), None)
+            }
             Kind2::Unknown => continue,
         };
         let mut shape = HoleShape { at, into, diameter: 2.0 * r, depth, counterbore: None, countersink: None, tip_angle: tip, mouth_face };
@@ -343,4 +356,48 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
         out.push(Candidate { kind: Kind::Hole, shape: Shape::Hole(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 1.0 });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bore_closed_by_a_dome_is_a_hole_as_deep_as_its_straight_wall() {
+        // A 40 x 40 x 30 block with a bore of 14, 15 deep from below, closed by a cap of a sphere of
+        // radius 8.
+        const N: usize = 96;
+        let turn = |j: usize| std::f64::consts::TAU * (j % N) as f64 / N as f64;
+        let at = |j: usize, (r, z): (f64, f64)| [r * turn(j).cos(), r * turn(j).sin(), z];
+        let square = |j: usize, z: f64| {
+            let (c, s) = (turn(j).cos(), turn(j).sin());
+            let k = 20.0 / c.abs().max(s.abs());
+            [k * c, k * s, z]
+        };
+        let edge = (7.0f64 / 8.0).asin();
+        let mut bore = vec![(7.0, 0.0), (7.0, 15.0)];
+        bore.extend((0..8).rev().map(|k| edge * f64::from(k) / 8.0).map(|a| (8.0 * a.sin(), 15.0 + 8.0 * (a.cos() - edge.cos()))));
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..N {
+            for w in bore.windows(2) {
+                let (a, b, c, d) = (at(j, w[0]), at(j + 1, w[0]), at(j + 1, w[1]), at(j, w[1]));
+                soup.triangles.push([a, c, b]);
+                if w[1].0 > 1e-9 {
+                    soup.triangles.push([a, d, c]);
+                } else {
+                    soup.triangles.pop();
+                    soup.triangles.push([a, d, b]);
+                }
+            }
+            let (a, b, c, d) = (at(j, bore[0]), at(j + 1, bore[0]), square(j + 1, 0.0), square(j, 0.0));
+            soup.triangles.extend([[a, b, c], [a, c, d]]);
+            let (e, f) = (square(j, 30.0), square(j + 1, 30.0));
+            soup.triangles.extend([[d, c, f], [d, f, e], [[0.0, 0.0, 30.0], e, f]]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let holes: Vec<Option<f64>> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some(h.depth) } else { None }).collect();
+        assert!(holes.len() == 1 && holes[0].is_some_and(|d| (d - 15.0).abs() < 0.05), "{holes:?}");
+    }
 }
