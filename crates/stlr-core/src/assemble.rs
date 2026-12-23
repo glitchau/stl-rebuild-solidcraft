@@ -1789,7 +1789,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         _ => false,
     };
     let split_rim = |m: &[usize]| -> Option<usize> {
-        let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| same_rim(&blends[a], &blends[b])));
+        let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
         let before = order.split_last().map_or(&[][..], |x| x.1);
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
@@ -2362,6 +2362,15 @@ fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
     a.supports == b.supports || a.supports == [b.supports[1], b.supports[0]]
 }
 
+/// [`same_rim`], or between the pieces of one cylinder that a cut right across it left: two flats
+/// leave a round head as two faces (decision 9-p3d.2).
+fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
+    let round = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Cylinder { .. }));
+    let same = |f: u32, g: u32| f == g || round(f) && part.one_surface(f, g);
+    let ([a0, a1], [b0, b1]) = (a.supports, b.supports);
+    same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
+}
+
 /// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
 /// feature whose rims they are, each rim is still whole: it is picked once.
 #[allow(clippy::too_many_arguments)]
@@ -2391,7 +2400,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         let picked: Vec<usize> = if chained {
             whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).collect()
         } else if matches!(stage, Stage::After(_)) {
-            members.iter().enumerate().filter(|(k, b)| !members[..*k].iter().any(|a| same_rim(&blends[*a], &blends[**b]))).map(|(_, &b)| b).collect()
+            members.iter().enumerate().filter(|(k, b)| !members[..*k].iter().any(|a| one_rim(part, &blends[*a], &blends[**b]))).map(|(_, &b)| b).collect()
         } else {
             members.to_vec()
         };
