@@ -12,6 +12,9 @@
   "runtime": {
     "module": "stl-rebuild.wasm",
     "commands": [
+      "annotation.plane.add",
+      "annotation.plane.delete",
+      "annotation.plane.list",
       "body.rename",
       "browser.visibility",
       "document.inspect",
@@ -24,6 +27,9 @@
       "model.edges",
       "model.faces",
       "model.mesh",
+      "note.add",
+      "note.delete",
+      "note.list",
       "parameters.add",
       "parameters.change",
       "parameters.delete",
@@ -57,7 +63,7 @@
       "solid.shell",
       "solid.sweep",
       "storage.get",
-      "storage.set",
+      "storage.patch",
       "timeline.add",
       "timeline.delete",
       "timeline.inspect",

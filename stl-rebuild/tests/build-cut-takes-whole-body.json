@@ -20,6 +20,7 @@
   "expect": {
     "reply": {
       "result": {
+        "marks": {"plane": "Missing features", "notes": 1},
         "mode": "designer",
         "features": [
           {
