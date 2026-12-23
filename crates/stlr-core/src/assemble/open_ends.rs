@@ -34,10 +34,7 @@ impl Turned<'_> {
     fn bounds(&self) -> ([f64; 2], [f64; 2]) {
         let mut b = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for q in self.sketch.loops.iter().flatten().flat_map(|c| [c.start(), c.end()]) {
-            for i in 0..2 {
-                b.0[i] = b.0[i].min(q[i]);
-                b.1[i] = b.1[i].max(q[i]);
-            }
+            b = ([0, 1].map(|i| b.0[i].min(q[i])), [0, 1].map(|i| b.1[i].max(q[i])));
         }
         b
     }
