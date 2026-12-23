@@ -1,0 +1,220 @@
+//! Knurls (T6 part 12, decision 9-p12.1): the rough grip rolled into a turned part's outside, read
+//! from the mesh by how it repeats round the axis.
+//!
+//! A knurl is a texture, not a shape a designer sketches: hundreds of facets that no feature
+//! explains, and that hide the round outside they are cut into. So it is pressed to its root
+//! diameter before the faces are read, as a thread is pressed to its cylinder, and reported as a
+//! gap. At the root the solid holds nothing the STL lacks.
+
+use crate::deviation;
+use crate::fit::circle_fit;
+use crate::geom::{self, V3};
+use crate::mesh::Mesh;
+use crate::profile;
+
+/// A knurl found in a mesh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Knurl {
+    /// A point on the axis, and the axis's unit direction.
+    pub origin: V3,
+    pub dir: V3,
+    /// How many teeth go round it.
+    pub teeth: usize,
+    /// The diameters its teeth stand on and reach (mm).
+    pub root: f64,
+    pub crest: f64,
+    /// Its area (mm²), and the box round it.
+    pub area: f64,
+    pub min: V3,
+    pub max: V3,
+    /// Its vertices.
+    vertices: Vec<u32>,
+}
+
+/// Fewest and most teeth. Fewer are lobes or a gear's teeth, which a designer draws and patterns.
+const TEETH: std::ops::RangeInclusive<usize> = 24..=150;
+/// The deepest teeth, as a share of the crest's radius.
+const DEEPEST: f64 = 0.1;
+/// Points tried on the surface for each turn and slide.
+const SAMPLES: usize = 200;
+/// The share of them on the surface where it repeats, and at most where it does not.
+const REPEATS: f64 = 0.95;
+const DIFFERS: f64 = 0.8;
+/// Candidate directions tried, as for threads.
+const DIRECTIONS: usize = 8;
+
+/// The knurl round the outside of `mesh`, if it has one.
+pub fn knurl(mesh: &Mesh, tol: f64) -> Option<Knurl> {
+    crate::prism::candidates(mesh, DIRECTIONS).into_iter().find_map(|d| about(mesh, d, tol))
+}
+
+/// The knurl whose axis runs along `d`.
+fn about(mesh: &Mesh, d: V3, tol: f64) -> Option<Knurl> {
+    let d = geom::unit(d)?;
+    let (x, y) = geom::frame(d);
+    // The axis: the centre of the circle the outermost vertices fill a ring about.
+    let flat: Vec<[f64; 2]> = mesh.vertices.iter().map(|p| [geom::dot(*p, x), geom::dot(*p, y)]).collect();
+    let (lo, hi) = flat.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), q| ([l[0].min(q[0]), l[1].min(q[1])], [h[0].max(q[0]), h[1].max(q[1])]));
+    let middle = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+    let reach = |c: [f64; 2]| flat.iter().map(|q| (q[0] - c[0]).hypot(q[1] - c[1])).fold(0.0, f64::max);
+    let far = reach(middle);
+    let ring: Vec<[f64; 2]> = flat.iter().filter(|q| (q[0] - middle[0]).hypot(q[1] - middle[1]) > (1.0 - DEEPEST) * far).copied().collect();
+    let centre = circle_fit(&ring)?.0.map(|v| profile::snap(v, (0.2 * tol).min(0.01)));
+    let crest = reach(centre);
+    let origin = geom::add(geom::scale(x, centre[0]), geom::scale(y, centre[1]));
+    // (height, distance from the axis) and the direction out from it.
+    let polar = |p: V3| {
+        let w = geom::sub(p, origin);
+        let z = geom::dot(w, d);
+        let out = geom::sub(w, geom::scale(d, z));
+        (z, geom::norm(out), out)
+    };
+
+    // Its teeth: the outward facing triangles near the crest, as the connected piece that reaches it.
+    let outside: Vec<u32> = (0..mesh.triangles.len())
+        .filter(|&t| {
+            let (Some((n, _)), Some(c)) = (mesh.normal_area(t), mesh.corners(t)) else { return false };
+            let (_, _, out) = polar(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0));
+            geom::unit(out).is_some_and(|u| geom::dot(n, u) > 0.2) && c.iter().all(|p| polar(*p).1 >= (1.0 - DEEPEST) * crest)
+        })
+        .map(|t| t as u32)
+        .collect();
+    let radius = |v: &u32| mesh.vertices.get(*v as usize).map_or(0.0, |p| polar(*p).1);
+    let (triangles, vertices) = crate::thread::pieces(mesh, &outside).into_iter().find(|(_, vs)| vs.iter().any(|v| radius(v) >= crest - tol))?;
+    let points: Vec<V3> = vertices.iter().filter_map(|&v| mesh.vertices.get(v as usize)).copied().collect();
+    let root = points.iter().map(|p| polar(*p).1).fold(f64::INFINITY, f64::min);
+    let depth = crest - root;
+    if points.len() < 4 * TEETH.start() || depth < 2.0 * tol || depth > DEEPEST * crest {
+        return None;
+    }
+    // Teeth from end to end: a plain rim or a chamfer beyond them would be pressed too.
+    let (from, to) = points.iter().map(|p| polar(*p).0).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), z| (l.min(z), h.max(z)));
+    let rough = |end: f64| {
+        let (l, h) = points.iter().map(|p| polar(*p)).filter(|q| (q.0 - end).abs() <= 0.1 * tol).fold((f64::INFINITY, 0f64), |(l, h), q| (l.min(q.1), h.max(q.1)));
+        h - l >= 0.25 * depth
+    };
+    if !rough(from) || !rough(to) {
+        return None;
+    }
+
+    // It repeats by a whole tooth round the axis, not by half of one, and not along the axis: a
+    // surface that slides along it is a spline or a gear, which is an extrude.
+    let surface = deviation::Tree::new(triangles.iter().filter_map(|&t| mesh.corners(t as usize)).collect());
+    let step = points.len().div_ceil(SAMPLES);
+    let tried: Vec<V3> = points.iter().step_by(step).copied().collect();
+    // The share of points on the surface, and how far off it they are on average.
+    let fit = |moved: &[V3]| {
+        let off: Vec<f64> = moved.iter().filter_map(|p| surface.nearest(*p)).map(|n| n.0).collect();
+        let n = off.len().max(1) as f64;
+        (off.iter().filter(|o| **o <= tol).count() as f64 / n, off.iter().sum::<f64>() / n)
+    };
+    let turned = |teeth: f64| {
+        let (sin, cos) = (std::f64::consts::TAU / teeth).sin_cos();
+        let about = |p: &V3| {
+            let (z, _, out) = polar(*p);
+            geom::add(geom::add(origin, geom::scale(d, z)), geom::add(geom::scale(out, cos), geom::scale(geom::cross(d, out), sin)))
+        };
+        fit(&tried.iter().map(about).collect::<Vec<_>>())
+    };
+    let slides = |k: usize| {
+        let by = (to - from) * k as f64 / 7.0;
+        let moved: Vec<V3> = tried.iter().filter(|p| polar(**p).0 + by <= to).map(|p| geom::add(*p, geom::scale(d, by))).collect();
+        fit(&moved).0 >= DIFFERS
+    };
+    if (1..=3).all(slides) {
+        return None;
+    }
+    // The count that fits best, or the most of its multiples that fits as well: a tooth more or
+    // fewer moves the surface so little that it can pass within the tolerance.
+    let fits: Vec<(usize, (f64, f64))> = TEETH.map(|n| (n, turned(n as f64))).collect();
+    let &(best, (_, least)) = fits.iter().min_by(|a, b| a.1.1.total_cmp(&b.1.1))?;
+    let &(teeth, _) = fits.iter().rev().find(|(n, f)| n % best == 0 && f.0 >= REPEATS && f.1 <= 2.0 * least + 0.02 * tol)?;
+    if turned(2.0 * teeth as f64).0 >= DIFFERS {
+        return None;
+    }
+    let area = triangles.iter().filter_map(|&t| mesh.normal_area(t as usize)).map(|n| n.1).sum();
+    let (min, max) = geom::bounds(points)?;
+    Some(Knurl { origin, dir: d, teeth, root: 2.0 * root, crest: 2.0 * crest, area, min, max, vertices })
+}
+
+impl Knurl {
+    /// What it is, for the reply.
+    pub fn describe(&self) -> String {
+        format!("a knurl of {} teeth round the outside, from {:.2} mm to {:.2} mm across: the solid is plain there, at the smaller diameter", self.teeth, self.root, self.crest)
+    }
+
+    /// `mesh` with the knurl's teeth pressed straight in to the diameter they stand on.
+    pub fn pressed(&self, mesh: &Mesh) -> Mesh {
+        let mut vertices = mesh.vertices.clone();
+        for &v in &self.vertices {
+            let Some(p) = vertices.get_mut(v as usize) else { continue };
+            let foot = geom::add(self.origin, geom::scale(self.dir, geom::dot(geom::sub(*p, self.origin), self.dir)));
+            let out = geom::sub(*p, foot);
+            *p = geom::add(foot, geom::scale(out, 0.5 * self.root / geom::norm(out).max(1e-9)));
+        }
+        mesh.moved(vertices)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    /// A ring 10 mm high with a 14 mm bore, its outside `r` of the turn (0 to 1) and height (0 to 1).
+    fn ring(r: &dyn Fn(f64, f64) -> f64) -> Mesh {
+        let (m, rows) = (30 * 8usize, 20usize);
+        let at = |i: usize, z: f64, r: f64| -> V3 {
+            let t = std::f64::consts::TAU * (i % m) as f64 / m as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        let outer = |i: usize, j: usize| at(i, 0.5 * j as f64, r((i % m) as f64 / m as f64, j as f64 / rows as f64));
+        let mut soup = Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for i in 0..m {
+            for j in 0..rows {
+                quad(outer(i, j), outer(i + 1, j), outer(i + 1, j + 1), outer(i, j + 1));
+            }
+            quad(at(i + 1, 0.0, 7.0), at(i, 0.0, 7.0), at(i, 10.0, 7.0), at(i + 1, 10.0, 7.0));
+            quad(at(i, 0.0, 7.0), at(i + 1, 0.0, 7.0), outer(i + 1, 0), outer(i, 0));
+            quad(outer(i, rows), outer(i + 1, rows), at(i + 1, 10.0, 7.0), at(i, 10.0, 7.0));
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A triangle wave: 0 to 1 and back over each whole number.
+    fn wave(x: f64) -> f64 {
+        1.0 - (2.0 * x.rem_euclid(1.0) - 1.0).abs()
+    }
+
+    /// Crossed grooves both ways round, 30 to the turn: a diamond knurl from 18.6 to 20 mm.
+    fn diamond(turn: f64, up: f64) -> f64 {
+        9.3 + 0.7 * wave(30.0 * turn + 2.5 * up).min(wave(30.0 * turn - 2.5 * up))
+    }
+
+    #[test]
+    fn a_knurled_ring_is_a_plain_ring_and_a_gap() {
+        let mesh = ring(&diamond);
+        let k = knurl(&mesh, 0.05).expect("a knurl");
+        assert_eq!(k.teeth, 30);
+        assert!((k.root - 18.6).abs() < 1e-6 && k.crest > 19.8, "{k:?}");
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
+        assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole"], "{:?}", tree.program.features);
+        assert!(off < 0.005, "{off}");
+        // The knurl is the one gap, in the tree and in its Program.
+        assert_eq!(tree.gaps.iter().map(|g| g.kinds.join(" ")).collect::<Vec<_>>(), ["knurl"]);
+        assert_eq!(tree.program.leftovers.len(), 1);
+        assert!(tree.explained < 0.8, "{}", tree.explained);
+    }
+
+    #[test]
+    fn straight_teeth_lobes_and_plain_rings_are_no_knurl() {
+        // A spline, 12 waves, a polygon's flats and a round outside.
+        assert_eq!(knurl(&ring(&|t, _| 9.3 + 0.7 * wave(30.0 * t)), 0.05), None);
+        assert_eq!(knurl(&ring(&|t, up| 9.3 + 0.7 * wave(12.0 * t + up)), 0.05), None);
+        assert_eq!(knurl(&ring(&|t, _| 9.3 / (std::f64::consts::TAU * (t * 8.0).rem_euclid(1.0) / 8.0 - std::f64::consts::PI / 8.0).cos()), 0.05), None);
+        assert_eq!(knurl(&ring(&|_, _| 9.3), 0.05), None);
+        // A plain rim beyond the teeth would be pressed with them.
+        assert_eq!(knurl(&ring(&|t, up| if up < 0.12 { 9.5 } else { diamond(t, up) }), 0.05), None);
+    }
+}

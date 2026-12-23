@@ -67,6 +67,10 @@ impl Reading {
     /// passes the tester as `tree` does, that no convention puts behind it, and that a person would
     /// see is another design. One only: a run asks at most one question.
     pub fn near_tie(&self, tree: &Tree, body_name: &str) -> Option<Tree> {
+        // A part not wholly rebuilt never asks, and a knurl is left out.
+        if self.knurl.is_some() {
+            return None;
+        }
         let part = Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol);
         let all = &self.candidates[..];
         let n = part.model.faces.len();

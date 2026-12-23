@@ -35,6 +35,8 @@ pub struct Gap {
     pub centre: V3,
     pub min: V3,
     pub max: V3,
+    /// What it is, where that is known (a knurl).
+    pub why: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -2928,7 +2930,7 @@ fn regions(part: &Part, faces: &[u32]) -> Vec<Gap> {
         let pts: Vec<V3> = group.iter().flat_map(|&f| part.verts[f as usize].iter().copied()).collect();
         let (min, max) = geom::bounds(pts).unwrap_or(([0.0; 3], [0.0; 3]));
         group.sort_unstable();
-        out.push(Gap { faces: group, area, kinds, centre: geom::scale(geom::add(min, max), 0.5), min, max });
+        out.push(Gap { faces: group, area, kinds, centre: geom::scale(geom::add(min, max), 0.5), min, max, why: None });
     }
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
     out
@@ -2960,9 +2962,10 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
 /// An STL read as far as the candidates: a tree can be chosen from them more than once, without
 /// those SolidCraft refused (decision 7-p3a.1).
 pub struct Reading {
-    /// The mesh the tree is read from: the STL's, its threads pressed to their plain cylinders.
+    /// The mesh the tree is read from: the STL's, its threads and knurl pressed to plain cylinders.
     mesh: crate::mesh::Mesh,
     threads: Vec<crate::thread::Thread>,
+    knurl: Option<crate::knurl::Knurl>,
     tol: f64,
     blends: crate::blends::Blends,
     sharp: crate::sharp::SharpModel,
@@ -2977,11 +2980,14 @@ impl Reading {
         // are cut into, and each thread then follows as a feature on its cylinder.
         let threads = crate::thread::threads(mesh, tol);
         let mesh = if threads.is_empty() { mesh.clone() } else { crate::thread::nominal(mesh, &threads, tol) };
+        // A knurl too, to its root (decision 9-p12.1): it is a gap, not a feature.
+        let knurl = crate::knurl::knurl(&mesh, tol);
+        let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
         let model = crate::faces::faces_within(&mesh, budget);
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
         let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, threads, tol, blends, sharp, model, candidates }
+        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates }
     }
 
     /// The tree chosen from the candidates but those of `without` (their places in
@@ -3026,6 +3032,9 @@ impl Reading {
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
         thread_features(t, &self.threads);
+        if let Some(k) = &self.knurl {
+            knurl_gap(t, k, self.mesh.stats().area);
+        }
     }
 
     /// The next tree when SolidCraft refused `tree`'s features `refused` (in the tree's order):
@@ -3062,6 +3071,19 @@ impl Reading {
         };
         tree.chosen.iter().copied().filter(made).collect()
     }
+}
+
+/// Reports the knurl left out of `t` as a gap; `plain` is the area of the part without it. A tree
+/// with no body leaves out everything already.
+fn knurl_gap(t: &mut Tree, k: &crate::knurl::Knurl, plain: f64) {
+    if t.program.features.is_empty() {
+        return;
+    }
+    let centre = geom::scale(geom::add(k.min, k.max), 0.5);
+    let area = (k.area * 100.0).round() / 100.0;
+    t.explained *= (1.0 - k.area / plain.max(k.area)).max(0.0);
+    t.program.leftovers.push(Leftover { region: t.gaps.len() as u32, kind: format!("knurl, {} teeth", k.teeth), area_mm2: area, faces: Vec::new(), centre: Some(centre.map(round6)) });
+    t.gaps.push(Gap { faces: Vec::new(), area: k.area, kinds: vec!["knurl".to_string()], centre, min: k.min, max: k.max, why: Some(k.describe()) });
 }
 
 /// Adds `threads` to `t`, each cut into its cylinder.
