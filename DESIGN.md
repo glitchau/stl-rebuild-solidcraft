@@ -297,6 +297,7 @@ Each change is kept only if the test still passes:
 
 **The reply:**
 - keeps `features`, `parameters`, `verdict`, `check`, `flex_test`, `notes`, `gaps`, `program` and `route`;
+- says in `bodies` how many separate bodies the STL holds and how big each is, as `analyse` does too; several are still read as one part (issue #128);
 - adds `choices` (the question, its options, the one built, and whether a person is needed) and `alternatives` (near-ties settled by convention).
 
 The last run's Program is saved in the design.

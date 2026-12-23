@@ -1,0 +1,49 @@
+{
+  "entry": "analyse",
+  "params": {
+    "file": "two-bodies.stl"
+  },
+  "grants": {
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "closed": true,
+        "bodies": {
+          "count": 2,
+          "largest_first": [
+            {
+              "volume_mm3": 5200.0,
+              "size_mm": [
+                30.0,
+                20.0,
+                10.0
+              ],
+              "hollows": 1
+            },
+            {
+              "volume_mm3": 1000.0,
+              "size_mm": [
+                10.0,
+                10.0,
+                10.0
+              ],
+              "hollows": 0
+            }
+          ]
+        },
+        "notes": [
+          "the STL holds 2 separate bodies, and they are read as one part: a rebuild of each on its own needs an STL of each"
+        ]
+      }
+    },
+    "tolerance": 0.001
+  }
+}

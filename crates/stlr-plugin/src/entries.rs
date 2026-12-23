@@ -211,6 +211,23 @@ pub fn size_problem(stats: &stlr_core::mesh::Stats) -> Option<String> {
     }
 }
 
+/// The most bodies a reply lists; it always gives their number.
+const MAX_BODIES_LISTED: usize = 50;
+
+/// The separate bodies of a closed mesh, for a reply (decision 128-p1.1), and the note for more
+/// than one.
+pub fn bodies(mesh: &Mesh) -> (Value, Option<String>) {
+    let found = mesh.bodies();
+    let r = |v: f64| (v * 1e4).round() / 1e4;
+    let each: Vec<Value> = found
+        .iter()
+        .take(MAX_BODIES_LISTED)
+        .map(|b| json!({"volume_mm3": r(b.volume), "size_mm": ([0, 1, 2].map(|k| r(b.bbox_max[k] - b.bbox_min[k]))), "min_mm": b.bbox_min.map(r), "triangles": b.triangles.len(), "hollows": b.hollows}))
+        .collect();
+    let note = (found.len() > 1).then(|| format!("the STL holds {} separate bodies, and they are read as one part: a rebuild of each on its own needs an STL of each", found.len()));
+    (json!({"count": found.len(), "largest_first": each}), note)
+}
+
 pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     let (mesh, ascii) = load(params)?;
     let s = mesh.stats();
@@ -231,6 +248,15 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
     if mesh.dropped_degenerate > 0 {
         notes.push(format!("{} triangles with no area were left out", mesh.dropped_degenerate));
     }
+    let bodies = if s.closed() {
+        let mut out = mesh.clone();
+        crate::designer::outward(&mut out);
+        let (found, note) = bodies(&out);
+        notes.extend(note);
+        found
+    } else {
+        Value::Null
+    };
     let tolerance = params.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
     if !crate::designer::legacy(params) {
         // The designer pipeline (M1a): candidates, the proposed Program and the gaps.
@@ -248,6 +274,7 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
             o.insert("area_mm2".into(), json!(s.area));
             o.insert("volume_mm3".into(), json!(s.volume.abs()));
             o.insert("closed".into(), json!(s.closed()));
+            o.insert("bodies".into(), bodies);
             o.insert("notes".into(), json!(notes));
         }
         return Ok(out);
@@ -284,6 +311,7 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
         "area_mm2": s.area,
         "volume_mm3": s.volume.abs(),
         "closed": s.closed(),
+        "bodies": bodies,
         "notes": notes,
     }))
 }
