@@ -7,7 +7,7 @@ use crate::geom;
 use crate::profile::{Loop, Seg};
 use crate::surface::Surface;
 
-use super::{Candidate, Frame, Kind, Part, Prism, Shape};
+use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// The widest part of a turn a whole bar may show no vertex in: a coarse STL's six sides.
 const GAP: f64 = std::f64::consts::FRAC_PI_3 + 1e-3;
@@ -21,6 +21,51 @@ pub fn rails(part: &Part) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Whether `c` is an extrude along one of the bars with a part of the bar's circle in its outline: a
+/// wall seen from the side, with the tops of the rails that end on it. It would explain the bar,
+/// and draw only a piece of it (decision 9-p11.1).
+pub fn traces(c: &Candidate, rails: &[Candidate], tol: f64) -> bool {
+    let Shape::Prism(p) = &c.shape else { return false };
+    rails.iter().any(|r| {
+        let Shape::Prism(bar) = &r.shape else { return false };
+        let [Seg::Circle { c: o, r: radius }] = bar.outer.segs.as_slice() else { return false };
+        let o = p.frame.to2(bar.frame.to3(*o, bar.sketch));
+        let on = |s: &Seg| matches!(s, Seg::Arc { c, r, .. } if (c[0] - o[0]).hypot(c[1] - o[1]) <= tol && (r - radius).abs() <= tol);
+        geom::dot(p.frame.normal, bar.frame.normal).abs() >= super::CAP_COS && p.outer.segs.iter().any(on)
+    })
+}
+
+/// Adds to the walls of extrude `c` the pieces the bars cut them into: a rail across the top of a
+/// wall leaves that top as several faces, and the outline that draws one draws them all.
+pub fn split_walls(part: &Part, c: &mut Candidate, rails: &[Candidate]) {
+    let Shape::Prism(p) = &c.shape else { return };
+    let Some(to) = p.to.filter(|_| p.adds && p.taper == 0.0 && p.draft.is_none()) else { return };
+    let (d, lo, hi) = (p.frame.normal, p.sketch.min(to), p.sketch.max(to));
+    // On one of the outline's straight sides.
+    let drawn = |v: &geom::V3| {
+        let q = p.frame.to2(*v);
+        p.outer.segs.iter().any(|s| {
+            let Seg::Line { a, b } = s else { return false };
+            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+            let t = ((u[0] * w[0] + u[1] * w[1]) / (u[0] * u[0] + u[1] * u[1]).max(1e-12)).clamp(0.0, 1.0);
+            (w[0] - t * u[0]).hypot(w[1] - t * u[1]) <= part.tol
+        })
+    };
+    let mut more: Vec<WallSpan> = Vec::new();
+    for g in rails.iter().flat_map(|r| &r.faces).flat_map(|&f| part.sharp.neighbours(f)).map(|x| x.0) {
+        let known = c.faces.contains(&g) || c.walls.iter().chain(&more).any(|w| w.face == g);
+        let faces_as = |w: u32| part.one_surface(w, g) && geom::dot(part.outward[w as usize], part.outward[g as usize]) > 0.0;
+        if known || !part.sharp.kept(g) || !part.is_wall(g, d) || !c.walls.iter().any(|w| faces_as(w.face)) || !part.verts[g as usize].iter().all(drawn) {
+            continue;
+        }
+        let (a, b) = part.sharp_span(g, d);
+        if b.min(hi) > a.max(lo) {
+            more.push(WallSpan { face: g, dir: d, lo: a.max(lo), hi: b.min(hi) });
+        }
+    }
+    c.walls.extend(more);
 }
 
 /// The bar whose side is face `f`, with the other pieces of that side.

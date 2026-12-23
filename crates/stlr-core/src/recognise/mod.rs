@@ -402,7 +402,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
-    out.extend(rail::rails(part));
+    let rails = rail::rails(part);
+    out.retain(|c| !rail::traces(c, &rails, part.tol));
+    for c in &mut out {
+        rail::split_walls(part, c, &rails);
+    }
+    out.extend(rails);
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
