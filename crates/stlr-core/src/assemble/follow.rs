@@ -243,10 +243,20 @@ pub(super) fn from_walls(program: &mut Program) {
                 });
                 let Some(w) = wall else { walls.push(Vec::new()); continue };
                 let mut sides = Vec::new();
+                // The other side of a thin rib, held at its number by `ends_follow`, goes with the
+                // wall; its ends then keep their distance from the axis, as a cut's do.
+                for d in sketch.dimensions.iter_mut().filter(|d| d.kind == DimensionKind::Radius && program::words(&d.name).is_empty()) {
+                    let Some(Curve::Arc { center, radius, .. }) = curves.get(d.curve) else { continue };
+                    if center[0].hypot(center[1]) <= 1e-6 && (radius - w.r).abs() <= 0.2 * w.r {
+                        d.name = depths.from(&w, *radius);
+                        let ends = curves.iter().enumerate().filter_map(|(i, c)| Some((i, off_line(c)?)));
+                        sides = ends.filter(|e| e.1 > SAME).map(|(i, r)| Dimension { name: text(r), kind: DimensionKind::Distance, curve: i, to: None, along: None }).collect();
+                    }
+                }
                 for (i, c) in curves.iter().enumerate() {
                     if let Some(r) = facing(c)
                         && (r - w.r).abs() > SAME
-                        && !sketch.dimensions.iter().any(|d| d.curve == i || d.to == Some(i))
+                        && !sketch.dimensions.iter().chain(&sides).any(|d| d.curve == i || d.to == Some(i))
                     {
                         sides.push(Dimension { name: depths.from(&w, r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
                     }
@@ -667,6 +677,12 @@ fn wall_of(walls: &[Vec<Wall>], axis: &Axis, lo: f64, hi: f64) -> Option<Wall> {
     first(&|w| at(w, lo) || at(w, hi)).or_else(|| first(&|w| w.r > lo && w.r < hi))
 }
 
+/// How far the whole line that `c` is a piece of is from the sketch's origin.
+fn off_line(c: &Curve) -> Option<f64> {
+    let Curve::Line([a, b]) = c else { return None };
+    Some((a[0] * b[1] - a[1] * b[0]).abs() / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9))
+}
+
 /// How far a line that faces the sketch's origin is from it: the nearest point lies within the
 /// line, clear of its ends.
 fn facing(c: &Curve) -> Option<f64> {
@@ -798,6 +814,26 @@ mod tests {
         let (dims, params) = followed(on_tube("", &rib), 1);
         assert_eq!(dims, ["d / 2", "d / 2 + boss_1_depth"]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 1.5)));
+    }
+
+    #[test]
+    fn a_ribs_other_arc_goes_with_the_wall() {
+        let [(a, b), (c, d)] = [30f64, 32.0].map(|r| (r * 0.8, r * 0.6)).into();
+        let rib = |inner: &str| {
+            format!(
+                r#", {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"distance": 6, "direction": "positive"}},
+              "sketch": {{"plane": {{"world": "XZ", "offset": 0}}, "dimensions": [{{"name": "d / 2", "type": "radius", "curve": 3}}, {{"name": "{inner}", "type": "radius", "curve": 1}}],
+                "loops": [[{{"line": [[{b}, {a}], [{d}, {c}]]}}, {{"arc": {{"center": [0, 0], "radius": 32, "start": [{d}, {c}], "end": [{c}, 12], "ccw": false}}}},
+                {{"line": [[{c}, 12], [{a}, 10]]}}, {{"arc": {{"center": [0, 0], "radius": 30, "start": [{a}, 10], "end": [{b}, {a}], "ccw": true}}}}]]}}}}"#
+            )
+        };
+        let (dims, params) = followed(on_tube("", &rib("32")), 1);
+        // The end drawn towards the axis has no distance from it.
+        let side = text(off_line(&Curve::Line([[c, 12.0], [a, 10.0]])).unwrap());
+        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), side]);
+        assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 2.0)));
+        // One a size gives already stays with it.
+        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2", "d / 2 + wall"]);
     }
 
     /// A slot 8 to each side, cut 9 up from the end about Y: its floor `floor` from the axis, its
