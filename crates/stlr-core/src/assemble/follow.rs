@@ -253,7 +253,6 @@ fn uses(program: &Program, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     /// A program of the features `rest` on a tube 60 across with a 2.5 wall, 50 long about Y.
