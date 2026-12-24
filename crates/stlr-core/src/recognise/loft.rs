@@ -17,6 +17,9 @@ type EdgeUses = Vec<(u32, u32, u32)>;
 /// The most curves a loft's section has.
 const MAX_CURVES: usize = 32;
 
+/// The least a hole or a round across the loft turns (30°), in radians.
+const MIN_TURN: f64 = std::f64::consts::FRAC_PI_6;
+
 /// A loft through two sections on planes square to the frame's normal.
 #[derive(Debug, Clone)]
 pub struct LoftShape {
@@ -82,13 +85,14 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         let faces: Vec<u32> = ring.iter().copied().filter(|&f| part.sharp.kept(f)).collect();
         // A cylinder across `d` and no wider than the ring is long, such as a hole or a round
         // across the part, is no wall of a loft along it. The face model reads a loft's gently
-        // curved walls as patches of cylinders too, but those lean less from `d` or are far wider.
+        // curved walls as patches of cylinders too, but those lean less from `d`, are far wider, or
+        // turn only a little of their circle, as no hole and no round does (decision 129-p8c.1).
         let length = faces.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &f| {
             let (a, b) = part.span(f, d);
             (lo.min(a), hi.max(b))
         });
         let across = |f: u32| match part.surface(f) {
-            Some(Surface::Cylinder { axis, radius, .. }) => geom::dot(*axis, d).abs() < 0.5 && *radius < length.1 - length.0,
+            Some(Surface::Cylinder { origin, axis, radius }) => geom::dot(*axis, d).abs() < 0.5 && *radius < length.1 - length.0 && super::sweep::turn(&part.verts[f as usize], *origin, *axis) >= MIN_TURN,
             _ => false,
         };
         // Walls a prism makes, drafted or not, and surfaces a revolve makes, are theirs.
@@ -272,7 +276,13 @@ pub(crate) mod tests {
 
     /// The lofts along Z that the recogniser proposes on `mesh`.
     fn lofts(mesh: &crate::mesh::Mesh) -> Vec<Candidate> {
-        let (_, model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        lofts_with(mesh, |_| {})
+    }
+
+    /// [`lofts`], with the face model changed by `change` first.
+    fn lofts_with(mesh: &crate::mesh::Mesh, change: impl Fn(&mut crate::faces::FaceModel)) -> Vec<Candidate> {
+        let (_, mut model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        change(&mut model);
         let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(mesh, &model, &sharp, &blends, 0.05);
@@ -288,6 +298,26 @@ pub(crate) mod tests {
         assert!((l.loops[0].area() - 800.0).abs() < 1e-6 && (l.loops[1].area() - 600.0).abs() < 1e-6);
         // Its four sides and both ends.
         assert_eq!(found[0].faces.len(), 6);
+    }
+
+    #[test]
+    fn a_scrap_of_the_wall_read_as_a_narrow_cylinder_keeps_the_loft() {
+        // One wall's top 5 mm, given a cylinder along Y through its two edges. On 20 mm it turns 16
+        // degrees, as a scrap of a curved wall does; on 4 mm it turns 89, as a round does.
+        let mesh = stacked(&[(20.0, 10.0, 0.0), (12.5, 14.0, 20.0), (10.0, 15.0, 25.0)]);
+        let with = |radius: f64| {
+            lofts_with(&mesh, |model| {
+                let (a, b): ([f64; 2], [f64; 2]) = ([12.5, 20.0], [10.0, 25.0]);
+                let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let deep = (radius * radius - 0.25 * long * long).sqrt() / long;
+                let origin = [0.5 * (a[0] + b[0]) - deep * (b[1] - a[1]), 0.0, 0.5 * (a[1] + b[1]) + deep * (b[0] - a[0])];
+                let top = |t: u32| mesh.corners(t as usize).unwrap().iter().all(|p| p[0] > 9.0 && p[2] > 19.0) && mesh.normal_area(t as usize).unwrap().0[0] > 0.5;
+                let wall = model.faces.iter_mut().find(|f| f.triangles.iter().all(|&t| top(t))).expect("the wall's top");
+                wall.surface = Some(Surface::Cylinder { origin, axis: [0.0, 1.0, 0.0], radius });
+            })
+            .len()
+        };
+        assert_eq!((with(20.0), with(4.0)), (1, 0));
     }
 
     #[test]
