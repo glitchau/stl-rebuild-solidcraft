@@ -38,9 +38,8 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
         let (lo, hi) = hs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
         let middle = [p[0], 0.5 * (lo + hi)];
         let Some(lp) = half.iter().find(|l| l.contains(middle) && l.boundary_distance(middle) > tol) else { continue };
-        let Some((m, rims)) = rims(part, f, o, d, middle[1]) else { continue };
-        let (below, above): (Vec<&Rim>, Vec<&Rim>) = rims.iter().partition(|r| r.at[1] < middle[1]);
-        for (b, a) in below.iter().flat_map(|b| above.iter().map(move |a| (b, a))) {
+        let Some((m, rims)) = rims(part, f, o, d, p[0]) else { continue };
+        for (b, a) in rims.iter().flat_map(|b| rims.iter().map(move |a| (b, a))).filter(|(b, a)| a.at[1] - b.at[1] > tol) {
             let (from, to) = (b.from.max(a.from), b.to.min(a.to));
             if to - from >= SPAN_GAP {
                 out.extend(region(part, o, d, lp, b, a).and_then(|r| cut(part, o, d, m, lp, r, (from, to), [f, b.other, a.other])));
@@ -50,8 +49,9 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     out
 }
 
-/// Floor `f`'s edges at one height each, with their turn about its middle direction, which comes first.
-fn rims(part: &Part, f: u32, o: V3, d: V3, level: f64) -> Option<(V3, Vec<Rim>)> {
+/// The edges at one height each of floor `f`, of radius `r`, with their turn about its middle
+/// direction, which comes first. Beside a blend the sharp edge is where the two faces' traces cross.
+fn rims(part: &Part, f: u32, o: V3, d: V3, r: f64) -> Option<(V3, Vec<Rim>)> {
     let tol = part.tol.max(1e-3);
     let flat = |p: V3| {
         let w = geom::sub(p, o);
@@ -63,15 +63,20 @@ fn rims(part: &Part, f: u32, o: V3, d: V3, level: f64) -> Option<(V3, Vec<Rim>)>
     let mut out: Vec<Rim> = Vec::new();
     for e in &outer.edges {
         let (Some(first), true) = (e.points.first(), e.other != u32::MAX) else { continue };
-        let at = [geom::norm(flat(*first)), geom::dot(geom::sub(*first, o), d)];
-        if (at[1] - level).abs() <= tol || e.points.iter().any(|p| (geom::dot(geom::sub(*p, o), d) - at[1]).abs() > tol) {
+        let mut at = [r, geom::dot(geom::sub(*first, o), d)];
+        if e.points.iter().any(|p| (geom::dot(geom::sub(*p, o), d) - at[1]).abs() > tol) {
             continue;
         }
         let turns = e.points.iter().map(|p| geom::dot(flat(*p), side).atan2(geom::dot(flat(*p), m)));
         let (from, to) = turns.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+        if let (true, Some(Trace::Line { p, t })) = (e.restored, rh_trace(part, e.other, o, d)) {
+            if t[0].abs() > 1e-6 {
+                at[1] = p[1] + (r - p[0]) / t[0] * t[1];
+            }
+        }
         // A rim in pieces is one.
-        match out.iter_mut().find(|r| r.other == e.other && (r.at[1] - at[1]).abs() <= tol && from <= r.to + 1e-3 && r.from <= to + 1e-3) {
-            Some(r) => (r.from, r.to) = (r.from.min(from), r.to.max(to)),
+        match out.iter_mut().find(|m| m.other == e.other && (m.at[1] - at[1]).abs() <= tol && from <= m.to + 1e-3 && m.from <= to + 1e-3) {
+            Some(m) => (m.from, m.to) = (m.from.min(from), m.to.max(to)),
             None => out.push(Rim { at, from, to, other: e.other }),
         }
     }
@@ -194,4 +199,85 @@ fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f
         short: Vec::new(),
         confidence: 0.85,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shaft (radius 14, height 10) with a bayonet slot in its side, floor at radius 12: open
+    /// below over 30° (height 0 to 6), then a groove over the next 60° (height 3 to 6).
+    fn shaft() -> crate::mesh::Mesh {
+        let n = 120;
+        let step = std::f64::consts::TAU / n as f64;
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let nrm = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            if geom::norm(nrm) > 1e-9 {
+                soup.triangles.push(if geom::dot(nrm, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+            }
+        };
+        let at = |[r, z]: P2, i: usize| [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z];
+        // Which of the levels 0 to 3 and 3 to 6 are cut at step i.
+        let open = |i: usize| [i % n < 10, i % n < 30];
+        for i in 0..n {
+            let t = step * (i as f64 + 0.5);
+            let (radial, up) = ([t.cos(), t.sin(), 0.0], [0.0, 0.0, 1.0]);
+            let mut quad = |a: P2, b: P2, out: V3| {
+                push([at(a, i), at(b, i), at(b, i + 1)], out);
+                push([at(a, i), at(b, i + 1), at(a, i + 1)], out);
+            };
+            let [low, high] = open(i);
+            quad([0.0, 0.0], [12.0, 0.0], geom::scale(up, -1.0));
+            quad([0.0, 10.0], [14.0, 10.0], up);
+            quad([14.0, 6.0], [14.0, 10.0], radial);
+            for (cut, z) in [(low, 0.0), (high, 3.0)] {
+                let r = if cut { 12.0 } else { 14.0 };
+                quad([r, z], [r, z + 3.0], radial);
+            }
+            if !low {
+                quad([12.0, 0.0], [14.0, 0.0], geom::scale(up, -1.0));
+            }
+            if high && !low {
+                quad([12.0, 3.0], [14.0, 3.0], up);
+            }
+            if high {
+                quad([12.0, 6.0], [14.0, 6.0], geom::scale(up, -1.0));
+            }
+        }
+        for i in 0..n {
+            let t = step * i as f64;
+            for (was, is, z) in [(open(i + n - 1)[0], open(i)[0], 0.0), (open(i + n - 1)[1], open(i)[1], 3.0)] {
+                if was != is {
+                    let out = geom::scale([-t.sin(), t.cos(), 0.0], if is { 1.0 } else { -1.0 });
+                    push([at([12.0, z], i), at([14.0, z], i), at([14.0, z + 3.0], i)], out);
+                    push([at([12.0, z], i), at([14.0, z + 3.0], i), at([12.0, z + 3.0], i)], out);
+                }
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_bayonets_entry_and_groove_are_a_cut_each() {
+        let r = crate::assemble::Reading::new(&shaft(), 0.05, u64::MAX);
+        let mut cuts: Vec<(f64, Vec<P2>)> = r
+            .candidates
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Revolve(v) if !v.adds => v.angle.map(|a| {
+                    let mut pts: Vec<P2> = v.loops[0].segs.iter().map(|s| s.start().map(|x| (x * 1e2).round() / 1e2 + 0.0)).collect();
+                    pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+                    (a, pts)
+                }),
+                _ => None,
+            })
+            .collect();
+        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(cuts.len(), 2, "{cuts:?}");
+        for ((angle, pts), (want, low)) in cuts.iter().zip([(30.0, 0.0), (60.0, 3.0)]) {
+            assert!((angle - want).abs() < 0.05, "{cuts:?}");
+            assert_eq!(pts, &vec![[12.0, low], [12.0, 6.0], [14.0, low], [14.0, 6.0]]);
+        }
+    }
 }
