@@ -472,6 +472,113 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
     Some((across.collect(), sides))
 }
 
+/// The middle of a line of the first body's sketch with a named length, that something stands on: where
+/// it is along the sketch's x or y (`k`), its ends there, and its length's name.
+struct Foot {
+    k: usize,
+    ends: [f64; 2],
+    level: f64,
+    by: String,
+}
+
+impl Foot {
+    fn middle(&self) -> f64 {
+        0.5 * (self.ends[0] + self.ends[1])
+    }
+}
+
+/// The lines of `sketch` along its x or y that a length names.
+fn feet(sketch: &program::Sketch) -> Vec<Foot> {
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let lengths = sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Length && !program::words(&d.name).is_empty());
+    lengths
+        .filter_map(|d| {
+            let Curve::Line([a, b]) = curves.get(d.curve)? else { return None };
+            let k = (0..2).find(|&k| (a[1 - k] - b[1 - k]).abs() <= 1e-6)?;
+            Some(Foot { k, ends: [a[k].min(b[k]), a[k].max(b[k])], level: a[1 - k], by: d.name.clone() })
+        })
+        .collect()
+}
+
+/// How far apart the middles of the feet that `p` and `q` stand on are, by the lengths of `sketch`:
+/// `base_length - base_length_2`, for two walls of one thickness (decision 131-p4d.1). `None` where
+/// either stands on no foot's middle, or no length runs between the two.
+fn between_feet(sketch: &program::Sketch, plane: &program::Plane, p: V3, q: V3) -> Option<String> {
+    let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|c| world_of(plane, c));
+    let (o, x, y) = (o?, x?, y?);
+    let at = |p: V3| [x, y].map(|e| geom::dot(geom::sub(p, o), geom::sub(e, o)));
+    let (p, q) = (at(p), at(q));
+    let feet = feet(sketch);
+    let foot = |c: [f64; 2]| feet.iter().find(|f| (c[f.k] - f.middle()).abs() <= SAME && (c[1 - f.k] - f.level).abs() <= SAME);
+    let (mut a, mut b) = (foot(p)?, foot(q)?);
+    if a.k != b.k || (p[1 - a.k] - q[1 - a.k]).abs() > SAME {
+        return None;
+    }
+    if a.middle() > b.middle() {
+        (a, b) = (b, a);
+    }
+    // The length from an end of the one to an end of the other: both feet inside it, or outside.
+    let same = |u: f64, v: f64| (u - v).abs() <= SAME;
+    feet.iter().filter(|l| l.k == a.k).find_map(|l| {
+        if same(l.ends[0], a.ends[0]) && same(l.ends[1], b.ends[1]) {
+            Some((l, "-"))
+        } else if same(l.ends[0], a.ends[1]) && same(l.ends[1], b.ends[0]) {
+            Some((l, "+"))
+        } else {
+            None
+        }
+    }).map(|(l, sign)| if a.by == b.by { format!("{} {sign} {}", l.by, a.by) } else { format!("{} {sign} {} / 2 {sign} {} / 2", l.by, a.by, b.by) })
+}
+
+/// Two of a kind on the middles of two feet of the first body, posts on a channel's two walls or the
+/// screw holes in a handle's feet, are as far apart as the feet are (decision 131-p4d.1): a longer
+/// body takes the second along, and no spacing of its own moves it off its foot.
+pub(super) fn feet_follow(program: &mut Program) {
+    let Some((first, rest)) = program.features.split_first_mut() else { return };
+    let Op::Extrude { sketch, operation: Operation::New, .. } = &first.op else { return };
+    let base = super::numbered(&program.parameters, &sketch.plane);
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let value = |s: &Size| match s {
+        Size::Number(v) => Some(*v),
+        Size::Expr(e) => crate::evaluate::expression(e, &values).ok(),
+    };
+    let mut gone: Vec<String> = Vec::new();
+    for k in 0..rest.len() {
+        let (before, now) = rest.split_at_mut(k);
+        match &mut now[0].op {
+            Op::Pattern(program::Copies { features, pattern: program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } }) => {
+                let seed = before.iter().find(|f| features.first() == Some(&f.id)).and_then(|f| {
+                    let Op::Extrude { sketch, .. } = &f.op else { return None };
+                    let (lo, hi) = span(&sketch.loops)?;
+                    world_of(&super::numbered(&program.parameters, &sketch.plane), [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])
+                });
+                let Some(seed) = seed else { continue };
+                let second = dir2.zip(*count2).zip(spacing2.as_mut()).map(|((d, n), s)| (d, n, s));
+                for (dir, _, spacing) in std::iter::once((*dir1, *count1, spacing1)).chain(second).filter(|s| s.1 == 2) {
+                    let Some(by) = value(spacing).and_then(|v| between_feet(sketch, &base, seed, geom::add(seed, geom::scale(dir, v)))) else { continue };
+                    if let Size::Expr(old) = std::mem::replace(spacing, Size::Expr(by)) {
+                        gone.push(old);
+                    }
+                }
+            }
+            Op::Hole(h) if h.pattern.is_none() && h.at.len() == 2 => {
+                // From the hole nearer the sketch's origin, whose foot stays.
+                let mut at = [h.at[0], h.at[1]];
+                let Some(o) = world_of(&base, [0.0; 2]) else { continue };
+                at.sort_by(|p, q| geom::norm(geom::sub(*p, o)).total_cmp(&geom::norm(geom::sub(*q, o))));
+                let Some(by) = between_feet(sketch, &base, at[0], at[1]) else { continue };
+                let u = geom::sub(at[1], at[0]);
+                h.at.truncate(1);
+                h.at[0] = at[0];
+                h.pattern = Some(program::Pattern::Grid { dir1: geom::scale(u, 1.0 / geom::norm(u)), count1: 2, spacing1: Size::Expr(by), dir2: None, count2: None, spacing2: None });
+            }
+            _ => {}
+        }
+    }
+    gone.retain(|n| !uses(program, n));
+    program.parameters.retain(|p| !gone.contains(&p.name));
+}
+
 /// A sketch plane beside a wall follows the wall (decision 131-p3.1), and what starts on such a plane
 /// goes with it:
 /// - a plane along a turned wall's axis is as far from it as the wall's own size says, the rest a
@@ -1236,6 +1343,38 @@ mod tests {
         // Past the tube's end, or nearer the axis than the wall.
         assert_eq!(window(30.0, 60.0, deep), ["30"]);
         assert_eq!(window(12.0, 20.0, deep), ["12"]);
+    }
+
+    #[test]
+    fn two_on_a_bodys_feet_are_as_far_apart_as_the_feet() {
+        // A channel 80 across with walls `a` and `b` thick, and posts or holes on the two walls.
+        let channel = |a: f64, b: f64, rest: &str| {
+            let (p, q) = (a - 40.0, 40.0 - b);
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "rack", "parameters": [{{"name": "l", "value": 80}}, {{"name": "a", "value": {a}}}, {{"name": "b", "value": {b}}}, {{"name": "s", "value": 74}}],
+                "features": [{{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 100, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"line": [[{p}, 20], [-40, 20]]}}, {{"line": [[-40, 20], [-40, 0]]}}, {{"line": [[-40, 0], [40, 0]]}}, {{"line": [[40, 0], [40, 20]]}}, {{"line": [[40, 20], [{q}, 20]]}}, {{"line": [[{q}, 20], [{q}, 4]]}}, {{"line": [[{q}, 4], [{p}, 4]]}}, {{"line": [[{p}, 4], [{p}, 20]]}}]],
+                "dimensions": [{{"name": "l", "type": "length", "curve": 2}}, {{"name": "a", "type": "length", "curve": 0}}, {{"name": "b", "type": "length", "curve": 4}}]}}}}{rest}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            feet_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let spacing = match &p.features.last().unwrap().op {
+                Op::Pattern(program::Copies { pattern: program::Pattern::Grid { spacing1, .. }, .. }) | Op::Hole(program::Hole { pattern: Some(program::Pattern::Grid { spacing1, .. }), .. }) => format!("{spacing1:?}"),
+                _ => "none".to_string(),
+            };
+            (spacing, p.parameters.iter().any(|q| q.name == "s"))
+        };
+        let posts = |x: f64| {
+            block("Boss 1", "join", ("XZ", 20.0), ([x - 1.0, 9.0], [x + 1.0, 11.0]), r#"{"distance": 40, "direction": "positive"}"#)
+                + r#", {"id": "Boss 1 pattern", "kind": "pattern", "features": ["Boss 1"], "pattern": {"type": "grid", "dir1": [1, 0, 0], "count1": 2, "spacing1": "s"}}"#
+        };
+        assert_eq!(channel(6.0, 6.0, &posts(-37.0)), (r#"Expr("l - a / 2 - b / 2")"#.to_string(), false));
+        // Off the walls' middles.
+        assert_eq!(channel(8.0, 6.0, &posts(-37.0)), (r#"Expr("s")"#.to_string(), true));
+        let holes = |y: f64| format!(r#", {{"id": "Holes 1", "kind": "hole", "at": [[37, {y}, 10], [-37, {y}, 10]], "direction": [0, -1, 0], "diameter": 3}}"#);
+        assert_eq!(channel(6.0, 6.0, &holes(20.0)).0, r#"Expr("l - a / 2 - b / 2")"#);
+        assert_eq!(channel(6.0, 6.0, &holes(4.0)).0, "none");
     }
 
     #[test]
