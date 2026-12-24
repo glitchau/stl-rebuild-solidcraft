@@ -232,3 +232,65 @@ fn join(ctx: &Ctx, model: &mut FaceModel, tris: Vec<u32>, walls: [u32; 2], r: f6
     push(model, ctx, None, tris);
     Some(Round { face: model.faces.len() as u32 - 1, radius: r, walls })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blends::{BlendKind, blends};
+    use crate::mesh::Mesh;
+
+    /// A branch (radius 10, about X) leaving a tube (radius 20, about Z) with a round of 2.5.
+    fn branch() -> Mesh {
+        let n = 96;
+        let mut soup = crate::stl::Soup::default();
+        // Across the round at step i: along the tube's wall, over the round, out along the branch.
+        let row = |i: usize| -> Vec<(V3, V3)> {
+            let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+            let (y, z) = (12.5 * t.cos(), 12.5 * t.sin());
+            let c = [(22.5f64.powi(2) - y * y).sqrt(), y, z];
+            let (from, to) = ([c[0] / 22.5, c[1] / 22.5, 0.0], [0.0, t.cos(), t.sin()]);
+            let mut out = Vec::new();
+            for k in (1..=6).rev() {
+                let s = 1.0 + 0.1 * f64::from(k);
+                let (y, z) = (20.0 * from[1] * s, z * s);
+                let x = (400.0 - y * y).sqrt();
+                out.push(([x, y, z], [x / 20.0, y / 20.0, 0.0]));
+            }
+            let turn = geom::dot(from, to).acos();
+            for k in 0..=8 {
+                let a = turn * f64::from(k) / 8.0;
+                let u = geom::scale(geom::add(geom::scale(from, (turn - a).sin()), geom::scale(to, a.sin())), 1.0 / turn.sin());
+                out.push((geom::sub(c, geom::scale(u, 2.5)), u));
+            }
+            for k in 1..=6 {
+                out.push(([c[0] + 3.0 * f64::from(k), 10.0 * t.cos(), 10.0 * t.sin()], to));
+            }
+            out
+        };
+        for i in 0..n {
+            let (p, q) = (row(i), row(i + 1));
+            for k in 0..p.len() - 1 {
+                for t in [[p[k], q[k], q[k + 1]], [p[k], q[k + 1], p[k + 1]]] {
+                    let [a, b, c] = t.map(|x| x.0);
+                    let out = geom::dot(geom::cross(geom::sub(b, a), geom::sub(c, a)), t[0].1) >= 0.0;
+                    soup.triangles.push(if out { [a, b, c] } else { [a, c, b] });
+                }
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_round_where_a_branch_leaves_a_tube_is_one_fillet() {
+        let mesh = branch();
+        let model = super::super::faces(&mesh);
+        let [round] = model.rounds.as_slice() else { panic!("{:?} of {:?}", model.rounds, model.counts()) };
+        assert!((round.radius - 2.5).abs() < 0.01, "{round:?}");
+        let found = blends(&mesh, &model);
+        let fillet = found.blends.iter().find(|b| b.face == round.face).expect("a fillet");
+        assert!(matches!(fillet.kind, BlendKind::Fillet { r } if (r - 2.5).abs() < 0.01) && !fillet.convex, "{:?}", fillet.kind);
+        for p in &fillet.sharp_edge {
+            assert!((p[0].hypot(p[1]) - 20.0).abs() < 0.01 && (p[1].hypot(p[2]) - 10.0).abs() < 0.01, "{p:?}");
+        }
+    }
+}
