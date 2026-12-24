@@ -2333,8 +2333,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     }
                 }
                 if first {
-                    for l in 1..loops.len() {
-                        name_inner(&mut sk, l, &loops[l], (at, dir), snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir));
+                    for (l, inner) in loops.iter().enumerate().skip(1) {
+                        name_inner(&mut sk, l, inner, (at, dir), snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir));
                     }
                 }
                 prog.features.push(Feature {

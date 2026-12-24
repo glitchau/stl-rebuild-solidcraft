@@ -959,10 +959,10 @@ mod tests {
         let (to_axis, other) = (side([b, a], [d, c]), side([c, 12.0], [a, 10.0]));
         assert_eq!((to_axis.kind, to_axis.name.as_str(), to_axis.along), (DimensionKind::Angle, "36.869898", Some(program::SketchAxis::YAxis)));
         assert_eq!(other.kind, DimensionKind::Distance);
-        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name, other.name]);
+        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name.clone(), other.name.clone()]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 2.0)));
-        // One a size gives already stays with it.
-        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2", "d / 2 + wall"]);
+        // One a size gives already stays with it, and the rib's ends are held between the two walls.
+        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2".to_string(), "d / 2 + wall".to_string(), to_axis.name, other.name]);
     }
 
     /// A slot 8 to each side, cut 9 up from the end about Y: its floor `floor` from the axis, its
