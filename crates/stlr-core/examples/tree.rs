@@ -91,7 +91,7 @@ fn main() {
         let gaps: Vec<serde_json::Value> = tree.gaps.iter().map(|g| serde_json::json!({"area": g.area, "kinds": g.kinds, "faces": g.faces.len(), "centre": g.centre})).collect();
         // The tree's fit both ways, by the tester (T3's offline measure).
         let score = match stlr_core::evaluate::score(&tree.program, &mesh, tol) {
-            Ok((c, unknown)) => serde_json::json!({"surface_off": c.surface_share, "volume_off": c.volume_share, "missing_mm2": c.surface_missing, "extra_mm2": c.surface_extra, "unknown": unknown}),
+            Ok((c, unknown)) => serde_json::json!({"surface_off": c.surface_share, "volume_off": c.volume_share, "missing_mm2": c.surface_missing, "extra_mm2": c.surface_extra, "missing_mm3": c.volume_missing, "extra_mm3": c.volume_extra, "unknown": unknown}),
             Err(e) => serde_json::json!({"error": e}),
         };
         println!("{}", serde_json::json!({"kinds": kinds, "features": tree.program.features.len(), "explained": tree.explained, "gaps": gaps, "candidates": ncand, "faces": model.faces.len(), "ms": ms, "score": score, "program": serde_json::from_str::<serde_json::Value>(&tree.program.to_json()).ok(), "check": tree.program.check().err()}));

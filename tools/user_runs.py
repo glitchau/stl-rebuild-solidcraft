@@ -34,7 +34,7 @@ FIELDS = [
     # The user board (DESIGN.md §7.3, milestone T1): which tree was kept, how far off both ways
     # (the STL's test points classified against the solid), what it explains, its kinds and gaps,
     # and any question it would ask.
-    "route", "designer_off_percent", "routes_off_percent", "both_surface_off_share", "both_volume_off_share",
+    "design", "route", "designer_off_percent", "routes_off_percent", "both_surface_off_share", "both_volume_off_share",
     "explained_share", "gaps", "gap_area_mm2", "kinds", "questions",
     # The sketch dimensions, and those with more than 2 decimal places (tools/long_dims.py).
     "sketch_dims", "long_dims",
@@ -124,7 +124,7 @@ def main():
                 kinds = {}
                 for x in feats:
                     kinds[x.get("kind", "?")] = kinds.get(x.get("kind", "?"), 0) + 1
-                row.update(route=r.get("route", ""), designer_off_percent=compared.get("designer_off_percent", ""),
+                row.update(design=r.get("design", ""), route=r.get("route", ""), designer_off_percent=compared.get("designer_off_percent", ""),
                            routes_off_percent="" if compared.get("routes_off_percent") is None else compared["routes_off_percent"],
                            both_surface_off_share=both.get("surface_off_share", ""), both_volume_off_share=both.get("volume_off_share", ""),
                            explained_share=r.get("explained_share", ""), gaps=len(gaps),
@@ -140,10 +140,12 @@ def main():
         # Rows are written as each STL finishes (in the order given), so a long run keeps its
         # progress.
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs))
+        counted = {}
         for row in pool.map(one, a.files):
+            counted[row["design"] or "failed"] = counted.get(row["design"] or "failed", 0) + 1
             w.writerow(row)
             out.flush()
-            print(f"{row['file']}: {row['status']} {row['route'] or row['mode']} {row['verdict']} "
+            print(f"{row['file']}: {row['status']} {row['design'] or row['route'] or row['mode']} {row['verdict']} "
                   f"max {row['stl_to_rebuilt_max_mm']}/{row['rebuilt_to_stl_max_mm']} mm, "
                   f"{row['regions']} regions"
                   + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
@@ -151,6 +153,8 @@ def main():
                   + (f", {row['long_dims']} of {row['sketch_dims']} dimensions long" if row["sketch_dims"] != "" else "")
                   + f", {row['seconds']} s {row['error']}")
         pool.shutdown()
+        # Counted apart (issue #160): a tree kept with gaps is no tree that fits.
+        print("designs: " + ", ".join(f"{n} {k}" for k, n in counted.items()))
 
 
 if __name__ == "__main__":

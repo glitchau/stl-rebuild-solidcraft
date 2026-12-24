@@ -37,7 +37,7 @@ turn equal features into a pattern; drop a low-confidence feature (its faces bec
 Never add geometry just to close a gap, and never raise the tolerance.\n\
 4. Each run is one undo step: undo the last one before building again, or the design gets a second body.\n\
 5. Report the verdict, the gaps, the volume difference, the largest deviation, the flex test and the notes as they are.\n\
-rebuild and rebuild-mesh build the designer tree; when it is not within tolerance they also try the routes (turned profiles, extrusions, sides, sections) and keep whichever solid is nearer the STL: the reply's `route` says which. legacy_routes: true runs the routes alone.\n\
+rebuild and rebuild-mesh build the designer tree. The reply's `design` says what came of it: `complete` (within tolerance), `unfinished` (most of the part is there: finish it from its `gaps`, one at a time), `routes` (no usable tree was found, so an older pipeline of turned profiles, extrusions, sides and sections built the solid) or `not usable`. legacy_routes: true runs the routes alone.\n\
 In the SolidCraft Assistant, each plugin run asks the user first.";
 
 pub fn help() -> Value {

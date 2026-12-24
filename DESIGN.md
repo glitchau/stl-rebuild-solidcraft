@@ -281,7 +281,7 @@ Each change is kept only if the test still passes:
 
 - **The check:** exact distances both ways, the residual regions, and the area beyond tolerance.
 - **Both ways** (decisions 216 and 221): the check also classifies the STL's test points (`sample`: points standing off each side of its surface, and through its volume by winding number) against the solid with `inspect.classify_points`. It reports `both_ways`: the STL's area whose points the solid holds on the wrong side, missing and extra, and the volume.
-- **Choosing between results** (the designer tree and the routes, until T4) takes the larger of the STL's area beyond tolerance and that share, so an uncut slot counts.
+- **Choosing between results** (the designer tree and the routes, when the tree isn't usable) takes the larger of the STL's area beyond tolerance and that share, so an uncut slot counts.
 - **Gaps:** the faces no feature explains and the residual regions, each with its area, kind and place. They are listed in the reply and in the Program's `leftovers`.
 - **No automatic repair.** A gap is reported, and an agent may change the Program.
 
@@ -289,7 +289,7 @@ Each change is kept only if the test still passes:
 
 | Entry | Behaviour |
 |---|---|
-| `rebuild`, `rebuild-mesh` | The search and verification (§4). Until the search wins on the user board, the 0.8.0 routes also run when the tree isn't within tolerance, and the solid nearer the STL both ways is kept (decision 208). `choices` answers questions up front. `legacy_routes: true` runs the routes alone. |
+| `rebuild`, `rebuild-mesh` | The search and verification (§4). A usable tree is kept with its gaps (decision 160-p1.1). When there is none, the 0.8.0 routes run too, and the solid nearer the STL both ways is kept (decision 208). They also run beside an unfinished tree of at most five features, and win if they fit with no more. `choices` answers questions up front. `legacy_routes: true` runs the routes alone. |
 | `analyse` | Returns the face model, the proposals, the trees considered with their scores, the Program and the gaps. Changes nothing. |
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
 | `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply takes out the design built before and builds the chosen one, as one undo step. SolidCraft lists every entry in its Plugins menu, so there it says when there is nothing to choose. |
@@ -297,6 +297,7 @@ Each change is kept only if the test still passes:
 
 **The reply:**
 - keeps `features`, `parameters`, `verdict`, `check`, `flex_test`, `notes`, `gaps`, `program` and `route`;
+- says in `design` whether the tree is `complete`, `unfinished` (kept with its gaps) or `not usable`, or whether the `routes` built the solid;
 - says in `bodies` how many separate bodies the STL holds and how big each is, as `analyse` does too;
 - with several, has a reply like this for each of the 10 largest in `trees`, and no routes run (decision 128-p2.1);
 - adds `choices` (the question, its options, the one built, and whether a person is needed) and `alternatives` (near-ties settled by convention).
@@ -454,7 +455,7 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, 
   - sides (outline trims and side additions);
   - sections (stacked section extrudes);
   - the slab fallback.
-- **Status:** they are the fallback when the tree isn't within tolerance (decision 208, the user's direction), until the search wins on the user board. Their designer-like readings become proposals in T3. `legacy_routes: true` runs them alone.
+- **Status:** they are the fallback when no usable tree was found (decisions 208 and 160-p1.1, the user's direction), until the search wins on the user board. Their designer-like readings become proposals in T3. `legacy_routes: true` runs them alone.
 - **Rules:**
   - Don't extend them.
   - Their SolidCraft workarounds go in T1 (decision 217).
