@@ -70,6 +70,8 @@ struct Ctx<'a> {
     wanted: Vec<bool>,
     /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
     meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    /// For a cut and a prism, which points of the cut's grid lie in the prism ([`cuts_nothing`]).
+    within: std::cell::RefCell<HashMap<(usize, usize), [u64; GRID_WORDS]>>,
 }
 
 impl Ctx<'_> {
@@ -345,25 +347,82 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
         }
     }
     // Asked again for every tree tried, and the same each time.
-    !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
+    if !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p))) {
+        return true;
+    }
+    // Only what the tree's other cuts take away already: the space inside a U under its frames,
+    // once their windows are cut (decision 9-p21.5).
+    let mut within = ctx.within.borrow_mut();
+    let mut at = |k: usize, p: &crate::recognise::Prism| *within.entry((i, k)).or_insert_with(|| grid_within(cut, p));
+    let mut left = [0u64; GRID_WORDS];
+    for &k in chosen {
+        if let Shape::Prism(p) = &all[k].shape
+            && p.adds
+        {
+            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l |= m);
+        }
+    }
+    for &k in chosen {
+        if let Shape::Prism(p) = &all[k].shape
+            && !p.adds && p.taper == 0.0
+        {
+            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l &= !m);
+        }
+    }
+    left.iter().all(|w| *w == 0)
 }
 
-/// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
-/// sides and ends too: one may reach only a little way into the other.
-fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+/// Where [`grid`] puts its points across a prism, as shares of its size.
+const GRID: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
+const GRID_WORDS: usize = (GRID.len() * GRID.len() * GRID.len()).div_ceil(64);
+
+/// A grid of points over prism `a`, close to its sides and ends too, each with its place in the grid.
+fn grid(a: &crate::recognise::Prism) -> impl Iterator<Item = (usize, V3)> + '_ {
     let to = a.to.unwrap_or(a.sketch);
     let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
-        crate::profile::Seg::Line { a, b } => [*a, *b],
-        crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+        Seg::Line { a, b } => [*a, *b],
+        Seg::Arc { c, r, .. } | Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
     }).collect();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
-    const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
-    AT.iter().any(|u| {
-        AT.iter().any(|v| {
-            let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
-            a.outer.contains(q) && AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch))))
-        })
-    })
+    let n = GRID.len();
+    (0..n * n).filter_map(move |uv| {
+        let q = [lo[0] + GRID[uv / n] * (hi[0] - lo[0]), lo[1] + GRID[uv % n] * (hi[1] - lo[1])];
+        a.outer.contains(q).then_some((uv, q))
+    }).flat_map(move |(uv, q)| GRID.iter().enumerate().map(move |(w, s)| (uv * n + w, a.frame.to3(q, a.sketch + s * (to - a.sketch)))))
+}
+
+/// Which points of `a`'s grid lie in prism `b`, a bit each.
+fn grid_within(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> [u64; GRID_WORDS] {
+    let mut out = [0u64; GRID_WORDS];
+    for (k, q) in grid(a) {
+        if inside_prism(b, q) {
+            out[k / 64] |= 1 << (k % 64);
+        }
+    }
+    out
+}
+
+/// Whether the prisms `a` and `b` share some space, by a grid of points over `a`: one may reach
+/// only a little way into the other.
+fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    grid(a).any(|(_, q)| inside_prism(b, q))
+}
+
+/// Whether the solid prism `i` runs along the tree's base and goes on past it out of the space they
+/// share: a post or a frame that stands in the base's wall down to its foot, not a second body
+/// (decision 9-p21.3).
+fn rises_from(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let (Shape::Prism(p), Some(Shape::Prism(b))) = (&all[i].shape, chosen.first().map(|&k| &all[k].shape)) else { return false };
+    let plain = |x: &crate::recognise::Prism| x.adds && x.taper == 0.0 && x.draft.is_none();
+    let (Some(pt), Some(bt)) = (p.to, b.to) else { return false };
+    if !plain(p) || !plain(b) || geom::dot(p.frame.normal, b.frame.normal).abs() < crate::recognise::CAP_COS {
+        return false;
+    }
+    let same = ctx.part.same_level();
+    let ((lo, hi), (blo, bhi)) = ((p.sketch.min(pt), p.sketch.max(pt)), (b.sketch.min(bt), b.sketch.max(bt)));
+    // From one end of the base, past its other.
+    let past = (lo - blo).abs() <= same && hi > bhi + same || (hi - bhi).abs() <= same && lo < blo - same;
+    past && *ctx.meets.borrow_mut().entry((i, chosen[0])).or_insert_with(|| meets(p, b))
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
@@ -386,7 +445,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
     // 9-p2c.1).
     let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
-    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS)) || joins && branch_from.is_some() && rises_from(ctx, all, chosen, i);
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
@@ -1559,7 +1618,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), within: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
@@ -1689,6 +1748,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 let mut faces = faces;
                 faces.sort_unstable();
                 faces.dedup();
+                unexplained(&without, &mut faces);
                 let area: f64 = faces.iter().map(|&f| part.area(f)).sum();
                 tree.explained = (tree.explained - area / total).max(0.0);
                 tree.gaps.extend(regions(part, &faces));
@@ -1707,6 +1767,12 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
     (tree, off)
 }
 
+/// Keeps of `faces` those no feature of `program` explains: what a feature that stays explains too
+/// is no gap (decision 9-p21.2).
+fn unexplained(program: &Program, faces: &mut Vec<u32>) {
+    faces.retain(|f| !program.features.iter().any(|x| x.explains.iter().any(|e| e.faces.contains(f))));
+}
+
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.
 fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) -> Tree {
     build_with(part, all, body_name, chosen, &mut Typed::default())
@@ -1718,7 +1784,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), within: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
@@ -4007,6 +4073,62 @@ mod tests {
         assert!(!draws(&bar, &round(14.5, 12.0), 1e-3) && !draws(&ring, &[], 1e-3));
         // Another way round, neither has an end.
         assert!(!flat_at(&ring, [1.0, 0.0, 0.0], [13.0, 10.0, 0.0], 1e-3));
+    }
+
+    /// A box from `x` to `y` to `z`, extruded along z: added, or cut out.
+    fn block(x: [f64; 2], y: [f64; 2], z: [f64; 2], adds: bool) -> Candidate {
+        let frame = crate::recognise::Frame::along([0.0, 0.0, 1.0]);
+        let q = [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]].map(|p| frame.to2([p[0], p[1], 0.0]));
+        let outer = Loop { segs: (0..4).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % 4] }).collect() };
+        Candidate {
+            kind: if adds { Kind::Prism } else { Kind::Pocket },
+            shape: Shape::Prism(crate::recognise::Prism { frame, outer, islands: Vec::new(), sketch: z[0], to: Some(z[1]), towards: 1.0, adds, face_point: None, taper: 0.0, draft: None }),
+            faces: Vec::new(),
+            walls: Vec::new(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 1.0,
+        }
+    }
+
+    /// `f` in a tree about any part: these rules look at the candidates alone.
+    fn with_ctx(f: impl FnOnce(&Ctx)) {
+        crate::recognise::tests::seen(&crate::recognise::tests::extruded(&[[[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]], 20.0), |part| {
+            f(&Ctx { part, dirs: Vec::new(), total: 1.0, wanted: Vec::new(), meets: Default::default(), within: Default::default() });
+        });
+    }
+
+    #[test]
+    fn a_cut_of_what_the_other_cuts_took_does_nothing() {
+        let all = [
+            block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
+            block([10.0, 30.0], [-1.0, 41.0], [5.0, 21.0], false),
+            // Inside that channel and over the block; the same, and down into its floor.
+            block([12.0, 28.0], [10.0, 20.0], [5.0, 30.0], false),
+            block([12.0, 28.0], [10.0, 20.0], [3.0, 30.0], false),
+        ];
+        with_ctx(|ctx| {
+            assert!(cuts_nothing(ctx, &all, &[0, 1], 2));
+            assert!(!cuts_nothing(ctx, &all, &[0, 1], 3));
+            // Without the channel it does cut.
+            assert!(!cuts_nothing(ctx, &all, &[0], 2));
+        });
+    }
+
+    #[test]
+    fn a_post_that_rises_from_the_bases_foot_joins_it() {
+        let all = [
+            block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
+            block([-3.0, 4.0], [10.0, 20.0], [0.0, 50.0], true),
+            // From above its foot, no higher than it, and beside it.
+            block([-3.0, 4.0], [10.0, 20.0], [5.0, 50.0], true),
+            block([-3.0, 4.0], [10.0, 20.0], [0.0, 20.0], true),
+            block([50.0, 60.0], [10.0, 20.0], [0.0, 50.0], true),
+        ];
+        with_ctx(|ctx| {
+            let joins: Vec<bool> = (1..5).map(|i| rises_from(ctx, &all, &[0], i)).collect();
+            assert_eq!(joins, [true, false, false, false]);
+        });
     }
 
     /// A turned socket about Z: a tube (radii 10 and 12, height 10) on a flange (radius 14, height
