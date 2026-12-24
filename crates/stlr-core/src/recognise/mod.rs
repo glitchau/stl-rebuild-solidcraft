@@ -415,7 +415,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(channels);
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
-    out.extend(trough::troughs(part));
+    let troughs = trough::troughs(part, &out);
+    out.extend(troughs);
     out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
     out.extend(rounds);

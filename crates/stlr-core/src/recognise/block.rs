@@ -114,3 +114,34 @@ fn block(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
         confidence: 0.7,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::mesh::tests::cells;
+
+    /// A plate 40 x 30 x 10 with a slot `wide` in its front, 12 deep.
+    fn slotted(wide: f64) -> Mesh {
+        let x = [0.0, 20.0 - 0.5 * wide, 20.0 + 0.5 * wide, 40.0];
+        cells([&x, &[0.0, 12.0, 30.0], &[0.0, 10.0]], &|[i, j, _]| i != 1 || j == 1, &|p| p)
+    }
+
+    fn found(mesh: &Mesh) -> Vec<Candidate> {
+        let (_, model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        blocks(&Part::new(mesh, &model, &sharp, &blends, 0.05), [0.0, 0.0, 1.0], &[])
+    }
+
+    #[test]
+    fn a_slot_in_its_side_is_left_out_of_a_block() {
+        let all = found(&slotted(3.0));
+        assert!(!all.is_empty());
+        for c in &all {
+            let Shape::Prism(p) = &c.shape else { panic!("a prism") };
+            assert!((p.outer.area() - 1200.0).abs() < 1.0 && p.outer.segs.len() == 4, "{:?}", p.outer);
+            assert!(((p.to.unwrap() - p.sketch).abs() - 10.0).abs() < 1e-6);
+        }
+    }
+}

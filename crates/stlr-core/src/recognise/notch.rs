@@ -118,3 +118,45 @@ fn notch(part: &Part, a: u32, b: u32) -> Option<Candidate> {
         confidence: 0.9,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::mesh::tests::cells;
+
+    /// A wall 40 x 4 x 20 with a U 10 deep in its top, 4 in radius in front and `back` behind.
+    fn wall(back: f64) -> Mesh {
+        const N: usize = 24;
+        let turn = |j: usize| std::f64::consts::PI * j as f64 / N as f64;
+        // Across the notch the grid counts its columns; each is moved to its place on the U.
+        let x: Vec<f64> = (0..=N + 2).map(|i| i as f64).collect();
+        let to = |p: V3| -> V3 {
+            let r = 4.0 + (back - 4.0) * p[1] / 4.0;
+            let i = p[0] as usize;
+            let (cx, cz) = if i == 0 { (0.0, 10.0) } else if i == N + 2 { (40.0, 10.0) } else { (20.0 - r * turn(i - 1).cos(), 10.0 - r * turn(i - 1).sin()) };
+            [cx, p[1], if p[2] == 10.0 { cz } else { p[2] }]
+        };
+        cells([&x, &[0.0, 4.0], &[0.0, 10.0, 20.0]], &|[i, _, k]| !((1..=N).contains(&i) && k == 1), &to)
+    }
+
+    fn found(mesh: &Mesh) -> Vec<Candidate> {
+        let (_, model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        notches(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+    }
+
+    #[test]
+    fn a_u_wider_behind_than_in_front_is_one_tapered_cut() {
+        let mesh = wall(6.0);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let cuts = found(&mesh);
+        assert_eq!(cuts.len(), 1);
+        let Shape::Prism(p) = &cuts[0].shape else { panic!("a prism") };
+        // 2 narrower over 4 of depth, drawn where it is wide.
+        assert!((p.taper.abs() - 0.5f64.atan().to_degrees()).abs() < 0.2, "{}", p.taper);
+        assert!(p.outer.segs.iter().any(|s| matches!(s, Seg::Arc { r, .. } if (r - 6.0).abs() < 0.05)));
+        assert!(found(&wall(4.0)).is_empty(), "straight through is no flare");
+    }
+}

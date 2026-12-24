@@ -1,6 +1,6 @@
 //! Troughs (T6, decision 9-p19.2): a cavity as wide as its round bottom, a U seen from its end. Its
 //! two long walls face each other and run smoothly into a cylinder of half the distance between
-//! them. No flat floor shows the cut, and its ends are walls too, so nothing else proposes it.
+//! them. No flat floor shows the cut. Its end walls show it only where nothing else runs into them.
 
 use crate::geom;
 use crate::profile::{Loop, P2, Seg};
@@ -9,13 +9,18 @@ use crate::surface::Surface;
 use super::extrude::past;
 use super::{Candidate, Frame, Kind, Part, Prism, Shape, WALL_SIN, WallSpan};
 
-/// Every trough, each once: a cut of its U along its length.
-pub fn troughs(part: &Part) -> Vec<Candidate> {
+/// Every trough that no cut in `known` makes, each once: a cut of its U along its length.
+pub fn troughs(part: &Part, known: &[Candidate]) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
     for f in 0..part.model.faces.len() as u32 {
         let Some(c) = trough(part, f) else { continue };
-        let known = |o: &Candidate| c.walls.iter().any(|w| o.walls.iter().any(|x| x.face == w.face));
-        if !out.iter().any(known) {
+        let shared = |o: &Candidate| c.walls.iter().any(|w| o.walls.iter().any(|x| x.face == w.face));
+        let along = |o: &Candidate| match (&c.shape, &o.shape) {
+            (Shape::Prism(p), Shape::Prism(q)) => !q.adds && geom::dot(p.frame.normal, q.frame.normal).abs() >= super::CAP_COS,
+            _ => false,
+        };
+        let made = |o: &Candidate| along(o) && c.walls.iter().all(|w| o.walls.iter().any(|x| x.face == w.face));
+        if !out.iter().any(shared) && !known.iter().any(made) {
             out.push(c);
         }
     }
@@ -118,4 +123,43 @@ fn trough(part: &Part, f: u32) -> Option<Candidate> {
         short: Vec::new(),
         confidence: 0.9,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::mesh::tests::cells;
+
+    /// A block 40 x 30 x 20 with a cavity 24 x 10 in its top, round-bottomed (r 5, its axis 12 up).
+    /// With `flat` its bottom is flat at that height instead.
+    fn block(flat: bool) -> Mesh {
+        const N: usize = 24;
+        let turn = |j: usize| std::f64::consts::PI * j as f64 / N as f64;
+        let y: Vec<f64> = std::iter::once(0.0).chain((0..=N).map(|j| 15.0 - 5.0 * turn(j).cos())).chain([30.0]).collect();
+        let bottom = |y: f64| if flat { 12.0 } else { 12.0 - (25.0 - (y - 15.0) * (y - 15.0)).max(0.0).sqrt() };
+        cells([&[0.0, 8.0, 32.0, 40.0], &y, &[0.0, 12.0, 20.0]], &|[i, j, k]| !(i == 1 && (1..=N).contains(&j) && k == 1), &|p| [p[0], p[1], if p[2] == 12.0 { bottom(p[1]) } else { p[2] }])
+    }
+
+    /// The troughs read, and those left when every proposal is known.
+    fn found(mesh: &Mesh) -> (Vec<Candidate>, usize) {
+        let (_, model, cands) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Block");
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(mesh, &model, &sharp, &blends, 0.05);
+        (troughs(&part, &[]), troughs(&part, &cands).len())
+    }
+
+    #[test]
+    fn a_cavity_with_a_round_bottom_is_one_cut_along_it() {
+        let mesh = block(false);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (cuts, more) = found(&mesh);
+        // Its end walls are whole here, so they show it already.
+        assert_eq!((cuts.len(), more), (1, 0));
+        let Shape::Prism(p) = &cuts[0].shape else { unreachable!() };
+        assert!((p.sketch.abs().min(p.to.unwrap().abs()) - 8.0).abs() < 0.05 && ((p.to.unwrap() - p.sketch).abs() - 24.0).abs() < 0.1, "{} {:?}", p.sketch, p.to);
+        assert!(p.outer.segs.iter().any(|s| matches!(s, Seg::Arc { r, .. } if (r - 5.0).abs() < 0.02)));
+        assert!(found(&block(true)).0.is_empty());
+    }
 }

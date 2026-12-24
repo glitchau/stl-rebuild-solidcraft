@@ -126,3 +126,36 @@ fn outline(part: &Part, frame: &Frame, ring: &[u32], level: f64, tol: f64) -> Op
     }
     trace_loop(&runs, tol, reach(part))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::mesh::tests::cells;
+
+    /// A box 40 x 30 x 20 with a nose 6 high on its front, or without. A channel from front to back
+    /// leaves two rims for its top.
+    fn nosed(nose: bool) -> Mesh {
+        let (x, y, z) = ([0.0, 10.0, 15.0, 25.0, 30.0, 40.0], [-8.0, 0.0, 30.0], [0.0, 6.0, 12.0, 20.0]);
+        let solid = |[i, j, k]: [usize; 3]| if j == 0 { nose && (1..4).contains(&i) && k == 0 } else { !(i == 2 && k == 2) };
+        cells([&x, &y, &z], &solid, &|p| p)
+    }
+
+    fn rings(mesh: &Mesh) -> Vec<Candidate> {
+        let (_, _, cands) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Box");
+        // The box along z, over its whole height.
+        cands.into_iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if p.adds && p.frame.normal[2].abs() > 0.9 && (p.outer.area() - 1200.0).abs() < 1.0 && p.to.is_some_and(|t| ((t - p.sketch).abs() - 20.0).abs() < 1e-6))).collect()
+    }
+
+    #[test]
+    fn a_box_whose_ends_do_not_show_its_outline_is_read_from_its_walls() {
+        let mesh = nosed(true);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let found = rings(&mesh);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].walls.len(), 4);
+        // Without the nose the bottom shows the outline, and the walls propose nothing more.
+        let plain = rings(&nosed(false));
+        assert!(plain.iter().all(|c| c.confidence != found[0].confidence), "{}", plain.len());
+    }
+}
