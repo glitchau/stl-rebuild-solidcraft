@@ -446,10 +446,20 @@ impl Thread {
 /// the face model sees the plain shaft or hole a thread is cut into. A thread's surface has one
 /// radius over each height and angle, so the triangles keep their order on the cylinder.
 pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
+    let near = |t: &Thread| tol.max(0.05 * t.pitch);
+    let cones: Vec<[Option<(f64, f64, f64)>; 2]> = threads.iter().map(|t| [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| countersink(mesh, t, at, way, tol))).collect();
+    // The chamfer's inner edge, which no vertex marks where the groove runs through it.
+    let mut split: Option<Mesh> = None;
+    for (t, ends) in threads.iter().zip(&cones) {
+        for ((at, rim, slope), way) in ends.iter().zip([1.0, -1.0]).filter_map(|(c, way)| c.map(|c| (c, way))) {
+            let level = at + way * (rim - 0.5 * t.plain()) / slope;
+            split = Some(split_at(split.as_ref().unwrap_or(mesh), t, level, near(t), 0.2 * tol));
+        }
+    }
+    let mesh = split.as_ref().unwrap_or(mesh);
     let mut vertices = mesh.vertices.clone();
-    for t in threads {
-        let near = tol.max(0.05 * t.pitch);
-        let cones = [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| countersink(mesh, t, at, way, tol));
+    for (t, cones) in threads.iter().zip(&cones) {
+        let near = near(t);
         for v in &mut vertices {
             let (z, r) = t.polar(*v);
             if r > 1e-9 && z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near {
@@ -460,6 +470,52 @@ pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
         }
     }
     mesh.moved(vertices)
+}
+
+/// The mesh with the thread's triangles that cross `level` along its axis cut there. A vertex
+/// within `eps` of it is on it.
+fn split_at(mesh: &Mesh, t: &Thread, level: f64, near: f64, eps: f64) -> Mesh {
+    let mut soup = crate::stl::Soup::default();
+    let side = |p: V3| {
+        let h = t.polar(p).0 - level;
+        if h.abs() <= eps { 0.0 } else { h }
+    };
+    let ours = |p: V3| {
+        let (z, r) = t.polar(p);
+        z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near
+    };
+    for k in 0..mesh.triangles.len() {
+        let Some(c) = mesh.corners(k) else { continue };
+        // A corner on the level is put exactly there, so nothing leans across the edge.
+        let c = c.map(|p| if side(p) == 0.0 && ours(p) { geom::add(p, geom::scale(t.dir, level - t.polar(p).0)) } else { p });
+        // Each edge crossing the level, cut at the same point from both its triangles.
+        let mut ring: Vec<(V3, f64)> = Vec::new();
+        for i in 0..3 {
+            let (a, b) = (c[i], c[(i + 1) % 3]);
+            let (ha, hb) = (side(a), side(b));
+            ring.push((a, ha));
+            if ha * hb < 0.0 && ours(a) && ours(b) {
+                let (p, q, hp, hq) = if a < b { (a, b, ha, hb) } else { (b, a, hb, ha) };
+                ring.push((geom::add(p, geom::scale(geom::sub(q, p), hp / (hp - hq))), 0.0));
+            }
+        }
+        if ring.len() == 3 {
+            soup.triangles.push(c);
+        } else if let [Some(i), Some(j)] = {
+            let mut on = ring.iter().enumerate().filter(|(_, r)| r.1 == 0.0).map(|(i, _)| i);
+            [on.next(), on.next()]
+        } {
+            // The part on each side of the cut, as a fan.
+            for piece in [ring[i..=j].to_vec(), ring[j..].iter().chain(&ring[..=i]).copied().collect::<Vec<_>>()] {
+                (1..piece.len().saturating_sub(1)).for_each(|m| soup.triangles.push([piece[0].0, piece[m].0, piece[m + 1].0]));
+            }
+        } else {
+            // Cut on one edge only (the thread's rim): from the cut to the corner across.
+            let i = ring.iter().position(|r| r.1 == 0.0).unwrap_or(0);
+            (1..ring.len() - 1).for_each(|m| soup.triangles.push([ring[i].0, ring[(i + m) % ring.len()].0, ring[(i + m + 1) % ring.len()].0]));
+        }
+    }
+    Mesh::weld(&soup, 1e-9)
 }
 
 /// The chamfer a hole with a groove of its own opens with at height `at`, `way` into the hole: that

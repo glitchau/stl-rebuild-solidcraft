@@ -1738,10 +1738,20 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
         let mut pending = rest;
+        // A tower's storey goes after the cuts it stands between, or they would cut it too
+        // (decision 9-p20.4).
+        let between = |i: usize, j: usize| {
+            all[i].kind == Kind::Boss && all[i].faces.is_empty() && matches!(all[j].kind, Kind::Pocket | Kind::Step | Kind::Through) && all[i].walls.iter().any(|w| part.sharp.neighbours(w.face).iter().any(|&(g, k)| k == EdgeKind::Concave && all[j].walls.iter().any(|x| x.face == g)))
+        };
+        // And after the storey it stands on, which has no cap to need.
+        let above = |i: usize, j: usize| all[i].kind == Kind::Boss && all[i].faces.is_empty() && all[j].kind == Kind::Boss && all[j].walls.iter().any(|w| all[i].needs.contains(&w.face));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
+                if pending.iter().any(|&j| j != i && (between(i, j) || above(i, j))) {
+                    return false;
+                }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))
                     || !pending.iter().any(|&j| j != i && all[i].needs.iter().any(|&f| all[j].faces.contains(&f)))
             });
@@ -3166,7 +3176,7 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
 /// those SolidCraft refused (decision 7-p3a.1).
 pub struct Reading {
     /// The mesh the tree is read from: the STL's, its threads and knurl pressed to plain cylinders.
-    mesh: crate::mesh::Mesh,
+    pub mesh: crate::mesh::Mesh,
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
     tol: f64,
