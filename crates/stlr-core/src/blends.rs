@@ -684,10 +684,10 @@ mod tests {
     #[test]
     fn an_edge_is_judged_by_its_length_not_its_points() {
         let edge = [[0.0, 0.0], [0.0, 0.0], [0.01, 0.0], [0.04, 0.01], [0.09, 0.02]];
-        assert!(mostly_one_point(&edge, &[10.0, 10.0, 0.1, 0.1, 0.1]));
-        assert!(!mostly_one_point(&edge, &[1.0; 5]));
-        assert!(!mostly_one_point(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]], &[1.0; 4]));
-        assert!(!mostly_one_point(&[], &[]));
+        assert!(mostly_one_point(&edge, &[10.0, 10.0, 0.1, 0.1, 0.1], 1e-3));
+        assert!(!mostly_one_point(&edge, &[1.0; 5], 1e-3));
+        assert!(!mostly_one_point(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]], &[1.0; 4], 1e-3));
+        assert!(!mostly_one_point(&[], &[], 1e-3));
     }
 
     /// A flat chamfer's edge stays at one distance from the sharp edge; a turned cut's does not.
