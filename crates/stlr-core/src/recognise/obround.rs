@@ -72,12 +72,14 @@ fn slot(part: &Part, (a, pa, na): (u32, V3, V3), b: u32, gap: f64, hollow: &[(u3
     }
     // A flat that runs into a round where it is furthest out is the slot's too, where the slot goes
     // on past what else made it (a recess as wide as two slots).
-    let beside: Vec<u32> = ends.iter().flat_map(|(c, fs)| fs.iter().flat_map(|&f| part.sharp.neighbours(f)).map(move |(g, _)| (*c, g))).filter(|(c, g)| {
+    let mut beside: Vec<u32> = ends.iter().flat_map(|(c, fs)| fs.iter().flat_map(|&f| part.sharp.neighbours(f)).map(move |(g, _)| (*c, g))).filter(|(c, g)| {
         !walls.contains(g) && part.sharp.kept(*g) && part.is_wall(*g, e) && matches!(part.surface(*g), Some(Surface::Plane { point, .. }) if {
             let n = part.outward[*g as usize];
             (geom::dot(geom::sub(*point, frame.to3(*c, frame.level(*point))), n).abs() - r).abs() <= part.tol
         })
     }).map(|x| x.1).collect();
+    beside.sort_unstable();
+    beside.dedup();
     let l = (c1[0] - c0[0]).hypot(c1[1] - c0[1]);
     let t = [(c1[0] - c0[0]) / l, (c1[1] - c0[1]) / l];
     let m = [-t[1], t[0]];
