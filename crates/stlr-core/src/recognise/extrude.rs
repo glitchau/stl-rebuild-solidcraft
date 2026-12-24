@@ -1111,11 +1111,13 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
         if y1 - y0 <= tol || (mouth - h) * s <= tol {
             return None;
         }
-        let q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        // On a world plane the sketch has that plane's axes, whichever way the channel runs.
+        let on = Frame::along(d);
+        let q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|q| on.to2(frame.to3(q, 0.0)));
         let outer = Loop { segs: (0..4).map(|i| Seg::Line { a: q[i], b: q[(i + 1) % 4] }).collect() };
         Some(Candidate {
             kind: Kind::Step,
-            shape: Shape::Prism(Prism { frame, outer, islands: Vec::new(), sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: None, taper: 0.0, draft: None }),
+            shape: Shape::Prism(Prism { frame: on, outer, islands: Vec::new(), sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: None, taper: 0.0, draft: None }),
             faces: vec![f],
             walls: [a.other, b.other].map(|w| WallSpan { face: w, dir: d, lo: h.min(mouth), hi: h.max(mouth) }).to_vec(),
             needs: Vec::new(),
@@ -1167,6 +1169,36 @@ mod walled_tests {
             let Shape::Prism(p) = &c.shape else { panic!("a prism") };
             let (a, b) = (p.sketch.min(p.to.unwrap()), p.sketch.max(p.to.unwrap()));
             assert!((a - 5.0).abs() < 1e-6 && (b - 12.0).abs() < 1e-6, "{a} to {b}");
+        }
+    }
+
+    #[test]
+    fn a_channel_is_cut_where_it_is_whichever_way_it_runs() {
+        // Blocks with a channel 10 wide in one side, off the middle, along each axis in turn.
+        let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
+        for turn in 0..3 {
+            for flip in [false, true] {
+                let place = |p: V3| {
+                    let p = if flip { [p[0], -p[2], p[1]] } else { p };
+                    [p[(3 - turn) % 3], p[(4 - turn) % 3], p[(5 - turn) % 3]]
+                };
+                let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 4.0, 14.0, 30.0], &[0.0, 12.0, 20.0]], &solid, &place);
+                assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+                let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+                let blends = crate::blends::blends(&mesh, &model);
+                let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+                let cuts = channels(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+                assert!(!cuts.is_empty());
+                for c in &cuts {
+                    let Shape::Prism(p) = &c.shape else { panic!("a prism") };
+                    let world = Frame::along(p.frame.normal);
+                    let level = 0.5 * (p.sketch + p.to.unwrap());
+                    // On the world plane's own axes, the cut holds the channel's middle and not its mirror's.
+                    let (at, other) = (place([20.0, 9.0, 16.0]), place([20.0, 21.0, 16.0]));
+                    assert!(p.outer.contains(world.to2(at)) && !p.outer.contains(world.to2(other)), "turn {turn} {flip}: {:?}", p.outer);
+                    assert!((world.level(at) - level).abs() < 6.0);
+                }
+            }
         }
     }
 
