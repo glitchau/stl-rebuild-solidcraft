@@ -1020,6 +1020,10 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
                 return false;
             }
+            // A lone triangle with all its corners on a curved face is that face's (decision 129-p14.1).
+            if let ([t], false) = (tris.as_slice(), matches!(s, Surface::Plane { .. })) {
+                return ctx.on(&s, *t);
+            }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
             tris.iter().all(|&t| ctx.depth(&s, t) <= own + ctx.eps)
         }) else {
