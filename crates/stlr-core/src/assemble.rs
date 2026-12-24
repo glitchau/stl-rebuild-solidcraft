@@ -409,9 +409,9 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
         _ => false,
     };
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
-    // 9-p2c.1).
-    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
-    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS) || crosses(ctx, all, chosen, i));
+    // 9-p2c.1), and so does a solid prism that runs into the tree's.
+    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && branch_from.is_some() && crosses(ctx, all, chosen, i);
+    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
