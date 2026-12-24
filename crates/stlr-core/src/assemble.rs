@@ -1595,7 +1595,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             continue;
         }
         let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
-        let off = crate::evaluate::score_with(&tree.program, pts, *volume, part.tol, &mut prefixes).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let off = crate::evaluate::off(&tree.program, pts, *volume, part.tol, &mut prefixes);
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }

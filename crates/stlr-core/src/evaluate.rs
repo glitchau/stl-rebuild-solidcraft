@@ -478,7 +478,7 @@ impl Tester {
     /// How far from `edge` (a sharp edge of the body so far) a round of radius `r` reaches: its
     /// faces meet the round r / tan(a / 2) from the edge, where a is the corner's angle, in the
     /// material or out of it, read on a small circle round the edge's middle. Ten percent is added,
-    /// and the reach is at least r (a corner the reading can't place: 4r).
+    /// and the reach is at least r (a corner the reading can't place: 4r; no corner there: 0).
     fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
         let k = edge.len() / 2;
         let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
@@ -501,6 +501,11 @@ impl Tester {
         }
         if known < 36 {
             return 4.0 * r;
+        }
+        // No corner there at all, only air or only material: there is nothing to round (decision
+        // 9-p18.2).
+        if inside == 0 || inside == known {
+            return 0.0;
         }
         let phi = 360.0 * inside as f64 / known as f64;
         let alpha = phi.min(360.0 - phi).clamp(20.0, 180.0);
@@ -958,6 +963,19 @@ pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume
         .collect();
     let unknown = held.iter().filter(|h| h.is_none()).count() as f64 / points.len().max(1) as f64;
     Ok((sample::compare(points, &held, stl_volume), unknown))
+}
+
+/// Past this share of the points unknown, the rest say too little about a tree.
+const BLIND: f64 = 0.5;
+
+/// How far `program` is off the STL, for ranking trees: the larger of its surface and volume
+/// shares ([`score_with`]). A tree the tester can't make, or can't see (more than half of the
+/// points unknown), is as far off as any: it is never kept for what is hidden (decision 9-p18.2).
+pub fn off(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64, prefixes: &mut Prefixes) -> f64 {
+    match score_with(program, points, stl_volume, tolerance, prefixes) {
+        Ok((c, unknown)) if unknown <= BLIND => c.surface_share.max(c.volume_share),
+        _ => f64::INFINITY,
+    }
 }
 
 /// What `program`'s solid should be at each of `points`, and the place of the feature that last
@@ -1454,6 +1472,28 @@ mod tests {
             assert_eq!(t.classify(q), Tri::In, "boss at {q:?}");
         }
         assert_eq!(t.classify([10.6, 10.6, 5.0]), Tri::Out, "between bosses");
+    }
+
+    #[test]
+    fn a_round_hides_only_what_it_can_reach() {
+        // A corner's upright edge of the plate, and a line out in the air beside it.
+        let p = plate();
+        let (corner, air) = ([[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]], [[60.0, 0.0, 0.0], [60.0, 0.0, 5.0]]);
+        let rounded = |edge: [V3; 2], r: f64| {
+            let mut q = p.clone();
+            q.features.push(feat("Round", Op::Fillet(crate::program::Fillet::new(vec![EdgeRef::SharpEdge(edge)], r.into()))));
+            q
+        };
+        let at = |q: &Program, x: V3| Tester::new(q, 0.01).unwrap().classify(x);
+        assert_eq!(at(&rounded(corner, 4.0), [19.0, 9.0, 2.0]), Tri::Unknown, "in the round's reach");
+        assert_eq!(at(&rounded(corner, 4.0), [-10.0, 0.0, 2.0]), Tri::In, "past it");
+        // It used to reach 6.2 times its radius from the line, over the whole plate.
+        assert_eq!(at(&rounded(air, 15.0), [0.0, 0.0, 2.0]), Tri::In, "no corner to round");
+        // A tree whose round hides most of the part is not ranked by the few points left.
+        let point = |x: f64, y: f64| crate::sample::Point { p: [x, y, 2.0], inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
+        let pts: Vec<_> = (0..20).flat_map(|i| (0..10).map(move |j| point(f64::from(i) * 1.7 - 16.0, f64::from(j) * 1.9 - 9.0))).collect();
+        let off = |q: &Program| super::off(q, &pts, 1000.0, 0.02, &mut Prefixes::default());
+        assert!(off(&rounded(corner, 4.0)).is_finite() && off(&rounded(corner, 45.0)).is_infinite());
     }
 
     #[test]
