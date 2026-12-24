@@ -1,6 +1,6 @@
 # SolidCraft: what a command plugin can and can't do
 
-Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on **SolidCraft 0.70.0** (2026-12-24) where a line says so. The rest was last checked on 0.58.1. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
+Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on **SolidCraft 0.71.0** (2026-12-25) where a line says so. The rest was last checked on 0.58.1. They were learned under the retired slice-based design (decisions 1–168, tag `legacy-slice-design`) and still hold. Check them again on each new release.
 
 ## The plugin runtime
 
@@ -56,26 +56,26 @@ No new workaround is added.
 
 ## Commands that fail
 
-- **A command SolidCraft refuses returns its error to the plugin, and the run carries on** (since #25682 was fixed; checked on 0.70.0 with a fillet too large, wrong parameters, a body that isn't there, an extrude of an open sketch, a mesh too fine and 13 variants). Before, it ended the whole run.
+- **A command SolidCraft refuses returns its error to the plugin, and the run carries on** (since #25682 was fixed; checked on 0.71.0 with a fillet too large, wrong parameters, a body that isn't there, an extrude of an open sketch, a mesh too fine and 13 variants). Before, it ended the whole run.
   - The plugin still works as if it did: what can fail goes through a trial, and placements are checked before they are sent.
-- **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.70.0).
-- **`timeline.add` refuses a number for an extrude's `extent.distance`** (0.69.1). Send it as text (`builder::extent_text`).
-- **A fillet setback's `vertex` stays at its coordinates.** A size that moves the corner by more than about 5% of the body fails the fillet (SolidCraft #37630, 0.70.0).
+- **A failing feature must not stay.** `timeline.add` keeps a feature that fails and returns its `error`. Delete it, or the run is refused when it commits (0.71.0).
+- **`timeline.add` refuses a number for an extrude's `extent.distance`** (0.71.0). Send it as text (`builder::extent_text`).
+- **A fillet setback's `vertex` stays at its coordinates.** A size that moves the corner by more than about 5% of the body fails the fillet (SolidCraft #37630, 0.71.0).
 - **A chamfer that just reaches patterned pieces is refused** ("the largest distance that fits" is a thousandth less), though it is made beside one such piece (SolidCraft #37905, 0.70.0).
-- **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing 1 to 16 parameters (0.69.1). It is the flex test.
+- **`inspect.parameter_variants`** rebuilds copies of the design and reports failures without ending the run: up to 12 variant sets, each changing 1 to 16 parameters (0.71.0). It is the flex test.
   - It rebuilds only what a change reaches. A size set to the value it has gives no warnings at all.
   - `ok` is true when a feature only warns, such as a cut that no longer reaches the part.
-- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. The spikes are in `tools/probe/spikes/`; rerun them on each release. On 0.69.1 and 0.70.0 their 0.01 mm and 2 mm fillets beside a 5 µm face build, so those files no longer show a failure.
+- **Fillet `fit: "reduce"`** shrinks a radius that doesn't fit instead of failing, and `timeline.inspect`'s `warning` says by how much. The spikes are in `tools/probe/spikes/`; rerun them on each release. On 0.69.1 to 0.71.0 their 0.01 mm and 2 mm fillets beside a 5 µm face build, so those files no longer show a failure.
 
 ## Checkpoints
 
 - `edit.checkpoint` and `edit.restore_checkpoint` go back exactly.
 - Restoring one uses it up, and every checkpoint made after it too.
-- SolidCraft keeps only the last 16 (0.70.0), so forget unused ones (`"forget": true`), or a caller's own may be dropped.
+- SolidCraft keeps only the last 16 (0.71.0), so forget unused ones (`"forget": true`), or a caller's own may be dropped.
 
 ## Meshes
 
-- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and the error gives the count it would take (0.70.0; #22706).
+- **`model.mesh` gives at most 16,384 triangles and 8,192 vertices.** Asking for more is refused, and the error gives the count it would take (0.71.0; #22706).
   - The count jumps by about 3 times between nearby chords (#25864).
   - The check therefore refines its mesh in steps of at most 15% while the last reply is under 2/7 of the cap.
   - "Rebuild open STL" can read a mesh body of at most 16,384 triangles.
@@ -107,9 +107,9 @@ No new workaround is added.
 - **Near-coincident geometry is refused.** Faces whose corners nearly match but don't (microns or less apart) make booleans fail with `certified_vertex_gaps`.
   - #22139 was partly fixed in 0.57.0 (PR #26521): a single displaced corner builds, but 3 of 30 cases with every corner slightly off still fail.
   - Features that meet must share exact numbers.
-- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Cuts are drawn as read all the same (decision 221). A plain pocket open at a side builds right on 0.70.0.
+- **A cut whose side lies exactly on a face of the body** can leave a sheet of no thickness (#2963). Cuts are drawn as read all the same (decision 221). A plain pocket open at a side builds right on 0.71.0.
 - **A section plane that grazes a surface is refused.** Skip planes within half the tolerance of the part's extent.
-- **`solid.hole` moves a start point that isn't on a face** to the first face along the axis, and says so in `note` (0.70.0; 0.56.0 refused it). The plugin moves the point itself, with a `view.pick` ray along the drill direction.
+- **`solid.hole` refuses a start point that isn't on a face** (0.70.0 and 0.71.0, with the point above the face or inside the body). The plugin moves the point itself, with a `view.pick` ray along the drill direction.
 - **`inspect.classify_points`** says inside, outside or on for each point against a body's exact faces.
 
 ## Used from M1a (checked on 0.58.1)
