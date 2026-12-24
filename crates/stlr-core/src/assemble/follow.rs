@@ -409,8 +409,9 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
 
 /// A sketch plane beside a wall follows the wall (decision 131-p3.1), and what starts on such a plane
 /// goes with it:
-/// - a world plane along a turned wall's axis is as far from it as the wall's own size says, the rest
-///   a number: a keyway starts at `base_diameter / 2`;
+/// - a plane along a turned wall's axis is as far from it as the wall's own size says, the rest a
+///   number: a keyway starts at `base_diameter / 2`. One that is no world plane is moved along its
+///   normal ([`program::Plane::Moved`]);
 /// - a world plane at the far side of the first body's sketch is at that side's length, whose other
 ///   end is on the origin;
 /// - a plane at the end of a feature moved so is at that end, and a hole in the end of any feature
@@ -427,15 +428,22 @@ pub(super) fn planes_follow(program: &mut Program) {
         match &mut rest[0].op {
             Op::Extrude { sketch, extent, operation } => {
                 let mut moved = false;
-                if let (program::Plane::World { world, offset: Size::Number(v) }, Some((lo, hi))) = (sketch.plane.clone(), span(&sketch.loops))
+                if let (Some((n, v)), Some((lo, hi))) = (placed(&sketch.plane), span(&sketch.loops))
                     && v.abs() > SAME
                 {
-                    let n = world.axes().0;
-                    let by = beside(sketch, extent, *operation, &walls, &value)
-                        .or_else(|| before.first().and_then(|f| far_side(f, n, v, &value)))
-                        .or_else(|| ends.iter().rev().find(|e| e.moved && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
+                    let mut by = beside(sketch, extent, *operation, &walls, &value);
+                    if matches!(sketch.plane, program::Plane::World { .. }) {
+                        by = by.or_else(|| before.first().and_then(|f| far_side(f, n, v, &value)))
+                            .or_else(|| ends.iter().rev().find(|e| e.moved && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
+                    }
                     if let Some(by) = by {
-                        sketch.plane = program::Plane::World { world, offset: Size::Expr(by) };
+                        let offset = Size::Expr(by);
+                        sketch.plane = match sketch.plane {
+                            program::Plane::World { world, .. } => program::Plane::World { world, offset },
+                            program::Plane::Frame { origin, x_dir, y_dir } | program::Plane::Moved { origin, x_dir, y_dir, .. } => {
+                                program::Plane::Moved { origin: geom::sub(origin, geom::scale(n, v)).map(|c| tidy(c) + 0.0), x_dir, y_dir, offset }
+                            }
+                        };
                         moved = true;
                     }
                 }
@@ -481,6 +489,18 @@ impl End {
 
     fn holds(&self, plane: &program::Plane, q: [f64; 2]) -> bool {
         world_of(plane, q).is_some_and(|p| self.over(p))
+    }
+}
+
+/// A plane's normal, and how far along it the plane is.
+fn placed(plane: &program::Plane) -> Option<(V3, f64)> {
+    match plane {
+        program::Plane::World { world, offset: Size::Number(v) } => Some((world.axes().0, *v)),
+        program::Plane::Frame { origin, x_dir, y_dir } => {
+            let n = geom::cross(*x_dir, *y_dir);
+            Some((n, geom::dot(*origin, n)))
+        }
+        _ => None,
     }
 }
 
@@ -583,18 +603,17 @@ fn round_sides(f: &Feature, parameters: &[Parameter], value: &dyn Fn(&str) -> Op
         .collect()
 }
 
-/// How far out a world plane is, by the size of the turned wall it stands beside: the nearest one of
+/// How far out a sketch's plane is, by the size of the turned wall it stands beside: the nearest one of
 /// a size that it is on, that its extrude goes through, or (a join) that it starts a little inside.
 fn beside(sketch: &program::Sketch, extent: &program::Extent, operation: Operation, walls: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f64>) -> Option<String> {
-    let program::Plane::World { world, offset: Size::Number(v) } = &sketch.plane else { return None };
+    let (n, v) = placed(&sketch.plane)?;
     // A length that already runs to a wall is measured from the plane as it stands.
     if matches!(&extent.distance, Some(Size::Expr(e)) if program::words(e).len() > 1) || extent.distance2.is_some() {
         return None;
     }
-    let (n, x, y) = world.axes();
     let (lo, hi) = span(&sketch.loops)?;
     let (a, b) = reach(extent, value)?;
-    let corners = [[lo[0], lo[1]], [hi[0], lo[1]], [lo[0], hi[1]], [hi[0], hi[1]]].map(|q| geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+    let corners: Vec<V3> = [[lo[0], lo[1]], [hi[0], lo[1]], [lo[0], hi[1]], [hi[0], hi[1]]].iter().filter_map(|q| world_of(&sketch.plane, *q)).collect();
     let along = |d: V3, from: V3| corners.iter().map(|p| geom::dot(geom::sub(*p, from), d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
     let near = |w: &&Wall| {
         let Some(ends) = w.ends.filter(|_| named(w) && geom::dot(w.dir, n).abs() <= 1e-6) else { return false };
@@ -957,7 +976,8 @@ mod tests {
         let offset = |plane: &program::Plane| match plane {
             program::Plane::World { offset: Size::Expr(e), .. } => e.clone(),
             program::Plane::World { offset: Size::Number(v), .. } => text(*v),
-            program::Plane::Frame { .. } => "free".to_string(),
+            program::Plane::Moved { origin, offset: Size::Expr(e), .. } => format!("{e} from {origin:?}"),
+            program::Plane::Moved { .. } | program::Plane::Frame { .. } => "free".to_string(),
         };
         let of = |f: &Feature| match &f.op {
             Op::Extrude { sketch, .. } => offset(&sketch.plane),
@@ -979,6 +999,15 @@ mod tests {
         let pad = |operation: &str| planes(on_tube("", &block("Boss 1", operation, ("YZ", 26.5), ([20.0, -4.0], [30.0, 4.0]), r#"{"distance": 0.5, "direction": "positive"}"#)));
         assert_eq!(pad("join"), ["d / 2 - wall - 1"]);
         assert_eq!(pad("cut"), ["26.5"]);
+        // A slanting one, its normal (0.6, 0, -0.8), and one that leans along the tube.
+        let slanting = |plane: &str| {
+            let cut = block("Cut 1", "cut", ("YZ", 30.5), ([-4.0, 20.0], [4.0, 30.0]), deep);
+            let cut = cut.replace(r#"{"world": "YZ", "offset": 30.5}"#, plane);
+            assert!(cut.contains(plane));
+            planes(on_tube("", &cut))
+        };
+        assert_eq!(slanting(r#"{"origin": [18.3, 0, -24.4], "x_dir": [-0.8, 0, -0.6], "y_dir": [0, 1, 0]}"#), ["d / 2 + 0.5 from [0.0, 0.0, 0.0]"]);
+        assert_eq!(slanting(r#"{"origin": [18.3, 24.4, 0], "x_dir": [0, 0, 1], "y_dir": [0.8, -0.6, 0]}"#), ["free"]);
         // Past the tube's end, or nearer the axis than the wall.
         assert_eq!(window(30.0, 60.0, deep), ["30"]);
         assert_eq!(window(12.0, 20.0, deep), ["12"]);

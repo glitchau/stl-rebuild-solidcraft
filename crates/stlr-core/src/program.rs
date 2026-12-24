@@ -366,7 +366,20 @@ impl Sketch {
 pub enum Plane {
     /// A world plane, moved along its normal, with SolidCraft's frame for it ([`WorldPlane::axes`]).
     World { world: WorldPlane, offset: Size },
+    /// Any other plane, `offset` along its normal from `origin`, to follow a size (decision
+    /// 131-p3b.1). Read before [`Plane::Frame`], which is the same without the offset.
+    Moved { origin: P3, x_dir: P3, y_dir: P3, offset: Size },
     Frame { origin: P3, x_dir: P3, y_dir: P3 },
+}
+
+impl Plane {
+    /// The size that moves the plane along its normal.
+    pub fn offset(&self) -> Option<&Size> {
+        match self {
+            Plane::World { offset, .. } | Plane::Moved { offset, .. } => Some(offset),
+            Plane::Frame { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -670,7 +683,7 @@ impl Feature {
         let mut out: Vec<&mut Size> = Vec::new();
         fn plane(p: &mut Plane) -> Option<&mut Size> {
             match p {
-                Plane::World { offset, .. } => Some(offset),
+                Plane::World { offset, .. } | Plane::Moved { offset, .. } => Some(offset),
                 Plane::Frame { .. } => None,
             }
         }
@@ -874,9 +887,7 @@ impl Program {
                     if h.counterbore.is_some() && h.countersink.is_some() {
                         bad.push(format!("{at}: a hole has a counterbore or a countersink, not both"));
                     }
-                    if let Some(Plane::World { offset, .. }) = &h.plane {
-                        sizes.push(offset);
-                    }
+                    sizes.extend(h.plane.as_ref().and_then(Plane::offset));
                     if let Some(pattern) = &h.pattern {
                         pattern.check(&at, &mut bad, &mut sizes);
                     }
@@ -915,9 +926,7 @@ impl Program {
                             bad.push(format!("{at}: it mirrors {of:?}, which is not an earlier feature"));
                         }
                     }
-                    if let Plane::World { offset, .. } = &m.plane {
-                        sizes.push(offset);
-                    }
+                    sizes.extend(m.plane.offset());
                 }
                 Op::Shell(sh) => {
                     sizes.push(&sh.thickness);
@@ -935,9 +944,7 @@ impl Program {
                 }
                 Op::Sweep(sw) => {
                     check_sketch(&sw.sketch, &names, &at, &mut bad, &mut sizes);
-                    if let Plane::World { offset, .. } = &sw.path.plane {
-                        sizes.push(offset);
-                    }
+                    sizes.extend(sw.path.plane.offset());
                     check_path(&sw.path.curves, &at, &mut bad);
                     if sw.sketch.section || !sw.sketch.curves.is_empty() || !sw.sketch.regions.is_empty() {
                         bad.push(format!("{at}: a sweep's profile is its loops, every region of them"));
@@ -1072,10 +1079,8 @@ fn check_path(curves: &[Curve], at: &str, bad: &mut Vec<String>) {
 }
 
 fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<String>, sizes: &mut Vec<&'a Size>) {
-    if let Plane::World { offset, .. } = &s.plane {
-        sizes.push(offset);
-    }
-    if let Plane::Frame { x_dir, y_dir, .. } = &s.plane {
+    sizes.extend(s.plane.offset());
+    if let Plane::Frame { x_dir, y_dir, .. } | Plane::Moved { x_dir, y_dir, .. } = &s.plane {
         let dot = x_dir[0] * y_dir[0] + x_dir[1] * y_dir[1] + x_dir[2] * y_dir[2];
         if (norm(*x_dir) - 1.0).abs() > 1e-6 || (norm(*y_dir) - 1.0).abs() > 1e-6 || dot.abs() > 1e-6 {
             bad.push(format!("{at}: the sketch plane's x_dir and y_dir are not unit and square"));

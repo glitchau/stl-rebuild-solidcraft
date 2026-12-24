@@ -3355,16 +3355,25 @@ fn world_of(plane: &program::Plane, q: profile::P2) -> Option<V3> {
             let (n, x, y) = world.axes();
             Some(geom::add(geom::scale(n, *o), geom::add(geom::scale(x, q[0]), geom::scale(y, q[1]))))
         }
-        program::Plane::World { .. } => None,
+        program::Plane::Moved { origin, x_dir, y_dir, offset: Size::Number(o) } => {
+            let from = geom::add(*origin, geom::scale(geom::cross(*x_dir, *y_dir), *o));
+            world_of(&program::Plane::Frame { origin: from, x_dir: *x_dir, y_dir: *y_dir }, q)
+        }
+        program::Plane::World { .. } | program::Plane::Moved { .. } => None,
         program::Plane::Frame { origin, x_dir, y_dir } => Some(geom::add(*origin, geom::add(geom::scale(*x_dir, q[0]), geom::scale(*y_dir, q[1])))),
     }
 }
 
 /// `plane` with its offset as a number: a parameter's by its value.
 fn numbered(parameters: &[Parameter], plane: &program::Plane) -> program::Plane {
-    let program::Plane::World { world, offset: Size::Expr(e) } = plane else { return plane.clone() };
-    let values: HashMap<&str, f64> = parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
-    crate::evaluate::expression(e, &values).map_or_else(|_| plane.clone(), |v| program::Plane::World { world: *world, offset: Size::Number(v) })
+    let mut out = plane.clone();
+    if let program::Plane::World { offset, .. } | program::Plane::Moved { offset, .. } = &mut out
+        && let Size::Expr(e) = offset
+        && let Ok(v) = crate::evaluate::expression(e, &parameters.iter().map(|p| (p.name.as_str(), p.value)).collect())
+    {
+        *offset = Size::Number(v);
+    }
+    out
 }
 
 /// A revolve's sizes a later cut is drawn from are no parameters (decision 9-p4c.1): a radius one
@@ -3611,7 +3620,7 @@ mod tests {
             let [Feature { op: Op::Extrude { sketch, .. }, .. }] = t.program.features.as_slice() else { panic!("{:?}", t.program.features) };
             let n = match &sketch.plane {
                 Plane::World { world, .. } => world.axes().0,
-                Plane::Frame { x_dir, y_dir, .. } => geom::cross(*x_dir, *y_dir),
+                Plane::Frame { x_dir, y_dir, .. } | Plane::Moved { x_dir, y_dir, .. } => geom::cross(*x_dir, *y_dir),
             };
             assert!(n[2].abs() > 1.0 - 1e-9, "listed from triangle {first}: drawn square to {n:?}");
         }

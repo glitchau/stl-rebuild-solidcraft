@@ -294,6 +294,10 @@ impl Tester {
                 let y = geom::unit(*y_dir).ok_or("a sketch's y direction is zero")?;
                 Frame { o: *origin, x, y, n: geom::cross(x, y) }
             }
+            Plane::Moved { origin, x_dir, y_dir, offset } => {
+                let f = Self::frame(&Plane::Frame { origin: *origin, x_dir: *x_dir, y_dir: *y_dir }, size)?;
+                Frame { o: geom::add(f.o, geom::scale(f.n, size(offset)?)), ..f }
+            }
         })
     }
 

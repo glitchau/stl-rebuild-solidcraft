@@ -875,18 +875,40 @@ fn frame(params: &Params, sizes: &Sizes, plane: &Plane) -> Result<(V3, V3, V3), 
             Ok((geom::scale(n, off), x, y))
         }
         Plane::Frame { origin, x_dir, y_dir } => Ok((*origin, *x_dir, *y_dir)),
+        Plane::Moved { origin, x_dir, y_dir, offset } => {
+            let off = sizes.value(params, offset).ok_or("a plane's offset has no value")?;
+            Ok((geom::add(*origin, geom::scale(geom::cross(*x_dir, *y_dir), off)), *x_dir, *y_dir))
+        }
     }
 }
 
-/// `value` ([`plane_value`]) with a world plane's offset as its expression, when it is one, so the
-/// sketch follows the parameter (decision 9-p2b.1).
+/// `value` ([`plane_value`]) with the plane's offset as its expression, when it is one, so the
+/// sketch follows the parameter (decisions 9-p2b.1 and 131-p3b.1).
 fn following(params: &mut Params, sizes: &mut Sizes, plane: &Plane, mut value: Value) -> Result<Value, String> {
     if let Plane::World { world, offset: offset @ Size::Expr(_) } = plane {
         let (n, x, y) = world.axes();
         let e = sizes.get(params, offset)?;
         value = json!({"origin": n.map(|c| if c == 0.0 { json!(0) } else { e.clone() }), "x_dir": x, "y_dir": y});
     }
+    if let Plane::Moved { origin, x_dir, y_dir, offset: offset @ Size::Expr(_) } = plane {
+        let e = sizes.get(params, offset)?;
+        value["origin"] = json!(moved(*origin, geom::cross(*x_dir, *y_dir), e.as_str().unwrap_or_default()));
+    }
     Ok(value)
+}
+
+/// `origin` moved by the size `by` along `n`, each coordinate as SolidCraft takes it.
+fn moved(origin: V3, n: V3, by: &str) -> [Value; 3] {
+    std::array::from_fn(|i| {
+        // Twelve places: a part a metre out is still right to a millionth of a mm.
+        let c = (n[i] * 1e12).round() / 1e12;
+        let from = round3(origin)[i];
+        match (c == 0.0, from == 0.0) {
+            (true, _) => json!(from),
+            (false, true) => json!(format!("({by}) * ({c})")),
+            (false, false) => json!(format!("{from} + ({by}) * ({c})")),
+        }
+    })
 }
 
 /// Where a hole starts: on a world plane a size moves, that coordinate is the size, so the hole goes
@@ -1400,6 +1422,11 @@ mod tests {
         assert_eq!(frame(&params, &sizes, &plane("d / 2 - t - 1")).map(|f| f.0), Ok([28.0, 0.0, 0.0]));
         assert_eq!(frame(&params, &sizes, &plane("-(d / 2)")).map(|f| f.0), Ok([-32.0, 0.0, 0.0]));
         assert!(frame(&params, &sizes, &plane("other / 2")).is_err());
+        // A tilted one, along its own normal (0.6, 0, -0.8).
+        let tilted = Plane::Moved { origin: [0.0, 5.0, 0.0], x_dir: [0.8, 0.0, 0.6], y_dir: [0.0, 1.0, 0.0], offset: "d / 2 + 3".into() };
+        let o = frame(&params, &sizes, &tilted).expect("frame").0;
+        assert!(geom::norm(geom::sub(o, [-21.0, 5.0, 28.0])) < 1e-9, "{o:?}");
+        assert_eq!(moved([0.0, 5.0, 1.5], [-0.6, 0.0, 0.8], "d / 2"), [json!("(d / 2) * (-0.6)"), json!(5.0), json!("1.5 + (d / 2) * (0.8)")]);
     }
 
     #[test]
