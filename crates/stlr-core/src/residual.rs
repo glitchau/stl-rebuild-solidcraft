@@ -120,10 +120,123 @@ pub fn regions(mesh: &Mesh, distance: &[Option<f64>], outside: &[bool], toleranc
     out
 }
 
+/// A facet of the STL or of the model that lies off the other, for [`places`].
+#[derive(Debug, Clone)]
+pub struct Off {
+    pub corners: [V3; 3],
+    /// Its middle, on the model's exact surface where it is the model's.
+    pub middle: V3,
+    /// The STL has material here that the model lacks (else the model has material the STL lacks).
+    pub missing: bool,
+    /// Of the STL (else of the model).
+    pub stl: bool,
+    /// Its triangle in the STL's mesh.
+    pub triangle: Option<u32>,
+    /// A facet of the STL that lies next to it on the other solid, by its place in the list.
+    pub beside: Option<usize>,
+    /// A facet of the model beside a triangle of the STL that a gap has already.
+    pub known: bool,
+}
+
+/// One place where the two solids part, from both sides: a pocket the model lacks is the STL's
+/// pocket and the model's lid over it.
+#[derive(Debug, Clone)]
+pub struct Place {
+    /// Its area on the STL, or on the model where the STL has none of it.
+    pub area: f64,
+    /// The share of its area where material is missing from the model.
+    pub missing: f64,
+    pub lo: V3,
+    pub hi: V3,
+    /// The middle of a facet near the place's middle, and whether that facet is the STL's.
+    pub at: V3,
+    /// That facet's normal.
+    pub normal: V3,
+    pub on_stl: bool,
+    /// The STL's triangles in it.
+    pub triangles: Vec<u32>,
+}
+
+/// The places the off facets make, largest first: facets that share a corner, on either solid,
+/// and those that lie beside one of the STL's. Facets of the model alone, one of them `known`,
+/// are no place of their own: the lid over a pocket whose walls are a gap. `real`: which of the
+/// facets count.
+pub fn places(off: &[Off], real: &[bool]) -> Vec<Place> {
+    let mut parent: Vec<u32> = (0..off.len() as u32).collect();
+    let mut join = |a: usize, b: usize| {
+        let (ra, rb) = (find(&mut parent, a as u32), find(&mut parent, b as u32));
+        if let Some(slot) = parent.get_mut(ra as usize) {
+            *slot = rb;
+        }
+    };
+    let mut at_corner: std::collections::HashMap<(bool, [i64; 3]), usize> = std::collections::HashMap::new();
+    let counts = |i: usize| real.get(i).copied().unwrap_or(true);
+    for (i, f) in off.iter().enumerate().filter(|(i, _)| counts(*i)) {
+        for c in &f.corners {
+            let j = *at_corner.entry((f.stl, c.map(|x| (x * 1e5).round() as i64))).or_insert(i);
+            join(i, j);
+        }
+        if let Some(b) = f.beside.filter(|b| *b < off.len() && counts(*b)) {
+            join(i, b);
+        }
+    }
+    let mut groups: std::collections::BTreeMap<u32, Vec<&Off>> = std::collections::BTreeMap::new();
+    for (i, f) in off.iter().enumerate().filter(|(i, _)| counts(*i)) {
+        groups.entry(find(&mut parent, i as u32)).or_default().push(f);
+    }
+    let area = |f: &Off| 0.5 * geom::norm(geom::cross(geom::sub(f.corners[1], f.corners[0]), geom::sub(f.corners[2], f.corners[0])));
+    let mut out: Vec<Place> = groups
+        .into_values()
+        .filter_map(|all| {
+            // The STL's own facets where it has any here.
+            let on_stl = all.iter().any(|f| f.stl);
+            if !on_stl && all.iter().any(|f| f.known) {
+                return None;
+            }
+            let group: Vec<&Off> = all.into_iter().filter(|f| f.stl == on_stl).collect();
+            let whole: f64 = group.iter().map(|f| area(f)).sum::<f64>().max(1e-12);
+            let centre = group.iter().fold([0.0; 3], |s, f| geom::add(s, geom::scale(f.middle, area(f) / whole)));
+            let far = |f: &Off| geom::norm(geom::sub(f.middle, centre));
+            let near = group.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+            let corners = || group.iter().flat_map(|f| f.corners);
+            Some(Place {
+                area: whole,
+                missing: group.iter().filter(|f| f.missing).map(|f| area(f)).sum::<f64>() / whole,
+                lo: corners().fold([f64::INFINITY; 3], |l, p| [l[0].min(p[0]), l[1].min(p[1]), l[2].min(p[2])]),
+                hi: corners().fold([f64::NEG_INFINITY; 3], |h, p| [h[0].max(p[0]), h[1].max(p[1]), h[2].max(p[2])]),
+                at: near.middle,
+                normal: geom::unit(geom::cross(geom::sub(near.corners[1], near.corners[0]), geom::sub(near.corners[2], near.corners[0]))).unwrap_or([0.0, 0.0, 1.0]),
+                on_stl,
+                triangles: group.iter().filter_map(|f| f.triangle).collect(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.area.total_cmp(&a.area));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mesh::tests::box_soup;
+
+    #[test]
+    fn a_place_off_is_one_from_both_sides() {
+        let facet = |x: f64, z: f64, stl: bool, missing: bool, beside: Option<usize>| Off { corners: [[x, 0.0, z], [x + 1.0, 0.0, z], [x, 1.0, z]], middle: [x + 1.0 / 3.0, 1.0 / 3.0, z], missing, stl, triangle: None, beside, known: false };
+        // A pocket's floor on the STL, two facets with a corner in common, and the model's lid
+        // over it; a boss of the model's own, 20 mm away.
+        let off = [facet(0.0, 0.0, true, false, None), facet(1.0, 0.0, true, false, None), facet(0.0, 3.0, false, false, Some(0)), facet(20.0, 3.0, false, false, None)];
+        let found = places(&off, &[]);
+        assert_eq!(found.len(), 2);
+        assert!((found[0].area - 1.0).abs() < 1e-12 && found[0].on_stl && found[0].missing == 0.0);
+        assert_eq!((found[0].lo, found[0].hi), ([0.0; 3], [2.0, 1.0, 0.0]));
+        // The boss beside a triangle that a gap has: said already.
+        let known = [off[0].clone(), off[1].clone(), off[2].clone(), Off { known: true, ..off[3].clone() }];
+        assert_eq!(places(&known, &[]).len(), 1);
+        // The boss is not really off.
+        assert_eq!(places(&off, &[true, true, true, false]).len(), 1);
+        assert!((found[1].area - 0.5).abs() < 1e-12 && !found[1].on_stl && found[1].at[0] > 20.0);
+    }
 
     #[test]
     fn two_separate_patches_are_two_regions() {

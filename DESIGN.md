@@ -282,7 +282,7 @@ Each change is kept only if the test still passes:
 - **The check:** exact distances both ways, the residual regions, and the area beyond tolerance.
 - **Both ways** (decisions 216 and 221): the check also classifies the STL's test points (`sample`: points standing off each side of its surface, and through its volume by winding number) against the solid with `inspect.classify_points`. It reports `both_ways`: the STL's area whose points the solid holds on the wrong side, missing and extra, and the volume.
 - **Choosing between results** (the designer tree and the routes, when the tree isn't usable) takes the larger of the STL's area beyond tolerance and that share, so an uncut slot counts.
-- **Gaps:** the faces no feature explains and the residual regions, each with its area, kind and place. They are listed in the reply and in the Program's `leftovers`.
+- **Gaps:** the faces no feature explains, and every other place where the solid and the STL part, on either of them, each with its area and place, which way it is off and which feature may be wrong (decision 160-p1.2). They are listed in the reply and in the Program's `leftovers`.
 - **No automatic repair.** A gap is reported, and an agent may change the Program.
 
 ## 5. Entries

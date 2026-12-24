@@ -455,12 +455,17 @@ pub fn onto_surface(body: &str, points: &[V3], into: V3, limit: f64) -> Result<V
 
 /// `inside`, `outside` or `on` for each point, against `body`'s exact faces.
 pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
+    Ok(classified(body, points)?.iter().map(|r| r["class"].as_str().unwrap_or("").to_string()).collect())
+}
+
+/// SolidCraft's whole answer for each point: `class`, and the `face` a point is on.
+pub fn classified(body: &str, points: &[V3]) -> Result<Vec<Value>, String> {
     let mut out = Vec::with_capacity(points.len());
     for chunk in points.chunks(256) {
         let pts: Vec<V3> = chunk.iter().map(|p| round3(*p)).collect();
         let reply = step("inspect.classify_points", json!({"body": body, "points": pts}))?;
         let results = reply["results"].as_array().cloned().unwrap_or_default();
-        out.extend((0..chunk.len()).map(|i| results.get(i).and_then(|r| r["class"].as_str()).unwrap_or("").to_string()));
+        out.extend((0..chunk.len()).map(|i| results.get(i).cloned().unwrap_or(Value::Null)));
     }
     Ok(out)
 }
