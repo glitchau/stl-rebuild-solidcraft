@@ -69,6 +69,8 @@ fn main() {
         }
     }
     if std::env::var("STLR_DEBUG").is_ok() {
+        // The mesh the tree is read from: a thread's is pressed plain, and its faces are that mesh's.
+        let mesh = assemble::Reading::new(&mesh, tol, budget).mesh;
         let blends = stlr_core::blends::blends(&mesh, &model);
         let sharp = stlr_core::sharp::sharp(&model, &blends, tol);
         let part = stlr_core::recognise::Part::new(&mesh, &model, &sharp, &blends, tol);

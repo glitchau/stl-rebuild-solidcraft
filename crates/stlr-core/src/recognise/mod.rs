@@ -15,6 +15,7 @@ pub mod region;
 pub mod revolve;
 pub mod shell;
 pub mod sweep;
+pub mod tower;
 pub mod trace;
 
 use crate::blends::Blends;
@@ -399,7 +400,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
-        out.extend(extrude::tapered(part, d));
+        let mut tapered = extrude::tapered(part, d);
+        out.extend(tower::towers(part, d, &mut tapered));
+        out.extend(tapered);
     }
     // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
     let mut channels = extrude::channels(part);
