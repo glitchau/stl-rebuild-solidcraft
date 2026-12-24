@@ -24,13 +24,13 @@ make that tree read well.
      extra, a cut or hole is probably missing. If off is missing, a boss or rib is.
    - See whether the Program already has that shape. If a later cut takes it away, move or remove
      that cut. If a later boss fills an earlier bore, cut the bore again after the boss.
-   - Otherwise add the one feature that belongs there. Make the change in the Program (then do step 7) or with SolidCraft's own
-     commands. Don't mix the two: building again loses what was added by hand. If you can't say what
-     kind of feature it is, leave the gap.
+   - Otherwise add the one feature that belongs there. If you can't say what kind it is, leave the gap.
+   - Make the change in the Program (then do step 7) or with SolidCraft's own commands. Don't mix the
+     two: building again loses what was added by hand.
    - Check that the gap is gone and that there is no new one. If not, undo it. After a build, read
      its gaps; with none left and check.confirmed true the design is complete, even if the verdict says
-     outside tolerance. After adding a feature by hand, run inspect.compare with the rebuilt body as a, the
-     STL's mesh body (reference in the reply) as b, and my tolerance, and read regions.
+     outside tolerance. After adding a feature by hand, run inspect.compare with the rebuilt body as
+     a, the STL's mesh body (reference in the reply) as b, and my tolerance, and read regions.
    - A note on the annotation plane "Missing features" marks each missing feature. Delete the note
      of one you added by hand.
 6. Improve the tree by editing the Program: give the features and parameters names that say what
