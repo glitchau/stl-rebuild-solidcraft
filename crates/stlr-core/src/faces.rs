@@ -295,7 +295,7 @@ impl<'a> Ctx<'a> {
 
     /// How far facet `t`'s flat lies from `s`, at most: at its middle and at its edges' middles. Its
     /// middle alone depends on how a wall's strip is cut into triangles, not only on how wide it is
-    /// (decision 129-p14.1).
+    /// (decision 129-p15.1).
     fn depth(&self, s: &Surface, t: u32) -> f64 {
         let Some([a, b, c]) = self.mesh.corners(t as usize) else { return 0.0 };
         let mean = |ps: &[V3]| geom::scale(ps.iter().fold([0.0; 3], |m, p| geom::add(m, *p)), 1.0 / ps.len() as f64);
@@ -1020,7 +1020,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
                 return false;
             }
-            // A lone triangle with all its corners on a curved face is that face's (decision 129-p14.1).
+            // A lone triangle with all its corners on a curved face is that face's (decision 129-p15.1).
             if let ([t], false) = (tris.as_slice(), matches!(s, Surface::Plane { .. })) {
                 return ctx.on(&s, *t);
             }
