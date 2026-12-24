@@ -1748,11 +1748,14 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let between = |i: usize, j: usize| storey(i) && cuts(j) && meets(i, j, EdgeKind::Concave) && !meets(i, j, EdgeKind::Convex);
         let above = |i: usize, j: usize| (storey(i) || matches!(&all[i].shape, Shape::Loft(l) if !l.adds)) && all[j].kind == Kind::Boss && all[j].walls.iter().any(|w| all[i].needs.contains(&w.face));
         let waits = |i: usize, pending: &[usize]| cuts(i) && pending.iter().any(|&j| storey(j)) && !pending.iter().any(|&j| between(j, i));
+        // The hollow of a room's ceiling after the room it goes on up from, whose corners are
+        // rounded first (decision 9-p20.9).
+        let over = |i: usize, j: usize| matches!(&all[i].shape, Shape::Loft(l) if !l.adds) && all[j].kind == Kind::Pocket && all[j].walls.iter().any(|w| all[i].faces.contains(&w.face) || all[i].walls.iter().any(|x| x.face == w.face));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
-                if waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j))) {
+                if waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j) || over(i, j))) {
                     return false;
                 }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))
@@ -1984,6 +1987,18 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         };
         m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s) || floor(b, s))) && order.iter().skip(1).any(|&i| (added(i) || leans) && touches(i))
     };
+    // And the rounds up a room's corners that a later cut runs out through: beside its doorway too
+    // little of the wall is left for them (decision 9-p20.9). The room they follow.
+    let room_of = |m: &[usize]| -> Option<usize> {
+        let (at, room) = order.iter().copied().enumerate().find(|&(_, i)| {
+            let wall = |s: &u32| all[i].walls.iter().any(|w| w.face == *s);
+            all[i].kind == Kind::Pocket && matches!(&all[i].shape, Shape::Prism(_)) && m.iter().all(|&b| !blends[b].convex && blends[b].supports.iter().all(wall))
+        })?;
+        let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
+        let own = |f: u32| all[room].faces.contains(&f) || all[room].walls.iter().any(|w| w.face == f);
+        let cut = |i: usize| matches!(all[i].kind, Kind::Pocket | Kind::Step | Kind::Through) && all[i].walls.iter().any(|w| beside.contains(&w.face) && !own(w.face));
+        order[at + 1..].iter().any(|&i| cut(i)).then_some(room)
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -1996,7 +2011,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         } else if split() {
             whole()
         } else {
-            None
+            room_of(m)
         }
     };
     let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else { split_rim(m).map_or(Stage::Last, Stage::After) };
@@ -4792,6 +4807,28 @@ mod tests {
         assert_eq!(ids.iter().filter(|i| i.starts_with("Chamfer")).count(), 1, "{ids:?}");
         let Op::Chamfer(ch) = &tree.program.features[2].op else { panic!("a chamfer") };
         assert_eq!(ch.edges.len(), 1);
+    }
+
+    #[test]
+    fn a_rooms_corners_are_finished_before_the_doorway_beside_them() {
+        // A 20 mm block with a room 10 square, two of its corners cut off by 1 mm, and a doorway as
+        // wide as the room through its +x wall that takes the lower part of one of them.
+        let across = [-10.0, -5.0, -4.0, 4.0, 5.0, 10.0];
+        let mut mesh = crate::recognise::extrude::walled_tests::cells(&across, &across, &[0.0, 4.0, 10.0, 16.0], &|i, j, k| {
+            let ring = |i: i32| (0..5).contains(&i);
+            let room = (1..4).contains(&i) && (1..4).contains(&j) && !matches!((i, j), (1, 1) | (3, 3));
+            let doorway = i >= 3 && (1..4).contains(&j) && k == 1;
+            ring(i) && ring(j) && (0..3).contains(&k) && (k == 0 || !room && !doorway)
+        });
+        for v in &mut mesh.vertices {
+            if v[0] == v[1] && v[0].abs() == 4.0 && v[2] >= if v[0] > 0.0 { 10.0 } else { 4.0 } {
+                *v = [v[0] * 1.125, v[1] * 1.125, v[2]];
+            }
+        }
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Room");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!((&ids[..3], ids.len()), (&["Base", "Pocket 1", "Chamfer 1"][..], 4), "{ids:?}");
     }
 
     #[test]
