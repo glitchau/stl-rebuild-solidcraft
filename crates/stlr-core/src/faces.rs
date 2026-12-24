@@ -374,7 +374,12 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             f.surface = ctx.fit(&f.triangles);
         }
     }
-    swallow(&ctx, &mut model);
+    // Again while any goes: one can lie among others that go first (decision 129-p17.1).
+    for _ in 0..4 {
+        if !swallow(&ctx, &mut model) {
+            break;
+        }
+    }
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
     give_back(&ctx, &mut model);
@@ -987,7 +992,7 @@ fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
 /// one face can be fitted as something else (golden flanged-bushing: a chamfer cone split by a
 /// tilted cylinder of 10 facets). A flat on a shaft has its corners on the shaft too, but its
 /// facets' middles lie well inside it, so it stays.
-fn swallow(ctx: &Ctx, model: &mut FaceModel) {
+fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
     let mut order: Vec<usize> = (0..model.faces.len()).collect();
     order.sort_by_key(|&i| model.faces[i].triangles.len());
     let mut sags: HashMap<u32, f64> = HashMap::new();
@@ -1020,6 +1025,10 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
                 return false;
             }
+            // A lone triangle with all its corners on a curved face is that face's (decision 129-p17.1).
+            if let ([t], false) = (tris.as_slice(), matches!(s, Surface::Plane { .. })) {
+                return ctx.on(&s, *t);
+            }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
             tris.iter().all(|&t| ctx.depth(&s, t) <= own + ctx.eps)
         }) else {
@@ -1039,6 +1048,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+    changed
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
