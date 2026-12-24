@@ -1094,7 +1094,7 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
 }
 
 #[cfg(test)]
-pub(super) mod walled_tests {
+pub(crate) mod walled_tests {
     use super::*;
 
     /// A block 28 square tapering to 18 square, 22 high, with a channel 12 wide down the middle of
