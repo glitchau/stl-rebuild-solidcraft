@@ -127,4 +127,26 @@ mod tests {
         // The patch is the fillet's: at most scraps of it are left over.
         assert!(t.explained > 0.99 && t.gaps.iter().all(|g| g.area < 6.0), "{} {:?}", t.explained, t.gaps);
     }
+
+    /// Decision 9-p22.3: the patch three fillets leave is a corner, though it bends where it meets
+    /// the top.
+    #[test]
+    fn a_patch_between_three_blends_that_bends_at_one_face_is_a_corner() {
+        use crate::faces::EdgeKind;
+        let mesh = block([40.0, 30.0, 20.0], 3.0, 3.0, [24, 1, 24]);
+        let mut model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        assert_eq!(blends.blends.len(), 3);
+        let rounds: Vec<u32> = blends.blends.iter().map(|b| b.face).collect();
+        let patch = (0..model.faces.len()).find(|&f| rounds.iter().all(|r| model.loops[f].iter().flat_map(|l| &l.edges).any(|e| e.other == *r))).expect("the patch");
+        let top = blends.blends[0].supports[0];
+        let mut bend = model.loops[patch][0].edges[0].clone();
+        (bend.other, bend.kind) = (top, EdgeKind::Convex);
+        model.loops[patch][0].edges.push(bend.clone());
+        assert!(crate::sharp::sharp(&model, &blends, 0.05).corner_patch[patch]);
+        // A second face it bends at makes it a face of the shape.
+        bend.other = blends.blends[0].supports[1];
+        model.loops[patch][0].edges.push(bend);
+        assert!(!crate::sharp::sharp(&model, &blends, 0.05).corner_patch[patch]);
+    }
 }
