@@ -41,8 +41,7 @@ fn rims(part: &Part, eps: f64) -> Vec<Rim> {
     let mut out = Vec::new();
     for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)) {
         let Some(Surface::Plane { normal, .. }) = part.surface(f) else { continue };
-        for l in part.model.loops[f as usize].iter().filter(|l| !l.outer && l.edges.iter().all(|e| e.kind == EdgeKind::Convex || true)) {
-            eprintln!("DBG f{f} {:?}", l.edges.iter().map(|e| (e.other, e.kind)).collect::<Vec<_>>());
+        for l in part.model.loops[f as usize].iter().filter(|l| !l.outer && l.edges.iter().all(|e| e.kind == EdgeKind::Convex)) {
             let mut ps: Vec<V3> = l.edges.iter().flat_map(|e| e.points.iter().copied()).collect();
             ps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             ps.dedup_by(|a, b| geom::norm(geom::sub(*a, *b)) <= 1e-9);
@@ -114,7 +113,8 @@ fn hole(part: &Part, m: &Rim, n: &Rim, eps: f64) -> Option<Candidate> {
         _ => return None,
     };
     let straight: Vec<f64> = rings.iter().zip(&wall).filter(|x| *x.1).map(|x| x.0.1).collect();
-    let r = straight.iter().sum::<f64>() / straight.len() as f64;
+    // A mean of scraps: its digits past hundredths of the diameter say nothing.
+    let r = 0.5 * (200.0 * straight.iter().sum::<f64>() / straight.len() as f64).round() / 100.0;
     let countersink = match sink {
         Some((at, deep)) => Some((2.0 * at.r, 2.0 * ((at.r - r) / deep).atan().to_degrees())).filter(|s| (SINK[0]..=SINK[1]).contains(&s.1)).map(Some)?,
         None => None,
