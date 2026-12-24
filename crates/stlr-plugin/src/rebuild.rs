@@ -140,9 +140,11 @@ const SHORT: usize = 5;
 /// How much of the part is wrong in an unfinished tree that is far off, in plain words.
 pub fn far_off(reply: &Value) -> Option<String> {
     let (missing, extra) = volume_shares(reply);
-    if design(reply) != "unfinished" || missing + extra <= FAR_OFF {
-        return None;
-    }
+    (design(reply) == "unfinished" && missing + extra > FAR_OFF).then(|| amounts(missing, extra))
+}
+
+/// The shares of the volume that are missing and too much, in plain words.
+fn amounts(missing: f64, extra: f64) -> String {
     let mut parts = Vec::new();
     if missing >= 0.005 {
         parts.push(format!("about {:.0}% of the part's volume is missing", 100.0 * missing));
@@ -150,7 +152,69 @@ pub fn far_off(reply: &Value) -> Option<String> {
     if extra >= 0.005 {
         parts.push(format!("the model has extra material the STL doesn't have, about {:.0}% of the part's volume", 100.0 * extra));
     }
-    Some(parts.join(", and "))
+    if parts.is_empty() { "less than 1% of the part's volume is wrong".to_string() } else { parts.join(", and ") }
+}
+
+/// The first sentence of a reply whose solid the routes built outside the tolerance.
+fn older_method(reply: &Value) -> String {
+    let off = if reply["check"]["both_ways"]["volume_off_share"].is_number() {
+        let (missing, extra) = volume_shares(reply);
+        amounts(missing, extra)
+    } else {
+        format!("about {:.0}% of the STL's surface is off", 100.0 * off_share(reply))
+    };
+    // One as short as a designed tree is as easy to edit.
+    let short = reply["features"].as_array().is_some_and(|f| f.len() <= SHORT);
+    format!("This solid was built by an older method{}: {off}", if short { "" } else { " and is not an editable design tree" })
+}
+
+/// What is off in a solid of the routes that was kept: the places go in its `gaps` and are marked
+/// in the design, as a designer tree's are (decision 160-p1.3). The solid stays as it is, also
+/// where the places can't be found: the notes then say so.
+fn name_places(reply: &mut Value, params: &Value, source: &Source) -> Result<(), PluginError> {
+    if reply["verdict"].as_str() == Some("within tolerance") {
+        reply["gaps"] = json!([]);
+        return Ok(());
+    }
+    let mut notes = vec![older_method(reply)];
+    match places_off(reply, params, source) {
+        Ok((gaps, small)) => {
+            if !gaps.is_empty() {
+                let most = if gaps.len() == PLACES { " or more: `gaps` has the largest" } else { ", as `gaps` lists them" };
+                notes.push(format!("the solid and the STL part in {} place(s){most}", gaps.len()));
+            }
+            if small > 0 {
+                notes.push(format!("the solid and the STL {}part in {small} spot(s) too small to list", if gaps.is_empty() { "" } else { "also " }));
+            }
+            reply["gaps"] = json!(gaps);
+        }
+        Err(why) => notes.push(format!("where it is off could not be listed: {why}")),
+    }
+    if let Some(all) = reply["notes"].as_array_mut() {
+        all.splice(0..0, notes.into_iter().map(Value::from));
+    }
+    crate::marks::set(reply)
+}
+
+/// The gaps of a finished reply's solid, by comparing it with the STL again, and how many spots
+/// were too small to list.
+fn places_off(reply: &Value, params: &Value, source: &Source) -> Result<(Vec<Value>, u64), String> {
+    if over_budget() {
+        return Err("the run had used too much of its work".to_string());
+    }
+    let said = |e: PluginError| format!("{e:?}").chars().take(300).collect::<String>();
+    let mesh = match source {
+        Source::File => entries::load(params).map_err(said)?.0,
+        Source::Body(name) => entries::load_body(name).map_err(said)?,
+        Source::Part(_) => return Err(ONE_BODY.to_string()),
+    };
+    let (Some(body), Some(tolerance)) = (reply["body"].as_str(), reply["check"]["tolerance_mm"].as_f64()) else {
+        return Err("there is no solid to compare".to_string());
+    };
+    let check = check_places(&mesh, body, tolerance, &[]).map_err(said)?;
+    let places = check["places"].as_array().cloned().unwrap_or_default();
+    let gaps = crate::designer::place_gaps(&places, 0).map_err(said)?;
+    Ok((gaps.into_iter().map(|g| g.0).collect(), check["small_places"].as_u64().unwrap_or(0)))
 }
 
 /// Why a designer tree is no model for a person or an agent to finish; `None`: it is one. A
@@ -222,7 +286,9 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
         Ok(mut reply) if if why.is_none() { reply["verdict"] == "within tolerance" && length(&reply) <= long } else { r < d - 0.001 } => {
             reply["bodies"] = designer["bodies"].clone();
             features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
-            Ok(with_route(reply, "routes", d, Some(r)))
+            let mut reply = with_route(reply, "routes", d, Some(r));
+            name_places(&mut reply, params, source)?;
+            Ok(reply)
         }
         _ => {
             // The designer tree was nearer: made again (it is the same each time).
@@ -418,7 +484,7 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
         "body": reply["body"].clone(),
     });
     crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)?;
-    // This solid has no gaps to mark: the notes of a run before it go.
+    // The notes of a run before it go; its own come once it is the solid kept (`name_places`).
     crate::marks::set(&mut reply)?;
     Ok(reply)
 }
@@ -2058,6 +2124,16 @@ mod tests {
         let mut doubted = tree(0.003, 3.0, 0.0);
         doubted["check"]["confirmed"] = json!(true);
         assert_eq!(design(&doubted), "complete");
+    }
+
+    #[test]
+    fn a_solid_of_the_routes_says_first_what_it_is_and_how_far_off() {
+        let of = |both: Value| older_method(&json!({"check": {"both_ways": both, "beyond_area": {"share": 0.2}}}));
+        let start = "This solid was built by an older method and is not an editable design tree: ";
+        assert_eq!(of(json!({"volume_off_share": 0.12, "volume_missing_mm3": 30.0, "volume_extra_mm3": 0.0})), format!("{start}about 12% of the part's volume is missing"));
+        assert_eq!(of(json!({"volume_off_share": 0.004, "volume_missing_mm3": 1.0, "volume_extra_mm3": 1.0})), format!("{start}less than 1% of the part's volume is wrong"));
+        assert_eq!(of(Value::Null), format!("{start}about 20% of the STL's surface is off"));
+        assert_eq!(older_method(&json!({"features": [1, 2], "check": {"beyond_area": {"share": 0.2}}})), "This solid was built by an older method: about 20% of the STL's surface is off");
     }
 
     #[test]

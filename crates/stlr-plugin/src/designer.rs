@@ -62,7 +62,7 @@ fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
 
 /// The gaps of the places where the model and the STL part (`rebuild::check_places`), after
 /// `count` others, each with what the Program's leftover says of it.
-fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>, PluginError> {
+pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>, PluginError> {
     let mut ids: Vec<u64> = places.iter().filter_map(|p| p["made_by"].as_u64()).collect();
     ids.sort_unstable();
     ids.dedup();

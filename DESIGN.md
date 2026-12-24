@@ -298,7 +298,7 @@ Each change is kept only if the test still passes:
 
 **The reply:**
 - keeps `features`, `parameters`, `verdict`, `check`, `flex_test`, `notes`, `gaps`, `program` and `route`;
-- says in `design` whether the tree is `complete`, `unfinished` (kept with its gaps) or `not usable`, or whether the `routes` built the solid;
+- says in `design` whether the tree is `complete`, `unfinished` (kept with its gaps) or `not usable`, or whether the `routes` built the solid, whose first note and `gaps` then say how much is off and where (decision 160-p1.3);
 - says in `bodies` how many separate bodies the STL holds and how big each is, as `analyse` does too;
 - with several, has a reply like this for each of the 10 largest in `trees`, and no routes run (decision 128-p2.1);
 - adds `choices` (the question, its options, the one built, and whether a person is needed) and `alternatives` (near-ties settled by convention).
