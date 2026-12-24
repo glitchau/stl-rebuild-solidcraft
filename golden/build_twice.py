@@ -67,7 +67,11 @@ def twice(name, spec):
     if not all(all(n) for n in names) or set(names[0]) & set(names[1]):
         print(f"{name}: FAILED: the bodies are {names[0]} and {names[1]}")
         return False
-    good = True
+    # As many sizes too: one that kept its name would follow the first design's.
+    sizes = [len([p for t in r.get("trees") or [r] for p in t["parameters"]]) for r in (first, second)]
+    good = sizes[0] == sizes[1]
+    if not good:
+        print(f"{name}: DIFFERS: {sizes[0]} parameters, then {sizes[1]}")
     for which, bodies in zip(("first", "second"), names):
         mm, percent = off(both, bodies, originals, fine, out, which)
         matches = mm <= run.TOL and abs(percent) <= 0.1
