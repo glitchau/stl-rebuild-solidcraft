@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+mod bores;
 mod follow;
 pub mod search;
 pub(crate) mod setback;
@@ -328,8 +329,9 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 
 /// Whether the cut `i` would meet no material of the tree `chosen`: the space between posts that
 /// are not there yet, or above a channel's sides (golden arch-rack). It explains the faces beside
-/// it all the same, and so would be taken before the posts themselves. Judged only where
-/// everything the tree adds is a plain prism.
+/// it all the same, and so would be taken before the posts themselves; or a tube's own bore, drawn
+/// round the lugs in it, which hides the lugs (decision 160-p4i.2). Judged only where everything the
+/// tree adds is a plain prism or a revolve.
 fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
     let Shape::Prism(cut) = &all[i].shape else { return false };
     if cut.adds || cut.to.is_none() {
@@ -338,19 +340,27 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     let mut adders = Vec::new();
     for &k in chosen {
         match &all[k].shape {
-            Shape::Prism(p) if p.adds && p.to.is_some() && p.taper == 0.0 && p.draft.is_none() => adders.push((k, p)),
+            Shape::Prism(p) if p.adds && p.to.is_some() && p.taper == 0.0 && p.draft.is_none() => adders.push(k),
+            Shape::Revolve(r) if r.adds => adders.push(k),
+            Shape::Revolve(_) => {}
             Shape::Prism(p) if !p.adds => {}
             Shape::Hole(_) => {}
             _ => return false,
         }
     }
     // Asked again for every tree tried, and the same each time.
-    !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
+    !adders.into_iter().any(|k| {
+        *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
+            Shape::Prism(p) => meets(cut, &|q| inside_prism(p, q)),
+            Shape::Revolve(r) => meets(cut, &|q| inside_revolve(r, q, 0.5 * ctx.part.tol)),
+            _ => true,
+        })
+    })
 }
 
-/// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
-/// sides and ends too: one may reach only a little way into the other.
-fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+/// Whether the prism `a` shares some space with a solid that `holds` its points, by a grid of
+/// points over `a`, close to its sides and ends too: one may reach only a little way into the other.
+fn meets(a: &crate::recognise::Prism, holds: &dyn Fn(V3) -> bool) -> bool {
     let to = a.to.unwrap_or(a.sketch);
     let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
         crate::profile::Seg::Line { a, b } => [*a, *b],
@@ -361,7 +371,7 @@ fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     AT.iter().any(|u| {
         AT.iter().any(|v| {
             let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
-            a.outer.contains(q) && AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch))))
+            a.outer.contains(q) && AT.iter().any(|w| holds(a.frame.to3(q, a.sketch + w * (to - a.sketch))))
         })
     })
 }
@@ -465,6 +475,21 @@ fn inside_prism(p: &crate::recognise::Prism, q: V3) -> bool {
     };
     let q2 = p.frame.to2(q);
     h > lo + 1e-6 && h < hi - 1e-6 && p.outer.contains(q2) && !p.islands.iter().any(|i| i.contains(q2))
+}
+
+/// Whether world point `q` lies inside the solid of revolve `r`, at least `by` from its sides: a cut
+/// drawn along them can be a hair off.
+fn inside_revolve(r: &crate::recognise::revolve::RevolveShape, q: V3, by: f64) -> bool {
+    if let Some(angle) = r.angle {
+        let w = geom::sub(q, r.origin);
+        let out = geom::sub(w, geom::scale(r.dir, geom::dot(w, r.dir)));
+        let turn = geom::dot(geom::cross(r.radial, out), r.dir).atan2(geom::dot(r.radial, out));
+        if (0.5 * angle.to_radians() - turn.abs()) * geom::norm(out) <= by {
+            return false;
+        }
+    }
+    let at = turned_onto(r, q);
+    r.loops.iter().filter(|l| l.contains(at)).count() % 2 == 1 && !r.loops.iter().flat_map(|l| &l.segs).any(|s| crate::recognise::revolve::seg_distance(s, at) <= by)
 }
 
 /// The area of the faces no feature explains that lie inside material the tree adds and no cut
@@ -579,21 +604,7 @@ fn solid_base(tree: &Tree) -> Option<Tree> {
     let base = out.program.features.first_mut()?;
     let Op::Revolve { sketch, axis, angle: None, .. } = &mut base.op else { return None };
     let [lp] = sketch.loops.as_slice() else { return None };
-    // The sketch's frame: the axis must be its y axis (x is the radius, y the height).
-    let (o, x, y) = match &sketch.plane {
-        Plane::World { world, offset: Size::Number(off) } => {
-            let (n, x, y) = world.axes();
-            (geom::scale(n, *off), x, y)
-        }
-        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
-        _ => return None,
-    };
-    let to2 = |p: V3| [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)];
-    let a0 = to2(axis.origin);
-    let ad = [geom::dot(axis.dir, x), geom::dot(axis.dir, y)];
-    if a0[0].abs() > 1e-6 || ad[0].abs() > 1e-6 || ad[1].abs() < 1.0 - 1e-6 {
-        return None;
-    }
+    let (o, x, y) = turned_frame(&sketch.plane, axis)?;
     let pts: Vec<[f64; 2]> = lp.iter().map(Curve::start).collect();
     let eps = 1e-6;
     if pts.iter().any(|p| p[0] <= eps) || lp.iter().any(|c| !matches!(c, Curve::Line(_) | Curve::Arc { .. })) {
@@ -634,6 +645,21 @@ fn solid_base(tree: &Tree) -> Option<Tree> {
     let Op::Shell(sh) = &mut out.program.features[shell_at].op else { return None };
     sh.faces.extend([to3(mb), to3(mt)].map(|p| p.map(round6)));
     Some(out)
+}
+
+/// The frame (origin, x, y) of a turned profile's sketch whose y axis is the turning axis: x is the
+/// radius, y the height. `None` where the axis lies elsewhere in the sketch.
+fn turned_frame(plane: &Plane, axis: &program::Axis) -> Option<(V3, V3, V3)> {
+    let (o, x, y) = match plane {
+        Plane::World { world, offset: Size::Number(off) } => {
+            let (n, x, y) = world.axes();
+            (geom::scale(n, *off), x, y)
+        }
+        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
+        _ => return None,
+    };
+    let across = geom::dot(geom::sub(axis.origin, o), x);
+    (across.abs() <= 1e-6 && geom::dot(axis.dir, x).abs() <= 1e-6 && geom::dot(axis.dir, y).abs() >= 1.0 - 1e-6).then_some((o, x, y))
 }
 
 /// A curve run the other way.
@@ -679,6 +705,8 @@ struct Typed {
     prisms: HashMap<usize, crate::recognise::Prism>,
     /// By candidate, and whether its islands are left out.
     regions: HashMap<(usize, bool), Option<profile::P2>>,
+    /// Whether the STL has material at the points of the bores ([`bores::cut_again`]).
+    asked: bores::Asked,
 }
 
 impl Typed {
@@ -2471,6 +2499,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
+    bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, snap_tol);
     // A blend a revolve draws is a face that revolve explains.
     for (f, i) in drawn {
         let own = |e: &&mut Explains| all[i].faces.first().is_some_and(|x| e.faces.contains(x));
@@ -4040,6 +4069,65 @@ mod tests {
         let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained, gaps {:?}", tree.explained, tree.gaps);
+    }
+
+    /// A tube about Z (radii 20 and 23, height 30) with a shoulder in its bore (in to 17, from 10 to
+    /// 13), and three lugs 20° wide on the shoulder and the wall (in to 17.5, up to 15).
+    fn lugs_on_a_shoulder() -> crate::mesh::Mesh {
+        const N: usize = 180;
+        let at = |i: usize, q: [f64; 2]| {
+            let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+            [q[0] * t.cos(), q[0] * t.sin(), q[1]]
+        };
+        let plain: &[[f64; 2]] = &[[20.0, 0.0], [23.0, 0.0], [23.0, 30.0], [20.0, 30.0], [20.0, 15.0], [20.0, 13.0], [17.5, 13.0], [17.0, 13.0], [17.0, 10.0], [20.0, 10.0], [20.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[20.0, 0.0], [23.0, 0.0], [23.0, 30.0], [20.0, 30.0], [20.0, 15.0], [17.5, 15.0], [17.5, 13.0], [17.0, 13.0], [17.0, 10.0], [20.0, 10.0], [20.0, 0.0]];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..N {
+            for w in (if i % 60 < 10 { lug } else { plain }).windows(2) {
+                let (p, q, r, s) = (at(i, w[0]), at(i + 1, w[0]), at(i + 1, w[1]), at(i, w[1]));
+                soup.triangles.extend([[p, q, r], [p, r, s]]);
+            }
+        }
+        for i in [0, 60, 120] {
+            let side = |k: usize| [[17.5, 13.0], [20.0, 13.0], [20.0, 15.0], [17.5, 15.0]].map(|q| at(k, q));
+            let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 10));
+            soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn lugs_on_a_shoulder_are_lugs_and_not_what_a_cut_of_the_bore_leaves() {
+        let mesh = lugs_on_a_shoulder();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Socket");
+        // No boss in the empty sector between the axis and a lug.
+        let wedge = |c: &Candidate| matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && inside_prism(p, [5.0 * 10f64.to_radians().cos(), 5.0 * 10f64.to_radians().sin(), 14.0]));
+        assert!(!cands.iter().any(wedge));
+        assert_eq!(tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["Base", "Lug 1", "Lug 1 pattern"]);
+        assert!(tree.gaps.is_empty(), "{:?}", tree.gaps);
+    }
+
+    #[test]
+    fn a_cut_inside_a_tubes_bore_meets_only_the_lug_in_it() {
+        use crate::recognise::revolve::RevolveShape;
+        let z = [0.0, 0.0, 1.0];
+        let boxed = |r: [f64; 2], h: [f64; 2]| {
+            let c = [[r[0], h[0]], [r[1], h[0]], [r[1], h[1]], [r[0], h[1]]];
+            Loop { segs: (0..4).map(|k| Seg::Line { a: c[k], b: c[(k + 1) % 4] }).collect() }
+        };
+        let turn = |x: V3, angle: Option<f64>, lp: Loop| RevolveShape { plane: Plane::Frame { origin: [0.0; 3], x_dir: x, y_dir: z }, x, y: z, loops: vec![lp], origin: [0.0; 3], dir: z, up: true, angle, adds: true, radial: x, branch: false, opening: None };
+        let tube = turn([1.0, 0.0, 0.0], None, boxed([10.0, 12.0], [0.0, 20.0]));
+        // A lug 30° wide about Y.
+        let lug = turn([0.0, 1.0, 0.0], Some(30.0), boxed([8.0, 10.0], [5.0, 8.0]));
+        assert!(inside_revolve(&tube, [0.0, 11.0, 10.0], 0.02) && !inside_revolve(&tube, [0.0, 9.0, 6.0], 0.02));
+        assert!(inside_revolve(&lug, [0.0, 9.0, 6.0], 0.02) && !inside_revolve(&lug, [9.0, 0.0, 6.0], 0.02) && !inside_revolve(&lug, [0.0, -9.0, 6.0], 0.02));
+        let mut disc = port(0.0, 10.0);
+        disc.frame = crate::recognise::Frame { normal: z, x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0] };
+        (disc.sketch, disc.to, disc.adds) = (0.0, Some(20.0), false);
+        disc.outer = Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 10.01 }] };
+        assert!(!meets(&disc, &|q| inside_revolve(&tube, q, 0.02)));
+        assert!(meets(&disc, &|q| inside_revolve(&lug, q, 0.02)));
     }
 
     #[test]
