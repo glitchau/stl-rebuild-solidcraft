@@ -205,7 +205,7 @@ fn trims(part: &Part, s: &Slope, body: &Candidate, p: &Prism, sunk: f64, across:
 }
 
 /// The posts that walls of `bodies` climb to, and what is cut off them.
-pub fn climbs(part: &Part, bodies: &[Candidate]) -> Vec<Candidate> {
+pub fn posts(part: &Part, bodies: &[Candidate]) -> Vec<Candidate> {
     let mut out = Vec::new();
     for f in 0..part.model.faces.len() as u32 {
         // The largest such body: a wall's own piece ends where the wall turns.

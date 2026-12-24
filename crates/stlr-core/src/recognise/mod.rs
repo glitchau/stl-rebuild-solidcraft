@@ -6,7 +6,6 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
-pub mod climb;
 pub mod extrude;
 pub mod flat;
 pub mod full_round;
@@ -16,6 +15,7 @@ pub mod rail;
 pub mod region;
 pub mod revolve;
 pub mod shell;
+pub mod slope;
 pub mod sweep;
 pub mod trace;
 
@@ -410,7 +410,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
     let rounds = full_round::full_rounds(part, &out);
-    let posts = climb::climbs(part, &out);
+    let posts = slope::posts(part, &out);
     out.extend(rounds);
     out.extend(posts);
     let rails = rail::rails(part);
