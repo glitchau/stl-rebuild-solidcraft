@@ -3,6 +3,7 @@
 //! that the plugin can't tell.
 
 use crate::faces::{EdgeKind, FaceModel};
+use crate::evaluate::Tri;
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
 use crate::program::Program;
@@ -92,6 +93,81 @@ pub fn describe(mesh: &Mesh, model: &FaceModel, program: &Program, spots: &[Spot
         .collect();
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.into_iter().map(|x| x.1).collect()
+}
+
+/// A shape that the Program has, and that a later feature of it undoes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Undone {
+    /// The feature that has the shape.
+    pub had: String,
+    /// Those that take it away or fill it, the one with the most of it first.
+    pub by: Vec<String>,
+    /// Whether that holds for the whole place, not only for most of it.
+    pub all: bool,
+}
+
+/// A bit of the STL's surface where the model is off, from [`undone`]'s side: a point just off the
+/// surface, where the one has material and the other has none, the bit's area and its face.
+pub struct Bit {
+    pub at: V3,
+    pub area: f64,
+    pub face: Option<u32>,
+}
+
+/// Whether the Program has what is missing at `bits`, and which later features undo it: a cut takes
+/// a lug away, or a boss fills a bore whose wall an earlier feature explains (decision 160-p4f.1).
+/// Said only where it holds for most of the area, and never for a place that is off both ways.
+pub fn undone(program: &Program, bits: &[Bit], off: Off, tolerance: f64) -> Option<Undone> {
+    let missing = match off {
+        Off::Missing => true,
+        Off::Extra => false,
+        Off::Mixed | Off::Sheet => return None,
+    };
+    let points: Vec<V3> = bits.iter().map(|b| b.at).collect();
+    let changes = crate::evaluate::changes(program, &points, tolerance).ok()?;
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (bit, changes) in bits.iter().zip(&changes) {
+        let pair = match changes.as_slice() {
+            [.., (had, Tri::In), (by, Tri::Out)] if missing => Some((*had, *by)),
+            [.., (by, Tri::In)] if !missing => {
+                let owner = bit.face.and_then(|f| program.features.iter().position(|x| x.explains.as_ref().is_some_and(|e| e.faces.contains(&f))));
+                owner.filter(|had| had < by).map(|had| (had, *by))
+            }
+            _ => None,
+        };
+        let Some((had, by)) = pair else { continue };
+        match pairs.iter_mut().find(|p| (p.1, p.2) == (had, by)) {
+            Some(p) => p.0 += bit.area,
+            None => pairs.push((bit.area, had, by)),
+        }
+    }
+    let whole: f64 = bits.iter().map(|b| b.area).sum();
+    let of = |had: usize| pairs.iter().filter(|p| p.1 == had).map(|p| p.0).sum::<f64>();
+    let had = pairs.iter().map(|p| p.1).max_by(|a, b| of(*a).total_cmp(&of(*b)))?;
+    if of(had) <= 0.5 * whole {
+        return None;
+    }
+    let mut by: Vec<_> = pairs.into_iter().filter(|p| p.1 == had).collect();
+    by.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let name = |k: usize| program.features[k].name.clone().unwrap_or_else(|| program.features[k].id.clone());
+    Some(Undone { had: name(had), all: of(had) >= MOST * whole, by: by.into_iter().map(|p| name(p.2)).collect() })
+}
+
+impl Undone {
+    /// In words, after a gap's own.
+    pub fn text(&self, off: Off) -> String {
+        let by = match self.by.as_slice() {
+            [] => String::new(),
+            [one] => one.clone(),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
+        let one = self.by.len() == 1;
+        if off == Off::Missing {
+            format!("the design has {} already, in {}, and {by} {} it away", if self.all { "it" } else { "most of it" }, self.had, if one { "cuts" } else { "cut" })
+        } else {
+            format!("{} leaves {} open, and {by} {} it", self.had, if self.all { "this" } else { "most of this" }, if one { "fills" } else { "fill" })
+        }
+    }
 }
 
 /// The spots of one feature together: those it was refused for, those whose faces meet, and round
@@ -612,6 +688,36 @@ mod tests {
         let found = describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Hole 1".to_string()), ..floor }, rest]);
         assert_eq!(found.len(), 2);
         assert!(!found[0].text.contains("Hole 1") && found[1].text.starts_with("Hole 1, "), "{found:?}");
+    }
+
+    #[test]
+    fn a_shape_that_a_later_feature_undoes_is_said_to_be_there() {
+        // A block of 20 x 20 x 10 with a hole 8 across, a boss of 4 x 4 x 5 on it, a cut that takes
+        // the boss away, and a post that fills the hole.
+        let program = Program::from_json(r#"{"schema": "stl-rebuild.program/1", "units": "mm", "body_name": "part", "parameters": [], "leftovers": [], "features": [
+            {"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": 10, "direction": "positive"}, "explains": {"faces": [0, 1], "area_mm2": 1},
+             "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"line": [[0, 0], [20, 0]]}, {"line": [[20, 0], [20, 20]]}, {"line": [[20, 20], [0, 20]]}, {"line": [[0, 20], [0, 0]]}], [{"circle": {"center": [6, 6], "radius": 4}}]]}},
+            {"id": "Boss 1", "name": "Peg", "kind": "extrude", "operation": "join", "extent": {"distance": 5, "direction": "positive"},
+             "sketch": {"plane": {"world": "XY", "offset": 10}, "loops": [[{"line": [[14, 14], [18, 14]]}, {"line": [[18, 14], [18, 18]]}, {"line": [[18, 18], [14, 18]]}, {"line": [[14, 18], [14, 14]]}]]}},
+            {"id": "Step 1", "kind": "extrude", "operation": "cut", "extent": {"distance": 6, "direction": "positive"},
+             "sketch": {"plane": {"world": "XY", "offset": 10}, "loops": [[{"line": [[12, 12], [20, 12]]}, {"line": [[20, 12], [20, 20]]}, {"line": [[20, 20], [12, 20]]}, {"line": [[12, 20], [12, 12]]}]]}},
+            {"id": "Post 1", "kind": "extrude", "operation": "join", "extent": {"distance": 10, "direction": "positive"},
+             "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"circle": {"center": [6, 6], "radius": 5}}]]}}
+        ]}"#).expect("a Program");
+        let bit = |at: V3, area: f64, face: Option<u32>| Bit { at, area, face };
+        let said = |bits: &[Bit], off: Off| undone(&program, bits, off, 0.05).map(|u| u.text(off));
+        // The boss the cut takes away, and the hole's wall, which is Base's, under the post.
+        let boss = [bit([16.0, 16.0, 14.0], 9.0, None), bit([15.0, 17.0, 12.0], 9.0, None)];
+        assert_eq!(said(&boss, Off::Missing).as_deref(), Some("the design has it already, in Peg, and Step 1 cuts it away"));
+        let hole = [bit([8.0, 6.0, 5.0], 4.0, Some(1))];
+        assert_eq!(said(&hole, Off::Extra).as_deref(), Some("Base leaves this open, and Post 1 fills it"));
+        // Part of it is nowhere in the design: most of it, then nothing.
+        let more = |area: f64| [bit([16.0, 16.0, 14.0], 9.0, None), bit([4.0, 16.0, 14.0], area, None)];
+        assert!(said(&more(5.0), Off::Missing).is_some_and(|s| s.starts_with("the design has most of it already, in Peg")));
+        assert_eq!(said(&more(9.5), Off::Missing), None);
+        // Material too much on a face that no feature explains, or off both ways: nothing to say.
+        assert_eq!(said(&[bit([8.0, 6.0, 5.0], 4.0, None)], Off::Extra), None);
+        assert_eq!(said(&boss, Off::Mixed), None);
     }
 
     #[test]

@@ -978,6 +978,24 @@ pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f
     Ok(points.iter().map(|p| at(p.p)).collect())
 }
 
+/// How `program`'s features change the answer at each of `points`: the place of each feature that
+/// does, and what it makes of the point. One that leaves it unknown is left out.
+pub fn changes(program: &Program, points: &[V3], tolerance: f64) -> Result<Vec<Vec<(usize, Tri)>>, String> {
+    let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
+    let at = |p: V3| {
+        let (mut now, mut out) = (Tri::Out, Vec::new());
+        for k in 0..tester.steps.len() {
+            let after = tester.apply(now, k, p);
+            if after != now && after != Tri::Unknown {
+                out.push((k, after));
+                now = after;
+            }
+        }
+        out
+    };
+    Ok(points.iter().map(|p| at(*p)).collect())
+}
+
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
 /// + - * /, a leading minus and brackets.
 pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {
