@@ -1747,6 +1747,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // The model's mesh lies up to its chord off the model, a point put on the wrong surface
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = limit + 3.0 * chord;
+            let beside = mesh.neighbours();
+            let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limit);
             // How far a triangle of the STL is off, where it is off at all.
             let off_by = |t: usize, tri: &[V3; 3]| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
@@ -1764,7 +1766,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
                         let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
                         if by <= sure {
-                            doubts.stand_off(found.len(), middle(tri), mesh.normal_area(t as usize).map(|n| n.0), limit);
+                            doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
                         }
                         found.push((f, area(t)));
                     }
@@ -1787,7 +1789,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 let Some(by) = off_by(t, tri) else { continue };
                 index[t] = Some(off.len());
                 if by <= sure {
-                    doubts.stand_off(off.len(), middle(tri), mesh.normal_area(t).map(|n| n.0), limit);
+                    doubts.stand_off(off.len(), sides(t, middle(tri)));
                 }
                 off.push(residual::Off { corners: *tri, middle: middle(tri), missing: beyond(middle(tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
             }
@@ -1798,7 +1800,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limit) else { continue };
                 if d <= sure {
                     doubts.on_model(off.len(), mid);
-                    doubts.stand_off(off.len(), q, mesh.normal_area(t).map(|n| n.0), limit);
+                    doubts.stand_off(off.len(), sides(t, q));
                 }
                 off.push(residual::Off { corners: *tri, middle: mid, missing: mesh.contains(mid), stl: false, triangle: None, beside: index[t], known: listed.get(t).copied().unwrap_or(false) });
             }
@@ -1853,6 +1855,31 @@ fn middle(t: &[V3; 3]) -> V3 {
     geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0)
 }
 
+/// The points `by` inside and outside the STL at `p`, a point of its triangle `t`. Nearer than `by`
+/// to a sharp edge they are off both the walls that meet there, from the edge's nearest point, and
+/// two more are inside the one and outside the other: straight off one wall, a point lies in the
+/// plane of the other, where the least difference between a curved edge and the STL's chord of it
+/// decides the side (decision 160-p4h.1).
+fn either_side(mesh: &Mesh, beside: &[[Option<u32>; 3]], t: usize, p: V3, by: f64) -> Option<Vec<V3>> {
+    let (n, _) = mesh.normal_area(t)?;
+    let corners = mesh.corners(t)?;
+    let edge = |k: usize| {
+        let (m, _) = mesh.normal_area((*beside.get(t)?.get(k)?)? as usize)?;
+        let bend = geom::dot(n, m);
+        // Past 120 degrees the point off both walls is over twice as far away: a blade's edge.
+        (bend < SMOOTH_DEG.to_radians().cos() && bend > -0.5).then_some(())?;
+        let (a, b) = (corners[k], corners[(k + 1) % 3]);
+        let ab = geom::sub(b, a);
+        let foot = geom::add(a, geom::scale(ab, (geom::dot(geom::sub(p, a), ab) / geom::dot(ab, ab).max(1e-30)).clamp(0.0, 1.0)));
+        // `by` off each wall: the first times either normal is 1, the second 1 and -1.
+        let off = [geom::scale(geom::add(n, m), 1.0 / (1.0 + bend)), geom::scale(geom::sub(n, m), 1.0 / (1.0 - bend))];
+        Some((geom::norm(geom::sub(p, foot)), foot, off))
+    };
+    let near = (0..3).filter_map(edge).filter(|e| e.0 < by).min_by(|a, b| a.0.total_cmp(&b.0));
+    let (p, off) = near.map_or_else(|| (p, vec![n]), |(_, foot, off)| (foot, off.to_vec()));
+    Some(off.iter().flat_map(|off| [geom::sub(p, geom::scale(*off, by)), geom::add(p, geom::scale(*off, by))]).collect())
+}
+
 /// Facets that look off by no more than the model's mesh may be: points for SolidCraft to say.
 #[derive(Default)]
 struct Doubts {
@@ -1865,8 +1892,9 @@ struct Doubts {
 enum Doubt {
     /// One point: on the model it is off for certain, as it was measured from there.
     OnModel,
-    /// Two points, a tolerance either side of the STL: inside and outside, the model fits here.
-    StandOff,
+    /// So many points: two a tolerance either side of the STL, and at a sharp edge two more between
+    /// its walls. Inside and outside, and the rest as in the STL, the model fits here.
+    StandOff(usize),
 }
 
 impl Doubts {
@@ -1875,10 +1903,10 @@ impl Doubts {
         self.of.push((facet, Doubt::OnModel));
     }
 
-    fn stand_off(&mut self, facet: usize, p: V3, normal: Option<V3>, by: f64) {
-        let Some(n) = normal else { return };
-        self.points.extend([geom::sub(p, geom::scale(n, by)), geom::add(p, geom::scale(n, by))]);
-        self.of.push((facet, Doubt::StandOff));
+    fn stand_off(&mut self, facet: usize, sides: Option<Vec<V3>>) {
+        let Some(sides) = sides else { return };
+        self.of.push((facet, Doubt::StandOff(sides.len())));
+        self.points.extend(sides);
     }
 
     /// Whether each of `count` facets is really off.
@@ -1897,9 +1925,11 @@ impl Doubts {
             match doubt {
                 Doubt::OnModel => on[facet] = at.next().is_some_and(|a| a.0 == "on"),
                 // One side alone "on" the surface is at the tolerance itself: it fits.
-                Doubt::StandOff => {
+                Doubt::StandOff(count) => {
                     let (inner, outer) = (at.next(), at.next());
-                    let fits = same(inner, "inside") && same(outer, "outside");
+                    // No side is named for the points between the walls: the STL has it.
+                    let between = (2..count).fold(true, |fits, _| same(at.next(), "on") && fits);
+                    let fits = same(inner, "inside") && same(outer, "outside") && between;
                     real[facet] = on[facet] || !fits;
                 }
             }
@@ -2087,16 +2117,52 @@ mod tests {
     }
 
     #[test]
+    fn at_a_sharp_edge_both_walls_are_asked_about() {
+        // The STL's block, and models of it whose top or side lies elsewhere.
+        let block = |x: f64, z: f64| {
+            let at = |i: usize| [if i & 1 > 0 { x } else { 0.0 }, if i & 2 > 0 { 10.0 } else { 0.0 }, if i & 4 > 0 { z } else { 0.0 }];
+            let sides = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+            let triangles = sides.iter().flat_map(|s| [[at(s[0]), at(s[1]), at(s[2])], [at(s[0]), at(s[2]), at(s[3])]]).collect();
+            Mesh::weld(&stlr_core::stl::Soup { triangles, ascii: false }, 1e-9)
+        };
+        let stl = block(10.0, 10.0);
+        let beside = stl.neighbours();
+        let by = 0.05;
+        let top = (0..stl.triangles.len()).find(|&t| stl.normal_area(t).is_some_and(|n| n.0[2] > 0.9) && stl.corners(t).is_some_and(|c| c.iter().filter(|p| p[0] == 10.0).count() == 2)).unwrap();
+        let off = |p: V3, model: &Mesh| {
+            let mut doubts = Doubts::default();
+            doubts.stand_off(0, either_side(&stl, &beside, top, p, by));
+            let said: Vec<String> = doubts.points.iter().map(|p| if model.contains(*p) { "inside" } else { "outside" }.to_string()).collect();
+            doubts.judge(&said, 1, |p| stl.contains(p))[0]
+        };
+        // On the edge, and just inside it.
+        for p in [[10.0, 5.0, 10.0], [9.99, 5.0, 10.0]] {
+            // A wall off by less than the tolerance fits, whichever way: also the edge's own chord.
+            for (x, z) in [(10.0, 10.0), (9.96, 10.0), (10.04, 10.0), (10.0, 9.96), (10.0, 10.04), (9.96, 9.96)] {
+                assert!(!off(p, &block(x, z)), "{p:?}: {x} {z}");
+            }
+            // Off by more, either wall is off.
+            for (x, z) in [(9.94, 10.0), (10.0, 9.94), (10.06, 10.0), (10.0, 10.06), (10.06, 10.06), (9.94, 9.94)] {
+                assert!(off(p, &block(x, z)), "{p:?}: {x} {z}");
+            }
+        }
+        // Away from the edges, straight off the face.
+        let plain = either_side(&stl, &beside, top, [9.0, 5.0, 10.0], by).unwrap();
+        assert_eq!(plain.len(), 2);
+        assert!(plain.iter().zip([9.95, 10.05]).all(|(p, z)| geom::norm(geom::sub(*p, [9.0, 5.0, z])) < 1e-12));
+    }
+
+    #[test]
     fn a_facet_in_doubt_is_off_only_where_solidcraft_says_so() {
         let mut doubts = Doubts::default();
-        let up = Some([0.0, 0.0, 1.0]);
+        let flat = || Some(vec![[0.0, 0.0, -0.05], [0.0, 0.0, 0.05]]);
         // 0: not asked. 1: the model has the STL's surface. 2: it lacks material there. 3: a point
         // put on the wrong surface, beside an STL that fits. 4: a point of the model itself.
-        doubts.stand_off(1, [0.0; 3], up, 0.05);
-        doubts.stand_off(2, [0.0; 3], up, 0.05);
+        doubts.stand_off(1, flat());
+        doubts.stand_off(2, flat());
         for facet in [3, 4] {
             doubts.on_model(facet, [0.0, 0.0, 0.3]);
-            doubts.stand_off(facet, [0.0; 3], up, 0.05);
+            doubts.stand_off(facet, flat());
         }
         assert_eq!(doubts.points[0], [0.0, 0.0, -0.05]);
         let said = ["inside", "outside", "outside", "outside", "outside", "inside", "outside", "on", "inside", "outside"].map(String::from);

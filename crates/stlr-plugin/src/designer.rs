@@ -537,9 +537,10 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
 
     host::progress(0.85, "Checking the rebuild against the STL");
-    let mut check = if is_given {
-        // Only what this design still lacks is a gap, whoever built it (decision 160-p4b.1): the
-        // reading's own gaps are looked at again, and so are the features SolidCraft refused.
+    // Only what the design still lacks is a gap, whoever built it (decisions 160-p4b.1 and
+    // 160-p4h.2): the reading's own gaps are looked at again, and so are the features SolidCraft
+    // refused.
+    let mut check = {
         let refused = |f: &u32| not_made.iter().any(|n| n.1.contains(f));
         let own: Vec<u32> = tree.gaps.iter().flat_map(|g| g.faces.iter().copied()).filter(|f| !refused(f)).collect();
         let mut faces: Vec<u32> = own.iter().chain(not_made.iter().flat_map(|n| &n.1)).copied().filter(|f| (*f as usize) < model.faces.len()).collect();
@@ -550,28 +551,27 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         let lacks = |f: &u32| faces.binary_search(f).is_ok_and(|i| check["still"][i] == true);
         gaps.clear();
         log.leftovers.clear();
-        let own = read.reading.gaps(&own.into_iter().filter(lacks).collect::<Vec<_>>());
-        // One with no faces (a knurl) stays while something is off in its place.
+        let (own, fits): (Vec<u32>, Vec<u32>) = own.into_iter().partition(lacks);
+        if !is_given && !fits.is_empty() {
+            let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+            notes.push(format!("no feature explains {} face(s) of the STL, {} mm\u{b2} in all, but the model fits the STL there, so they are no gap", fits.len(), r2(area)));
+        }
+        let own = read.reading.gaps(&own);
+        // One with no faces (a knurl) stays, in a given design while something is off in its place.
         let off_at = |g: &Gap| check["places"].as_array().into_iter().flatten().any(|p| (0..3).all(|i| p["bbox"]["min"][i].as_f64() <= Some(g.max[i]) && p["bbox"]["max"][i].as_f64() >= Some(g.min[i])));
-        for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
+        for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && (!is_given || off_at(g)))) {
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
             gap["at"] = on_surface(&mesh, model, &g.faces);
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {
-            let faces: Vec<u32> = faces.iter().copied().filter(lacks).collect();
-            if !faces.is_empty() {
-                refuse(&mut gaps, &mut log, id, &faces, why);
+            let left: Vec<u32> = faces.iter().copied().filter(lacks).collect();
+            if !left.is_empty() || (!is_given && faces.is_empty()) {
+                refuse(&mut gaps, &mut log, id, &left, why);
             }
         }
         check
-    } else {
-        let mut listed = vec![false; mesh.triangles.len()];
-        for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
-            f.triangles.iter().for_each(|&t| listed[t as usize] = true);
-        }
-        rebuild::check_places(&mesh, &body, tolerance, &listed)?
     };
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
