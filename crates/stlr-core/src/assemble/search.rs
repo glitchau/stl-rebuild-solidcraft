@@ -48,7 +48,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     let typed = std::cell::RefCell::new(super::Typed::default());
     let score = |chosen: &[usize]| -> f64 {
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
-        crate::evaluate::score_with(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        crate::evaluate::off(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut())
     };
     // The budget is spent: no more trees are scored.
     let spent = || prefixes.borrow().work() >= work;
@@ -142,7 +142,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     // `assemble`'s tree, unless the search's is nearer: its trees from a solid base under a shell
     // (decision 234) are not among the search's moves.
     let greedy = super::assemble(part, all, body_name);
-    let greedy_off = crate::evaluate::score_with(&greedy.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+    let greedy_off = crate::evaluate::off(&greedy.program, &pts, volume, part.tol, &mut prefixes.borrow_mut());
     match found {
         Some((tree, off)) if off < greedy_off - FITS => (tree, off, used),
         _ => (greedy, greedy_off, used),
