@@ -34,3 +34,9 @@ pub mod thread;
 pub mod turn_faces;
 pub mod union;
 pub mod walls;
+
+/// TEMPORARY: which trials are on.
+pub fn trial(c: char) -> bool {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::env::var("STLR_TRIAL").unwrap_or_default()).contains(c)
+}

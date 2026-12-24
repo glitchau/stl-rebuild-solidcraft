@@ -772,7 +772,7 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     for id in 0..model.faces.len() {
         let Some(Surface::Torus { centre, axis, .. }) = model.faces[id].surface else { continue };
         let tris = model.faces[id].triangles.clone();
-        if !all_round(ctx, &tris, centre, axis) {
+        if !crate::trial('c') && !all_round(ctx, &tris, centre, axis) {
             continue;
         }
         let mut around: Vec<u32> = tris.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f as usize != id).collect();

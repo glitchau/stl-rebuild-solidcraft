@@ -348,7 +348,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span, steep) = match bridge(h) {
+    // Bridged across a wall the cap reaches out to, two sides can meet on its other side: a lug in
+    // a bore then reads as the sector inside it (decision 129-p8f.1). The profile holds its cap.
+    let across = bridge(h);
+    let other_side = crate::trial('a') && across.as_ref().is_some_and(|x| !within(part, frame, c, &x.0));
+    let (found, span, steep) = match across.filter(|_| !other_side) {
         Some(x) => (Some(x), false, false),
         None => match spanning(h, false) {
             Some(x) => (Some(x), true, false),
@@ -397,6 +401,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         let on = |l: f64| walls.iter().zip(&fars).filter(move |(_, f)| (**f - l).abs() <= same).map(|(w, _)| *w);
         let split = on(he).all(|w| on(farthest).any(|x| part.one_surface(w, x)));
         if !span && (farthest - he).abs() > same && split && bottoms.is_empty() && stood.is_empty() {
+            continue;
+        }
+        // Such a lug is a prism only where it ends on a flat too; a sloped end is a turned lug's.
+        if other_side && !crate::trial('n') && bottoms.is_empty() && stood.is_empty() {
             continue;
         }
         // Caps level with this one, facing the same way, inside the profile: its top too.
