@@ -293,6 +293,15 @@ impl<'a> Ctx<'a> {
         self.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| s.distance(*p) <= self.eps)) && self.along(s, t)
     }
 
+    /// How far facet `t`'s flat lies from `s`, at most: at its middle and at its edges' middles. Its
+    /// middle alone depends on how a wall's strip is cut into triangles, not only on how wide it is
+    /// (decision 129-p14.1).
+    fn depth(&self, s: &Surface, t: u32) -> f64 {
+        let Some([a, b, c]) = self.mesh.corners(t as usize) else { return 0.0 };
+        let mean = |ps: &[V3]| geom::scale(ps.iter().fold([0.0; 3], |m, p| geom::add(m, *p)), 1.0 / ps.len() as f64);
+        [mean(&[a, b, c]), mean(&[a, b]), mean(&[b, c]), mean(&[c, a])].iter().map(|p| s.distance(*p)).fold(0.0, f64::max)
+    }
+
     /// Whether each edge of facet `t` is a short chord of `s` ([`fit3d::CHORD_SAG`]).
     fn along(&self, s: &Surface, t: u32) -> bool {
         self.mesh.corners(t as usize).is_some_and(|c| {
@@ -749,11 +758,11 @@ fn simplify(ctx: &Ctx, model: &mut FaceModel) {
     }
 }
 
-/// How far a face's facets' middles lie from its surface at most: its own chord sag.
+/// How far a face's facets lie from its surface at most: its own chord sag.
 fn sag(ctx: &Ctx, f: &Face) -> f64 {
     let Some(s) = &f.surface else { return f64::INFINITY };
     let step = f.triangles.len().div_ceil(2000).max(1);
-    f.triangles.iter().step_by(step).filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|(c, _, _)| s.distance(c)).fold(0.0, f64::max)
+    f.triangles.iter().step_by(step).map(|&t| ctx.depth(s, t)).fold(0.0, f64::max)
 }
 
 /// Takes apart each torus that is mostly a wall (decision 129-p8d.1): a circle goes through any
@@ -973,7 +982,7 @@ fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
 }
 
 /// Hands a small face to a much bigger neighbour (four times its triangles) that it lies on: every
-/// vertex within ε of the neighbour's surface, and every facet's middle no farther from it than
+/// vertex within ε of the neighbour's surface, and every facet no farther from it ([`Ctx::depth`]) than
 /// the neighbour's own facets' (with ε to spare). Seeded before the neighbour was found, part of
 /// one face can be fitted as something else (golden flanged-bushing: a chamfer cone split by a
 /// tilted cylinder of 10 facets). A flat on a shaft has its corners on the shaft too, but its
@@ -1012,7 +1021,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
                 return false;
             }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
-            tris.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).all(|(c, _, _)| s.distance(c) <= own + ctx.eps)
+            tris.iter().all(|&t| ctx.depth(&s, t) <= own + ctx.eps)
         }) else {
             continue;
         };
@@ -1866,6 +1875,21 @@ mod tests {
         profile.extend([(20.0, 40.0), (0.0, 40.0)]);
         let m = faces(&Mesh::weld(&turned(&profile, 96), 1e-9));
         assert_eq!(m.counts(), vec![("cylinder", 2), ("plane", 3), ("torus", 1)], "{:?}", m.faces.iter().map(|f| &f.surface).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_facets_depth_is_its_widths_however_its_strip_is_cut() {
+        // Golden hole-stacks from a coarse mesh: a wall of radius 5.5 has strips 21.6 degrees wide with
+        // a point partway across, and others 21.0 degrees wide cut corner to corner. The narrower
+        // one's middle is the deeper of the two.
+        let at = |deg: f64, z: f64| [5.5 * deg.to_radians().cos(), 5.5 * deg.to_radians().sin(), z];
+        let soup = Soup { triangles: vec![[at(0.0, 0.0), at(21.6, 0.0), at(12.0, 1.1)], [at(90.0, 0.0), at(111.0, 0.0), at(111.0, 2.4)]], ..Soup::default() };
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let wall = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 5.5 };
+        let middle = |t: usize| ctx.facets[t].map_or(0.0, |f| wall.distance(f.0));
+        assert!(middle(1) > middle(0) + 0.005, "{} {}", middle(0), middle(1));
+        assert!(ctx.depth(&wall, 1) < ctx.depth(&wall, 0), "{} {}", ctx.depth(&wall, 0), ctx.depth(&wall, 1));
     }
 
     #[test]
