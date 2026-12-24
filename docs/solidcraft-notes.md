@@ -90,6 +90,18 @@ No new workaround is added.
 - **Loft** through three or more curved sections no longer changes shape with where it lies (PR #33721).
 - **Unchanged:** `timeline.add` still refuses a number for `extent.distance`, and `inspect.parameter_variants` still takes up to 12 sets.
 
+## New in 0.71.0 (its release notes, 2026-12-24)
+
+- **Join** is refused when it would lose part of a body (PR #36166), and **a cut** when it would leave the body whole although its tool lies inside it (PR #38037). 0.70.0 made both without a message.
+- **Shell:**
+  - a wall that is too thick is refused in seconds instead of minutes (PR #37944);
+  - refused in rare cases, where 0.70.0 built it: a part with a ball joined to it (#38780), a cone with round notches in its rim (#38794), and some lofts (#38267, #38173);
+  - in rare cases it leaves much of a block with slots solid, without a message (#37404, #38155). The check finds that.
+- **Fillets and chamfers** that are too large can take much longer to be refused: up to a minute on a loft (#38005), up to 14 minutes on the rims of a bored ball (#38239).
+- **Balls:** two pieces of one ball join in more positions (PR #37341). In rare cases the joined body has no volume (#38714).
+- **Cutting many holes out of a ball** in one step takes two to three times as long (#38693).
+- **Patterns and plugin limits:** the notes name no change to what the plugin uses.
+
 ## Geometry and the kernel
 
 - **Near-coincident geometry is refused.** Faces whose corners nearly match but don't (microns or less apart) make booleans fail with `certified_vertex_gaps`.
