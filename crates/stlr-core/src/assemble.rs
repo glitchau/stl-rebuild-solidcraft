@@ -4076,7 +4076,7 @@ mod tests {
         let (_, _, all) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Ring");
         // The first lug's middle, and a point nearer the axis: its two sides meet there.
         let (lug, inside) = ([9.25, 9.25 * 15f64.to_radians().tan(), 5.0], [4.0, 4.0 * 15f64.to_radians().tan(), 5.0]);
-        let holds = |q: V3| all.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if p.adds && inside_prism(p, q))).count();
+        let holds = |q: V3| all.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && inside_prism(p, q))).count();
         assert!(holds(lug) > 0 && holds(inside) == 0, "{} {}", holds(lug), holds(inside));
     }
 

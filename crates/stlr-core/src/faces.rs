@@ -1989,9 +1989,12 @@ mod tests {
         let mesh = Mesh::weld(&soup, 1e-9);
         let ctx = Ctx::new(&mesh);
         let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        let round = Surface::Torus { centre: [0.0, 0.0, 7.0], axis: [0.0, 0.0, 1.0], major: 23.0, minor: 3.0 };
         for bands in [0..1, 1..3, 3..8] {
             let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 42))).collect();
-            push(&mut model, &ctx, ctx.fit(&tris), tris);
+            // The round's own surface: a fit of all its points at once finds none on part of a turn.
+            let surface = if bands.start == 3 { Some(round.clone()) } else { ctx.fit(&tris) };
+            push(&mut model, &ctx, surface, tris);
         }
         assert_eq!(model.faces[1].kind(), "torus", "the face the test is about");
         give_back(&ctx, &mut model);
