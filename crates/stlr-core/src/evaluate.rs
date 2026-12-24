@@ -1614,6 +1614,24 @@ mod tests {
     }
 
     #[test]
+    fn a_threads_own_groove_winds_up_its_axis() {
+        // A square groove 1 mm wide in a 10 mm shaft, 2 mm up each turn, from x round 3 turns.
+        let shaft = r#"{"schema": "stl-rebuild.program/1", "units": "mm", "body_name": "Rod", "parameters": [], "features": [
+            {"id": "Base", "kind": "extrude", "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"circle": {"center": [0, 0], "radius": 5}}]]}, "extent": {"distance": 10}, "operation": "new"},
+            {"id": "Thread 1", "kind": "thread", "face": [5, 0, 5], "from": [0, 0, 0], "dir": [0, 0, 1], "length": 6, "size": "M10x2", "diameter": 10, "pitch": 2, LEFT "groove": {"turns": 3, "sketch":
+                {"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "loops": [[{"line": [[4, -0.5], [6, -0.5]]}, {"line": [[6, -0.5], [6, 0.5]]}, {"line": [[6, 0.5], [4, 0.5]]}, {"line": [[4, 0.5], [4, -0.5]]}]]}}}]}"#;
+        for (left, side) in [(false, 1.0), (true, -1.0)] {
+            let p = Program::from_json(&shaft.replace("LEFT", if left { "\"left\": true," } else { "" })).expect("a Program");
+            assert!(p.check().is_ok(), "{:?}", p.check());
+            let t = Tester::new(&p, 0.01).expect("a tester");
+            // A quarter turn on, the groove is half a millimetre up; it ends after three turns.
+            for (at, want) in [([0.0, 4.5 * side, 2.5], Tri::Out), ([0.0, -4.5 * side, 3.5], Tri::Out), ([0.0, 4.5 * side, 3.5], Tri::In), ([0.0, -4.5 * side, 7.5], Tri::Out), ([0.0, 4.5 * side, 8.5], Tri::In), ([0.0, -4.5 * side, 1.5], Tri::In), ([3.0, 0.0, 2.0], Tri::In)] {
+                assert_eq!(t.classify(at), want, "{at:?} left {left}");
+            }
+        }
+    }
+
+    #[test]
     fn a_sweep_holds_its_profile_along_the_whole_path() {
         let p = Program::from_json(crate::program::BENT_ROD).unwrap();
         let t = Tester::new(&p, 0.01).unwrap();

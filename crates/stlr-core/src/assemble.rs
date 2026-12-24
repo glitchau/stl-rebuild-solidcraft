@@ -1956,11 +1956,14 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         Shape::Loft(l) => l.adds,
         _ => all[i].kind == Kind::Sweep,
     };
+    // So was a tapered block before channels were cut down its sides: they leave too little of the
+    // faces beside its edges for the blend (decision 9-p20.3).
+    let leans = order.first().is_some_and(|&i| matches!(&all[i].shape, Shape::Prism(p) if p.taper != 0.0));
     let of_base = |s: u32| order.first().is_some_and(|&i| all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s));
     let built_on = |m: &[usize]| {
         let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
         let touches = |i: usize| all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| beside.contains(&f) && !of_base(f));
-        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| added(i) && touches(i))
+        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| (added(i) || leans) && touches(i))
     };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));

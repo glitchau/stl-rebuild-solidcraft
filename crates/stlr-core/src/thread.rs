@@ -637,6 +637,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_groove_is_read_with_its_widths() {
+        // An M14x2 nut's groove, 1/3 mm wider: 7/24 of a pitch across its floor, 11/12 at its mouth.
+        let (root, mouth) = (7.0, 5.9175);
+        for (right, corner) in [(true, 0.3), (false, 1.1)] {
+            let at = |r: f64, off: f64, k: usize| {
+                let turn = 0.05 * k as f64;
+                let lead = if right { 2.0 * turn } else { -2.0 * turn };
+                Polar { z: corner + lead + off, theta: (std::f64::consts::TAU * turn + 3.0).rem_euclid(std::f64::consts::TAU) - 3.0, r }
+            };
+            let points: Vec<Polar> = (0..100).flat_map(|k| [at(root, -0.29, k), at(root, 0.29, k), at(mouth, -0.915, k), at(mouth, 0.915, k)]).collect();
+            let on: Vec<&Polar> = points.iter().collect();
+            let g = groove(&on, (2.0, right, true), (14.0, 11.835), 0.05).expect("a groove");
+            assert!((g.root_width - 0.58).abs() < 1e-6 && (g.mouth_width - 1.83).abs() < 1e-6, "{g:?}");
+            assert_eq!((g.root, g.mouth), (7.0, 5.9175));
+            assert!(((g.first - corner + 1.0).rem_euclid(2.0) - 1.0).abs() < 1e-6, "{g:?}");
+            // One flank steeper than the other, as a buttress thread's, is no such groove.
+            let skew: Vec<Polar> = points.iter().map(|p| if p.r < 6.0 { Polar { z: p.z + 0.1, ..*p } } else { *p }).collect();
+            assert_eq!(groove(&skew.iter().collect::<Vec<_>>(), (2.0, right, true), (14.0, 11.835), 0.05), None);
+        }
+    }
+
+    #[test]
+    fn a_thread_of_its_size_has_no_groove_of_its_own() {
+        let found = threads(&mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false)), 0.05);
+        assert!(found.iter().all(|t| t.groove.is_none()) && !found.is_empty());
+    }
+
+    #[test]
     fn a_left_hand_tapped_thread_is_internal_and_left() {
         let mesh = mesh(&threaded(0.0, 0.0, 8.0, 1.25, 12.0, false, false, false));
         let found = along(&mesh, [0.0, 0.0, 1.0], 0.05);
