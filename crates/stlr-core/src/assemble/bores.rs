@@ -51,11 +51,11 @@ fn bores(lp: &[Curve]) -> Vec<Bore> {
 
 /// Cuts each bore of `program`'s turned base again after the last join that fills it, where the STL
 /// has it open. Not where that would take away material the STL has, such as a web across the bore.
-/// A shelled tree is left alone: its shell opens its branches. `part`'s faces of the bore are what
+/// `part`'s faces of the bore are what
 /// the cut explains, `tol` types its sizes.
 pub(super) fn cut_again(part: &Part, program: &mut Program, kinds: &mut Vec<(String, &'static str)>, asked: &mut Asked, tol: f64) {
     let joins = |f: &Feature| matches!(f.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. });
-    if !program.features.iter().skip(1).any(joins) || program.features.iter().any(|f| matches!(f.op, Op::Shell(_))) {
+    if !program.features.iter().skip(1).any(joins) {
         return;
     }
     let Some(base) = program.features.first() else { return };

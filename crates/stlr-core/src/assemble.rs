@@ -352,10 +352,29 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     !adders.into_iter().any(|k| {
         *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
             Shape::Prism(p) => meets(cut, &|q| inside_prism(p, q)),
-            Shape::Revolve(r) => meets(cut, &|q| inside_revolve(r, q, 0.5 * ctx.part.tol)),
+            Shape::Revolve(r) => {
+                let holds = |q: V3| inside_revolve(r, q, 0.5 * ctx.part.tol);
+                meets(cut, &holds) || in_front(ctx.part, &all[i], ctx.part.tol).into_iter().any(|q| inside_prism(cut, q) && holds(q))
+            }
             _ => true,
         })
     })
+}
+
+/// Points `off` in front of the faces the cut `c` explains: where it took material away, that was
+/// there. A cut that takes only a corner of a lug is found so, where a grid over the cut misses it.
+fn in_front(part: &Part, c: &Candidate, off: f64) -> Vec<V3> {
+    let mut out = Vec::new();
+    for f in c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)) {
+        let triangles = &part.model.faces[f as usize].triangles;
+        for &t in triangles.iter().step_by(1 + triangles.len() / 64) {
+            let [a, b, d] = part.mesh.triangles[t as usize].map(|v| part.mesh.vertices[v as usize]);
+            let Some(n) = geom::unit(geom::cross(geom::sub(b, a), geom::sub(d, a))) else { continue };
+            const AT: [[f64; 3]; 4] = [[1.0 / 3.0; 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]];
+            out.extend(AT.map(|[u, v, w]| geom::add(geom::add(geom::scale(a, u), geom::scale(b, v)), geom::add(geom::scale(d, w), geom::scale(n, off)))));
+        }
+    }
+    out
 }
 
 /// Whether the prism `a` shares some space with a solid that `holds` its points, by a grid of
@@ -2499,7 +2518,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
-    bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, snap_tol);
+    // A part that a shell can read is hollow by its shell, which opens its branches too.
+    if !all.iter().any(|c| c.kind == Kind::Shell) {
+        bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, snap_tol);
+    }
     // A blend a revolve draws is a face that revolve explains.
     for (f, i) in drawn {
         let own = |e: &&mut Explains| all[i].faces.first().is_some_and(|x| e.faces.contains(x));
