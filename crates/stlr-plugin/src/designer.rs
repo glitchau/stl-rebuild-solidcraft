@@ -10,6 +10,7 @@
 use serde_json::{Value, json};
 use stlr_core::assemble::{self, Gap};
 use stlr_core::evaluate::Tri;
+use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
@@ -82,6 +83,26 @@ fn place_text(kind: &str, made_by: Option<&str>) -> String {
         (_, Some(f)) => format!("the model's surface lies off the STL's here, both ways: {f} may be wrong"),
         _ => "the model's surface lies off the STL's here, both ways".to_string(),
     }
+}
+
+/// The point of the STL's surface that stands for some faces: of their triangles' middles, the one
+/// nearest the middle of them all, which itself can lie in empty air.
+fn on_surface(mesh: &Mesh, model: &stlr_core::faces::FaceModel, faces: &[u32]) -> Value {
+    let corners = |t: u32| mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize]);
+    let middle = |[a, b, c]: [V3; 3]| [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0);
+    let of: Vec<(V3, f64)> = faces.iter().filter_map(|&f| model.faces.get(f as usize)).flat_map(|f| &f.triangles).map(|&t| {
+        let [a, b, c] = corners(t);
+        (middle([a, b, c]), geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a))))
+    }).collect();
+    let all: f64 = of.iter().map(|x| x.1).sum::<f64>().max(1e-12);
+    let centre = [0, 1, 2].map(|i| of.iter().map(|(p, w)| p[i] * w).sum::<f64>() / all);
+    let far = |p: V3| geom::norm(geom::sub(p, centre));
+    of.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Value::Null, |x| json!(round3(x.0)))
+}
+
+/// Marks what is missing, once for a run: a body of several is marked with the others.
+fn mark(reply: &mut Value, source: &Source) -> Result<(), PluginError> {
+    if matches!(source, Source::Part(_)) { Ok(()) } else { crate::marks::set(reply) }
 }
 
 /// A candidate as `analyse` lists it.
@@ -390,6 +411,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
 
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
+    for (gap, g) in gaps.iter_mut().zip(&tree.gaps) {
+        gap["at"] = on_surface(&mesh, model, &g.faces);
+    }
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let (mut missing_area, mut idle_area) = (0.0, 0.0);
     for (id, faces, why) in &not_made {
@@ -398,7 +422,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         if why == IDLE {
             idle_area += area;
         }
-        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "feature": id, "why": format!("{id} could not be built: {why}")}));
+        gaps.push(json!({"region": gaps.len(), "area_mm2": r2(area), "faces": faces, "at": on_surface(&mesh, model, faces), "feature": id, "why": format!("{id} could not be built: {why}")}));
     }
     let mut explained = (tree.explained - missing_area / all_area).max(0.0);
     let mut log = built.1.program.clone();
@@ -414,12 +438,13 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         }
         host::progress(1.0, "Done");
         notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
-        let reply = json!({
+        let mut reply = json!({
             "body": Value::Null, "reference": reference, "mode": "designer", "bodies": bodies, "features": made, "parameters": [],
             "notes": notes, "flex_test": Value::Null, "verdict": "no body", "check": Value::Null,
             "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
             "explained_share": 0.0, "proposed": proposed,
         });
+        mark(&mut reply, source)?;
         save(&reply, source, &file, tolerance, Value::Null)?;
         keep(read, &mesh, tolerance, &settings.body_name);
         return Ok(reply);
@@ -461,7 +486,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
     }
     host::progress(1.0, "Done");
-    let reply = json!({
+    let mut reply = json!({
         "body": body,
         "reference": if settings.keep_reference { json!(reference) } else { Value::Null },
         "mode": "designer",
@@ -479,6 +504,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "proposed": proposed,
         "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
     });
+    mark(&mut reply, source)?;
     let asked = match &held {
         Some(before) if !reply["choices"].is_null() => choices::record(before, &choices::held()?, params, source, &reference, &settings.body_name),
         _ => Value::Null,
@@ -662,7 +688,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     // What is far off comes first.
     let far = trees.iter().filter_map(|t| Some(format!("Unfinished, {}: {}", t["body"].as_str().unwrap_or("one of the bodies"), rebuild::far_off(t)?)));
     notes.splice(0..0, far);
-    let reply = json!({
+    let mut reply = json!({
         "mode": "designer", "route": "designer",
         "bodies": entries::bodies_json(found),
         "reference": trees[0]["reference"],
@@ -670,6 +696,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         "notes": notes,
         "trees": trees,
     });
+    mark(&mut reply, source)?;
     save(&reply, source, file, settings.tolerance, Value::Null)?;
     Ok(reply)
 }
@@ -694,8 +721,7 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value
     if let Some(trees) = reply["trees"].as_array() {
         saved["programs"] = trees.iter().map(|t| t["program"].clone()).collect();
     }
-    host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
-    Ok(())
+    crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)
 }
 
 /// Whether `f` makes the body (the first feature).
@@ -779,7 +805,7 @@ fn undone(join: bool, body: &str, before: &[(String, f64)], after: &[(String, f6
 const LOOSE: &str = "it doesn't join the part: at most an edge or a corner of it touches, so SolidCraft keeps it as a body of its own";
 
 /// Why a cut that removes nothing is left out.
-const IDLE: &str = "it removes nothing";
+pub const IDLE: &str = "it removes nothing";
 
 /// The least a cut takes away or a join adds, in mm3: under it, it does nothing to the part.
 const NOTHING: f64 = 1e-6;

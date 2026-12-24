@@ -20,8 +20,9 @@ You drive it through SolidCraft's MCP server. Its entries are tools named `stl-r
 `stl-rebuild.help`. If they aren't listed, the plugin isn't installed or enabled: tell the user, and don't rebuild the
 part by hand instead.
 
-**The plugin proposes, you refine.** Its own tree is complete without you. Your job is to make it
-read better, at the feature level, by editing the Program and building it again. The geometry
+**The plugin proposes, you refine.** When its tree is complete, your job is to make it read better,
+at the feature level, by editing the Program and building it again. When it is unfinished, finish
+it first, one gap at a time (see "Finishing a design from its gaps"). The geometry
 comes from the STL and the check runs at the user's tolerance: nothing you do may make a part look
 better than it is.
 
@@ -36,8 +37,8 @@ better than it is.
   the design has more than one mesh. It takes meshes of up to 16,384 triangles.
 - Each plugin call is one undo step. Undo the last rebuild or build before building again, or the
   design ends up with two bodies.
-- Never add a feature only to close a gap. Add one for a gap only when you can say which of the
-  gap's faces it explains and what kind of feature made them.
+- Never add a feature only to close a gap. Add one only when you can say what kind of feature is
+  missing there. Leave a gap you can't name, and tell the user where it is.
 - Which of two equally good designs to build is the user's decision, not yours. Ask when the reply's
   `choices` has `person_needed: true`, and only then (see "When two designs fit").
 - Never pass `ask`. It is for SolidCraft's own form, and a run of yours that would open a form fails.
@@ -51,13 +52,17 @@ better than it is.
    - `features`: each SolidCraft feature made, its `kind` and how many faces it explains;
    - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
      longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
-   - `gaps`: each region no feature explains, with `area_mm2`, `faces`, `surfaces`, `centre`, `bbox`
-     and `why`;
+   - `design` (from `rebuild` and `rebuild-mesh`): `complete`, `unfinished` (kept with its gaps),
+     `routes` (an older kind of tree, with no gaps listed) or `not usable`;
+   - `gaps`: each place where something is missing or wrong, with `area_mm2`, `at` (a point on the
+     surface there) and `why`, and most with `bbox`, their box in mm. See "Finishing a design from
+     its gaps";
    - `verdict` and `check`: how far the solid is from the STL (gaps count as off);
    - `flex_test`: whether the tree rebuilds with each parameter 10% larger;
    - `choices`: `null`, or two designs that fit the STL equally well (see "When two designs fit");
    - `program`: the tree as data (schema `stl-rebuild.program/1`).
-3. Refine the Program where it helps a person read and edit the part:
+3. If `gaps` isn't empty, finish the design first.
+4. Refine the Program where it helps a person read and edit the part:
    - rename features (`name`) and parameters (rename the parameter and every expression using it):
      `plate_thickness`, `mount_hole_diameter`, `rib_spacing`;
    - merge two features into one, or split one; reorder features;
@@ -69,12 +74,62 @@ better than it is.
      plane's `origin` and `normal`), where the faces say so; drafted walls are usually one
      tapered extrude (`extent.taper`, degrees, positive widening the far end);
    - drop a low-confidence feature (its faces become a gap).
-4. Undo the rebuild, then `stl-rebuild.build` with `program` (the edited JSON, as text), `file` and
+5. Undo the rebuild, then `stl-rebuild.build` with `program` (the edited JSON, as text), `file` and
    `tolerance`. An edit that makes the part worse is reported as worse: compare the verdict, the
    gaps and the deviation with the run before, and keep the better tree.
-5. Report to the user: the tree in a sentence or two, the verdict, the gaps (where and what kind of
+6. Report to the user: the tree in a sentence or two, the verdict, the gaps (where and what kind of
    surface), the volume difference, the largest deviation and the flex test, as the reply gives
    them.
+
+## Finishing a design from its gaps
+
+An unfinished design is an ordinary SolidCraft model with something missing. Take one gap, the
+largest first, add the one feature that belongs there, check that the gap is gone, and only then
+take the next.
+
+**1. Read the gap.** There are three sorts:
+
+| The gap has | What it means |
+|---|---|
+| `off` | The check found a place where the model and the STL differ. `extra`: the model has material that the STL lacks, so a cut, pocket or hole is probably missing. `missing`: the STL has material that the model lacks, so a boss, rib or other added feature is. `mixed`: the surface is off both ways, so a feature there probably has a wrong size or place. `sheet`: a face of no thickness is left over, and the feature named in `why` is probably wrong. |
+| `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
+| `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
+
+**2. Work out the feature.** `bbox` gives its size and place, and `at` a point on its surface.
+`stl-rebuild.analyse` changes nothing, and its `candidates` give the exact shapes the plugin read,
+some of which may be the missing one. To measure or look at the place, show the STL's mesh body: it is hidden in
+the design under the name in `reference`. If you still can't name the feature, leave the gap.
+
+**3. Add the feature, in one of two ways.** Stay with one of them for a design: undoing a build, or
+building again, loses what was added in SolidCraft. So after adding features by hand, also rename and
+refine in SolidCraft, not through the Program.
+
+- **Through `build`**, when a Program can hold the feature, so that the plugin checks it:
+  1. Take the `program` of the last reply. Add the feature to `features`, after those it needs and
+     before the fillets and chamfers, and add its sizes to `parameters`. Leave out `leftovers`.
+  2. Undo the last run (`edit.undo`). If you skip that, `build` stops, because the STL's mesh body is already there.
+  3. Run `stl-rebuild.build` with that Program, the same `file`, `units` and `tolerance`.
+- **In SolidCraft**, for a feature a Program can't hold, or when the user has changed the design
+  since the rebuild: draw it with SolidCraft's own commands on the rebuilt body (`body` in the
+  reply), with a fully defined sketch and named parameters like the others.
+
+**4. Check that the gap is gone.** Run SolidCraft's `inspect.compare` with `a` the reply's `body`,
+`b` its `reference` and `tolerance` the user's tolerance, before the first feature and after each
+one. `regions` lists the places that still differ, each with its `bbox`: `only_in_a` is extra
+material, `only_in_b` is missing material. The gap's place must be gone and no new one may be there.
+If not, undo the feature and look again.
+
+- After a `build`, a gap that has `off` is also gone from `gaps`. **A gap without `off` can still be listed**
+  after you filled it: `build` repeats what the plugin read in the STL by itself, and doesn't look
+  at the feature you added. For those, go by `inspect.compare` and `verdict`. `explained_share` has
+  the same limit.
+
+**5. Clear the marks.** Each gap also has a note in the design, on the annotation plane "Missing
+features" (12 at most, and one that counts the rest). A `build` that finds nothing to mark leaves none, and any other makes them anew.
+After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`). When a filled gap is still listed, delete its note too.
+
+An STL of several bodies has a reply for each in `trees`. `build` checks a Program against the
+whole STL, so finish those in SolidCraft.
 
 ## When two designs fit
 

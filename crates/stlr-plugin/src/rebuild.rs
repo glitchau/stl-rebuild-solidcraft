@@ -372,7 +372,9 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
     });
-    host::run("storage.set", &json!({"document": {"last_run": saved}}))?;
+    crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)?;
+    // This solid has no gaps to mark: the notes of a run before it go.
+    crate::marks::set(&mut reply)?;
     Ok(reply)
 }
 
