@@ -9,6 +9,7 @@
 pub mod extrude;
 pub mod flat;
 pub mod hole;
+pub mod lettering;
 pub mod loft;
 pub mod rail;
 pub mod region;
@@ -418,6 +419,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    let letters = lettering::letters(part, &out);
+    out.extend(letters);
     let fits = region::fits(part, &out);
     out.extend(fits);
     out
