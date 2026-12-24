@@ -772,8 +772,8 @@ fn sag(ctx: &Ctx, f: &Face) -> f64 {
 /// torus's area: a face beside it, or the surface of its largest facets. Where those lie on a flat
 /// (a coarse wall's facets are not all of one width), it is the wall about the torus's own axis
 /// through their points. The rest goes to the faces it lies on; where a piece lies on none, the
-/// torus stays whole. Only a torus that goes all the way round its axis: part of a turn stays as it
-/// is (the lugs in the user's HYDRO_4, 20° each, whose tree is drawn from that torus).
+/// torus stays whole. A torus on part of a turn is taken apart too: the lugs in the user's HYDRO_4,
+/// 20° each (decision 129-p15.3).
 fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     let area = |ts: &[u32]| ts.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|f| f.2).sum::<f64>();
     let mut alike = vec![false; ctx.mesh.triangles.len()];
@@ -781,9 +781,6 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     for id in 0..model.faces.len() {
         let Some(Surface::Torus { centre, axis, .. }) = model.faces[id].surface else { continue };
         let tris = model.faces[id].triangles.clone();
-        if !all_round(ctx, &tris, centre, axis) {
-            continue;
-        }
         let mut around: Vec<u32> = tris.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f as usize != id).collect();
         around.sort_unstable();
         around.dedup();
@@ -847,16 +844,6 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
-}
-
-/// Whether the corners of `tris` go all the way round the axis: no gap between them wider than 45°.
-fn all_round(ctx: &Ctx, tris: &[u32], centre: V3, axis: V3) -> bool {
-    let (x, y) = geom::frame(axis);
-    let mut at: Vec<f64> = tris.iter().filter_map(|&t| ctx.mesh.corners(t as usize)).flatten().map(|p| geom::sub(p, centre)).map(|w| geom::dot(w, y).atan2(geom::dot(w, x))).collect();
-    at.sort_by(f64::total_cmp);
-    let (Some(first), Some(last)) = (at.first().copied(), at.last().copied()) else { return false };
-    at.push(first + std::f64::consts::TAU);
-    last > first && at.windows(2).all(|w| w[1] - w[0] <= std::f64::consts::FRAC_PI_4)
 }
 
 /// A cone this near straight (radians; 0.6 degrees) can be a cylinder pulled off its shape.
@@ -1995,13 +1982,21 @@ mod tests {
     }
 
     #[test]
-    fn a_torus_part_of_the_way_round_is_not_all_round() {
-        let mesh = Mesh::weld(&turned(&neck_between_rounds(), 96), 1e-9);
+    fn a_false_torus_on_part_of_a_turn_goes_back_too() {
+        // 21 facets of 3.75° of the wall and its round.
+        let mut soup = turned_at(&wall_on_a_round(), &(0..22).map(|i| (3.75 * i as f64).to_radians()).collect::<Vec<f64>>());
+        soup.triangles = soup.triangles.chunks(2).enumerate().filter(|(i, _)| i % 22 != 21).flat_map(|(_, t)| t.to_vec()).collect();
+        let mesh = Mesh::weld(&soup, 1e-9);
         let ctx = Ctx::new(&mesh);
-        // The first 80 or all 96 of the neck's facets.
-        let part = |n: u32| (0..mesh.triangles.len() as u32).filter(|t| t / 192 == 6 && t % 192 < 2 * n).collect::<Vec<u32>>();
-        assert!(all_round(&ctx, &part(96), [0.0; 3], [0.0, 0.0, 1.0]));
-        assert!(!all_round(&ctx, &part(80), [0.0; 3], [0.0, 0.0, 1.0]) && !all_round(&ctx, &[], [0.0; 3], [0.0, 0.0, 1.0]));
+        let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        for bands in [0..1, 1..3, 3..8] {
+            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 42))).collect();
+            push(&mut model, &ctx, ctx.fit(&tris), tris);
+        }
+        assert_eq!(model.faces[1].kind(), "torus", "the face the test is about");
+        give_back(&ctx, &mut model);
+        assert_eq!((0..8).map(|b| model.of[b * 42]).collect::<Vec<u32>>(), [0, 0, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(model.faces.iter().map(Face::kind).collect::<Vec<_>>(), ["cylinder", "torus"]);
     }
 
     #[test]
