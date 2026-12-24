@@ -461,7 +461,9 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
         // Its own bottom lies wholly inside its profile: a larger face it is flush with (a rib
         // flush with the flange it stands on) doesn't make it a solid of its own (decision 240).
-        let own_bottom = bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
+        // Nor does a lug's whose sides lean apart towards the wall it stands on: it joins that wall
+        // (decision 9-p21.10).
+        let own_bottom = !beside && bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
         let spans_walls = stood.is_empty() && !own_bottom && !met.is_empty();
         let boss = (!stood.is_empty() && !own_bottom) || spans_walls;
         let stood = if spans_walls { met } else { stood };
@@ -1370,6 +1372,52 @@ mod walled_tests {
         let all = crate::recognise::tests::seen(&mesh, |part| crate::recognise::candidates(part, 8));
         let pocket = own(all.iter().find(|c| c.kind == Kind::Pocket).expect("the pocket"));
         assert!(!all.iter().any(|c| c.kind == Kind::Step && own(c).iter().all(|f| pocket.contains(f))));
+    }
+
+    #[test]
+    fn a_lug_whose_sides_lean_apart_towards_its_wall_stands_on_it() {
+        // A plate x 0 to 4, 40 wide and 30 high. On it a lug from z 10 to 15, 14 wide at the plate
+        // and 4 at its end, x 9.
+        let lug = [[4.0, 13.0], [9.0, 18.0], [9.0, 22.0], [4.0, 27.0]];
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        let mut quad = |q: [V3; 4], out: V3| {
+            push([q[0], q[1], q[2]], out);
+            push([q[0], q[2], q[3]], out);
+        };
+        let (ys, zs) = ([0.0, 13.0, 27.0, 40.0], [0.0, 10.0, 15.0, 30.0]);
+        for j in 0..3 {
+            for k in 0..3 {
+                let at = |x: f64| [[x, ys[j], zs[k]], [x, ys[j + 1], zs[k]], [x, ys[j + 1], zs[k + 1]], [x, ys[j], zs[k + 1]]];
+                quad(at(0.0), [-1.0, 0.0, 0.0]);
+                if (j, k) != (1, 1) {
+                    quad(at(4.0), [1.0, 0.0, 0.0]);
+                }
+            }
+            for (z, out) in [(0.0, -1.0), (30.0, 1.0)] {
+                quad([[0.0, ys[j], z], [4.0, ys[j], z], [4.0, ys[j + 1], z], [0.0, ys[j + 1], z]], [0.0, 0.0, out]);
+            }
+            for (y, out) in [(0.0, -1.0), (40.0, 1.0)] {
+                quad([[0.0, y, zs[j]], [4.0, y, zs[j]], [4.0, y, zs[j + 1]], [0.0, y, zs[j + 1]]], [0.0, out, 0.0]);
+            }
+        }
+        for (z, out) in [(10.0, -1.0), (15.0, 1.0)] {
+            quad(lug.map(|q| [q[0], q[1], z]), [0.0, 0.0, out]);
+        }
+        for (k, out) in [(0, [1.0, -1.0, 0.0]), (1, [1.0, 0.0, 0.0]), (2, [1.0, 1.0, 0.0])] {
+            let (a, b) = (lug[k], lug[k + 1]);
+            quad([[a[0], a[1], 10.0], [b[0], b[1], 10.0], [b[0], b[1], 15.0], [a[0], a[1], 15.0]], out);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Plate");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["Base", "Boss 1"]);
+        assert!(tree.gaps.is_empty(), "{:?}", tree.gaps);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 1e-3, "{score:?}");
     }
 
     #[test]
