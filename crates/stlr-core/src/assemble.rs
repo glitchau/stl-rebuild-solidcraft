@@ -3237,6 +3237,7 @@ impl Reading {
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
         follow::from_walls(&mut t.program);
+        follow::feet_follow(&mut t.program);
         follow::planes_follow(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
