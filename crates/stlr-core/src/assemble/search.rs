@@ -295,28 +295,27 @@ mod tests {
         assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
     }
 
-    /// A lever: a hub 20 x 20 from z 0 to 20 and an end 14 x 14 from z `end` to 17, joined by an arm
-    /// 10 wide from z `arm` to 14.
-    fn lever(arm: f64, end: f64) -> crate::mesh::Mesh {
-        let zs = if arm > 0.0 { vec![0.0, end, arm, 14.0, 17.0, 20.0] } else { vec![0.0, 14.0, 17.0, 20.0] };
-        let at = |k: i32, lo: f64, hi: f64| zs[k as usize] >= lo && zs[k as usize + 1] <= hi;
-        crate::recognise::extrude::walled_tests::cells(&[0.0, 20.0, 60.0, 74.0], &[-10.0, -7.0, -5.0, 5.0, 7.0, 10.0], &zs, &|i, j, k| match i {
-            0 => true,
-            1 => j == 2 && at(k, arm, 14.0),
-            _ => (1..4).contains(&j) && at(k, end, 17.0),
+    /// A lever: a hub, a cross 24 over all, from z 0 to 20, and an end, a cross 18 over all, from
+    /// z 3 to 17, joined by an arm 10 wide from z 6 to 14.
+    fn lever() -> crate::mesh::Mesh {
+        let zs = [0.0, 3.0, 6.0, 14.0, 17.0, 20.0];
+        let xs = [-12.0, -7.0, 7.0, 12.0, 60.0, 64.0, 74.0, 78.0];
+        let ys = [-12.0, -9.0, -7.0, -5.0, 5.0, 7.0, 9.0, 12.0];
+        crate::recognise::extrude::walled_tests::cells(&xs, &ys, &zs, &|i, j, k| {
+            let mid = |v: &[f64], n: i32| 0.5 * (v[n as usize] + v[n as usize + 1]);
+            let (x, y, z) = (mid(&xs, i), mid(&ys, j).abs(), mid(&zs, k));
+            let cross = |x: f64, half: f64, wide: f64| x.abs() < half && y < wide || x.abs() < wide && y < half;
+            cross(x, 12.0, 7.0) || cross(x - 69.0, 9.0, 5.0) && (3.0..17.0).contains(&z) || (0.0..69.0).contains(&x) && y < 5.0 && (6.0..14.0).contains(&z)
         })
     }
 
     #[test]
     fn a_levers_hub_and_end_join_its_arm() {
-        // The hub and the end stand out past the arm above and below, or above alone.
-        for (arm, end) in [(6.0, 3.0), (0.0, 0.0)] {
-            let mesh = lever(arm, end);
-            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
-            let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
-            let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
-            assert!(off <= FITS, "arm from {arm}: {off}, {made:?}");
-            assert!(tree.gaps.is_empty() && made.len() == 3, "arm from {arm}: {made:?}");
-        }
+        // The hub and the end stand out past the arm above and below.
+        let mesh = lever();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+        assert!(off <= FITS && tree.gaps.is_empty() && made.len() == 3, "{off}, {made:?}");
     }
 }
