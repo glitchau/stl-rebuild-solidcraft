@@ -52,7 +52,7 @@ better than it is.
    - `features`: each SolidCraft feature made, its `kind` and how many faces it explains;
    - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
      longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
-   - `design` (from `rebuild` and `rebuild-mesh`): `complete`, `unfinished` (kept with its gaps),
+   - `design` (from `rebuild`, `rebuild-mesh` and `build`): `complete`, `unfinished` (kept with its gaps),
      `routes` (a solid of an older method; `gaps` says where it is off) or `not usable`;
    - `gaps`: each place where something is missing or wrong, with `area_mm2`, `at` (a point on the
      surface there) and `why`, and most with `bbox`, their box in mm. See "Finishing a design from
