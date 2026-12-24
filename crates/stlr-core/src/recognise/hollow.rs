@@ -85,8 +85,9 @@ fn from_rh(r: &RevolveShape, q: [f64; 2]) -> [f64; 2] {
 }
 
 /// The bore of the solid round branch `c`, where it opens into the
-/// cavity: `on_cavity(p)` says whether a point is on the cavity's wall.
-fn bore_of(part: &Part, c: &Candidate, base: V3, on_cavity: &dyn Fn(V3) -> bool) -> Option<Candidate> {
+/// cavity: `in_cavity(p)` says whether a point is inside it. The edge between them is often rounded, so
+/// the bore's own wall can end short of the cavity's.
+fn bore_of(part: &Part, c: &Candidate, base: V3, in_cavity: &dyn Fn(V3) -> bool) -> Option<Candidate> {
     let Shape::Prism(p) = &c.shape else { return None };
     let (centre, radius) = p.outer.circle()?;
     let n = p.frame.normal;
@@ -96,7 +97,7 @@ fn bore_of(part: &Part, c: &Candidate, base: V3, on_cavity: &dyn Fn(V3) -> bool)
     let tol = part.tol.max(1e-3);
     let axis = p.frame.to3(centre, 0.0);
     // The branch's walls inside it about its own axis, and how far along they run.
-    let mut bore: Option<(f64, Vec<u32>, f64, f64, V3, V3)> = None;
+    let mut bore: Option<(f64, Vec<u32>, f64, f64)> = None;
     for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)) {
         let Some(Surface::Cylinder { origin, axis: d, radius: r }) = part.surface(f) else { continue };
         let w = geom::sub(*origin, axis);
@@ -104,41 +105,33 @@ fn bore_of(part: &Part, c: &Candidate, base: V3, on_cavity: &dyn Fn(V3) -> bool)
         if geom::dot(*d, n).abs() < 1.0 - 1e-6 || apart > tol || *r > radius - 2.0 * tol {
             continue;
         }
-        let vs = &part.verts[f as usize];
-        let by = |a: &&V3, b: &&V3| p.frame.level(**a).total_cmp(&p.frame.level(**b));
-        let (Some(&low), Some(&high)) = (vs.iter().min_by(by), vs.iter().max_by(by)) else { continue };
-        let (lo, hi) = (p.frame.level(low), p.frame.level(high));
+        let (lo, hi) = part.verts[f as usize].iter().map(|q| p.frame.level(*q)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
         match &mut bore {
-            Some((r0, faces, l, h, pl, ph)) if (*r0 - r).abs() <= tol => {
+            Some((r0, faces, l, h)) if (*r0 - r).abs() <= tol => {
                 faces.push(f);
-                if lo < *l {
-                    (*l, *pl) = (lo, low);
-                }
-                if hi > *h {
-                    (*h, *ph) = (hi, high);
-                }
+                (*l, *h) = (l.min(lo), h.max(hi));
             }
             // The widest straight bore: a narrower one is a lug's face or a step of its own.
             Some((r0, ..)) if *r0 > *r => {}
-            _ => bore = Some((*r, vec![f], lo, hi, low, high)),
+            _ => bore = Some((*r, vec![f], lo, hi)),
         }
     }
-    let (r, faces, lo, hi, low, high) = bore?;
+    let (r, faces, lo, hi) = bore?;
     // The end it is open at, and the one in the cavity.
-    let ends = [p.sketch, p.to?];
-    let (end, foot, at_foot) = if on_cavity(low) { (ends[0].max(ends[1]), lo, low) } else { (ends[0].min(ends[1]), hi, high) };
-    let mouth = if end > foot { hi } else { lo };
-    if !on_cavity(at_foot) || (end - mouth).abs() > radius - r + tol {
+    let to = p.to?;
+    let (end, mouth, foot) = if in_cavity(p.frame.to3(centre, lo)) { (p.sketch.max(to), hi, lo) } else { (p.sketch.min(to), lo, hi) };
+    if !in_cavity(p.frame.to3(centre, foot)) || in_cavity(p.frame.to3(centre, end)) || (end - mouth).abs() > radius - r + tol {
         return None;
     }
-    // A little past where it breaks through, when only the cavity is there: the cut's rim would
-    // touch the cavity's wall at one point.
-    let past = foot - (end - foot).signum() * (radius - r);
-    let clear = (0..32).all(|k| {
-        let (s, c) = (f64::from(k) * std::f64::consts::TAU / 32.0).sin_cos();
-        !part.mesh.contains(p.frame.to3([centre[0] + (r - tol) * c, centre[1] + (r - tol) * s], past))
-    });
-    let to = if clear { past } else { foot };
+    // Cut on until the whole of its round is in the cavity: short of that it would leave a lip.
+    let step = 0.5 * (foot - end).signum() * (radius - r);
+    let round = |level: f64| {
+        (0..32).map(move |k| {
+            let (s, c) = (f64::from(k) * std::f64::consts::TAU / 32.0).sin_cos();
+            p.frame.to3([centre[0] + (r - tol) * c, centre[1] + (r - tol) * s], level)
+        })
+    };
+    let to = (0..40).map(|k| foot + f64::from(k) * step).find(|&l| round(l).all(in_cavity)).filter(|&l| !round(l).any(|q| part.mesh.contains(q)))?;
     Some(Candidate {
         kind: Kind::Hollow,
         shape: Shape::Prism(Prism { outer: Loop { segs: vec![Seg::Circle { c: centre, r }] }, islands: Vec::new(), sketch: end, to: Some(to), towards: (to - end).signum(), adds: false, face_point: None, ..p.clone() }),
@@ -171,10 +164,11 @@ pub fn hollowed(part: &Part, all: &[Candidate]) -> Vec<Candidate> {
             let h = geom::dot(w, r.dir);
             [geom::norm(geom::sub(w, geom::scale(r.dir, h))), h]
         };
+        let hollow = Loop { segs: split.cavity.clone() };
         let on = |segs: &[Seg], p: V3| segs.iter().any(|s| seg_distance(s, rh(p)) <= 2.0 * tol);
         // One for each branch: two proposals can be the same branch.
         let mut bores: Vec<Candidate> = Vec::new();
-        for b in all.iter().filter_map(|c| bore_of(part, c, r.dir, &|p| on(&split.cavity, p))) {
+        for b in all.iter().filter_map(|c| bore_of(part, c, r.dir, &|p| hollow.contains(rh(p)))) {
             if !bores.iter().any(|x| x.faces == b.faces) {
                 bores.push(b);
             }
