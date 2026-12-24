@@ -227,6 +227,11 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                             let dia = 2.0 * (r + (level - end.level).abs() * half_angle.tan());
                             Kind2::Mouth { face: t.others.first().map(|x| x.0), level, sink: Some((dia, 2.0 * half_angle.to_degrees(), g)), bore: None }
                         }
+                        // The bottom of a wider hole, its drill point: this one goes on from there
+                        // (decision 9-p22.5).
+                        Some(t) if t.others.iter().any(|(h, k)| *k == EdgeKind::Concave && matches!(part.surface(*h), Some(c @ Surface::Cylinder { radius, .. }) if *radius > r + eps && coaxial(c, o, a, eps)) && concave(part, *h, o, a)) => {
+                            Kind2::Mouth { face: None, level: end.level, sink: None, bore: None }
+                        }
                         _ => Kind2::Unknown,
                     }
                 }
@@ -362,10 +367,9 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bore_closed_by_a_dome_is_a_hole_as_deep_as_its_straight_wall() {
-        // A 40 x 40 x 30 block with a bore of 14, 15 deep from below, closed by a cap of a sphere of
-        // radius 8.
+    /// A 40 x 40 x 30 block with a bore up from its bottom, of the profile `bore`: (radius, height)
+    /// from the bottom to the axis.
+    fn bored(bore: &[(f64, f64)]) -> crate::mesh::Mesh {
         const N: usize = 96;
         let turn = |j: usize| std::f64::consts::TAU * (j % N) as f64 / N as f64;
         let at = |j: usize, (r, z): (f64, f64)| [r * turn(j).cos(), r * turn(j).sin(), z];
@@ -374,9 +378,6 @@ mod tests {
             let k = 20.0 / c.abs().max(s.abs());
             [k * c, k * s, z]
         };
-        let edge = (7.0f64 / 8.0).asin();
-        let mut bore = vec![(7.0, 0.0), (7.0, 15.0)];
-        bore.extend((0..8).rev().map(|k| edge * f64::from(k) / 8.0).map(|a| (8.0 * a.sin(), 15.0 + 8.0 * (a.cos() - edge.cos()))));
         let mut soup = crate::stl::Soup::default();
         for j in 0..N {
             for w in bore.windows(2) {
@@ -396,8 +397,29 @@ mod tests {
         }
         let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        mesh
+    }
+
+    #[test]
+    fn a_bore_closed_by_a_dome_is_a_hole_as_deep_as_its_straight_wall() {
+        // A bore of 14, 15 deep from below, closed by a cap of a sphere of radius 8.
+        let edge = (7.0f64 / 8.0).asin();
+        let mut bore = vec![(7.0, 0.0), (7.0, 15.0)];
+        bore.extend((0..8).rev().map(|k| edge * f64::from(k) / 8.0).map(|a| (8.0 * a.sin(), 15.0 + 8.0 * (a.cos() - edge.cos()))));
+        let mesh = bored(&bore);
         let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
         let holes: Vec<Option<f64>> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some(h.depth) } else { None }).collect();
         assert!(holes.len() == 1 && holes[0].is_some_and(|d| (d - 15.0).abs() < 0.05), "{holes:?}");
+    }
+
+    #[test]
+    fn a_hole_that_goes_on_from_a_wider_ones_drill_point_is_a_hole_of_its_own() {
+        // A bore of 7, 10 deep with a drill point of 90 degrees, and a hole of 3 from there to 20.
+        let mesh = bored(&[(3.5, 0.0), (3.5, 10.0), (1.5, 12.0), (1.5, 20.0), (0.0, 20.0)]);
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let mut holes: Vec<(f64, f64, f64)> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some((h.diameter, h.at[2], h.depth.unwrap_or(f64::INFINITY))) } else { None }).collect();
+        holes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let near = |(a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)| (a - x).abs() < 0.02 && (b - y).abs() < 0.02 && (c - z).abs() < 0.02;
+        assert!(holes.len() == 2 && near(holes[0], (3.0, 12.0, 8.0)) && near(holes[1], (7.0, 0.0, 10.0)), "{holes:?}");
     }
 }
