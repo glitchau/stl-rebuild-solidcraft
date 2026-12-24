@@ -134,10 +134,10 @@ refine in SolidCraft, not through the Program.
 
 **5. Check that the gap is gone** and that there is no new one. If not, undo and look again.
 
-- **After a `build`,** read `gaps`: it lists only what the design it built still lacks. The design is
-  complete when `verdict` is `within tolerance`, or when `check.confirmed` is `true`. In the second case
-  `verdict` can still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and
-  SolidCraft found nothing off at the places in doubt. Report both.
+- **After a `build`,** read `design` and `gaps`. `complete` means that nothing is left to finish.
+  `unfinished` means that `gaps` lists what this design still lacks. With `complete`, `verdict` can
+  still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and SolidCraft
+  found nothing off at the places in doubt. Report both.
 - **After adding a feature in SolidCraft,** run SolidCraft's `inspect.compare` with `a` the reply's
   `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.

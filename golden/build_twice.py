@@ -4,8 +4,9 @@
 
 Each part is rebuilt from its STL, and the reply's Program is then built again in the same design. A
 part of several bodies is rebuilt a second time instead: `build` takes the Program of one body. Then
-both designs are measured against the original, body by body, as `golden/run.py` does. Exits with 1
-when one of them is outside the tolerance.
+both designs are measured against the original, body by body, as `golden/run.py` does, the second
+against the first, and the first against itself before the second was built. Exits with 1 when a
+design is outside the tolerance, or when two that should be equal are not.
 
 Needs what `golden/run.py` needs. Results go to golden/out-twice/<part>/. The default parts cover
 sketches, holes and threads on faces, fillets, chamfers, shells, lofts, patterns and two bodies.
@@ -48,6 +49,15 @@ def off(design, bodies, originals, fine, out, name):
     return max(cmp["a_to_b"]["max_mm"], cmp["b_to_a"]["max_mm"]), max(volumes, key=abs)
 
 
+def unlike(a, b):
+    """What differs between two bodies that should be equal: the numbers of faces and edges, or a size."""
+    counts = [k for k in ("faces", "edges", "vertices", "face_types") if a[k] != b[k]]
+    sizes = [k for k in ("volume_mm3", "area_mm2") if abs(a[k] - b[k]) > 1e-6 * abs(a[k])]
+    places = [k for k, p, q in (("center_of_mass", a["center_of_mass"], b["center_of_mass"]), *((e, a["bbox"][e], b["bbox"][e]) for e in ("min", "max")))
+              if any(abs(x - y) > 1e-4 for x, y in zip(p, q))]
+    return counts + sizes + places
+
+
 def twice(name, spec):
     """Whether both designs of the part match its original."""
     out = os.path.join(OUT, name)
@@ -72,6 +82,12 @@ def twice(name, spec):
     good = sizes[0] == sizes[1]
     if not good:
         print(f"{name}: DIFFERS: {sizes[0]} parameters, then {sizes[1]}")
+    before, after = run.measure(design, os.path.join(out, "before-measure.json")), run.measure(both, os.path.join(out, "after-measure.json"))
+    for what, pairs in (("the first design changed", [(before[b], after[b]) for b in names[0]]), ("the second is not the first", [(after[a], after[b]) for a, b in zip(*names)])):
+        differs = sorted({k for a, b in pairs for k in unlike(a, b)})
+        if differs:
+            good = False
+            print(f"{name}: DIFFERS: {what}: {', '.join(differs)}")
     for which, bodies in zip(("first", "second"), names):
         mm, percent = off(both, bodies, originals, fine, out, which)
         matches = mm <= run.TOL and abs(percent) <= 0.1
