@@ -1812,7 +1812,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps)).or_else(|| turn_between(p, &from_behind(q), o, d, eps))
                 };
                 // Three or more: two cuts are drawn in one sketch where they can be (decision 189).
-                if let Some((members, mut axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
+                if let Some((members, mut axis)) = ring_of(i, Some(p.frame.normal), &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
                     // Where a designer put it: a fitted axis a hair off the centre turns the copies
                     // as far off the edges they should meet (decision 9-p14.1).
                     axis.origin = axis.origin.map(|v| snap(v, snap_tol));
@@ -2049,10 +2049,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     }
 
     // Equal revolved branches turned about an axis: the first and a circular pattern of it
-    // (decision 238), as for branch prisms.
+    // (decision 238), as for branch prisms. Bores turned about their own axes alike, also along
+    // the line they stand round (decision 9-p17.7).
     let rev_branch = |j: usize| -> Option<&crate::recognise::revolve::RevolveShape> {
         match &all[j].shape {
-            Shape::Revolve(r) if r.branch => Some(r),
+            Shape::Revolve(r) if r.branch || bores(r) => Some(r),
             _ => None,
         }
     };
@@ -2064,7 +2065,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             let Some(a) = rev_branch(i).filter(|_| !rev_patterns.iter().any(|(_, m, _)| m.contains(&i))) else { continue };
             let others: Vec<usize> = order.iter().copied().filter(|&j| j != i && rev_branch(j).is_some() && !rev_patterns.iter().any(|(_, m, _)| m.contains(&j))).collect();
             let turn = |j: usize, o: V3, d: V3| rev_branch(j).and_then(|b| revolve_turn(a, b, o, d, eps));
-            if let Some((members, axis)) = ring_of(i, a.dir, &others, &lines, &turn) {
+            if let Some((members, axis)) = ring_of(i, (!bores(a)).then_some(a.dir), &others, &lines, &turn) {
                 let count = members.len() as u32;
                 rev_patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
             }
@@ -2281,6 +2282,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let role = match (rv.angle.is_some(), rv.adds) {
                     (false, true) if !first && off_base => "branch",
                     (false, false) if c.kind == Kind::Hollow => "cavity",
+                    (false, false) if c.kind == Kind::Hole => "bore",
                     (false, _) => "revolve",
                     (true, true) => "lug",
                     (true, false) => "slot",
@@ -2892,7 +2894,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
 fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate::recognise::Prism)], lines: &[(V3, V3)], eps: f64) -> Option<(Vec<usize>, program::Axis)> {
     let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
     let prism = |j: usize| others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q);
-    ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| {
+    ring_of(seed.0, Some(seed.1.frame.normal), &ids, lines, &|j, o, d| {
         // One opposite another may be drawn on the same plane's other side, going the other way.
         let q = prism(j)?;
         // And one may be drawn from its other end, inwards where the seed goes outwards: the same
@@ -2943,10 +2945,10 @@ fn from_behind(p: &crate::recognise::Prism) -> crate::recognise::Prism {
 
 /// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through
 /// `o` along `d` that makes the seed (its direction `dir`) into `others`' `j`, where one does.
-fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
+fn ring_of(seed: usize, dir: Option<V3>, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
     for &(o, d) in lines {
         // A branch along the line is no branch round it.
-        if geom::dot(dir, d).abs() > BRANCH_COS {
+        if dir.is_some_and(|x| geom::dot(x, d).abs() > BRANCH_COS) {
             continue;
         }
         let mut ring: Vec<(f64, usize)> = vec![(0.0, seed)];
@@ -2963,16 +2965,25 @@ fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dy
     None
 }
 
+/// Whether `r` is a cut turned all the way about an axis of its own.
+fn bores(r: &crate::recognise::revolve::RevolveShape) -> bool {
+    !r.adds && !r.branch && r.angle.is_none()
+}
+
 /// The turn about the line through `o` along unit `d` that makes revolved branch `a` into `b`
 /// (decision 238): the same profile about an axis turned onto `b`'s, compared through the world,
 /// as each branch's sketch has its own origin and its own radial direction.
 fn revolve_turn(a: &crate::recognise::revolve::RevolveShape, b: &crate::recognise::revolve::RevolveShape, o: V3, d: V3, eps: f64) -> Option<f64> {
-    if !(a.branch && b.branch) || a.angle.is_some() || b.angle.is_some() || a.adds != b.adds || a.loops.len() != b.loops.len() {
+    if !(a.branch && b.branch || bores(a) && bores(b)) || a.angle.is_some() || b.angle.is_some() || a.adds != b.adds || a.loops.len() != b.loops.len() {
         return None;
     }
     let (Plane::Frame { origin: oa, x_dir: xa, y_dir: ya }, Plane::Frame { origin: ob, .. }) = (&a.plane, &b.plane) else { return None };
     let across = |n: V3| geom::sub(n, geom::scale(d, geom::dot(n, d)));
-    let (u, v) = (across(a.dir), across(b.dir));
+    let (mut u, mut v) = (across(a.dir), across(b.dir));
+    if bores(a) && geom::norm(u) < 1e-3 {
+        // Along the line: turned by where they stand round it.
+        (u, v) = (across(geom::sub(a.origin, o)), across(geom::sub(b.origin, o)));
+    }
     if geom::norm(u) < 0.1 || (geom::dot(a.dir, d) - geom::dot(b.dir, d)).abs() > 1e-6 {
         return None;
     }
@@ -4223,8 +4234,24 @@ mod tests {
         let c = revolved(240.0, 25.0);
         let all = [&a, &b, &c];
         let turn = |j: usize, o: V3, d: V3| revolve_turn(&a, all[j], o, d, 1e-3);
-        let (members, _) = ring_of(0, a.dir, &[1, 2], &Y_AXIS, &turn).expect("a ring");
+        let (members, _) = ring_of(0, Some(a.dir), &[1, 2], &Y_AXIS, &turn).expect("a ring");
         assert_eq!(members, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn equal_turned_bores_round_a_line_are_one_ring() {
+        // Bores of 5 along Y, 30 from it.
+        let bore = |deg: f64, r: f64| {
+            let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+            let origin = crate::evaluate::rotate([30.0, 0.0, 0.0], [0.0; 3], y, f64::to_radians(deg));
+            let q = [[0.0, 0.0], [r, 0.0], [r, 9.0], [0.0, 9.0]];
+            let loops = vec![Loop { segs: (0..4).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % 4] }).collect() }];
+            crate::recognise::revolve::RevolveShape { plane: Plane::Frame { origin, x_dir: x, y_dir: y }, x, y, loops, origin, dir: y, up: true, angle: None, adds: false, radial: x, branch: false, opening: None }
+        };
+        let all = [bore(0.0, 2.5), bore(120.0, 2.5), bore(240.0, 2.5), bore(240.0, 3.0)];
+        let turn = |j: usize, o: V3, d: V3| revolve_turn(&all[0], &all[j], o, d, 1e-3);
+        assert_eq!(ring_of(0, None, &[1, 2], &Y_AXIS, &turn).expect("a ring").0, vec![0, 1, 2]);
+        assert!(ring_of(0, None, &[1, 3], &Y_AXIS, &turn).is_none(), "one is wider");
     }
 
     /// A slot cut 2 mm either side of a radial plane turned `deg` about Y: a 42 by 7 rectangle

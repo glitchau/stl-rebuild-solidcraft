@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+pub mod bore;
 pub mod extrude;
 pub mod flat;
 pub mod hole;
@@ -420,6 +421,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(rails);
     out.extend(hole::holes(part));
+    out.extend(bore::stepped_bores(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
