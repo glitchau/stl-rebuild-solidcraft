@@ -1679,6 +1679,11 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
             tries += 1;
             let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
             let o = c.surface_share.max(c.volume_share);
+            // Nor may the tree be one the tester can't see: with every point hidden it fits
+            // perfectly (decision 9-p22.4).
+            if u > crate::evaluate::BLIND {
+                continue;
+            }
             if o < off - FITS && c.surface_share <= surface + FITS && u <= unknown + 0.01 {
                 surface = c.surface_share;
                 unknown = u;
@@ -3684,6 +3689,29 @@ fn swept_from(sw: &program::Swept, later: &[Feature]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clean_up_never_takes_a_tree_the_tester_cannot_see() {
+        // A plate, a block it lacks, and a round far larger than the plate: every point is hidden,
+        // with the block or without it (decision 9-p22.4).
+        use crate::program::{Curve, Extent, Fillet, Sketch, WorldPlane};
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 5.0]), 1e-9);
+        let read = Reading::new(&mesh, 0.05, u64::MAX);
+        let mut tree = read.tree(None, "Plate", &[]).0;
+        assert_eq!(tree.program.features.len(), 1);
+        let c = [[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]];
+        let sketch = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 5.0.into() }, vec![(0..4).map(|k| Curve::Line([c[k], c[(k + 1) % 4]])).collect()]);
+        let add = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        tree.program.features.push(add("Block", Op::Extrude { sketch, extent: Extent { distance: Some(9.0.into()), ..Default::default() }, operation: Operation::Join }));
+        tree.program.features.push(add("Round", Op::Fillet(Fillet::new(vec![EdgeRef::SharpEdge([[40.0, 20.0, 0.0], [40.0, 20.0, 5.0]])], 90.0.into()))));
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let pts = crate::sample::points(&mesh, 0.05, 300, 300, 1.5e8);
+        let (tree, off) = clean_up(&part, tree, f64::INFINITY, &pts, 4000.0, 2200.0, &mut crate::evaluate::Prefixes::default());
+        assert!(off.is_infinite() && tree.program.features.len() == 3, "{off} {:?}", tree.kinds);
+    }
 
     /// Decision 8-p1.1: a cube is as good an extrude along any axis, and is drawn on the ground,
     /// whichever of its faces the STL lists first.
