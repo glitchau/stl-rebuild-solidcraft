@@ -39,12 +39,20 @@ fn slope(part: &Part, f: u32, p: &Prism) -> Option<Slope> {
     }
     // The crest it leaves: a full round of its own radius, along the wall.
     let crest = part.model.loops.get(f as usize)?.iter().flat_map(|l| &l.edges).filter(|e| e.kind == EdgeKind::Tangent).find_map(|e| full_round(part, e.other, *axis).filter(|r| (r.radius - minor).abs() <= part.tol))?;
-    let (up, radius) = (crest.out, major - minor);
-    let from = geom::dot(crest.origin, up) + crest.radius;
-    let ends = [Some(p.sketch), p.to].into_iter().flatten().any(|l| (l * geom::dot(p.frame.normal, up) - from).abs() <= part.tol);
-    if radius <= part.tol || geom::dot(p.frame.normal, up).abs() < CAP_COS || !ends || (geom::dot(*centre, up) - radius - from).abs() > part.tol {
+    // Square to the body's own directions: a short round's axis is a little off.
+    let sign = geom::dot(p.frame.normal, crest.out);
+    if sign.abs() < CAP_COS {
         return None;
     }
+    let (up, radius) = (geom::scale(p.frame.normal, sign.signum()), major - minor);
+    let axis = &Frame::along(geom::unit(geom::sub(*axis, geom::scale(up, geom::dot(*axis, up))))?).normal;
+    let top = geom::dot(crest.origin, up) + crest.radius;
+    // The body's outer end is at the crest, and its outline holds the slope's foot.
+    let from = [Some(p.sketch), p.to].into_iter().flatten().map(|l| l * sign.signum()).max_by(f64::total_cmp)?;
+    if radius <= part.tol || (top - from).abs() > part.tol || (geom::dot(*centre, up) - radius - from).abs() > part.tol || !p.outer.contains(p.frame.to2(*centre)) {
+        return None;
+    }
+    let centre = &geom::add(*centre, geom::scale(up, from + radius - geom::dot(*centre, up)));
     let vs = part.verts.get(f as usize)?;
     let along = geom::unit(geom::cross(*axis, up))?;
     let side: f64 = vs.iter().map(|q| geom::dot(geom::sub(*q, *centre), along)).sum();
@@ -61,6 +69,25 @@ fn slope(part: &Part, f: u32, p: &Prism) -> Option<Slope> {
         })
         .min_by(|x, y| x.1.total_cmp(&y.1))?;
     Some(Slope { centre: *centre, axis: *axis, way, up, radius, from, to, cap })
+}
+
+/// Where the post's two sides are along the slope's axis, and its far end along the wall: the flats
+/// nearest its top's edges, a round's width out at most.
+fn sides(part: &Part, s: &Slope) -> Option<((f64, f64), f64)> {
+    let side = |d: V3, across: V3| {
+        let (edge, over) = (part.span(s.cap, d).1, part.span(s.cap, across));
+        (0..part.model.faces.len() as u32)
+            .filter(|&g| part.sharp.kept(g) && part.cap_side(g, d) == Some(1.0))
+            .filter(|&g| {
+                let ((a, b), (lo, hi)) = (part.span(g, across), part.span(g, s.up));
+                a < over.1 - part.tol && b > over.0 + part.tol && lo < s.to && hi > s.from + part.tol
+            })
+            .map(|g| part.level(g, d))
+            .filter(|l| (-part.tol..=(s.to - s.from).min(s.radius) + part.tol).contains(&(l - edge)))
+            .min_by(f64::total_cmp)
+    };
+    let (hi, lo) = (side(s.axis, s.way)?, side(geom::scale(s.axis, -1.0), s.way)?);
+    Some(((-lo, hi), side(s.way, s.axis)?))
 }
 
 /// The post of `s`, drawn from its side: its top, its far end and the slope. Its foot is `sunk` into
@@ -181,13 +208,15 @@ fn trims(part: &Part, s: &Slope, body: &Candidate, p: &Prism, sunk: f64, across:
 pub fn climbs(part: &Part, bodies: &[Candidate]) -> Vec<Candidate> {
     let mut out = Vec::new();
     for f in 0..part.model.faces.len() as u32 {
-        let found = bodies.iter().find_map(|c| {
+        // The largest such body: a wall's own piece ends where the wall turns.
+        let found = bodies.iter().filter_map(|c| {
             let Shape::Prism(p) = &c.shape else { return None };
             slope(part, f, p).filter(|_| p.adds).map(|s| (c, p, s))
         });
+        let found = found.max_by(|a, b| a.1.outer.area().abs().total_cmp(&b.1.outer.area().abs()));
         let Some((body, p, s)) = found else { continue };
         let Some(Surface::Torus { minor, .. }) = part.surface(f) else { continue };
-        let (across, end) = (part.sharp_span(s.cap, s.axis), part.sharp_span(s.cap, s.way).1);
+        let Some((across, end)) = sides(part, &s) else { continue };
         let Some(post) = post(part, &s, *minor, across, end) else { continue };
         out.push(post);
         out.extend(trims(part, &s, body, p, *minor, across, end));
