@@ -154,7 +154,7 @@ fn grown_by_one(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Vec<Vec<u
     let cover = cover_of(ctx, all, chosen);
     let from = chosen.first().and_then(|&b| axis_of(&all[b]));
     let open: Vec<usize> = (0..all.len()).filter(|&i| addable(ctx, all, chosen, &cover, i, from)).collect();
-    let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(ctx, &cover, &all[i]))).filter(|&(i, g)| g > least(ctx, all, &all[i])).collect();
+    let mut options: Vec<(usize, f64)> = open.into_iter().filter_map(|i| Some((i, gain(ctx, &cover, &all[i]))).filter(|&(_, g)| g > least(ctx, all, &all[i]))).collect();
     options.sort_by(|a, b| b.1.total_cmp(&a.1));
     options.into_iter().take(BRANCH).map(|(i, _)| chosen.iter().copied().chain([i]).collect()).collect()
 }
