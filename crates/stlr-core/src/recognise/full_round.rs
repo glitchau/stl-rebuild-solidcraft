@@ -115,14 +115,18 @@ fn corner_cut(part: &Part, f: u32, round: &FullRound, e: V3, s: f64) -> Option<C
     // Right through where the round runs the whole part, else as far as the round goes. An end of
     // the part can have its own corners rounded, and the round stops short of it by them.
     let ((lo, hi), (from, to)) = (part.sharp_span(f, frame.normal), part.extent(frame.normal));
+    // Nothing of the part may stand where the cut goes: it takes the longest stretch that is free
+    // (a web that meets the wall at its crest leaves nothing to cut there, decision 9-p22.2).
+    let mut stops: Vec<f64> = part.mesh.vertices.iter().filter(|p| outer.contains(frame.to2(**p)) && outer.boundary_distance(frame.to2(**p)) > part.tol).map(|p| frame.level(*p)).filter(|l| *l > lo + part.tol && *l < hi - part.tol).collect();
+    stops.extend([lo, hi]);
+    stops.sort_by(f64::total_cmp);
+    let (lo, hi) = stops.windows(2).map(|w| (w[0], w[1])).max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))?;
+    if hi - lo < 2.0 * r {
+        return None;
+    }
     let (first, last) = (lo - from <= r, to - hi <= r);
     let (lo, hi) = (if first { from - gap } else { lo }, if last { to + gap } else { hi });
     let end = (!first || !last).then_some(hi);
-    // Nothing of the part may stand where the cut goes.
-    let taken = |p: &V3| (lo + part.tol..=hi - part.tol).contains(&frame.level(*p)) && outer.contains(frame.to2(*p)) && outer.boundary_distance(frame.to2(*p)) > part.tol;
-    if part.mesh.vertices.iter().any(taken) {
-        return None;
-    }
     let (middle, side) = (geom::dot(round.origin, e), geom::dot(round.origin, e) + s * r);
     Some(Candidate {
         kind: Kind::Step,
@@ -202,7 +206,7 @@ mod tests {
     }
 
     /// A wall 4 thick (x), 40 long (y) and 12 high, its top a full round of 2.
-    fn wall() -> Mesh {
+    fn wall() -> crate::stl::Soup {
         const N: usize = 48;
         let arc = |k: usize| std::f64::consts::PI * k as f64 / N as f64;
         let mut section = vec![[-2.0, 0.0], [2.0, 0.0]];
@@ -217,12 +221,12 @@ mod tests {
                 soup.triangles.extend([[at(section[0], 0.0), at(a, 0.0), at(b, 0.0)], [at(section[0], 40.0), at(b, 40.0), at(a, 40.0)]]);
             }
         }
-        Mesh::weld(&soup, 1e-9)
+        soup
     }
 
     #[test]
     fn a_wall_with_a_full_round_top_is_as_high_as_its_crest() {
-        let mesh = wall();
+        let mesh = Mesh::weld(&wall(), 1e-9);
         assert!(mesh.stats().closed() && mesh.stats().volume > 0.0, "{:?}", mesh.stats());
         let model = crate::faces::faces_within(&mesh, u64::MAX);
         let blends = crate::blends::blends(&mesh, &model);
@@ -235,5 +239,21 @@ mod tests {
         // The two corners over the round are cut off along it.
         let cuts = all.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if !p.adds && p.frame.normal[1].abs() > 0.99 && p.outer.segs.len() == 5)).count();
         assert_eq!(cuts, 2);
+    }
+
+    #[test]
+    fn a_corner_is_cut_only_where_nothing_stands_beside_the_round() {
+        // Beside the wall's one side, a block from y 25 on, as high as its crest.
+        let mut soup = wall();
+        soup.triangles.extend(crate::mesh::tests::box_soup([2.1, 25.0, 0.0], [8.0, 40.0, 12.0]).triangles);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = crate::recognise::candidates(&part, 6);
+        let mut ends: Vec<Option<f64>> = all.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { (!p.adds && p.outer.segs.len() == 5).then_some(p.to) } else { None }).collect();
+        ends.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert!(ends.len() == 2 && ends[0].is_none() && ends[1].is_some_and(|y| (y - 25.0).abs() < 0.01), "{ends:?}");
     }
 }
