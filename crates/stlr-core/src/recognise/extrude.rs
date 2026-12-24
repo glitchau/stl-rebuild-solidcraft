@@ -1100,33 +1100,32 @@ pub(crate) mod walled_tests {
     /// A block 28 square tapering to 18 square, 22 high, with a channel 12 wide down the middle of
     /// each side, its floor sloping in from the bottom edge to 7 from the axis at the top. With
     /// `chamfer`, it goes on down to z -1 as a chamfer round its bottom, 26 square there, and the
-    /// channels are 8 wide and run out in the chamfer.
+    /// channels run out in the chamfer.
     fn channelled(chamfer: bool) -> crate::mesh::Mesh {
         let mut soup = crate::stl::Soup::default();
         // Where the channel's floor ends: from 13.3 at z 0, it meets the chamfer's x = 14 + z.
         let low = if chamfer { -0.7 / (1.0 + 6.3 / 22.0) } else { 0.0 };
         let foot = 14.0 + low;
-        let w = if chamfer { 4.0 } else { 6.0 };
         for k in 0..4 {
             // The quarter round the +x side, turned round z.
             let at = |p: [f64; 3]| (0..k).fold(p, |[x, y, z], _| [-y, x, z]);
             let mut face = |ps: &[[f64; 3]]| (1..ps.len() - 1).for_each(|i| soup.triangles.push([at(ps[0]), at(ps[i]), at(ps[i + 1])]));
             // The channel's floor, the post's two sides, and the walls of the channels beside it.
-            face(&[[foot, -w, low], [foot, w, low], [7.0, w, 22.0], [7.0, -w, 22.0]]);
-            face(&[[14.0, w, 0.0], [14.0, 14.0, 0.0], [9.0, 9.0, 22.0], [9.0, w, 22.0]]);
-            face(&[[14.0, 14.0, 0.0], [w, 14.0, 0.0], [w, 9.0, 22.0], [9.0, 9.0, 22.0]]);
-            face(&[[7.0, w, 22.0], [foot, w, low], [14.0, w, 0.0], [9.0, w, 22.0]]);
-            face(&[[w, 7.0, 22.0], [w, 9.0, 22.0], [w, 14.0, 0.0], [w, foot, low]]);
+            face(&[[foot, -6.0, low], [foot, 6.0, low], [7.0, 6.0, 22.0], [7.0, -6.0, 22.0]]);
+            face(&[[14.0, 6.0, 0.0], [14.0, 14.0, 0.0], [9.0, 9.0, 22.0], [9.0, 6.0, 22.0]]);
+            face(&[[14.0, 14.0, 0.0], [6.0, 14.0, 0.0], [6.0, 9.0, 22.0], [9.0, 9.0, 22.0]]);
+            face(&[[7.0, 6.0, 22.0], [foot, 6.0, low], [14.0, 6.0, 0.0], [9.0, 6.0, 22.0]]);
+            face(&[[6.0, 7.0, 22.0], [6.0, 9.0, 22.0], [6.0, 14.0, 0.0], [6.0, foot, low]]);
             // The top, middle and post, and the bottom.
-            face(&[[0.0, 0.0, 22.0], [7.0, -w, 22.0], [7.0, w, 22.0], [w, 7.0, 22.0]]);
-            face(&[[7.0, w, 22.0], [9.0, w, 22.0], [9.0, 9.0, 22.0], [w, 9.0, 22.0], [w, 7.0, 22.0]]);
+            face(&[[0.0, 0.0, 22.0], [7.0, -6.0, 22.0], [7.0, 6.0, 22.0], [6.0, 7.0, 22.0]]);
+            face(&[[7.0, 6.0, 22.0], [9.0, 6.0, 22.0], [9.0, 9.0, 22.0], [6.0, 9.0, 22.0], [6.0, 7.0, 22.0]]);
             if chamfer {
-                face(&[[13.0, 13.0, -1.0], [14.0, 14.0, 0.0], [14.0, w, 0.0], [foot, w, low]]);
-                face(&[[13.0, -13.0, -1.0], [13.0, 13.0, -1.0], [foot, w, low], [foot, -w, low]]);
-                face(&[[13.0, -13.0, -1.0], [foot, -w, low], [14.0, -w, 0.0], [14.0, -14.0, 0.0]]);
+                face(&[[13.0, 13.0, -1.0], [14.0, 14.0, 0.0], [14.0, 6.0, 0.0], [foot, 6.0, low]]);
+                face(&[[13.0, -13.0, -1.0], [13.0, 13.0, -1.0], [foot, 6.0, low], [foot, -6.0, low]]);
+                face(&[[13.0, -13.0, -1.0], [foot, -6.0, low], [14.0, -6.0, 0.0], [14.0, -14.0, 0.0]]);
                 face(&[[0.0, 0.0, -1.0], [13.0, 13.0, -1.0], [13.0, -13.0, -1.0]]);
             } else {
-                face(&[[0.0; 3], [w, 14.0, 0.0], [14.0, 14.0, 0.0], [14.0, w, 0.0], [14.0, -w, 0.0]]);
+                face(&[[0.0; 3], [6.0, 14.0, 0.0], [14.0, 14.0, 0.0], [14.0, 6.0, 0.0], [14.0, -6.0, 0.0]]);
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
@@ -1146,7 +1145,11 @@ pub(crate) mod walled_tests {
         let mesh = channelled(true);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (t, _, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Nut");
-        assert_eq!(t.kinds.iter().map(|k| k.1).take(3).collect::<Vec<_>>(), ["extrude", "chamfer", "cut"], "{:?}", t.kinds);
+        assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "chamfer", "cut", "cut", "cut", "cut"], "{:?}", t.kinds);
+        // From the edge where the leaning side meets the bottom, not where the channel's floor does.
+        let mut sizes = ["chamfer_1_distance", "chamfer_1_distance2"].map(|n| t.program.parameters.iter().find(|p| p.name == n).map_or(0.0, |p| p.value));
+        sizes.sort_by(f64::total_cmp);
+        assert!((sizes[0] - 1.0255).abs() < 0.01 && (sizes[1] - 1.2273).abs() < 0.01, "{sizes:?}");
     }
 
     #[test]
