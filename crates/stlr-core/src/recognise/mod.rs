@@ -10,6 +10,7 @@ pub mod extrude;
 pub mod flat;
 pub mod full_round;
 pub mod hole;
+pub mod level;
 pub mod loft;
 pub mod rail;
 pub mod region;
@@ -426,6 +427,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    out.extend(level::levels(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     let hollow = hollow::hollowed(part, &out);
