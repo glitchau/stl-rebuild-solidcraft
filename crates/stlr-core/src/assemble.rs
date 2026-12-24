@@ -387,7 +387,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     // 9-p2c.1).
     let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
     let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
-    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve | Kind::Sweep) && !branch {
+    if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Hollow | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
     // A cut whose floor is the shell's inside carves the cavity the shell made.
@@ -519,7 +519,15 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     let main = SMALL_BASE * bases.first().map_or(0.0, |b| b.1);
     bases.retain(|b| b.1 >= main);
     let shells: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Shell).map(|(i, _)| i).collect();
-    bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s]))).collect()
+    // A hollow reading starts with all its steps: the base, the branches, the cavity and the bores
+    // (decision 9-p17.2).
+    let hollow: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Hollow).map(|(i, _)| i).collect();
+    let hollowed = hollow.split_first().map(|(&base, rest)| {
+        let branch = |bore: &usize| all.iter().position(|c| c.kind == Kind::Prism && crate::recognise::hollow::branch_walls(c) == all[*bore].needs);
+        let branches = rest.iter().skip(1).filter_map(branch);
+        std::iter::once(base).chain(branches).chain(rest.iter().copied()).collect::<Vec<usize>>()
+    });
+    hollowed.into_iter().chain(bases.iter().take(8).flat_map(|&(b, _)| std::iter::once(vec![b]).chain(shells.iter().map(move |&s| vec![b, s])))).collect()
 }
 
 /// The best tree of `all` candidates: the indices chosen, base first.
@@ -1726,7 +1734,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     // shell would hollow it.
     let rank = |k: Kind| match k {
         Kind::Prism | Kind::Revolve | Kind::Sweep => 0,
-        Kind::Shell => 1,
+        Kind::Shell | Kind::Hollow => 1,
         Kind::Boss | Kind::Loft => 2,
         Kind::Pocket | Kind::Step | Kind::Through => 3,
         Kind::Hole => 4,
@@ -2109,6 +2117,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     Kind::Boss => "boss",
                     Kind::Pocket => "pocket",
                     Kind::Step => "step",
+                    Kind::Hollow => "bore",
                     _ => "cut",
                 };
                 let first = prog.features.is_empty();
@@ -2246,6 +2255,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let off_base = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, rv.dir).abs() < BRANCH_COS);
                 let role = match (rv.angle.is_some(), rv.adds) {
                     (false, true) if !first && off_base => "branch",
+                    (false, false) if c.kind == Kind::Hollow => "cavity",
                     (false, _) => "revolve",
                     (true, true) => "lug",
                     (true, false) => "slot",
