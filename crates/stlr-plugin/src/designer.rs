@@ -1038,6 +1038,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_gap_nothing_described_says_what_the_check_found() {
+        let mut found = json!({"region": 3, "why": "the STL has material here that the model lacks", "triangles": [1, 2]});
+        unsaid(&mut found);
+        assert_eq!(found, json!({"region": 3, "why": "the STL has material here that the model lacks", "kind": "unknown", "on": null, "text": "the STL has material here that the model lacks", "part_of": 3}));
+        let told = json!({"region": 1, "why": "x", "text": "a round hole", "kind": "round hole", "on": "Base", "part_of": 0});
+        let mut same = told.clone();
+        unsaid(&mut same);
+        assert_eq!(same, told);
+    }
+
+    #[test]
     fn a_gap_stays_whole_while_anything_in_it_is_off() {
         let gap = |k: u32, faces: &[u32], feature: Option<&str>| {
             let mut gap = json!({"region": k, "area_mm2": 5.0, "faces": faces});
@@ -1054,17 +1065,6 @@ mod tests {
         assert_eq!(gaps, [gap(0, &[1, 2, 3], None), gap(1, &[], None), gap(2, &[5, 6], Some("Fillet 1"))]);
         assert_eq!(leftovers.iter().map(|l| l.region).collect::<Vec<_>>(), [0, 2, 3]);
         assert_eq!(fits.into_iter().collect::<Vec<_>>(), [4, 7]);
-    }
-
-    #[test]
-    fn a_gap_nothing_described_says_what_the_check_found() {
-        let mut found = json!({"region": 3, "why": "the STL has material here that the model lacks", "triangles": [1, 2]});
-        unsaid(&mut found);
-        assert_eq!(found, json!({"region": 3, "why": "the STL has material here that the model lacks", "kind": "unknown", "on": null, "text": "the STL has material here that the model lacks", "part_of": 3}));
-        let told = json!({"region": 1, "why": "x", "text": "a round hole", "kind": "round hole", "on": "Base", "part_of": 0});
-        let mut same = told.clone();
-        unsaid(&mut same);
-        assert_eq!(same, told);
     }
 
     #[test]
