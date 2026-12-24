@@ -1542,6 +1542,8 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
 
 /// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
 fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
+    // A slanted direction written to six places is not quite one long.
+    let [d, e] = [d, e].map(|v| geom::scale(v, 1.0 / geom::norm(v).max(1e-12)));
     let off = geom::sub(p, o);
     let across = geom::sub(off, geom::scale(d, geom::dot(off, d)));
     geom::dot(d, e).abs() > 1.0 - 1e-9 && geom::norm(across) <= 1e-6
@@ -3238,6 +3240,7 @@ impl Reading {
         ends_follow(&mut t.program);
         follow::from_walls(&mut t.program);
         follow::planes_follow(&mut t.program);
+        follow::slopes_hold(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
         if let Some(k) = &self.knurl {
