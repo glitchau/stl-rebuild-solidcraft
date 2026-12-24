@@ -121,8 +121,19 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
             }
             let ok = model.loops.get(f).is_some_and(|ls| {
                 let edges: Vec<_> = ls.iter().flat_map(|l| l.edges.iter()).collect();
-                let touches_blend = edges.iter().any(|e| blend_of.get(e.other as usize).is_some_and(Option::is_some));
-                touches_blend
+                let is_blend = |o: u32| blend_of.get(o as usize).is_some_and(Option::is_some);
+                let touches_blend = edges.iter().any(|e| is_blend(e.other));
+                // Between three blends or more and one other face, it is the corner they leave,
+                // though a mesh of few facets bends where it meets that face (decision 9-p22.3).
+                let distinct = |blend: bool| {
+                    let mut o: Vec<u32> = edges.iter().map(|e| e.other).filter(|&o| is_blend(o) == blend).collect();
+                    o.sort_unstable();
+                    o.dedup();
+                    o.len()
+                };
+                let corner = distinct(true) >= 3 && distinct(false) <= 1;
+                corner
+                    || touches_blend
                     && edges.iter().all(|e| {
                         let o = e.other as usize;
                         blend_of.get(o).is_some_and(Option::is_some) || corner_patch.get(o).copied().unwrap_or(false) || e.kind == EdgeKind::Tangent
@@ -272,6 +283,29 @@ mod tests {
             push([at(a, 0.0), at(b, 10.0), at(a, 10.0)], out);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// Decision 9-p22.3: the patch three fillets leave is a corner, though it bends where it meets
+    /// the top.
+    #[test]
+    fn a_patch_between_three_blends_that_bends_at_one_face_is_a_corner() {
+        use crate::blends::Blend;
+        use crate::faces::{BoundaryEdge, BoundaryLoop, EdgeCurve, Face};
+        // Face 0 is the patch, 1 to 3 the rounds, 4 to 6 the block's faces.
+        let corner = |meets: &[(u32, EdgeKind)]| {
+            let face = |area: f64| Face { surface: None, triangles: Vec::new(), area };
+            let mut model = FaceModel { faces: (0..7).map(|f| face(if f == 0 { 1.0 } else { 100.0 })).collect(), loops: vec![Vec::new(); 7], ..FaceModel::default() };
+            let edges = meets.iter().map(|&(other, kind)| BoundaryEdge { other, kind, points: vec![[0.0; 3], [1.0, 0.0, 0.0]], curve: EdgeCurve::Fitted }).collect();
+            model.loops[0] = vec![BoundaryLoop { edges, outer: true }];
+            let round = |face: u32, supports: [u32; 2]| Blend { face, kind: BlendKind::Fillet { r: 2.0 }, supports, sharp_edge: vec![[0.0; 3], [9.0, 0.0, 0.0]], convex: true };
+            let blends = Blends { blends: vec![round(1, [4, 5]), round(2, [5, 6]), round(3, [6, 4])], ..Blends::default() };
+            sharp(&model, &blends, 0.05).corner_patch[0]
+        };
+        let rounds = [(1, EdgeKind::Tangent), (2, EdgeKind::Tangent), (3, EdgeKind::Convex)];
+        assert!(corner(&[&rounds[..], &[(4, EdgeKind::Convex)]].concat()), "it bends at the top");
+        // A second face it bends at, or only two rounds, makes it a face of the shape.
+        assert!(!corner(&[&rounds[..], &[(4, EdgeKind::Convex), (5, EdgeKind::Convex)]].concat()));
+        assert!(!corner(&[&rounds[..2], &[(4, EdgeKind::Convex)]].concat()));
     }
 
     #[test]
