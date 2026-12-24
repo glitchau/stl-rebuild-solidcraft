@@ -205,7 +205,7 @@ fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f
 mod tests {
     use super::*;
 
-    /// A shaft (radius 14, height 10) with a bayonet slot in its side, floor at radius 12: open
+    /// A shaft (radius 14, height 10, with a neck) with a bayonet slot in its side, floor at radius 12: open
     /// below over 30° (height 0 to 6), then a groove over the next 60° (height 3 to 6).
     fn shaft() -> crate::mesh::Mesh {
         let n = 120;
@@ -229,7 +229,9 @@ mod tests {
             };
             let [low, high] = open(i);
             quad([0.0, 0.0], [12.0, 0.0], geom::scale(up, -1.0));
-            quad([0.0, 10.0], [14.0, 10.0], up);
+            quad([8.0, 10.0], [14.0, 10.0], up);
+            quad([8.0, 10.0], [8.0, 16.0], radial);
+            quad([0.0, 16.0], [8.0, 16.0], up);
             quad([14.0, 6.0], [14.0, 10.0], radial);
             for (cut, z) in [(low, 0.0), (high, 3.0)] {
                 let r = if cut { 12.0 } else { 14.0 };
