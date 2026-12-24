@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use super::{same_axis, world_of};
 use crate::geom::{self, V3};
-use crate::program::{self, Axis, Curve, Dimension, DimensionKind, Feature, Op, Operation, Parameter, Program, Size, Unit};
+use crate::program::{self, Axis, Constraint, Curve, Dimension, DimensionKind, Feature, Op, Operation, Parameter, Program, Size, Unit};
 
 /// How near two radii are to be one.
 const SAME: f64 = 1e-4;
@@ -75,7 +75,9 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
     for d in sizes().filter(|d| d.to.is_none() && across(d)) {
         if let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name))
             && let Some(r) = radius(c.end())
-            && (r - v).abs() <= 1e-6
+            // An axis at a slant is written to six places: 100 mm along it, a wall's line is a few
+            // hundred-thousandths of a mm nearer it or further off.
+            && (r - v).abs() <= SAME
         {
             // By the size itself: the curve has the STL's rounding.
             own.push((axis.origin, axis.dir, v, d.name.clone()));
@@ -132,7 +134,7 @@ fn walls_of(f: &Feature, before: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f6
                 let Curve::Line([a, b]) = c else { continue };
                 let (Some(p), Some(q)) = (world_of(&sketch.plane, *a), world_of(&sketch.plane, *b)) else { continue };
                 let (r, e) = (off_axis(p, (axis.origin, axis.dir)), off_axis(q, (axis.origin, axis.dir)));
-                if r > SAME && (r - e).abs() <= 1e-6 {
+                if r > SAME && (r - e).abs() <= SAME {
                     let (r, by) = named.iter().find(|w| (w.2 - r).abs() <= SAME).map_or_else(|| (tidy(r), text(r)), |w| (w.2, w.3.clone()));
                     own.push(Wall { origin: axis.origin, dir: axis.dir, r, by, ends: Some([p, q]) });
                 }
@@ -226,6 +228,9 @@ pub(super) fn from_walls(program: &mut Program) {
                     _ => None,
                 };
                 if let Some(w) = stands_on {
+                    if operation == &Operation::Join && angle.is_none() {
+                        slope_keeps_its_run(sketch, axis, w.r);
+                    }
                     for (i, r, parameter) in own {
                         // On a wall of its own, else from the wall it stands on.
                         let on = wall_of(&walls, axis, r, r);
@@ -283,6 +288,66 @@ pub(super) fn from_walls(program: &mut Program) {
     // The diameters nothing is drawn by any more.
     gone.retain(|(_, n, _)| !uses(program, n));
     program.parameters.retain(|p| !gone.iter().any(|g| g.1 == p.name));
+}
+
+/// The sketch axis that a revolve's `axis` runs along.
+fn axial(sketch: &program::Sketch, axis: &Axis) -> Option<program::SketchAxis> {
+    let o = world_of(&sketch.plane, [0.0; 2])?;
+    [([1.0, 0.0], program::SketchAxis::XAxis), ([0.0, 1.0], program::SketchAxis::YAxis)]
+        .into_iter()
+        .find(|(q, _)| world_of(&sketch.plane, *q).is_some_and(|p| geom::dot(geom::sub(p, o), axis.dir).abs() > 1.0 - 1e-6))
+        .map(|a| a.1)
+}
+
+/// The slope that joins a spigot to a wall of radius `r` keeps how far it runs along the axis, a
+/// number (decision 131-p4c.1). Auto-constrain gave it how far it runs across, and at another angle
+/// its wide end then left the end of the tube it stands on.
+fn slope_keeps_its_run(sketch: &mut program::Sketch, axis: &Axis, r: f64) {
+    let Some(along) = axial(sketch, axis) else { return };
+    let k = usize::from(along == program::SketchAxis::YAxis);
+    let out = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(f64::INFINITY, |p| off_axis(p, (axis.origin, axis.dir)));
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let n = curves.len();
+    let run = sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Angle).find_map(|d| {
+        let Curve::Line([a, b]) = curves.get(d.curve)? else { return None };
+        ((out(*a) - r).abs() <= SAME || (out(*b) - r).abs() <= SAME).then(|| (d.curve, (a[k] - b[k]).abs()))
+    });
+    let Some((i, run)) = run.filter(|r| r.1 > SAME) else { return };
+    let before = (i + n - 1) % n;
+    if sketch.loops.len() == 1 && !sketch.dimensions.iter().any(|d| d.along == Some(along) && d.curve == i && d.kind == DimensionKind::Distance) {
+        sketch.dimensions.push(Dimension { name: text(run), kind: DimensionKind::Distance, curve: i, to: Some(before), along: Some(along) });
+    }
+}
+
+/// In a turned profile, the end of a slope that is level with the shoulder on the wall's other side
+/// is held level with it (decision 131-p4c.1): a wider head's inside slope, 3 mm further out, ran
+/// 3 mm further down, and out through that shoulder.
+pub(super) fn slopes_hold(program: &mut Program) {
+    for f in &mut program.features {
+        let Op::Revolve { sketch, axis, angle: None, .. } = &mut f.op else { continue };
+        let Some(along) = axial(sketch, axis) else { continue };
+        let k = usize::from(along == program::SketchAxis::YAxis);
+        let mut held: Vec<Constraint> = Vec::new();
+        for lp in &sketch.loops[..sketch.loops.len().min(1)] {
+            let n = lp.len();
+            // Lines across the axis, and those along it.
+            let runs = |i: usize, k: usize| matches!(&lp[i], Curve::Line([a, b]) if (a[k] - b[k]).abs() <= SAME);
+            for i in sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Angle).map(|d| d.curve).filter(|i| *i < n) {
+                let has = |c: usize| sketch.constraints.iter().any(|x| matches!(x, Constraint::Level { ends, .. } if ends.contains(&c)));
+                let (before, next) = ((i + n - 1) % n, (i + 1) % n);
+                // The slope's ends, each the end of a curve, between two walls along the axis.
+                if has(i) || has(before) || !runs(before, 1 - k) || !runs(next, 1 - k) {
+                    continue;
+                }
+                let level = |c: usize| lp[c].end()[k];
+                let shoulder = |c: usize| (0..n).filter(|&j| j != i && runs(j, k) && (level(j) - level(c)).abs() <= SAME).map(|j| (j + n - 1) % n).find(|&j| j != c);
+                if let Some((c, j)) = [before, i].into_iter().find_map(|c| shoulder(c).map(|j| (c, j))) {
+                    held.push(Constraint::Level { ends: [c, j], along });
+                }
+            }
+        }
+        sketch.constraints.extend(held);
+    }
 }
 
 /// A feature's size measured from a wall: `lug_1_depth`.
@@ -1016,6 +1081,51 @@ mod tests {
         assert_eq!((tidy(7.999_921), tidy(1.234_567_8)), (8.0, 1.234_568));
         assert_eq!(stepped("d / 2 - wall - run", true, "wall"), "d / 2 - run");
         assert_eq!(stepped("d / 2 - wall_2", true, "wall"), "d / 2 - wall_2 + wall");
+    }
+
+    #[test]
+    fn a_slanting_branchs_groove_is_measured_from_its_wall() {
+        // The branch's axis is written to six places, so its wall is not quite 25 from it.
+        let plane = r#""plane": {"origin": [-6.25, 12.5, 10.825], "x_dir": [0, 0.6546532892597642, 0.7559292763621287], "y_dir": [0.353553, 0.707107, -0.612372]}"#;
+        let turned = |id: &str, op: &str, (r, s): (f64, f64), (from, to): (f64, f64), dims: &str| {
+            format!(
+                r#"{{"id": "{id}", "kind": "revolve", "operation": "{op}", "axis": {{"origin": [-6.25, 12.5, 10.825], "dir": [0.353553, 0.707107, -0.612372]}},
+                "sketch": {{{plane}, "loops": [[{{"line": [[{s}, {from}], [{s}, {to}]]}}, {{"line": [[{s}, {to}], [{r}, {to}]]}}, {{"line": [[{r}, {to}], [{r}, {from}]]}}, {{"line": [[{r}, {from}], [{s}, {from}]]}}]], "dimensions": [{dims}]}}}}"#
+            )
+        };
+        let size = |n: &str, c: usize| format!(r#"{{"name": "{n} / 2", "type": "distance", "curve": {c}}}"#);
+        let json = format!(
+            r#"{{"schema": "stl-rebuild.program/1", "body_name": "hub", "parameters": [{{"name": "d", "value": 50}}, {{"name": "a", "value": 47.6}}, {{"name": "b", "value": 52.4}}], "features": [{}, {}]}}"#,
+            turned("Branch 1", "new", (0.0, 25.0), (17.68, 107.68), &size("d", 0)),
+            turned("Revolve 2", "cut", (23.8, 26.2), (96.68, 99.68), &format!("{}, {}", size("b", 0), size("a", 2)))
+        );
+        let (dims, _) = followed(Program::from_json(&json).unwrap(), 1);
+        assert_eq!(dims, ["d / 2 + revolve_2_depth", "d / 2 - revolve_2_depth"]);
+    }
+
+    #[test]
+    fn a_slope_keeps_its_place_along_the_axis() {
+        // A spigot in a tube's end: its slope runs 2.7 along the axis at any angle.
+        let spigot = r#", {"id": "Revolve 1", "kind": "revolve", "operation": "join", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]},
+            "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"line": [[24.8, 0], [30, 0]]}, {"line": [[30, 0], [27.3, -2.7]]}, {"line": [[27.3, -2.7], [27.3, -16.7]]}, {"line": [[27.3, -16.7], [24.8, -16.7]]}, {"line": [[24.8, -16.7], [24.8, 0]]}]],
+            "dimensions": [{"name": "s / 2", "type": "distance", "curve": 2}, {"name": "a", "type": "angle", "curve": 1, "along": "y_axis"}]}}"#;
+        let (dims, _) = followed(on_tube(r#", {"name": "s", "value": 54.6}, {"name": "a", "value": 45}"#, spigot), 1);
+        assert_eq!(dims, ["d / 2 - revolve_1_depth", "a", "2.7"]);
+        // A head's inside slope ends level with the shoulder outside it, and one that doesn't.
+        let level = |y: f64| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "lid", "parameters": [{{"name": "a", "value": 45}}], "features": [{{"id": "Base", "kind": "revolve", "operation": "new", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}},
+                "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "loops": [[{{"line": [[29, 37], [29, 18.2]]}}, {{"line": [[29, 18.2], [24.8, 14]]}}, {{"line": [[24.8, 14], [24.8, 0]]}}, {{"line": [[24.8, 0], [27.3, 0]]}}, {{"line": [[27.3, 0], [27.3, {y}]]}}, {{"line": [[27.3, {y}], [32, {y}]]}}, {{"line": [[32, {y}], [32, 37]]}}, {{"line": [[32, 37], [29, 37]]}}]],
+                "dimensions": [{{"name": "a", "type": "angle", "curve": 1, "along": "y_axis"}}]}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            slopes_hold(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Revolve { sketch, .. } = &p.features[0].op else { panic!() };
+            sketch.constraints.clone()
+        };
+        assert_eq!(level(14.0), [Constraint::Level { ends: [1, 4], along: program::SketchAxis::YAxis }]);
+        assert_eq!(level(15.0), []);
     }
 
     #[test]
