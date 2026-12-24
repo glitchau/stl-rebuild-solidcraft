@@ -9,7 +9,7 @@ use crate::profile::{Loop, P2, Seg};
 use crate::surface::Surface;
 
 use super::extrude::past;
-use super::{CAP_COS, Candidate, Frame, Kind, Part, Prism, Shape, WALL_SIN, WallSpan};
+use super::{CAP_COS, Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// The least and the most a side leans, as the sine of its angle to the way through the wall.
 const LEAN: [f64; 2] = [0.05, 0.9];
@@ -117,5 +117,4 @@ fn notch(part: &Part, a: u32, b: u32) -> Option<Candidate> {
         short: Vec::new(),
         confidence: 0.9,
     })
-    .filter(|_| geom::dot(across, wide).abs() <= WALL_SIN)
 }

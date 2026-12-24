@@ -1103,7 +1103,11 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
         let (y0, y1) = (ya.min(yb), ya.max(yb));
         let h = part.level(f, d);
         let deep = spans(d);
-        let mouth = if s > 0.0 { deep.1 + gap } else { deep.0 - gap };
+        // Open outwards, or closed by a face across from the floor: the cut stops there
+        // (decision 9-p19.5).
+        let end = if s > 0.0 { deep.1 } else { deep.0 };
+        let closed = part.sharp.neighbours(a.other).iter().any(|(g, k)| *k == EdgeKind::Concave && part.cap_side(*g, d) == Some(-s) && (part.level(*g, d) - end).abs() <= part.same_level());
+        let mouth = if closed { end } else { end + s * gap };
         if y1 - y0 <= tol || (mouth - h) * s <= tol {
             return None;
         }
