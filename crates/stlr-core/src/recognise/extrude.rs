@@ -854,10 +854,14 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
         let n2 = [n2[0] / len, n2[1] / len];
         let q = at(*point);
         let side = |v: &V3| (at(*v)[0] - q[0]) * n2[0] + (at(*v)[1] - q[1]) * n2[1];
-        let (lo, hi) = part.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(side(v)), hi.max(side(v))));
-        let n2 = if hi <= tol {
+        // A round face that meets the wall at a convex edge ends there. On a coarse mesh its own
+        // points can still lie a little past it (decision 129-p17.1).
+        let ends_at = |g: u32| !matches!(part.surface(g), Some(crate::surface::Surface::Plane { .. }) | None) && part.sharp.neighbours(f).iter().any(|&(o, k)| o == g && k == EdgeKind::Convex);
+        let slack: Vec<f64> = (0..part.verts.len() as u32).map(|g| if ends_at(g) { 10.0 * tol } else { tol }).collect();
+        let behind = |s: f64| part.verts.iter().zip(&slack).all(|(vs, t)| vs.iter().all(|v| s * side(v) <= *t));
+        let n2 = if behind(1.0) {
             n2
-        } else if lo >= -tol {
+        } else if behind(-1.0) {
             [-n2[0], -n2[1]]
         } else {
             continue;
