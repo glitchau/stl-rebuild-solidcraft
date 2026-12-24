@@ -1103,7 +1103,11 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
         let (y0, y1) = (ya.min(yb), ya.max(yb));
         let h = part.level(f, d);
         let deep = spans(d);
-        let mouth = if s > 0.0 { deep.1 + gap } else { deep.0 - gap };
+        // Open outwards, or closed by a face across from the floor: the cut stops there
+        // (decision 9-p19.5).
+        let end = if s > 0.0 { deep.1 } else { deep.0 };
+        let closed = part.sharp.neighbours(a.other).iter().any(|(g, k)| *k == EdgeKind::Concave && part.cap_side(*g, d) == Some(-s) && (part.level(*g, d) - end).abs() <= part.same_level());
+        let mouth = if closed { end } else { end + s * gap };
         if y1 - y0 <= tol || (mouth - h) * s <= tol {
             return None;
         }
@@ -1146,6 +1150,24 @@ mod walled_tests {
             face(&[[0.0; 3], [6.0, 14.0, 0.0], [14.0, 14.0, 0.0], [14.0, 6.0, 0.0], [14.0, -6.0, 0.0]]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_channel_under_a_ceiling_stops_there() {
+        // A block 40 x 30 x 20 with a tunnel along it, 10 wide and from 5 to 12 up. One end leans.
+        let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
+        let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 10.0, 20.0, 30.0], &[0.0, 5.0, 12.0, 20.0]], &solid, &|p| [if p[0] > 0.0 { 40.0 - 0.3 * p[2] } else { 0.0 }, p[1], p[2]]);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let cuts = channels(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+        assert!(!cuts.is_empty());
+        for c in &cuts {
+            let Shape::Prism(p) = &c.shape else { panic!("a prism") };
+            let (a, b) = (p.sketch.min(p.to.unwrap()), p.sketch.max(p.to.unwrap()));
+            assert!((a - 5.0).abs() < 1e-6 && (b - 12.0).abs() < 1e-6, "{a} to {b}");
+        }
     }
 
     #[test]
