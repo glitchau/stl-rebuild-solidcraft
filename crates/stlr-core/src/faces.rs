@@ -356,7 +356,15 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
         return model;
     }
     merge(&ctx, &mut model);
+    let loose = true_rounds(&ctx, &mut model);
     absorb(&ctx, &mut model);
+    // What no neighbour took of them is a face of its own.
+    for t in loose {
+        let f = &mut model.faces[model.of[t as usize] as usize];
+        if f.surface.is_none() {
+            f.surface = ctx.fit(&f.triangles);
+        }
+    }
     swallow(&ctx, &mut model);
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
@@ -835,6 +843,115 @@ fn all_round(ctx: &Ctx, tris: &[u32], centre: V3, axis: V3) -> bool {
     let (Some(first), Some(last)) = (at.first().copied(), at.last().copied()) else { return false };
     at.push(first + std::f64::consts::TAU);
     last > first && at.windows(2).all(|w| w[1] - w[0] <= std::f64::consts::FRAC_PI_4)
+}
+
+/// A cone this near straight (radians; 0.6 degrees) can be a cylinder pulled off its shape.
+const STRAIGHT_CONE: f64 = 0.01;
+
+/// Gives a cylinder back its true shape where points of the round or corner beside it, a hair off it,
+/// were fitted with it (decision 129-p8e.1): it came out tilted, or as a nearly straight cone, and
+/// two pieces of one round no longer matched. The triangles off it go to the face they lie on; one
+/// triangle of each piece that lies on none is returned, for after [`absorb`].
+fn true_rounds(ctx: &Ctx, model: &mut FaceModel) -> Vec<u32> {
+    let area = |ts: &[u32]| ts.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|f| f.2).sum::<f64>();
+    let mut loose = Vec::new();
+    let mut found: Vec<(V3, V3)> = Vec::new();
+    for id in 0..model.faces.len() {
+        let tris = model.faces[id].triangles.clone();
+        let points = ctx.vertices(&tris);
+        let (origin, axis) = match &model.faces[id].surface {
+            Some(s @ Surface::Cylinder { origin, axis, .. }) => {
+                // All its points lie on it: nothing pulled it off.
+                if points.iter().all(|p| s.distance(*p) <= ctx.eps / 20.0) {
+                    found.push((*origin, *axis));
+                    continue;
+                }
+                (*origin, *axis)
+            }
+            Some(Surface::Cone { apex, axis, half_angle }) if *half_angle < STRAIGHT_CONE => {
+                let mid = points.iter().map(|p| geom::dot(geom::sub(*p, *apex), *axis)).sum::<f64>() / points.len().max(1) as f64;
+                (geom::add(*apex, geom::scale(*axis, mid)), *axis)
+            }
+            _ => continue,
+        };
+        // Its own axis first, then those of the cylinders already put right that run beside it.
+        let beside = found.iter().copied().filter(|(p, a)| geom::norm(geom::cross(*a, axis)) < STRAIGHT_CONE && lines_apart(origin, geom::frame(axis).0, *p, *a).max(lines_apart(origin, geom::frame(axis).1, *p, *a)) < 10.0 * ctx.eps);
+        let Some(round) = std::iter::once((origin, axis)).chain(beside).find_map(|(p, a)| exact_cylinder(&points, p, a, ctx.eps / 20.0)) else { continue };
+        let (back, off): (Vec<u32>, Vec<u32>) = tris.iter().partition(|&&t| ctx.on(&round, t));
+        if area(&back) < 0.8 * area(&tris) {
+            continue;
+        }
+        if let Surface::Cylinder { origin, axis, .. } = &round {
+            found.push((*origin, *axis));
+        }
+        model.faces[id] = Face { surface: Some(round), area: area(&back), triangles: back };
+        let mut left: HashSet<u32> = off.iter().copied().collect();
+        for seed in off {
+            if !left.remove(&seed) {
+                continue;
+            }
+            let mut piece = vec![seed];
+            let mut k = 0;
+            while k < piece.len() {
+                piece.extend(ctx.neighbours[piece[k] as usize].iter().flatten().copied().filter(|u| left.remove(u)));
+                k += 1;
+            }
+            let around: std::collections::BTreeSet<u32> = piece.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f as usize != id).collect();
+            let home = around.into_iter().find(|&f| {
+                let to = &model.faces[f as usize];
+                trusted(ctx, to) && to.surface.as_ref().is_some_and(|s| piece.iter().all(|&t| ctx.on(s, t)))
+            });
+            let to = home.unwrap_or_else(|| {
+                loose.push(seed);
+                model.faces.push(Face { surface: None, area: 0.0, triangles: Vec::new() });
+                model.faces.len() as u32 - 1
+            });
+            for &t in &piece {
+                model.of[t as usize] = to;
+            }
+            model.faces[to as usize].area += area(&piece);
+            model.faces[to as usize].triangles.extend(piece);
+        }
+    }
+    loose
+}
+
+/// The cylinder that a third of the points or more lie on within `exact`, sought from an axis. A
+/// mesh's points lie on the surface they were made from, so that many cannot by chance.
+fn exact_cylinder(points: &[V3], p: V3, a: V3, exact: f64) -> Option<Surface> {
+    if points.len() < 12 {
+        return None;
+    }
+    let third = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 3]
+    };
+    let radius = |q: &V3| {
+        let v = geom::sub(*q, p);
+        geom::norm(geom::sub(v, geom::scale(a, geom::dot(v, a))))
+    };
+    let mut radii: Vec<f64> = points.iter().map(radius).collect();
+    radii.sort_by(f64::total_cmp);
+    // From the middle radius, then from near the least and the largest: a round beside the wall
+    // puts its points all on one side of it, and they can be the more.
+    [3, 1, 5].into_iter().find_map(|sixth| {
+        let mut round = Surface::Cylinder { origin: p, axis: a, radius: radii[radii.len() * sixth / 6] };
+        let mut near = third(points.iter().map(|q| round.distance(*q)).collect());
+        // Fitted again and again to the nearest third of the points, while that brings it nearer.
+        for _ in 0..40 {
+            if near <= 0.1 * exact {
+                break;
+            }
+            let kept: Vec<V3> = points.iter().copied().filter(|q| round.distance(*q) <= near).collect();
+            let next = fit3d::polish(&round, &kept);
+            let nearer = third(points.iter().map(|q| next.distance(*q)).collect());
+            if nearer > 0.999 * near {
+                break;
+            }
+            (round, near) = (next, nearer);
+        }
+        (near <= exact).then_some(round)
+    })
 }
 
 /// Drops the faces left with no triangles, and numbers the rest again.
@@ -1630,6 +1747,37 @@ mod tests {
             let Some(Surface::Cone { apex, axis, half_angle }) = f.surface else { panic!("{:?}", f.surface) };
             assert!(axis[2].abs() > 1.0 - 1e-6 && geom::norm(geom::sub(apex, [0.0, 0.0, 20.0])) < 1e-3 && (half_angle - 60f64.to_radians()).abs() < 1e-4, "{:?}", f.surface);
         }
+    }
+
+    /// A cylinder of radius 20 about Z: rows of points at three heights, and `off` more, spread
+    /// round the foot, as far outside it as `by` says.
+    fn rows_and_strays(off: usize, by: impl Fn(usize) -> f64) -> Vec<V3> {
+        let at = |k: usize, n: usize, r: f64, z: f64| {
+            let t = std::f64::consts::TAU * k as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        (0..3).flat_map(|row| (0..32).map(move |k| at(k, 32, 20.0, 10.0 * row as f64))).chain((0..off).map(|k| at(k, off, 20.0 + by(k), 0.01 * (k % 7) as f64))).collect()
+    }
+
+    /// A wall whose foot took in more points of the round beside it than it has of its own (the
+    /// user's 3-Way module, golden block-all-round): the true cylinder is found, from a tilted axis.
+    #[test]
+    fn a_cylinder_is_found_among_the_points_of_the_round_beside_it() {
+        let points = rows_and_strays(150, |k| 0.004 * (k % 11) as f64 / 10.0 + 0.0005);
+        let tilted = geom::unit([1e-4, -2e-4, 1.0]).unwrap();
+        let Some(Surface::Cylinder { axis, radius, .. }) = exact_cylinder(&points, [0.003, -0.002, 10.0], tilted, 1e-4) else { panic!("no cylinder") };
+        assert!((radius - 20.0).abs() < 1e-4 && geom::norm(geom::cross(axis, [0.0, 0.0, 1.0])) < 1e-5, "{radius} {axis:?}");
+    }
+
+    /// Points that lie on no cylinder that closely (here a barrel, 0.004 mm proud half way) give none.
+    #[test]
+    fn a_shape_that_is_only_nearly_a_cylinder_is_not_made_one() {
+        let points: Vec<V3> = (0..12).flat_map(|row| (0..32).map(move |k| {
+            let (t, z) = (std::f64::consts::TAU * k as f64 / 32.0, row as f64 / 11.0);
+            let r = 20.0 + 0.004 * (std::f64::consts::PI * z).sin() + 0.001 * ((k * 7 + row * 5) % 9) as f64 / 8.0;
+            [r * t.cos(), r * t.sin(), 20.0 * z]
+        })).collect();
+        assert!(exact_cylinder(&points, [0.0; 3], [0.0, 0.0, 1.0], 1e-4).is_none());
     }
 
     /// The solid that `profile` ((radius, height) points in order, the first and last on the axis)
