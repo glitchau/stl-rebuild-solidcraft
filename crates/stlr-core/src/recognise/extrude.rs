@@ -137,7 +137,7 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
             out.extend(prisms(part, &frame, c, s, h, outer, concave > 0, tol));
         }
         if concave > 0 {
-            out.extend(floor_cut(part, &frame, c, s, h, outer, loops, tol));
+            out.extend(floor_cut(part, &frame, c, s, h, outer, loops, tol).or_else(|| super::engrave::engraved(part, &frame, c, s, h)));
         }
         for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
             out.extend(through_cut(part, &frame, c, s, h, inner, tol));
