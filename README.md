@@ -11,7 +11,8 @@ Sketches sit on sensible planes and faces, and the sizes a designer would change
 It is meant for single parts exported from CAD (clean, exact facets), not for scans or assemblies.
 
 **State:** the plugin works, and it is measured at every release. The current numbers are in [STATUS.md](STATUS.md), and the design is in [DESIGN.md](DESIGN.md).
-- It builds a designer tree first. When that solid isn't within the tolerance, it also builds the part the older way: slab extrudes along one direction, outline trims and stacked sections. It keeps the solid that is nearer the STL and says which one that is.
+- It builds a designer tree. When features are missing from a tree that is still usable, it keeps the tree and says what is missing and where.
+- When there is no usable tree, it also builds the part the older way: slab extrudes along one direction, outline trims and stacked sections. It then keeps the solid that is nearer the STL and says which one that is. A short unfinished tree (five features at most) also gives way to an older-style solid that fits the STL and is as short.
 - On parts exported from SolidCraft, most rebuilds are designer trees that match the original.
 - On STLs exported from other CAD systems, many rebuilds still keep the older kind of tree. That is the main open work.
 
@@ -34,6 +35,17 @@ From the command line, `tools/rebuild.py` installs the plugin into a scratch fol
 ```
 python -I tools/rebuild.py part.stl --tolerance 0.05 --out out/runs
 ```
+
+### Finishing a design
+
+When the reply's `design` says `unfinished`, the model is most of the part and `gaps` lists what is missing or wrong. Each gap is also marked in the design by a note, on the annotation plane "Missing features" (12 at most, and one that counts the rest). Take them one at a time:
+
+1. **Read the note.** "Too much material" usually means that a cut or a hole is missing. "Missing" means that a boss or a rib is, or a feature SolidCraft refused.
+2. **Add the feature** in SolidCraft, on the rebuilt body. The STL is in the design as a hidden mesh body to measure from.
+3. **Compare the two bodies** (`inspect.compare`) at your tolerance. The place should no longer differ.
+4. **Delete the note.** Deleting the annotation plane removes all of them.
+
+An agent can also add the feature to the reply's `program` and run Build, which checks the part again. It does one or the other: building again loses what was added by hand. The steps for agents are in [the skill](agent/skills/stl-rebuild/SKILL.md) and, for SolidCraft's own Assistant, in [this prompt](agent/assistant-prompt.md).
 
 ## Building
 
