@@ -98,6 +98,15 @@ fn trough(part: &Part, f: u32) -> Option<Candidate> {
             })
     };
     let mut faces: Vec<u32> = (0..n).filter(kept).filter(round).collect();
+    // Both walls run into the round, and it lies along at least half of the trough: walls that only
+    // happen to stand in its two planes elsewhere on the part are no trough's.
+    let meets = |w: u32| part.sharp.neighbours(w).iter().any(|x| faces.contains(&x.0));
+    let mut along: Vec<(f64, f64)> = faces.iter().map(|&g| part.span(g, e)).collect();
+    along.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (covered, _) = along.iter().fold((0.0, lo), |(sum, at), &(a, b)| (sum + (b.min(hi) - a.max(at)).max(0.0), b.max(at)));
+    if !meets(left) || !meets(right) || covered < 0.5 * (hi - lo) {
+        return None;
+    }
     faces.extend(first.into_iter().chain(last));
     let spans = of_it.iter().map(|&g| WallSpan { face: g, dir: e, lo: part.span(g, e).0.max(from), hi: part.span(g, e).1.min(to) }).collect();
     Some(Candidate {
