@@ -493,14 +493,15 @@ impl Sizes {
         Ok(json!(out))
     }
 
-    /// A size's value without adding anything: a number, or one parameter's (its own, or one
-    /// added before).
+    /// A size's value without adding anything: a number, or an expression of its own parameters
+    /// and those added before.
     fn value(&self, params: &Params, size: &Size) -> Option<f64> {
         match size {
             Size::Number(v) => Some(*v),
             Size::Expr(e) => {
-                let e = e.trim();
-                self.declared.iter().find(|p| p.name == e).map(|p| p.value).or_else(|| params.0.iter().find(|(n, _)| n == e).map(|(_, v)| *v))
+                // Its own go in last: they stand before one of that name added earlier.
+                let known = params.0.iter().map(|(n, v)| (n.as_str(), *v)).chain(self.declared.iter().map(|p| (p.name.as_str(), p.value)));
+                stlr_core::evaluate::expression(e, &known.collect()).ok()
             }
         }
     }
@@ -888,6 +889,21 @@ fn following(params: &mut Params, sizes: &mut Sizes, plane: &Plane, mut value: V
     Ok(value)
 }
 
+/// Where a hole starts: on a world plane a size moves, that coordinate is the size, so the hole goes
+/// with the face it is drilled in (decision 131-p3.1).
+fn position(params: &mut Params, sizes: &mut Sizes, plane: Option<&Plane>, at: V3) -> Result<Value, String> {
+    let mut p = json!(round3(at));
+    if let Some(Plane::World { world, offset: offset @ Size::Expr(_) }) = plane {
+        let n = world.axes().0;
+        if let Some(i) = (0..3).find(|i| n[*i] != 0.0)
+            && sizes.value(params, offset).is_some_and(|v| (v - at[i]).abs() <= 1e-5)
+        {
+            p[i] = sizes.get(params, offset)?;
+        }
+    }
+    Ok(p)
+}
+
 /// The plane as `sketch.create` takes it.
 fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
     match plane {
@@ -1232,7 +1248,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // face (the level can sit a hair off the face that was built: the user's perno stond and
         // Dyson mount).
         let at = onto_surface(body, &[first], into, limit)?[0];
-        cmd["position"] = json!(round3(at));
+        cmd["position"] = position(params, sizes, h.plane.as_ref(), at)?;
         step("solid.hole", cmd)?
     } else {
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
@@ -1370,6 +1386,20 @@ mod tests {
         assert!(!is_a_piece(&drawn[1], &drawn, [3.0, 2.0]));
         // Nothing drawn there: nothing to compare with.
         assert!(!is_a_piece(&drawn[1], &drawn, [20.0, 2.0]));
+    }
+
+    #[test]
+    fn a_plane_moved_by_an_expression_has_a_place() {
+        let wall = |name: &str, value: f64| Parameter { name: name.into(), value, role: String::new(), comment: String::new(), unit: Unit::Mm };
+        let mut params = Params::new("Part", 0.01);
+        params.0.push(("d".into(), 10.0));
+        params.0.push(("t".into(), 3.0));
+        // The feature's own `d`, and `t` from an earlier one.
+        let sizes = Sizes { declared: vec![wall("d", 64.0)], added: Vec::new() };
+        let plane = |by: &str| Plane::World { world: WorldPlane::YZ, offset: by.into() };
+        assert_eq!(frame(&params, &sizes, &plane("d / 2 - t - 1")).map(|f| f.0), Ok([28.0, 0.0, 0.0]));
+        assert_eq!(frame(&params, &sizes, &plane("-(d / 2)")).map(|f| f.0), Ok([-32.0, 0.0, 0.0]));
+        assert!(frame(&params, &sizes, &plane("other / 2")).is_err());
     }
 
     #[test]

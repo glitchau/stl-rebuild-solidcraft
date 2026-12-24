@@ -548,6 +548,7 @@ pub struct Hole {
     /// The plane the holes start on, facing against `direction`: holes in no pattern are drilled
     /// from points sketched on it, and its x and y are the sideways directions looked along round
     /// each hole. Left out: a plane through the first point, square to the direction.
+    /// Moved by an expression, it takes the holes with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane: Option<Plane>,
     /// A point on the face the holes start on, to sketch their points on it when the body has it.
@@ -872,6 +873,9 @@ impl Program {
                     }
                     if h.counterbore.is_some() && h.countersink.is_some() {
                         bad.push(format!("{at}: a hole has a counterbore or a countersink, not both"));
+                    }
+                    if let Some(Plane::World { offset, .. }) = &h.plane {
+                        sizes.push(offset);
                     }
                     if let Some(pattern) = &h.pattern {
                         pattern.check(&at, &mut bad, &mut sizes);
