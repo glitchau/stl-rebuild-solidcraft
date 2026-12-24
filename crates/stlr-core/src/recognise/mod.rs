@@ -17,6 +17,7 @@ pub mod hollow;
 pub mod shell;
 pub mod sweep;
 pub mod trace;
+pub mod turn_steps;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;

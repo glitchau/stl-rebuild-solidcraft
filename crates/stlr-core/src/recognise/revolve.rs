@@ -127,6 +127,8 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
         let turning = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol);
         out.extend(partials(part, o, d, &turning));
         out.extend(alternatives.iter().flat_map(|alt| spans_of(part, o, d, alt)));
+        let cuts = super::turn_steps::floor_cuts(part, o, d, &half, &out);
+        out.extend(cuts);
     }
     out.extend(branch_revolves(part, &bases));
     out.extend(standing_revolves(part, &bases));
@@ -578,7 +580,7 @@ fn revolve_shape(part: &Part, o: V3, d: V3, half: &[Loop], plain: bool) -> Optio
 /// A face's trace in (radius, height) about the axis through `o` along `d`, when it turns about
 /// it: a plane square to the axis, a coaxial cylinder or cone, a torus round the axis or a
 /// sphere centred on it.
-fn rh_trace(part: &Part, f: u32, o: V3, d: V3) -> Option<Trace> {
+pub(super) fn rh_trace(part: &Part, f: u32, o: V3, d: V3) -> Option<Trace> {
     let tol = part.tol.max(1e-3);
     let rh = |p: V3| {
         let w = geom::sub(p, o);
@@ -757,7 +759,7 @@ const MAX_AXES: usize = 4;
 
 /// The widest gap round the axis within one span of a path's faces, in radians: wider is
 /// between two spans (a lug or a slot each).
-const SPAN_GAP: f64 = 5.0 * std::f64::consts::PI / 180.0;
+pub(super) const SPAN_GAP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
 /// A path the profile left out (decision 6-p8.1), as partial revolves of the region between it and
 /// the profile, one over each span where its faces stand: a cut where the part has no material
