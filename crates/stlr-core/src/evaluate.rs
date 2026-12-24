@@ -485,7 +485,7 @@ impl Tester {
     fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
         let k = edge.len() / 2;
         let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
-        let Some((inside, known)) = self.round(geom::scale(geom::add(*a, *b), 0.5), geom::sub(*b, *a), r) else { return 4.0 * r };
+        let Some((inside, known)) = self.round(geom::scale(geom::add(*a, *b), 0.5), geom::sub(*b, *a), r, 72) else { return 4.0 * r };
         if known < 36 {
             return 4.0 * r;
         }
@@ -494,14 +494,14 @@ impl Tester {
         (1.1 * r / (0.5 * alpha).to_radians().tan()).max(r)
     }
 
-    /// How many of 72 points on a small circle round `m`, square to `along`, the sharp body so far
+    /// How many of `n` points on a small circle round `m`, square to `along`, the sharp body so far
     /// holds, and how many of them it answers for. `r`: the size of the blend there.
-    fn round(&self, m: V3, along: V3, r: f64) -> Option<(usize, usize)> {
+    fn round(&self, m: V3, along: V3, r: f64, n: usize) -> Option<(usize, usize)> {
         let (u, v) = geom::frame(geom::unit(along)?);
         let rho = (0.5 * r).max(4.0 * self.band);
         let (mut inside, mut known) = (0, 0);
-        for i in 0..72 {
-            let th = (i as f64 * 5.0).to_radians();
+        for i in 0..n {
+            let th = std::f64::consts::TAU * i as f64 / n as f64;
             let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
             match self.at_with(q, self.steps.len(), true) {
                 Tri::In => {
@@ -515,31 +515,52 @@ impl Tester {
         Some((inside, known))
     }
 
-    /// Takes out of a blend of size `r` the edges the body so far doesn't have: nothing but space,
-    /// or nothing but material, round them a quarter, half and three quarters along. SolidCraft
-    /// refuses such an edge, so nothing is unknown there (decision 9-p21.14).
+    /// Takes out of a blend of size `r` the stretches of its edges the body so far doesn't have:
+    /// nothing but space, or nothing but material, round them. SolidCraft makes no blend there, so
+    /// nothing is unknown there (decision 9-p21.14).
     fn drop_edges_not_there(&self, step: &mut Step, r: f64) {
         let Tool::Bands { edges, reaches, .. } = &mut step.tool else { return };
-        let there = |edge: &Vec<V3>| {
-            let total: f64 = edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
-            edge.len() < 2 || total <= 0.0 || [0.5, 0.25, 0.75].iter().any(|part| {
-                let mut left = part * total;
-                for w in edge.windows(2) {
-                    let (d, l) = (geom::sub(w[1], w[0]), geom::norm(geom::sub(w[1], w[0])));
-                    if l > 0.0 && left <= l {
-                        let m = geom::add(w[0], geom::scale(d, left / l));
-                        return self.round(m, d, r).is_none_or(|(inside, known)| known < 72 || inside > 0 && inside < known);
-                    }
-                    left -= l;
-                }
-                true
-            })
+        let there = |a: V3, b: V3| {
+            let m = geom::scale(geom::add(a, b), 0.5);
+            self.round(m, geom::sub(b, a), r, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known)
         };
-        let kept: Vec<bool> = edges.iter().map(there).collect();
-        let mut k = kept.iter();
-        edges.retain(|_| k.next() == Some(&true));
-        let mut k = kept.iter();
-        reaches.retain(|_| k.next() == Some(&true));
+        let mut kept = (Vec::new(), Vec::new());
+        for (edge, reach) in edges.drain(..).zip(reaches.drain(..)) {
+            let total: f64 = edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
+            // In stretches about twice the blend's size, eight at most.
+            let step = (2.0 * r).max(total / 8.0);
+            let (mut run, mut whole) = (Vec::new(), true);
+            let mut runs = Vec::new();
+            for w in edge.windows(2) {
+                let d = geom::sub(w[1], w[0]);
+                let n = (geom::norm(d) / step).ceil().max(1.0) as usize;
+                for i in 0..n {
+                    let at = |i: usize| if i == n { w[1] } else { geom::add(w[0], geom::scale(d, i as f64 / n as f64)) };
+                    let (a, b) = (at(i), at(i + 1));
+                    if there(a, b) {
+                        if run.is_empty() {
+                            run.push(a);
+                        }
+                        run.push(b);
+                    } else {
+                        whole = false;
+                        if !run.is_empty() {
+                            runs.push(std::mem::take(&mut run));
+                        }
+                    }
+                }
+            }
+            if whole {
+                runs = vec![edge];
+            } else if !run.is_empty() {
+                runs.push(run);
+            }
+            for x in runs {
+                kept.0.push(x);
+                kept.1.push(reach);
+            }
+        }
+        (*edges, *reaches) = kept;
     }
 
     /// The outward normal of the body so far at `q`, a point on one of its faces: the mean of the
@@ -1399,9 +1420,9 @@ mod tests {
     #[test]
     fn a_blend_on_an_edge_the_body_lacks_hides_nothing() {
         use crate::program::{Chamfer, Explains, Fillet};
-        // The plate goes up to z 5. An edge up its corner is there; one that goes on over it, and
-        // one inside it, are not.
-        let edges = [[[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]], [[20.0, 10.0, 10.0], [20.0, 10.0, 40.0]], [[0.0, 0.0, 1.0], [0.0, 0.0, 4.0]]];
+        // The plate goes up to z 5. An edge up its corner is there; one up another goes on
+        // over it, and one is inside it.
+        let edges = [[[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]], [[-20.0, 10.0, 0.0], [-20.0, 10.0, 40.0]], [[0.0, 0.0, 1.0], [0.0, 0.0, 4.0]]];
         for chamfer in [false, true] {
             let mut p = plate();
             let refs = edges.iter().map(|e| EdgeRef::SharpEdge(*e)).collect();
@@ -1411,7 +1432,8 @@ mod tests {
             p.features.push(f);
             let t = Tester::new(&p, 0.025).expect("a tester");
             assert_eq!(t.classify([19.9, 9.9, 2.5]), Tri::Unknown);
-            assert_eq!(t.classify([19.9, 9.9, 25.0]), Tri::Out);
+            assert_eq!(t.classify([-19.9, 9.9, 2.0]), Tri::Unknown);
+            assert_eq!(t.classify([-19.9, 9.9, 25.0]), Tri::Out);
             assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::In);
         }
     }
