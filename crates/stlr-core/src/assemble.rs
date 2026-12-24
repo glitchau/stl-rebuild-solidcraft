@@ -1744,7 +1744,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             all[i].kind == Kind::Boss && all[i].faces.is_empty() && matches!(all[j].kind, Kind::Pocket | Kind::Step | Kind::Through) && all[i].walls.iter().any(|w| part.sharp.neighbours(w.face).iter().any(|&(g, k)| k == EdgeKind::Concave && all[j].walls.iter().any(|x| x.face == g)))
         };
         // And after the storey it stands on, which has no cap to need.
-        let above = |i: usize, j: usize| all[i].kind == Kind::Boss && all[i].faces.is_empty() && all[j].kind == Kind::Boss && all[j].walls.iter().any(|w| all[i].needs.contains(&w.face));
+        let above = |i: usize, j: usize| (all[i].kind == Kind::Boss && all[i].faces.is_empty() || matches!(&all[i].shape, Shape::Loft(l) if !l.adds)) && all[j].kind == Kind::Boss && all[j].walls.iter().any(|w| all[i].needs.contains(&w.face));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;

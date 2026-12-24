@@ -100,6 +100,7 @@ pub fn towers(part: &Part, d: V3, found: &mut [Candidate]) -> Vec<Candidate> {
         }
         if let Some((c, floor)) = room(part, &frame, &straight, near, *foot) {
             out.extend(doorways(part, &frame, &walls, floor));
+            out.extend(ceiling(part, &frame, &c, below));
             out.push(c);
         }
     }
@@ -197,6 +198,158 @@ fn room(part: &Part, frame: &Frame, straight: &[Wall], around: &Loop, top: f64) 
         },
         floor,
     ))
+}
+
+/// A pair of facing slopes of a ceiling: how far each comes in for each millimetre up, and the
+/// height at which they would meet over the room's middle.
+#[derive(Debug, Clone, Copy)]
+struct Slopes {
+    rate: f64,
+    top: f64,
+}
+
+/// The facing slopes along unit `u` (in the sketch plane) of the ceiling over `mid`, from its
+/// triangles' centres, normals and areas.
+fn slopes(ceiling: &[(P2, f64, V3, f64)], frame: &Frame, mid: P2, u: P2, tol: f64) -> Vec<Slopes> {
+    // Those that face the middle from one side: each one's angle, height over the middle, area.
+    let side = |way: f64| -> Vec<(f64, f64, f64)> {
+        let mut on: Vec<(f64, f64, f64)> = ceiling
+            .iter()
+            .filter_map(|&(q, h, n, area)| {
+                let flat = [geom::dot(n, frame.x), geom::dot(n, frame.y)];
+                let along = -way * (flat[0] * u[0] + flat[1] * u[1]);
+                let down = -geom::dot(n, frame.normal);
+                let out = way * ((q[0] - mid[0]) * u[0] + (q[1] - mid[1]) * u[1]);
+                (along > 0.1 && down > 0.1 && along >= flat[0].hypot(flat[1]) * 0.9986).then(|| (down.atan2(along), h + out * along / down, area))
+            })
+            .collect();
+        on.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Slopes more than 2° apart are different ones.
+        let mut groups: Vec<Vec<(f64, f64, f64)>> = Vec::new();
+        for x in on {
+            match groups.last_mut() {
+                Some(g) if g.last().is_some_and(|y| x.0 - y.0 <= 2f64.to_radians()) => g.push(x),
+                _ => groups.push(vec![x]),
+            }
+        }
+        let mean = |g: &[(f64, f64, f64)]| {
+            let area = g.iter().map(|x| x.2).sum::<f64>().max(1e-12);
+            (g.iter().map(|x| x.0 * x.2).sum::<f64>() / area, g.iter().map(|x| x.1 * x.2).sum::<f64>() / area, area)
+        };
+        let all = groups.iter().map(|g| mean(g)).collect::<Vec<_>>();
+        let most = all.iter().map(|g| g.2).fold(0.0, f64::max);
+        all.into_iter().filter(|g| g.2 >= 0.2 * most).collect()
+    };
+    let other = side(-1.0);
+    side(1.0)
+        .into_iter()
+        .filter_map(|(a, top, _)| {
+            let (b, t, _) = *other.iter().find(|(b, t, _)| (a - b).abs() <= 1f64.to_radians() && (top - t).abs() <= 4.0 * tol)?;
+            Some(Slopes { rate: (0.5 * (a + b)).tan(), top: 0.5 * (top + t) })
+        })
+        .collect()
+}
+
+/// The hollow over the pocket `room`, under the roof's side `roof`: hips that come in from the
+/// room's four walls, one or two crossing each other. Each is a cut lofted from rectangle to
+/// rectangle, in one piece as far as its ends are the room's walls and another from there up.
+fn ceiling(part: &Part, frame: &Frame, room: &Candidate, roof: u32) -> Vec<Candidate> {
+    let e = frame.normal;
+    let tol = part.tol.max(1e-3);
+    let Shape::Prism(Prism { outer, to: Some(foot), .. }) = &room.shape else { return Vec::new() };
+    let c: Vec<P2> = outer.segs.iter().map(Seg::start).collect();
+    let [a, b, _, d] = c[..] else { return Vec::new() };
+    // The room's middle, its two directions and half its size along each.
+    let mid = [0.5 * (b[0] + d[0]), 0.5 * (b[1] + d[1])];
+    let toward = |p: P2| {
+        let l = (p[0] - a[0]).hypot(p[1] - a[1]).max(1e-9);
+        ([(p[0] - a[0]) / l, (p[1] - a[1]) / l], 0.5 * l)
+    };
+    let ((u, hu), (v, hv)) = (toward(b), toward(d));
+    if (u[0] * v[0] + u[1] * v[1]).abs() > super::WALL_SIN {
+        return Vec::new();
+    }
+    // The triangles over the room that look down into it.
+    let triangle = |t: u32| -> Option<(P2, f64, V3, f64)> {
+        let (n, area) = part.mesh.normal_area(t as usize)?;
+        let [p, q, r] = part.mesh.corners(t as usize)?;
+        let m = geom::scale(geom::add(geom::add(p, q), r), 1.0 / 3.0);
+        (geom::dot(m, e) > foot - tol && outer.contains(frame.to2(m)) && geom::dot(n, e) < -0.1).then(|| (frame.to2(m), geom::dot(m, e), n, area))
+    };
+    let over: Vec<(P2, f64, V3, f64)> = (0..part.mesh.triangles.len() as u32).filter_map(triangle).collect();
+    let (across, along) = (slopes(&over, frame, mid, u, tol), slopes(&over, frame, mid, v, tol));
+    let half = |s: &Slopes, h: f64, most: f64| ((s.top - h) * s.rate).min(most);
+    let at = |x: f64, y: f64, h: f64| geom::add(frame.to3([mid[0] + x * u[0] + y * v[0], mid[1] + x * u[1] + y * v[1]], 0.0), geom::scale(e, h));
+    // Each pair of slopes across with one along, where the hip they make is empty.
+    let tip = |s: &Slopes| s.top - 2.0 * tol / s.rate;
+    let mut hips: Vec<(Slopes, Slopes)> = Vec::new();
+    for x in &across {
+        for y in &along {
+            let end = tip(x).min(tip(y));
+            let empty = end > foot + 10.0 * tol && (1..10).all(|k| {
+                let h = foot + (end - foot) * f64::from(k) / 10.0;
+                let (p, q) = (0.93 * half(x, h, hu), 0.93 * half(y, h, hv));
+                // The ends' corners, past any round of the room's own.
+                [(p, 0.7 * q), (0.7 * p, q), (0.0, 0.0)].iter().all(|&(p, q)| [(p, q), (-p, q), (p, -q), (-p, -q)].iter().all(|&(p, q)| !part.mesh.contains(at(p, q, h))))
+            });
+            if empty {
+                hips.push((*x, *y));
+            }
+        }
+    }
+    // One inside another adds nothing.
+    let at_mid = |s: &(Slopes, Slopes)| {
+        let h = 0.5 * (foot + s.0.top.min(s.1.top));
+        (half(&s.0, h, hu), half(&s.1, h, hv))
+    };
+    let kept: Vec<(Slopes, Slopes)> = hips.iter().enumerate().filter(|(i, s)| !hips.iter().enumerate().any(|(j, t)| j != *i && at_mid(t).0 >= at_mid(s).0 - tol && at_mid(t).1 >= at_mid(s).1 - tol)).map(|(_, s)| *s).collect();
+    let mut out = Vec::new();
+    for (x, y) in kept {
+        // Where a slope leaves the room's wall.
+        let mut levels = vec![*foot, tip(&x).min(tip(&y))];
+        levels.extend([x.top - hu / x.rate, y.top - hv / y.rate].into_iter().filter(|h| *h > levels[0] + tol && *h < levels[1] - tol));
+        levels.sort_by(f64::total_cmp);
+        levels.dedup_by(|a, b| (*a - *b).abs() <= tol);
+        // How far a point over the room is from the hip's sides.
+        let off = |q: P2, h: f64| {
+            let r = [q[0] - mid[0], q[1] - mid[1]];
+            let (p, q) = ((r[0] * u[0] + r[1] * u[1]).abs(), (r[0] * v[0] + r[1] * v[1]).abs());
+            let (hx, hy) = (half(&x, h, hu), half(&y, h, hv));
+            if p > hx + tol || q > hy + tol { f64::INFINITY } else { (hx - p).abs().min((hy - q).abs()) }
+        };
+        for l in levels.windows(2) {
+            let section = |h: f64| {
+                let (p, q) = (half(&x, h, hu), half(&y, h, hv));
+                let corner = |i: f64, j: f64| [mid[0] + i * p * u[0] + j * q * v[0], mid[1] + i * p * u[1] + j * q * v[1]];
+                polygon(&[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)])
+            };
+            // The ceiling's faces that lie on it, for the most part.
+            let faces: Vec<u32> = (0..part.model.faces.len() as u32)
+                .filter(|&f| {
+                    let (mut on, mut all) = (0.0, 0.0);
+                    for &t in &part.model.faces[f as usize].triangles {
+                        let area = part.mesh.normal_area(t as usize).map_or(0.0, |x| x.1);
+                        all += area;
+                        if triangle(t).is_some_and(|(q, h, _, _)| h >= l[0] - tol && h <= l[1] + tol && off(q, h) <= 2.0 * tol) {
+                            on += area;
+                        }
+                    }
+                    all > 0.0 && on >= 0.5 * all
+                })
+                .collect();
+            let walls = room.walls.iter().filter(|w| part.span(w.face, e).1 > l[0] + tol).map(|w| WallSpan { lo: l[0], hi: l[1].min(part.span(w.face, e).1), ..*w }).filter(|w| w.hi > w.lo).collect();
+            out.push(Candidate {
+                kind: Kind::Loft,
+                shape: Shape::Loft(super::loft::LoftShape { frame: *frame, levels: [l[0], l[1]], loops: [section(l[0]), section(l[1])], adds: false }),
+                faces,
+                walls,
+                needs: vec![roof],
+                short: Vec::new(),
+                confidence: 0.8,
+            });
+        }
+    }
+    out
 }
 
 /// The doorways through the storey's `walls`, each from outside to the room, down to `floor`.
