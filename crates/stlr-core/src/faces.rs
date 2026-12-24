@@ -1903,6 +1903,28 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_triangle_with_its_corners_on_a_round_wall_is_the_walls() {
+        // A wall of radius 5.5, 36 facets round. On its top edge stands a triangle 20 degrees wide,
+        // twice a facet: its corners are on the wall, its middle deeper than any of the wall's own.
+        // Read as a flat of its own, as the facets of a coarse mesh can be, it goes to the wall.
+        let at = |deg: f64, z: f64| [5.5 * deg.to_radians().cos(), 5.5 * deg.to_radians().sin(), z];
+        let mut soup = turned(&[(5.5, 0.0), (5.5, 10.0)], 36);
+        soup.triangles.push([at(0.0, 10.0), at(10.0, 10.0), at(20.0, 11.0)]);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let mut m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
+        let t = mesh.triangles.len() as u32 - 1;
+        let mut lone = m.faces[0].clone();
+        let (point, normal) = (mesh.corners(t as usize).expect("corners")[0], mesh.normal_area(t as usize).expect("a normal").0);
+        (lone.triangles, lone.surface) = (vec![t], Some(Surface::Plane { point, normal }));
+        m.faces[0].triangles.retain(|x| *x != t);
+        m.faces.push(lone);
+        m.of[t as usize] = 1;
+        assert!(swallow(&Ctx::new(&mesh), &mut m));
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
+    }
+
+    #[test]
     fn a_coarse_rounds_rim_on_a_flat_is_tangent() {
         // A post of radius 6, its foot's edge rounded 2 mm, 16 facets round. The round's rim on the
         // flat foot has radius 4, and the middle of each of its chords is 0.08 mm inside it, where

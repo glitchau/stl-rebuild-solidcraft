@@ -1325,6 +1325,50 @@ mod walled_tests {
         }
     }
 
+    /// A hex 36 across its flats and 40 high, both ends cut 30 degrees by a cone, from 26
+    /// across at the cap, 36 facets round. On two flats the top cone has a point 0.17 mm past its
+    /// edge, as coarse meshes have.
+    fn turned_hex(past: bool) -> crate::mesh::Mesh {
+        const N: usize = 36;
+        let a = |j: f64| std::f64::consts::TAU * j / N as f64;
+        let flat = |j: f64| 18.0 / ((a(j) + std::f64::consts::PI / 6.0).rem_euclid(std::f64::consts::PI / 3.0) - std::f64::consts::PI / 6.0).cos();
+        let on = |j: f64, r: f64, top: bool| {
+            let drop = (r - 13.0) * 30f64.to_radians().tan();
+            [r * a(j).cos(), r * a(j).sin(), if top { 40.0 - drop } else { drop }]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..N {
+            let (j, i) = (k as f64, ((k + 1) % N) as f64);
+            let edge = |j: f64, top: bool| on(j, flat(j), top);
+            for top in [true, false] {
+                let (r, s, e, f) = (on(j, 13.0, top), on(i, 13.0, top), edge(j, top), edge(i, top));
+                let mut tri = |x: V3, y: V3, z: V3| soup.triangles.push(if top { [x, y, z] } else { [x, z, y] });
+                tri([0.0, 0.0, if top { 40.0 } else { 0.0 }], r, s);
+                tri(s, r, f);
+                if past && top && (k == 1 || k == 13) {
+                    let q = on(j + 0.5, flat(j + 0.5) + 0.17, true);
+                    tri(r, e, q);
+                    tri(r, q, f);
+                    tri(e, f, q);
+                } else {
+                    tri(r, e, f);
+                }
+            }
+            soup.triangles.extend([[edge(j, false), edge(i, false), edge(i, true)], [edge(j, false), edge(i, true), edge(j, true)]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_cones_points_past_a_flat_leave_the_hex() {
+        for past in [false, true] {
+            let mesh = turned_hex(past);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hex");
+            assert!(cands.iter().any(|c| c.kind == Kind::Prism && matches!(&c.shape, Shape::Prism(p) if p.outer.segs.len() == 6)), "past {past}");
+        }
+    }
+
     /// A plate 30 x 30 x 6 with a ring groove in its top: 2 deep, from 16 to 22 mm across; or with
     /// a round pocket 22 across there, without the post.
     fn grooved_plate(post: bool) -> crate::mesh::Mesh {
