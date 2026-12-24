@@ -53,7 +53,7 @@ better than it is.
    - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
      longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
    - `design` (from `rebuild` and `rebuild-mesh`): `complete`, `unfinished` (kept with its gaps),
-     `routes` (an older kind of tree, with no gaps listed) or `not usable`;
+     `routes` (a solid of an older method; `gaps` says where it is off) or `not usable`;
    - `gaps`: each place where something is missing or wrong, with `area_mm2`, `at` (a point on the
      surface there) and `why`, and most with `bbox`, their box in mm. See "Finishing a design from
      its gaps";
@@ -87,7 +87,10 @@ An unfinished design is an ordinary SolidCraft model with something missing. Tak
 largest first, add the one feature that belongs there, check that the gap is gone, and only then
 take the next.
 
-**1. Read the gap.** There are three sorts:
+**1. Read the gap.** `text` says what is missing where the plugin can tell, such as "a round hole,
+22 mm across and 30 mm long, in Base": its `kind`, its size and the feature it sits `on`. The size is
+read from the faces to 0.1 mm, so measure before you draw. Gaps with the same `part_of` are one
+missing feature. Where `text` says "something the plugin can't name", go by the sort of gap:
 
 | The gap has | What it means |
 |---|---|
@@ -120,8 +123,8 @@ refine in SolidCraft, not through the Program.
   `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.
 
-**5. Clear the marks.** Each gap also has a note in the design, on the annotation plane "Missing
-features" (12 at most, and one that counts the rest). A `build` that finds nothing to mark leaves none, and any other makes them anew.
+**5. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
+"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it. A `build` that finds nothing to mark leaves none, and any other makes them anew.
 After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`).
 
 An STL of several bodies has a reply for each in `trees`. `build` checks a Program against the

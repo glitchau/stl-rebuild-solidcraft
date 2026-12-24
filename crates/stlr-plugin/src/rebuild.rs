@@ -193,6 +193,8 @@ fn name_places(reply: &mut Value, params: &Value, source: &Source) -> Result<(),
     if let Some(all) = reply["notes"].as_array_mut() {
         all.splice(0..0, notes.into_iter().map(Value::from));
     }
+    // The notes in the design say what each gap is, so that is found first.
+    *reply = crate::designer::say_rest(std::mem::take(reply), params, source);
     crate::marks::set(reply)
 }
 
