@@ -2501,7 +2501,75 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let explained = (1.0 - (gap_area + partial.max(0.0)) / all_area).clamp(0.0, 1.0);
     let _ = EdgeKind::Convex;
     share_floors(&mut prog);
+    turn_about_earlier_axes(&mut prog, snap_tol);
     Tree { program: prog, gaps, explained, kinds, chosen }
+}
+
+/// The axis (a point, a unit direction) a feature turns or stands about: a revolve's, or the middle
+/// of a round extrude's circle.
+fn turns_about(op: &Op) -> Option<(V3, V3)> {
+    match op {
+        Op::Revolve { axis, .. } => Some((axis.origin, geom::unit(axis.dir)?)),
+        Op::Extrude { sketch, .. } => {
+            let [only] = &sketch.loops[..] else { return None };
+            let [Curve::Circle { center, .. }] = &only[..] else { return None };
+            let (o, x, y) = (world_of(&sketch.plane, *center)?, world_of(&sketch.plane, [center[0] + 1.0, center[1]])?, world_of(&sketch.plane, [center[0], center[1] + 1.0])?);
+            Some((o, geom::unit(geom::cross(geom::sub(x, o), geom::sub(y, o)))?))
+        }
+        _ => None,
+    }
+}
+
+/// What turns about an earlier feature's axis within `near` turns about exactly that axis, as a
+/// designer picks it (decision 9-p17.1). An axis read from the mesh is nanometres to microns off,
+/// and what turns about it then misses the wall it stands on by as much. The earlier axes are the
+/// base's, those of later revolves and round extrudes, and of their patterns' copies.
+fn turn_about_earlier_axes(program: &mut Program, near: f64) {
+    // The axes so far, each with its feature.
+    let mut axes: Vec<(String, V3, V3)> = Vec::new();
+    // The first of them that runs within `near` of the line through `o` along `d`, at `o` and `far` along it.
+    let same = |axes: &[(String, V3, V3)], o: V3, d: V3, far: f64| -> Option<(V3, V3)> {
+        axes.iter().find_map(|(_, p, n)| {
+            let sign = geom::dot(d, *n).signum();
+            let on = |q: V3| geom::add(*p, geom::scale(*n, geom::dot(geom::sub(q, *p), *n)));
+            let off = |q: V3| geom::norm(geom::sub(q, on(q)));
+            (geom::dot(d, *n).abs() > 1.0 - 1e-6 && off(o) <= near && off(geom::add(o, geom::scale(d, far))) <= near).then(|| (on(o), geom::scale(*n, sign)))
+        })
+    };
+    for f in &mut program.features {
+        match &mut f.op {
+            Op::Revolve { axis, sketch, .. } => {
+                let far = sketch.loops.iter().flatten().map(|c| c.start()[1].abs()).fold(0.0, f64::max);
+                // Its sketch's frame stands on the axis and goes with it.
+                if let Plane::Frame { origin, x_dir, y_dir } = &mut sketch.plane
+                    && geom::norm(geom::sub(*origin, axis.origin)) <= 1e-6
+                    && geom::dot(*y_dir, axis.dir) > 1.0 - 1e-6
+                    && let Some((o, d)) = same(&axes, axis.origin, axis.dir, far)
+                    && let Some(x) = geom::unit(geom::sub(*x_dir, geom::scale(d, geom::dot(*x_dir, d))))
+                {
+                    (*origin, *x_dir, *y_dir) = (o, x, d);
+                    (axis.origin, axis.dir) = (o, d);
+                }
+            }
+            Op::Pattern(program::Copies { pattern: Pattern::Circular { axis, .. }, .. }) | Op::Hole(Hole { pattern: Some(Pattern::Circular { axis, .. }), .. }) => {
+                // Its height along the axis stays: it only says where the axis is drawn from.
+                if let Some((o, d)) = same(&axes, axis.origin, axis.dir, 0.0) {
+                    (axis.origin, axis.dir) = (o.map(round6), d);
+                }
+            }
+            _ => {}
+        }
+        // The axes of a pattern's copies, or the feature's own.
+        if let Op::Pattern(program::Copies { features, pattern: Pattern::Circular { axis, count, angle: None } }) = &f.op {
+            let made: Vec<(V3, V3)> = axes.iter().filter(|(id, ..)| features.contains(id)).map(|(_, o, d)| (*o, *d)).collect();
+            for k in 1..*count {
+                let turn = f64::from(k) * std::f64::consts::TAU / f64::from(*count);
+                axes.extend(made.iter().map(|(o, d)| (f.id.clone(), crate::evaluate::rotate(*o, axis.origin, axis.dir, turn), crate::evaluate::rotate(*d, [0.0; 3], axis.dir, turn))));
+            }
+        } else if let Some((o, d)) = turns_about(&f.op) {
+            axes.push((f.id.clone(), o, d));
+        }
+    }
 }
 
 /// A cut that starts on the floor of an earlier one and goes back towards its mouth starts at that
@@ -4219,6 +4287,65 @@ mod tests {
         // A port along the axis is no branch round it.
         let along = crate::recognise::Prism { frame: crate::recognise::Frame::along([0.0, 1.0, 0.0]), ..port(0.0, 20.0) };
         assert!(branch_ring((0, &along), &[], &Y_AXIS, 1e-3).is_none());
+    }
+
+    #[test]
+    fn a_pattern_a_hair_off_the_bases_axis_turns_about_it() {
+        let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        let ring = |x: f64| Pattern::Circular { axis: program::Axis { origin: [x, 0.0, 57.25], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None };
+        let turned = |base: Op, x: f64| {
+            let mut p = tube_tree(false).program;
+            p.features.truncate(1);
+            p.features[0].op = base;
+            p.features.push(feat("Bosses", Op::Pattern(program::Copies { features: vec!["Boss".into()], pattern: ring(x) })));
+            turn_about_earlier_axes(&mut p, 0.01);
+            let Op::Pattern(program::Copies { pattern: Pattern::Circular { axis, .. }, .. }) = &p.features[1].op else { panic!() };
+            axis.origin
+        };
+        let circle = |x: f64| Op::Extrude {
+            sketch: program::Sketch::new(Plane::World { world: WorldPlane::XY, offset: Size::Number(5.0) }, vec![vec![Curve::Circle { center: [x, 0.0], radius: 30.0 }]]),
+            extent: Extent { distance: Some(Size::Number(20.0)), ..Default::default() },
+            operation: Operation::New,
+        };
+        assert_eq!(turned(circle(0.0), 8e-6), [0.0, 0.0, 57.25]);
+        assert_eq!(turned(circle(12.5), 12.499), [12.5, 0.0, 57.25]);
+        // A ring about another place stays where it is.
+        assert_eq!(turned(circle(0.0), 0.5), [0.5, 0.0, 57.25]);
+        let revolve = tube_tree(false).program.features[0].op.clone();
+        let Op::Revolve { axis, .. } = &revolve else { panic!() };
+        assert_eq!(turned(revolve.clone(), 8e-6), if axis.dir[2].abs() > 0.5 { [0.0, 0.0, 57.25] } else { [8e-6, 0.0, 57.25] });
+    }
+
+    #[test]
+    fn a_lug_in_a_patterned_branch_turns_about_that_copys_axis() {
+        let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        let mut p = tube_tree(false).program;
+        p.features.truncate(1);
+        let circle = |plane: Plane| Op::Extrude {
+            sketch: program::Sketch::new(plane, vec![vec![Curve::Circle { center: [0.0, 0.0], radius: 30.0 }]]),
+            extent: Extent { distance: Some(Size::Number(50.0)), ..Default::default() },
+            operation: Operation::Join,
+        };
+        p.features[0].op = circle(Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) });
+        // A branch along X, and its copies a third of a turn on.
+        p.features.push(feat("Branch", circle(Plane::Frame { origin: [0.0; 3], x_dir: [0.0, 1.0, 0.0], y_dir: [0.0, 0.0, 1.0] })));
+        p.features.push(feat("Branches", Op::Pattern(program::Copies { features: vec!["Branch".into()], pattern: Pattern::Circular { axis: program::Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })));
+        let d = [-0.5, 0.75f64.sqrt(), 0.0];
+        let lug = |z: f64| {
+            let sketch = program::Sketch::new(Plane::Frame { origin: [0.0, 0.0, z], x_dir: [0.0, 0.0, 1.0], y_dir: d }, vec![vec![Curve::Line([[30.0, 40.0], [26.0, 40.0]]), Curve::Line([[26.0, 40.0], [30.0, 45.0]]), Curve::Line([[30.0, 45.0], [30.0, 40.0]])]]);
+            Op::Revolve { sketch, axis: program::Axis { origin: [0.0, 0.0, z], dir: d }, angle: None, symmetric: false, operation: Operation::Join }
+        };
+        p.features.push(feat("Lug", lug(0.0025)));
+        p.features.push(feat("Other", lug(0.5)));
+        turn_about_earlier_axes(&mut p, 0.01);
+        let at = |k: usize| {
+            let Op::Revolve { axis, sketch, .. } = &p.features[k].op else { panic!() };
+            let Plane::Frame { origin, .. } = &sketch.plane else { panic!() };
+            assert_eq!(*origin, axis.origin);
+            origin[2]
+        };
+        assert!(at(3).abs() < 1e-12, "on the copy's axis");
+        assert_eq!(at(4), 0.5, "about another place it stays");
     }
 
     #[test]
