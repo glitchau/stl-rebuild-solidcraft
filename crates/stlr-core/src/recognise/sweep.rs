@@ -452,8 +452,8 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], normal: V3, tol: f64) 
 }
 
 /// The faces the sweep makes: every facet on one of its circles carried along the path, or on a cap
-/// at either end. A facet from the circle to the cap is on neither: a chamfer round the rim, which
-/// on a coarse mesh has no points but those on its two edges (golden elbow-90-bayonet).
+/// at either end. A facet from the circle to the cap is on neither: a chamfer round the
+/// mouth, which on a coarse mesh has no points but those on its two edges (golden elbow-90-bayonet).
 fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
     let x = s.dir;
     let y = geom::cross(s.normal, s.dir);
@@ -603,12 +603,12 @@ mod tests {
     }
 
     #[test]
-    fn a_chamfered_rim_is_not_the_sweeps() {
-        // Golden elbow-90-bayonet on a coarse mesh: the chamfer's only points are those on the wall
-        // and on the end.
-        let mut mesh = swept(&[Some(30.0), None, Some(50.0)], 20.0, &[8.0]);
-        for p in mesh.vertices.iter_mut().filter(|p| p[0] > 70.0 - 1e-6) {
-            *p = [p[0], p[1] * 7.0 / 8.0, 50.0 + (p[2] - 50.0) * 7.0 / 8.0];
+    fn a_mouths_chamfer_is_not_the_sweeps() {
+        // Golden elbow-90-bayonet on a coarse mesh: the only points of the chamfer round
+        // the bore's mouth are those on the bore and on the end.
+        let mut mesh = swept(&[Some(30.0), None, Some(50.0)], 20.0, &[8.0, 5.0]);
+        for p in mesh.vertices.iter_mut().filter(|p| p[0] > 70.0 - 1e-6 && p[1].hypot(p[2] - 50.0) < 7.0) {
+            *p = [p[0], p[1] * 6.0 / 5.0, 50.0 + (p[2] - 50.0) * 6.0 / 5.0];
         }
         let all = found(&mesh);
         assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
