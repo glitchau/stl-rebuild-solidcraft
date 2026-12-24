@@ -1089,7 +1089,7 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
 }
 
 #[cfg(test)]
-mod walled_tests {
+pub(crate) mod walled_tests {
     use super::*;
 
     /// A block 28 square tapering to 18 square, 22 high, with a channel 12 wide down the middle of
@@ -1124,7 +1124,7 @@ mod walled_tests {
     }
 
     /// The cells of a grid that `solid` keeps, as one closed mesh. `solid` is false outside the grid.
-    fn cells(xs: &[f64], ys: &[f64], zs: &[f64], solid: &dyn Fn(i32, i32, i32) -> bool) -> crate::mesh::Mesh {
+    pub(crate) fn cells(xs: &[f64], ys: &[f64], zs: &[f64], solid: &dyn Fn(i32, i32, i32) -> bool) -> crate::mesh::Mesh {
         let count = |v: &[f64]| v.len() as i32 - 1;
         let solid = |i: i32, j: i32, k: i32| (0..count(xs)).contains(&i) && (0..count(ys)).contains(&j) && (0..count(zs)).contains(&k) && solid(i, j, k);
         let mut soup = crate::stl::Soup::default();

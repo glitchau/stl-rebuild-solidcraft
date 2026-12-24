@@ -68,7 +68,8 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
-    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
+    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]); for two
+    /// prisms that add, whether the first is one body with the second and no boss on it ([`crosses`]).
     meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
 }
 
@@ -348,22 +349,45 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
 }
 
+/// Whether the solid prism `i` along the base's axis is one body with the tree `chosen` and no boss
+/// on it: it shares space with a solid prism of the tree, and its outline reaches out past that
+/// one's. A piece whose outline stays within the other's stands on a face of it, as a boss does.
+fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let Shape::Prism(a) = &all[i].shape else { return false };
+    a.to.is_some()
+        && chosen.iter().any(|&k| {
+            let Shape::Prism(b) = &all[k].shape else { return false };
+            b.adds
+                && b.to.is_some()
+                && geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6
+                && *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(a, b) && overhangs(a, b))
+        })
+}
+
+/// Whether some of prism `a`'s outline lies outside the outline of `b`, a prism along the same line.
+fn overhangs(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    grid(&a.outer).into_iter().any(|q| !b.outer.contains(b.frame.to2(a.frame.to3(q, a.sketch))))
+}
+
 /// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
 /// sides and ends too: one may reach only a little way into the other.
 fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     let to = a.to.unwrap_or(a.sketch);
-    let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
+    grid(&a.outer).into_iter().any(|q| AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch)))))
+}
+
+/// Where a grid's lines are, as shares of its span: close to its ends too.
+const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
+
+/// A grid's points inside the outline `lp`.
+fn grid(lp: &Loop) -> Vec<[f64; 2]> {
+    let corners: Vec<[f64; 2]> = lp.segs.iter().flat_map(|s| match s {
         crate::profile::Seg::Line { a, b } => [*a, *b],
         crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
     }).collect();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
-    const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
-    AT.iter().any(|u| {
-        AT.iter().any(|v| {
-            let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
-            a.outer.contains(q) && AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch))))
-        })
-    })
+    let at = |u: f64, v: f64| [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
+    AT.iter().flat_map(|&u| AT.iter().map(move |&v| at(u, v))).filter(|q| lp.contains(*q)).collect()
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
@@ -375,9 +399,10 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
-    // Another solid prism along the base's axis is a second body: bases only. On another axis it
-    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
-    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    // A solid prism on another axis than the base's is a branch, joined (the tester and the
+    // clean-up judge it). One along the base's axis is a second body, unless it shares space with
+    // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into. A shell is tried from the start or not at all. A revolve proposed as a branch,
+    // closed at its root, joins too (decision 236).
     let joins = match &c.shape {
         Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
         Shape::Revolve(r) => r.branch,
@@ -386,7 +411,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
     // 9-p2c.1).
     let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
-    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS) || crosses(ctx, all, chosen, i));
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
@@ -2103,8 +2128,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         match &c.shape {
             Shape::Prism(_) => {
                 let Some(p) = &typed.prism(all, i, snap_tol, move_tol) else { continue };
+                // A solid prism along the base's axis stands on the base's two sides: a boss.
+                let along = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, p.frame.normal).abs() >= BRANCH_COS);
                 let role = match c.kind {
-                    Kind::Prism if !prog.features.is_empty() => "branch",
+                    Kind::Prism if !prog.features.is_empty() => if along { "boss" } else { "branch" },
                     Kind::Prism => "base",
                     Kind::Boss => "boss",
                     Kind::Pocket => "pocket",
