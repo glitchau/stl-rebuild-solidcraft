@@ -1373,8 +1373,8 @@ fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<
 }
 
 /// The free triangles coplanar with `seed` and joined to it (normals within 0.05°), as a plane
-/// face, when they are at least two and clearly wider (three times) than the free triangles
-/// bordering them, and every vertex lies on the plane.
+/// face, when they are clearly wider than the free triangles bordering them (three times, or twenty
+/// for one triangle), and every vertex lies on the plane.
 fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)> {
     let cos = 0.05f64.to_radians().cos();
     let normal = |t: u32| ctx.facets.get(t as usize).copied().flatten().map(|f| f.1);
@@ -1396,7 +1396,7 @@ fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)>
             }
         }
     }
-    if region.len() < 2 || border.is_empty() {
+    if border.is_empty() {
         return None;
     }
     let width = |tris: &[u32]| -> f64 {
@@ -1409,7 +1409,9 @@ fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)>
     let mut around: Vec<f64> = border.iter().map(|&t| width(&[t])).collect();
     around.sort_by(f64::total_cmp);
     let median = around[around.len() / 2];
-    if width(&region) < 3.0 * median {
+    // One triangle alone, as a pyramid's side is, must stand out more: it shows no edge across it
+    // that is flat (decision 9-p20.2).
+    if width(&region) < if region.len() < 2 { 20.0 } else { 3.0 } * median {
         return None;
     }
     let plane = fit3d::plane(&ctx.vertices(&region))?;

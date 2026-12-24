@@ -361,6 +361,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     if profile.area() < 1e-9 {
         return Vec::new();
     }
+    // The cap is on the prism's end: a wall's own opening, whose sides are its only edges that turn
+    // out, bridges into the hole's outline instead (decision 9-p20.5).
+    if bridged && !within(part, frame, c, &profile) {
+        return Vec::new();
+    }
     let same = part.same_level();
     let ended: Vec<(Vec<u32>, f64)> = walls.iter().map(|&w| carried_on(part, w, e, s, capped_end(part, w, e, s > 0.0).unwrap_or_else(|| far_end(part, w, e, s, true)))).collect();
     let fars: Vec<f64> = ended.iter().map(|x| x.1).collect();
