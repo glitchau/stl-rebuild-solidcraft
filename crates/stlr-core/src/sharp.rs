@@ -201,9 +201,9 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
 pub(crate) fn setback_pieces(model: &FaceModel, blends: &Blends, blend_of: &[Option<usize>], s: &crate::blends::Setback) -> Vec<u32> {
     let fillets: Vec<&crate::blends::Blend> = s.blends.iter().filter_map(|&i| blends.blends.get(i)).collect();
     let along: Vec<V3> = fillets.iter().filter_map(|b| geom::unit(geom::sub(*b.sharp_edge.last()?, *b.sharp_edge.first()?))).collect();
-    // The fillets' ends differ by a facet or so; what holds the search in is that it never
-    // crosses a flat face or a blend.
-    let reach = 1.25 * s.distance;
+    // A piece can hold the first facets of the round beside it, so further than the setback. What
+    // holds the search in is that it never crosses a flat face or a blend.
+    let reach = 2.0 * s.distance;
     let inside = |f: u32| {
         model.loops.get(f as usize).is_some_and(|ls| {
             ls.iter().flat_map(|l| &l.edges).flat_map(|e| &e.points).all(|p| along.iter().all(|u| geom::dot(geom::sub(*p, s.vertex), *u).abs() <= reach))
