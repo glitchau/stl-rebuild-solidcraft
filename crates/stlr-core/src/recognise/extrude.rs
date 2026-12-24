@@ -1289,6 +1289,26 @@ mod walled_tests {
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
     }
 
+    /// How far out in y the cut of a ledge at z 3 is drawn, beside a snap hook from x 20 to 40
+    /// whose barb, up at z 8 to 10, stands `barb` out over the ledge's front at y 4.
+    fn cut_beside_a_barb(barb: f64) -> f64 {
+        let mesh = cells(&[0.0, 20.0, 40.0, 60.0], &[0.0, 4.0, 4.0 + barb], &[0.0, 3.0, 8.0, 10.0], &|i, j, k| if j == 0 { k == 0 || i == 1 } else { i == 1 && k == 2 });
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hook");
+        let ys = cands.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Step && !p.adds && p.frame.normal[2].abs() > 0.9 && (p.sketch.abs() - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t.abs() - 3.0).abs() < 1e-6) => Some(p),
+            _ => None,
+        });
+        ys.flat_map(|p| p.outer.segs.iter().map(|s| p.frame.to3(s.start(), 10.0)[1])).fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn a_steps_cut_goes_past_the_barb_beside_it() {
+        // A millimetre past the ledge clears a barb of 0.8, and one of 1.2 takes two.
+        assert!((cut_beside_a_barb(0.8) - 5.0).abs() < 1e-6, "{}", cut_beside_a_barb(0.8));
+        assert!((cut_beside_a_barb(1.2) - 6.0).abs() < 1e-6, "{}", cut_beside_a_barb(1.2));
+    }
+
     #[test]
     fn a_cut_to_a_floor_leaves_the_lip_over_it() {
         let mesh = lipped_block();
