@@ -16,7 +16,7 @@ use crate::program::{Curve, Dimension, DimensionKind, ExtentDirection, Feature, 
 const MOST: f64 = 0.9;
 
 /// How far from a side the part is looked for, in mm.
-const NEAR: f64 = 0.002;
+const NEAR: f64 = 0.001;
 
 /// How far a foot is carried on, at most, as a share of the join's own size that way.
 const FAR: f64 = 1.0;
@@ -155,7 +155,8 @@ fn carried(program: &Program, k: usize, mesh: &Mesh, tol: f64) -> Option<(Side, 
     if !plain || sketch.section || sketch.loops.is_empty() || !sketch.curves.is_empty() || !sketch.regions.is_empty() || extent.direction == ExtentDirection::Symmetric {
         return None;
     }
-    let tester = Tester::new(program, 1e-3).ok()?;
+    // With next to no band: a round's crown a patch away is only microns lower.
+    let tester = Tester::new(program, 1e-6).ok()?;
     let p = tester.prism(k)?;
     let feet = feet(&p, &sketch.loops, extent.direction, 2.0 * tol);
     let at = |q: &V3, foot: &Foot, by: f64| geom::add(*q, geom::scale(foot.out, by));
