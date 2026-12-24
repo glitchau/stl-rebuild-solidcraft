@@ -461,9 +461,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
         // Its own bottom lies wholly inside its profile: a larger face it is flush with (a rib
         // flush with the flange it stands on) doesn't make it a solid of its own (decision 240).
-        // Nor does a lug's whose sides lean apart towards the wall it stands on: it joins that wall
-        // (decision 9-p21.10).
-        let own_bottom = !beside && bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
+        // Nor does a lug's whose sides lean apart towards the flat wall it stands on: it joins that
+        // wall (decision 9-p21.10). On a round wall it is a turned lug.
+        let on_flat = beside && !met.is_empty() && met.iter().all(|&g| matches!(part.surface(g), Some(crate::surface::Surface::Plane { .. })));
+        let own_bottom = !on_flat && bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
         let spans_walls = stood.is_empty() && !own_bottom && !met.is_empty();
         let boss = (!stood.is_empty() && !own_bottom) || spans_walls;
         let stood = if spans_walls { met } else { stood };
