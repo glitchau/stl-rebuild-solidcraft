@@ -123,15 +123,17 @@ fn bore_of(part: &Part, c: &Candidate, base: V3, in_cavity: &dyn Fn(V3) -> bool)
     if !in_cavity(p.frame.to3(centre, foot)) || in_cavity(p.frame.to3(centre, end)) || (end - mouth).abs() > radius - r + tol {
         return None;
     }
-    // Cut on until the whole of its round is in the cavity: short of that it would leave a lip.
-    let step = 0.5 * (foot - end).signum() * (radius - r);
+    // Cut on until the whole of its round is in the cavity: short of that it would leave a lip. To a
+    // whole or half millimetre, so that equal branches, read a hair apart, have equal bores.
+    let way = (foot - end).signum();
+    let first = (2.0 * (foot - end).abs() - 0.1).ceil();
     let round = |level: f64| {
         (0..32).map(move |k| {
             let (s, c) = (f64::from(k) * std::f64::consts::TAU / 32.0).sin_cos();
             p.frame.to3([centre[0] + (r - tol) * c, centre[1] + (r - tol) * s], level)
         })
     };
-    let to = (0..40).map(|k| foot + f64::from(k) * step).find(|&l| round(l).all(in_cavity)).filter(|&l| !round(l).any(|q| part.mesh.contains(q)))?;
+    let to = (0..60).map(|k| end + 0.5 * way * (first + f64::from(k))).find(|&l| round(l).all(in_cavity)).filter(|&l| !round(l).any(|q| part.mesh.contains(q)))?;
     Some(Candidate {
         kind: Kind::Hollow,
         shape: Shape::Prism(Prism { outer: Loop { segs: vec![Seg::Circle { c: centre, r }] }, islands: Vec::new(), sketch: end, to: Some(to), towards: (to - end).signum(), adds: false, face_point: None, ..p.clone() }),
