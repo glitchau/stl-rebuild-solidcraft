@@ -69,10 +69,10 @@ fn rims(part: &Part, f: u32, o: V3, d: V3, r: f64) -> Option<(V3, Vec<Rim>)> {
         }
         let turns = e.points.iter().map(|p| geom::dot(flat(*p), side).atan2(geom::dot(flat(*p), m)));
         let (from, to) = turns.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
-        if let (true, Some(Trace::Line { p, t })) = (e.restored, rh_trace(part, e.other, o, d)) {
-            if t[0].abs() > 1e-6 {
-                at[1] = p[1] + (r - p[0]) / t[0] * t[1];
-            }
+        if let (true, Some(Trace::Line { p, t })) = (e.restored, rh_trace(part, e.other, o, d))
+            && t[0].abs() > 1e-6
+        {
+            at[1] = p[1] + (r - p[0]) / t[0] * t[1];
         }
         // A rim in pieces is one.
         match out.iter_mut().find(|m| m.other == e.other && (m.at[1] - at[1]).abs() <= tol && from <= m.to + 1e-3 && m.from <= to + 1e-3) {
