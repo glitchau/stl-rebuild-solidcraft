@@ -419,12 +419,15 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 Some((j, bg)) => {
                     if (g - bg).abs() <= 0.01 * bg.max(g) {
                         // A tie: cutting from the block wins (decision 172), then a hole.
-                        let rank = |k: Kind| match k {
+                        // A keyway is a pocket from its open side before a groove along itself
+                        // (decision 9-p21.1).
+                        let rank = |c: &Candidate| match c.kind {
+                            Kind::Step if c.faces.len() > 1 => 1,
                             Kind::Pocket | Kind::Step | Kind::Through => 0,
-                            Kind::Hole => 1,
-                            _ => 2,
+                            Kind::Hole => 2,
+                            _ => 3,
                         };
-                        rank(c.kind) < rank(all[j].kind)
+                        rank(c) < rank(&all[j])
                     } else {
                         g > bg
                     }

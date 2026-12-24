@@ -43,6 +43,22 @@ fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
     inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
 }
 
+/// Whether most of face `f` lies inside `lp` seen along the frame, by its facets' middles. A
+/// straight bridge can leave a thin slice of a face that ends on a round wall outside.
+fn mostly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
+    let Some(face) = part.model.faces.get(f as usize) else { return false };
+    let (mut inside, mut all) = (0.0, 0.0);
+    for &t in &face.triangles {
+        if let (Some(c), Some((_, a))) = (part.mesh.corners(t as usize), part.mesh.normal_area(t as usize)) {
+            all += a;
+            if lp.contains(frame.to2(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0))) {
+                inside += a;
+            }
+        }
+    }
+    inside > 0.5 * all
+}
+
 /// Whether face `f` lies wholly inside `lp` seen along the frame: every vertex inside it or on its
 /// edge (within `tol`). A prism's own bottom does; a larger face it stands flush with does not
 /// (decision 240).
@@ -142,10 +158,26 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
             out.extend(through_cut(part, &frame, c, s, h, inner, tol));
         }
+        for inner in loops.iter().filter(|l| !l.outer) {
+            out.extend(mouth_cut(part, &frame, c, s, h, inner, tol));
+        }
         for foot in loops.iter().filter(|l| !l.outer) {
             whole.extend(notched_boss(part, &frame, c, s, h, foot, tol));
         }
     }
+    // A groove closed at both ends is read from either: once, from its lower end, is enough.
+    let mut closed: Vec<Vec<u32>> = Vec::new();
+    out.sort_by_key(|c| c.kind == Kind::Step && c.faces.len() > 1 && matches!(&c.shape, Shape::Prism(p) if p.to.is_some_and(|t| t < p.sketch)));
+    out.retain(|c| {
+        if c.kind != Kind::Step || c.faces.len() < 2 {
+            return true;
+        }
+        let mut ends = c.faces.clone();
+        ends.sort_unstable();
+        let new = !closed.contains(&ends);
+        closed.push(ends);
+        new
+    });
     // The same boss with the notches in its outline, over a disc as high as their floors, is an
     // extrude for each level (DESIGN.md §2, rule 1).
     let replaced = |c: &Candidate| c.kind == Kind::Boss && whole.iter().any(|(w, notches)| c.faces.first().is_some_and(|f| w.faces.contains(f)) && c.walls.iter().any(|x| notches.contains(&x.face)));
@@ -335,6 +367,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let e = frame.normal;
     let reach_b = if bridged { part.size } else { reach(part) };
     let bridge = |at: f64| runs(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
+    // Bridged, the profile still holds the cap: sides that lean apart towards a wall it stands on
+    // meet on the far side of it (decision 9-p21.10).
+    let bridged_at_cap = bridge(h);
+    let beside = bridged && bridged_at_cap.as_ref().is_some_and(|x| !mostly_within(part, frame, c, &x.0));
     // A rib between two walls: its concave runs along them can't be bridged, so they are its
     // profile's ends (the walls it meets, not its own).
     // With `steep`, its sides may lean further than a taper's, and a Draft makes them.
@@ -348,7 +384,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span, steep) = match bridge(h) {
+    let (found, span, steep) = match bridged_at_cap.filter(|_| !beside) {
         Some(x) => (Some(x), false, false),
         None => match spanning(h, false) {
             Some(x) => (Some(x), true, false),
@@ -368,6 +404,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let deeper = |a: f64, b: f64| if s > 0.0 { a < b } else { a > b };
     let nearest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(m, x) { x } else { m });
     let farthest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(x, m) { x } else { m });
+    // Such a lug whose walls end at different levels is no extrude: a turned one with a slanted top.
+    if beside && (farthest - nearest).abs() > same {
+        return Vec::new();
+    }
     let mut ends = vec![nearest];
     if (farthest - nearest).abs() > same {
         ends.push(farthest);
@@ -656,14 +696,60 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
         .find(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Convex && concave.contains(o)));
     let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
+    // A groove along the direction, closed at the mouth's end too: that end faces the floor over
+    // the same outline, and the one cut makes both (decision 9-p21.1).
+    let mut faces = vec![f];
+    faces.extend((0..part.model.faces.len() as u32).filter(|&g| {
+        part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - hm).abs() <= same && wholly_within(part, frame, g, &profile, tol) && part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && concave.contains(o))
+    }));
     Some(Candidate {
         kind: if open { Kind::Step } else { Kind::Pocket },
         shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp, draft: None }),
-        faces: vec![f],
+        faces,
         walls: spans,
         needs: Vec::new(),
         short: Vec::new(),
         confidence: if open { 0.9 } else { 1.0 },
+    })
+}
+
+/// A pocket whose floor other cuts go through (decision 9-p21.6): the floor's own outline is
+/// broken where they do, but the mouth, the inner loop `inner` of cap `c`, is whole. The cut goes
+/// from the mouth down to the floor: a cap facing the same way that a wall of the loop stands on.
+fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLoop, tol: f64) -> Option<Candidate> {
+    let e = frame.normal;
+    if !inner.edges.iter().all(|x| x.kind == EdgeKind::Convex) {
+        return None;
+    }
+    let (rs, walls, lean) = runs(part, frame, inner, &|_| true, &|_| 0.0, h, h)?;
+    if lean > 0.0 || rs.len() < 3 {
+        return None;
+    }
+    let same = part.same_level();
+    let depth = |level: f64| s * (h - level);
+    let floor = (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && depth(part.level(g, e)) > same).filter(|&g| {
+        let next = part.sharp.neighbours(g);
+        let on = |k: EdgeKind| next.iter().any(|(o, x)| *x == k && (k != EdgeKind::Concave || walls.contains(o)));
+        // Cut through straight down: a bar with slanted sides across an opening is no floor.
+        on(EdgeKind::Concave) && on(EdgeKind::Convex) && next.iter().all(|(o, x)| *x != EdgeKind::Convex || part.is_wall(*o, e))
+    }).min_by(|&a, &b| depth(part.level(a, e)).total_cmp(&depth(part.level(b, e))))?;
+    let to = part.level(floor, e);
+    let ends = |w: u32| depth(far_end(part, w, e, s, true));
+    if walls.iter().any(|&w| ends(w) < depth(to) - same) {
+        return None;
+    }
+    let profile = trace_loop(&rs, tol, reach(part))?;
+    if !within(part, frame, floor, &profile) {
+        return None;
+    }
+    Some(Candidate {
+        kind: Kind::Pocket,
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to: Some(to), towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0, draft: None }),
+        faces: vec![floor],
+        walls: walls.iter().map(|&w| WallSpan { face: w, dir: e, lo: h.min(to), hi: h.max(to) }).collect(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.9,
     })
 }
 
@@ -1247,6 +1333,61 @@ mod walled_tests {
         assert!(tree.kinds.iter().all(|k| k.1 == "extrude"), "{:?}", tree.kinds);
         let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
+
+    fn floors(mesh: &crate::mesh::Mesh, dir: usize) -> Vec<(Candidate, Prism)> {
+        super::super::tests::seen(mesh, |part| {
+            super::super::candidates(part, 6).into_iter().filter_map(|c| match c.shape.clone() {
+                Shape::Prism(p) if !p.adds && p.frame.normal[dir].abs() > 0.9 => Some((c, p)),
+                _ => None,
+            }).collect()
+        })
+    }
+
+    #[test]
+    fn a_groove_closed_at_both_ends_is_one_cut_that_makes_both() {
+        // A groove along y in the block's side, from y 10 to 40.
+        let mesh = cells(&[0.0, 4.0, 20.0], &[0.0, 10.0, 40.0, 50.0], &[0.0, 5.0, 10.0, 30.0], &|i, j, k| !(i == 0 && j == 1 && k == 1));
+        let along: Vec<Candidate> = super::super::tests::seen(&mesh, |part| super::along(part, [0.0, 1.0, 0.0])).into_iter().filter(|c| !c.adds()).collect();
+        assert_eq!(along.len(), 1, "{along:?}");
+        assert_eq!(along[0].faces.len(), 2);
+        let Shape::Prism(p) = &along[0].shape else { panic!("no prism") };
+        assert!((p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 40.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_pocket_whose_floor_is_cut_through_is_read_from_its_mouth() {
+        // A pocket x 10 to 50 in the top, down to z 4, and two slots through its floor that reach
+        // its ends: only a bar of the floor is left.
+        let mesh = cells(&[0.0, 10.0, 20.0, 40.0, 50.0, 60.0], &[0.0, 10.0, 30.0, 40.0], &[0.0, 4.0, 10.0], &|i, j, k| !(j == 1 && (1..4).contains(&i) && (k == 1 || i != 2)));
+        let pockets: Vec<_> = floors(&mesh, 2).into_iter().filter(|(c, _)| c.kind == Kind::Pocket).collect();
+        assert_eq!(pockets.len(), 1, "{pockets:?}");
+        let (c, p) = &pockets[0];
+        assert!(c.faces.len() == 1 && (p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 4.0).abs() < 1e-6));
+        assert!((p.outer.area() - 800.0).abs() < 1e-3, "{}", p.outer.area());
+        // Nor is it cut from its side.
+        let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+        let all = crate::recognise::tests::seen(&mesh, |part| crate::recognise::candidates(part, 8));
+        let pocket = own(all.iter().find(|c| c.kind == Kind::Pocket).expect("the pocket"));
+        assert!(!all.iter().any(|c| c.kind == Kind::Step && own(c).iter().all(|f| pocket.contains(f))));
+    }
+
+    #[test]
+    fn an_outline_holds_most_of_its_face() {
+        let mesh = super::super::tests::extruded(&[[[0.0, 0.0], [20.0, 0.0], [14.0, 5.0], [6.0, 5.0]]], 3.0);
+        super::super::tests::seen(&mesh, |part| {
+            let frame = Frame::along([0.0, 0.0, 1.0]);
+            let top = (0..part.model.faces.len() as u32).find(|&f| part.cap_side(f, frame.normal) == Some(1.0)).expect("the top");
+            let outline = |q: &[[f64; 2]]| {
+                let q: Vec<P2> = q.iter().map(|p| frame.to2([p[0], p[1], 3.0])).collect();
+                Loop { segs: (0..q.len()).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % q.len()] }).collect() }
+            };
+            // Its own outline, and that without a thin slice at its foot.
+            assert!(mostly_within(part, &frame, top, &outline(&[[0.0, 0.0], [20.0, 0.0], [14.0, 5.0], [6.0, 5.0]])));
+            assert!(mostly_within(part, &frame, top, &outline(&[[0.5, 0.4], [19.5, 0.4], [14.0, 5.0], [6.0, 5.0]])));
+            // Where its slanted sides meet, past its short end.
+            assert!(!mostly_within(part, &frame, top, &outline(&[[6.0, 5.0], [14.0, 5.0], [10.0, 8.33]])));
+        });
     }
 
     #[test]

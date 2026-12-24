@@ -418,7 +418,50 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    drop_sideways(&mut out);
     let fits = region::fits(part, &out);
     out.extend(fits);
     out
+}
+
+/// A step whose every face belongs to one pocket is that pocket cut from its side: a person draws
+/// the pocket, from its mouth (decision 9-p21.6).
+fn drop_sideways(all: &mut Vec<Candidate>) {
+    let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+    let pockets: Vec<Vec<u32>> = all.iter().filter(|c| c.kind == Kind::Pocket).map(own).collect();
+    all.retain(|c| c.kind != Kind::Step || !pockets.iter().any(|p| own(c).iter().all(|f| p.contains(f))));
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::profile::P2;
+
+    /// A section made of quadrilaterals (each counter-clockwise, sharing whole sides), extruded
+    /// along z from 0 to `h`.
+    pub(crate) fn extruded(quads: &[[P2; 4]], h: f64) -> Mesh {
+        let key = |q: P2| q.map(|v| (v * 1e6).round() as i64);
+        let sides: Vec<(P2, P2)> = quads.iter().flat_map(|q| (0..4).map(|k| (q[k], q[(k + 1) % 4]))).filter(|(a, b)| key(*a) != key(*b)).collect();
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: [V3; 4]| soup.triangles.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]].into_iter().filter(|t| geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]))) > 1e-12));
+        for q in quads {
+            quad(q.map(|p| [p[0], p[1], h]));
+            quad([q[3], q[2], q[1], q[0]].map(|p| [p[0], p[1], 0.0]));
+        }
+        for &(a, b) in &sides {
+            if !sides.iter().any(|&(c, d)| key(c) == key(b) && key(d) == key(a)) {
+                quad([[a[0], a[1], 0.0], [b[0], b[1], 0.0], [b[0], b[1], h], [a[0], a[1], h]]);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// `f` on the mesh as the recognisers see it.
+    pub(crate) fn seen<T>(mesh: &Mesh, f: impl FnOnce(&Part) -> T) -> T {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(mesh, u64::MAX);
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        f(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+    }
 }
