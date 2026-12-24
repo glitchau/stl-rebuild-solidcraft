@@ -327,7 +327,7 @@ pub(super) fn cuts_follow(program: &mut Program) {
 pub(super) fn threads_hold(program: &mut Program) {
     // A thread's axis is read from its flanks: to a hundredth of a mm.
     const NEAR: f64 = 0.01;
-    let threads: Vec<(V3, V3, f64)> = program.features.iter().filter_map(|f| if let Op::Thread(t) = &f.op { Some((t.from, t.dir, 0.5 * t.diameter)) } else { None }).collect();
+    let threads: Vec<(V3, V3, f64)> = program.features.iter().filter_map(|f| if let Op::Thread(t) = &f.op { Some((t.from, t.dir, if t.groove.is_some() { off_axis(t.face, (t.from, t.dir)) } else { 0.5 * t.diameter })) } else { None }).collect();
     for f in &mut program.features {
         let Op::Revolve { sketch, axis, angle: None, .. } = &mut f.op else { continue };
         let about = (axis.origin, axis.dir);
