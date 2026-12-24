@@ -7,11 +7,13 @@
 //! net cup's wall slots, through its conical wall) has no wall running along the cut, so the
 //! extrude recogniser, which traces a profile from such walls, never proposes it.
 
+use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
 use crate::profile::{Loop, Seg, P2};
 use crate::surface::Surface;
 
-use super::{Candidate, Frame, Kind, Part, Prism, Shape};
+use super::extrude::past;
+use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// The convex hull of `pts`, counter-clockwise.
 fn hull(pts: &[P2]) -> Vec<P2> {
@@ -72,6 +74,98 @@ fn rectangle(h: &[P2]) -> Option<[P2; 4]> {
         }
     }
     best.map(|(_, r)| r)
+}
+
+/// Slots cut across a ridge down to the face it stands on: a cable's way through a stand's lip.
+///
+/// The slot's floor is level with the face beside the ridge, so the two are one face of the part,
+/// and no floor of its own shows where the slot is. What shows is its two sides: plane faces that
+/// face each other across empty space, both standing on that one face, each with the ridge's own
+/// faces round the rest of it. Each slot is one cut from the ridge's top down to the floor.
+pub fn ridge_slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
+    let same = part.same_level();
+    let n = part.model.faces.len() as u32;
+    let flat = |f: u32| matches!(part.surface(f), Some(Surface::Plane { .. })) && part.sharp.kept(f);
+    let around = |f: u32, kind: EdgeKind| -> Vec<u32> { part.sharp.neighbours(f).into_iter().filter(|(_, k)| *k == kind).map(|(g, _)| g).collect() };
+    // A slot's side: its foot, the one face it stands on, and the ridge's faces round it.
+    let sides: Vec<(u32, u32, Vec<u32>)> = (0..n)
+        .filter(|&f| flat(f))
+        .filter_map(|f| {
+            let feet = around(f, EdgeKind::Concave);
+            let ([foot], ridge) = (feet.as_slice(), around(f, EdgeKind::Convex)) else { return None };
+            (flat(*foot) && ridge.len() + 1 == part.sharp.neighbours(f).len() && !ridge.is_empty()).then_some((f, *foot, ridge))
+        })
+        .collect();
+    let cut_already = |a: u32, b: u32| {
+        let on = |c: &Candidate, f: u32| c.faces.contains(&f) || c.walls.iter().any(|w| w.face == f);
+        others.iter().any(|c| matches!(c.kind, Kind::Pocket | Kind::Step | Kind::Through) && on(c, a) && on(c, b))
+    };
+    let mut out = Vec::new();
+    for (i, (a, foot, ridge)) in sides.iter().enumerate() {
+        for (b, other, ridge_b) in sides.iter().skip(i + 1) {
+            let (na, up) = (part.outward[*a as usize], part.outward[*foot as usize]);
+            // The ridge goes on past the slot: each of its faces beside one side has its like
+            // beside the other.
+            let goes_on = ridge.len() == ridge_b.len() && ridge.iter().all(|&g| ridge_b.iter().any(|&h| g == h || part.one_surface(g, h)));
+            if other != foot || !goes_on || geom::dot(na, part.outward[*b as usize]) > -1.0 + 1e-6 || geom::dot(na, up).abs() > 1e-6 || cut_already(*a, *b) {
+                continue;
+            }
+            let frame = Frame::along(up);
+            let e = frame.normal;
+            let s = if geom::dot(e, up) > 0.0 { 1.0 } else { -1.0 };
+            let across = geom::cross(e, na);
+            let (la, lb) = (part.level(*a, na), part.level(*b, na));
+            let floor = part.level(*foot, e);
+            let (span_a, span_b) = (part.sharp_span(*a, e), part.sharp_span(*b, e));
+            let top = if s > 0.0 { span_a.1.max(span_b.1) } else { span_a.0.min(span_b.0) };
+            let (wa, wb) = (part.sharp_span(*a, across), part.sharp_span(*b, across));
+            let (w0, w1) = (wa.0.min(wb.0), wa.1.max(wb.1));
+            if lb - la <= same || (top - floor).abs() <= same {
+                continue;
+            }
+            let at = |along: f64, side: f64, level: f64| geom::add(geom::add(geom::scale(na, along), geom::scale(across, side)), geom::scale(e, level));
+            // Empty between the sides, and as far past the ridge as the sketch is drawn.
+            let gap = past(part);
+            let empty = |lo: f64, hi: f64| {
+                let steps = |lo: f64, hi: f64| [0.05, 0.35, 0.65, 0.95].map(|k| lo + k * (hi - lo));
+                !steps(la, lb).iter().any(|&x| steps(lo, hi).iter().any(|&y| steps(floor, top).iter().any(|&z| part.mesh.contains(at(x, y, z)))))
+            };
+            if !empty(w0, w1) {
+                continue;
+            }
+            let (w0, w1) = (if empty(w0 - gap, w0) { w0 - gap } else { w0 }, if empty(w1, w1 + gap) { w1 + gap } else { w1 });
+            let mut corners = [(la, w0), (lb, w0), (lb, w1), (la, w1)].map(|(x, y)| frame.to2(at(x, y, floor)));
+            let turn = (corners[1][0] - corners[0][0]) * (corners[2][1] - corners[1][1]) - (corners[1][1] - corners[0][1]) * (corners[2][0] - corners[1][0]);
+            if turn < 0.0 {
+                corners.reverse();
+            }
+            let wall = |f: u32| {
+                let (lo, hi) = part.sharp_span(f, e);
+                WallSpan { face: f, dir: e, lo: lo.max(floor.min(top)), hi: hi.min(floor.max(top)) }
+            };
+            out.push(Candidate {
+                kind: Kind::Step,
+                shape: Shape::Prism(Prism {
+                    frame,
+                    outer: Loop { segs: (0..4).map(|k| Seg::Line { a: corners[k], b: corners[(k + 1) % 4] }).collect() },
+                    islands: Vec::new(),
+                    sketch: top,
+                    to: Some(floor),
+                    towards: -s,
+                    adds: false,
+                    face_point: None,
+                    taper: 0.0,
+                    draft: None,
+                }),
+                faces: Vec::new(),
+                walls: vec![wall(*a), wall(*b)],
+                needs: Vec::new(),
+                short: Vec::new(),
+                confidence: 0.8,
+            });
+        }
+    }
+    out
 }
 
 /// The region fits for the faces that none of `others` explains.
@@ -167,6 +261,26 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_across_a_lip_down_to_the_floor_is_one_cut() {
+        // A stand 70 wide: a plate 5 thick with a lip 15 high along its front and an upright along
+        // its back with a hook at its top, and a slot 14 wide through the lip down to the plate.
+        let solid = |i: i32, j: i32, k: i32| j < 3 && k == 0 || j == 0 && k == 1 && i != 1 || j == 2 || j == 3 && k == 3;
+        let mesh = crate::recognise::extrude::walled_tests::cells(&[0.0, 28.0, 42.0, 70.0], &[0.0, 5.0, 35.0, 40.0, 50.0], &[0.0, 5.0, 15.0, 30.0, 40.0], &solid);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let found = ridge_slots(&part, &[]);
+        let [Candidate { shape: Shape::Prism(p), walls, .. }] = found.as_slice() else { panic!("{found:?}") };
+        // From the lip's top to the plate's, 14 wide, and 1 past the lip on both sides.
+        assert!(!p.adds && p.sketch == 15.0 && p.to == Some(5.0) && walls.len() == 2, "{p:?}");
+        assert!((p.outer.area() - 14.0 * 7.0).abs() < 1e-9 && p.outer.contains(p.frame.to2([28.1, -0.9, 5.0])) && p.outer.contains(p.frame.to2([41.9, 5.9, 5.0])), "{p:?}");
+        // One that another cut makes already is not proposed again.
+        assert!(ridge_slots(&part, &found).is_empty());
+    }
 
     #[test]
     fn a_slots_outline_is_held_square_to_its_level_ends() {
