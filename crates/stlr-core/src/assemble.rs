@@ -4116,6 +4116,24 @@ mod tests {
     }
 
     #[test]
+    fn what_a_feature_that_stays_explains_is_no_gap() {
+        let mut program = Program::new("Block");
+        for faces in [vec![1, 2], vec![2, 5]] {
+            program.features.push(Feature {
+                id: format!("Step {}", faces[0]),
+                name: None,
+                after: Vec::new(),
+                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None } }),
+                explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
+                confidence: 1.0,
+            });
+        }
+        let mut faces = vec![0, 2, 4, 5];
+        unexplained(&program, &mut faces);
+        assert_eq!(faces, [0, 4]);
+    }
+
+    #[test]
     fn a_post_that_rises_from_the_bases_foot_joins_it() {
         let all = [
             block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
