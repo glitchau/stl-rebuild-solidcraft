@@ -412,6 +412,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.retain(|c| !rail::traces(c, &rails, part.tol));
     for c in &mut out {
         rail::split_walls(part, c, &rails);
+        arm::into_hubs(part, c);
     }
     out.extend(rails);
     out.extend(hole::holes(part));
@@ -421,8 +422,5 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
-    for c in &mut out {
-        arm::into_hubs(part, c);
-    }
     out
 }
