@@ -295,7 +295,7 @@ impl<'a> Ctx<'a> {
 
     /// How far facet `t`'s flat lies from `s`, at most: at its middle and at its edges' middles. Its
     /// middle alone depends on how a wall's strip is cut into triangles, not only on how wide it is
-    /// (decision 129-p15.1).
+    /// (decision 129-p14.1).
     fn depth(&self, s: &Surface, t: u32) -> f64 {
         let Some([a, b, c]) = self.mesh.corners(t as usize) else { return 0.0 };
         let mean = |ps: &[V3]| geom::scale(ps.iter().fold([0.0; 3], |m, p| geom::add(m, *p)), 1.0 / ps.len() as f64);
@@ -374,7 +374,12 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             f.surface = ctx.fit(&f.triangles);
         }
     }
-    swallow(&ctx, &mut model);
+    // Again while any goes: one can lie among others that go first (decision 129-p15.1).
+    for _ in 0..4 {
+        if !swallow(&ctx, &mut model) {
+            break;
+        }
+    }
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
     give_back(&ctx, &mut model);
@@ -987,7 +992,7 @@ fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
 /// one face can be fitted as something else (golden flanged-bushing: a chamfer cone split by a
 /// tilted cylinder of 10 facets). A flat on a shaft has its corners on the shaft too, but its
 /// facets' middles lie well inside it, so it stays.
-fn swallow(ctx: &Ctx, model: &mut FaceModel) {
+fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
     let mut order: Vec<usize> = (0..model.faces.len()).collect();
     order.sort_by_key(|&i| model.faces[i].triangles.len());
     let mut sags: HashMap<u32, f64> = HashMap::new();
@@ -1043,6 +1048,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+    changed
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
