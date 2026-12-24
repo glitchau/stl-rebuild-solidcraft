@@ -450,10 +450,12 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
         let mut ids = on.get(g).cloned().unwrap_or_default();
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
+            // A ball runs to the pole its own points are nearer: the corner of a half ball is as near
+            // to one pole as to the other (decision 155-p3.1).
             // A cone whose faces run down to the root ends there, not at its tip on the axis (a
             // spigot that flares to its tube, decision 9-p8e.2).
             let foot = root.filter(|h| (t.lo[1] - h).abs() <= close && near[1] - h > close).and_then(|h| t.curve.at_height(h));
-            if let Some(p) = foot.or_else(|| t.curve.on_axis(near)).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
+            if let Some(p) = foot.or_else(|| t.curve.on_axis(t.mid)).or_else(|| root.and_then(|h| t.curve.at_height(h))) {
                 ids.push(nodes.len());
                 nodes.push(p);
             }
@@ -819,6 +821,38 @@ mod tests {
             soup.triangles.push([at(r0, i, h), at(r1, j, h), at(r0, j, h)]);
         }
         soup
+    }
+
+    /// A round pin with a half ball at its foot. Its last ring is as near to the ball's top as to its
+    /// foot, so a hair either way decided which of them the profile ran to, and it was lost or not.
+    #[test]
+    fn a_half_ball_runs_to_its_own_pole() {
+        for hair in [-1e-7, 0.0, 1e-7] {
+            const N: usize = 48;
+            let mut profile: Vec<P2> = (0..=12).map(|k| (std::f64::consts::FRAC_PI_2 * k as f64 / 12.0).sin_cos()).map(|(s, c)| [5.0 * s, 5.0 - 5.0 * c]).collect();
+            profile[12][1] += hair;
+            profile.extend([[5.0, 30.0], [0.0, 30.0]]);
+            let at = |i: usize, p: P2| {
+                let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+                [p[0] * t.cos(), p[0] * t.sin(), p[1]]
+            };
+            let mut soup = Soup::default();
+            for w in profile.windows(2) {
+                for i in 0..N {
+                    if w[1][0] > 0.0 {
+                        soup.triangles.push([at(i, w[0]), at(i + 1, w[1]), at(i, w[1])]);
+                    }
+                    if w[0][0] > 0.0 {
+                        soup.triangles.push([at(i, w[0]), at(i + 1, w[0]), at(i + 1, w[1])]);
+                    }
+                }
+            }
+            let mesh = Mesh::weld(&soup, 1e-9);
+            let model = crate::faces::faces(&mesh);
+            let loops = half_profile(&mesh, &model, [0.0; 3], [0.0, 0.0, 1.0], 0.01).unwrap_or_else(|e| panic!("{hair}: {e}"));
+            let lo = loops[0].segs.iter().flat_map(|s| [s.start()[1], s.end()[1]]).fold(f64::INFINITY, f64::min);
+            assert!(loops.len() == 1 && lo.abs() < 1e-6, "{hair}: {loops:?}");
+        }
     }
 
     #[test]
