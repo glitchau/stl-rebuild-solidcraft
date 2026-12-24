@@ -1,0 +1,160 @@
+//! An arm that stops at the round side of a hub, drawn into it (decision 235-p1.1).
+//!
+//! A lever's arm shows its top, its bottom and its two sides, and they end where the hub's side
+//! begins. Its outline is read from them, so it has a round notch where the hub stands, and the
+//! two solids share a wall and no space. A designer draws the arm from the hub's axis: the two are
+//! then one body, and stay one when a size changes.
+
+use crate::faces::EdgeKind;
+use crate::geom;
+use crate::profile::{P2, Seg};
+use crate::surface::Surface;
+
+use super::{Candidate, Kind, Part, Prism, Shape};
+
+/// Draws the solid prism `c` into each round piece of the part that its outline is notched by.
+pub fn into_hubs(part: &Part, c: &mut Candidate) {
+    let Shape::Prism(p) = &mut c.shape else { return };
+    if c.kind != Kind::Prism || !p.adds || p.to.is_none() || p.draft.is_some() || p.taper != 0.0 {
+        return;
+    }
+    for k in 0..p.outer.segs.len() {
+        if let Some([before, across, after]) = drawn_in(part, p, k) {
+            let n = p.outer.segs.len();
+            p.outer.segs[(k + n - 1) % n] = before;
+            p.outer.segs[k] = across;
+            p.outer.segs[(k + 1) % n] = after;
+        }
+    }
+}
+
+/// The notch `k` of `p`'s outline, and the lines before and after it, with the lines carried on
+/// into the round piece as far as its axis, or halfway to a bore in it that is wider than the arm.
+fn drawn_in(part: &Part, p: &Prism, k: usize) -> Option<[Seg; 3]> {
+    let segs = &p.outer.segs;
+    let n = segs.len();
+    let Seg::Arc { c, r, ccw, .. } = segs[k] else { return None };
+    let (Seg::Line { a: a0, b: a1 }, Seg::Line { a: b0, b: b1 }) = (&segs[(k + n - 1) % n], &segs[(k + 1) % n]) else { return None };
+    if n < 4 || ccw == (p.outer.signed_area() > 0.0) || !stands_there(part, p, c, r) {
+        return None;
+    }
+    let dot = |u: P2, v: P2| u[0] * v[0] + u[1] * v[1];
+    let sub = |u: P2, v: P2| [u[0] - v[0], u[1] - v[1]];
+    let unit = |u: P2| Some(dot(u, u).sqrt()).filter(|l| *l > 1e-9).map(|l| [u[0] / l, u[1] / l]);
+    // Into the piece along each side, and between the two.
+    let (da, db) = (unit(sub(*a1, *a0))?, unit(sub(*b0, *b1))?);
+    let into = unit([da[0] + db[0], da[1] + db[1]])?;
+    if dot(da, db) < 0.5 {
+        return None;
+    }
+    // Where the two sides, carried on, are at `depth` along `into`, measured from the axis.
+    let at = |depth: f64| {
+        let on = |q: P2, d: P2| {
+            let t = (depth - dot(sub(q, c), into)) / dot(d, into);
+            (t > 0.0).then(|| [q[0] + t * d[0], q[1] + t * d[1]])
+        };
+        let (qa, qb) = (on(*a1, da)?, on(*b0, db)?);
+        let inside = |q: P2| dot(sub(q, c), sub(q, c)).sqrt() < 0.95 * r;
+        // The sides don't cross on the way.
+        (inside(qa) && inside(qb) && dot(sub(qb, qa), sub(*b0, *a1)) > 0.0).then_some((qa, qb))
+    };
+    let to = p.to.unwrap_or(p.sketch);
+    // Whether the part is solid along both sides down to `depth`.
+    let solid = |(qa, qb): (P2, P2)| {
+        [(*a1, qa), (*b0, qb)].iter().all(|(from, end)| {
+            [0.25, 0.5, 0.75, 0.98].iter().all(|t| {
+                let q = [from[0] + t * (end[0] - from[0]), from[1] + t * (end[1] - from[1])];
+                [0.02, 0.5, 0.98].iter().all(|w| part.mesh.contains(p.frame.to3(q, p.sketch + w * (to - p.sketch))))
+            })
+        })
+    };
+    let bore = part
+        .model
+        .faces
+        .iter()
+        .filter_map(|f| if let Some(Surface::Cylinder { origin, axis, radius }) = &f.surface { Some((origin, axis, *radius)) } else { None })
+        .filter(|(o, d, b)| *b < r - 1e-3 && geom::dot(**d, p.frame.normal).abs() > 1.0 - 1e-6 && dot(sub(p.frame.to2(**o), c), sub(p.frame.to2(**o), c)).sqrt() < 1e-2)
+        .map(|x| x.2)
+        .fold(0.0, f64::max);
+    let (qa, qb) = [0.0, -0.5 * (r + bore)].iter().filter_map(|&d| at(d)).find(|&q| solid(q))?;
+    Some([Seg::Line { a: *a0, b: qa }, Seg::Line { a: qa, b: qb }, Seg::Line { a: qb, b: *b1 }])
+}
+
+/// Whether a round solid piece of the part, about `c` with radius `r`, stands at the notch over the
+/// whole height of `p`: a round wall that the arm's sides meet at an inside corner.
+fn stands_there(part: &Part, p: &Prism, c: P2, r: f64) -> bool {
+    let e = p.frame.normal;
+    let to = p.to.unwrap_or(p.sketch);
+    let (lo, hi) = (p.sketch.min(to), p.sketch.max(to));
+    let same = part.same_level();
+    (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)).any(|f| {
+        let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { return false };
+        let o = p.frame.to2(*origin);
+        let span = part.sharp_span(f, e);
+        geom::dot(*axis, e).abs() > 1.0 - 1e-6
+            && (radius - r).abs() <= 1e-2
+            && (o[0] - c[0]).hypot(o[1] - c[1]) <= 1e-2
+            && span.0 <= lo + same
+            && span.1 >= hi - same
+            && part.sharp.neighbours(f).iter().any(|(_, k)| *k == EdgeKind::Concave)
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::geom::V3;
+    use crate::mesh::Mesh;
+
+    /// A lever: a round hub, 28 across, and a round end, 14 across and 80 away, each over its own
+    /// heights, joined by an arm that narrows from the hub to the end, from z 6 to 14.
+    pub(crate) fn round_lever(hub: [f64; 2], end: [f64; 2]) -> Mesh {
+        const N: usize = 16;
+        let ring = |cx: f64, r: f64, from: f64, to: f64, n: usize| -> Vec<P2> { (0..=n).map(|i| from + (to - from) * i as f64 / n as f64).map(|t: f64| [cx + r * t.to_radians().cos(), r * t.to_radians().sin()]).collect() };
+        // The arm between its two notches, and the rest of each round piece, both turning left.
+        let (hub_side, end_side) = (ring(0.0, 14.0, -36.0, 36.0, N), ring(80.0, 7.0, 270.0, 90.0, N));
+        let (hub_rest, end_rest) = (ring(0.0, 14.0, 36.0, 324.0, 4 * N), ring(80.0, 7.0, -90.0, 90.0, 2 * N));
+        let zs: Vec<f64> = { let mut z = vec![hub[0], hub[1], end[0], end[1], 6.0, 14.0]; z.sort_by(f64::total_cmp); z.dedup(); z };
+        let mut soup = crate::stl::Soup::default();
+        let at = |q: P2, z: f64| -> V3 { [q[0], q[1], z] };
+        let mut wall = |a: P2, b: P2, z: [f64; 2], skip: Option<[f64; 2]>| {
+            for w in zs.windows(2).filter(|w| w[0] >= z[0] && w[1] <= z[1] && !skip.is_some_and(|s| w[0] >= s[0] && w[1] <= s[1])) {
+                soup.triangles.extend([[at(a, w[0]), at(b, w[0]), at(b, w[1])], [at(a, w[0]), at(b, w[1]), at(a, w[1])]]);
+            }
+        };
+        let arm = [6.0, 14.0];
+        for (rest, side, z) in [(&hub_rest, &hub_side, hub), (&end_rest, &end_side.iter().rev().copied().collect(), end)] {
+            rest.windows(2).for_each(|w| wall(w[0], w[1], z, None));
+            side.windows(2).for_each(|w| wall(w[0], w[1], z, Some(arm)));
+        }
+        wall(hub_side[0], end_side[0], arm, None);
+        wall(end_side[N], hub_side[N], arm, None);
+        for i in 0..N {
+            let (a, b, c, d) = (hub_side[i], end_side[i], end_side[i + 1], hub_side[i + 1]);
+            for t in [[a, b, c], [a, c, d]] {
+                soup.triangles.extend([t.map(|q| at(q, 14.0)), [t[2], t[1], t[0]].map(|q| at(q, 6.0))]);
+            }
+        }
+        for (rest, side, z) in [(&hub_rest, &hub_side, hub), (&end_rest, &end_side.iter().rev().copied().collect(), end)] {
+            let whole: Vec<P2> = side.iter().chain(&rest[1..rest.len() - 1]).copied().collect();
+            for i in 1..whole.len() - 1 {
+                let t = [whole[0], whole[i], whole[i + 1]];
+                soup.triangles.extend([t.map(|q| at(q, z[1])), [t[2], t[1], t[0]].map(|q| at(q, z[0]))]);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_levers_arm_is_drawn_from_its_hubs_axis_to_its_ends() {
+        // Both round pieces stand out above and below the arm; then the arm is flush with them
+        // below; then the end stands out above and the hub below.
+        for (hub, end) in [([0.0, 20.0], [3.0, 17.0]), ([6.0, 26.0], [6.0, 18.0]), ([0.0, 14.0], [6.0, 26.0])] {
+            let mesh = round_lever(hub, end);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Lever");
+            let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+            assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == 3, "{hub:?} {end:?} {off} {made:?}");
+        }
+    }
+}

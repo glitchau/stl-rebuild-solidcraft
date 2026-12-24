@@ -350,8 +350,8 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
 }
 
 /// Whether the solid prism `i` along the base's axis is one body with the tree `chosen` and no boss
-/// on it: it shares space with a solid prism of the tree, and its outline reaches out past that
-/// one's. A piece whose outline stays within the other's stands on a face of it, as a boss does.
+/// on it: it shares space with a solid prism of the tree, and reaches out past that one, by its
+/// outline or by an end. A boss on a face of the tree's shares no space with it.
 fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
     let Shape::Prism(a) = &all[i].shape else { return false };
     a.to.is_some()
@@ -360,13 +360,19 @@ fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
             b.adds
                 && b.to.is_some()
                 && geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6
-                && *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(a, b) && overhangs(a, b))
+                && *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| reaches_past(a, b) && meets(a, b))
         })
 }
 
-/// Whether some of prism `a`'s outline lies outside the outline of `b`, a prism along the same line.
-fn overhangs(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
-    grid(&a.outer).into_iter().any(|q| !b.outer.contains(b.frame.to2(a.frame.to3(q, a.sketch))))
+/// Whether some of prism `a` lies outside `b`, a prism along the same line: past one of its ends,
+/// or past its outline.
+fn reaches_past(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    let ends = |p: &crate::recognise::Prism| {
+        let (x, y) = (geom::dot(p.frame.to3([0.0; 2], p.sketch), b.frame.normal), geom::dot(p.frame.to3([0.0; 2], p.to.unwrap_or(p.sketch)), b.frame.normal));
+        (x.min(y), x.max(y))
+    };
+    let ((a0, a1), (b0, b1)) = (ends(a), ends(b));
+    a0 < b0 - 1e-2 || a1 > b1 + 1e-2 || grid(&a.outer).into_iter().any(|q| !b.outer.contains(b.frame.to2(a.frame.to3(q, a.sketch))))
 }
 
 /// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
@@ -401,8 +407,9 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     }
     // A solid prism on another axis than the base's is a branch, joined (the tester and the
     // clean-up judge it). One along the base's axis is a second body, unless it shares space with
-    // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into. A shell is tried from the start or not at all. A revolve proposed as a branch,
-    // closed at its root, joins too (decision 236).
+    // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into
+    // (decision 235-p1.1). A shell is tried from the start or not at all. A revolve proposed as a
+    // branch, closed at its root, joins too (decision 236).
     let joins = match &c.shape {
         Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
         Shape::Revolve(r) => r.branch,

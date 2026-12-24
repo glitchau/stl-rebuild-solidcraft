@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+mod arm;
 pub mod extrude;
 pub mod flat;
 pub mod hole;
@@ -420,5 +421,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
+    for c in &mut out {
+        arm::into_hubs(part, c);
+    }
     out
 }
