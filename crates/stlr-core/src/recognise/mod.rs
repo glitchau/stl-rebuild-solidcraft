@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+pub mod block;
 pub mod extrude;
 pub mod flat;
 pub mod full_round;
@@ -404,6 +405,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::walled(part, d));
         out.extend(extrude::tapered(part, d));
         out.extend(ring::ringed(part, d));
+        let blocks = block::blocks(part, d, &out);
+        out.extend(blocks);
     }
     // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
     let mut channels = extrude::channels(part);
