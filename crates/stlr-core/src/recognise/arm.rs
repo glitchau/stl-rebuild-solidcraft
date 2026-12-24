@@ -50,18 +50,19 @@ fn drawn_in(part: &Part, p: &Prism, k: usize) -> Option<[Seg; 3]> {
     // Where the two sides, carried on, are at `depth` along `into`, measured from the axis.
     let at = |depth: f64| {
         let on = |q: P2, d: P2| {
+            // A side as far out as the piece is wide ends beside its axis already.
             let t = (depth - dot(sub(q, c), into)) / dot(d, into);
-            (t > 0.0).then(|| [q[0] + t * d[0], q[1] + t * d[1]])
+            (t > -1e-2).then(|| [q[0] + t.max(0.0) * d[0], q[1] + t.max(0.0) * d[1]])
         };
         let (qa, qb) = (on(*a1, da)?, on(*b0, db)?);
-        let inside = |q: P2| dot(sub(q, c), sub(q, c)).sqrt() < 0.95 * r;
+        let inside = |q: P2| dot(sub(q, c), sub(q, c)).sqrt() <= r + 1e-3;
         // The sides don't cross on the way.
         (inside(qa) && inside(qb) && dot(sub(qb, qa), sub(*b0, *a1)) > 0.0).then_some((qa, qb))
     };
     let to = p.to.unwrap_or(p.sketch);
     // Whether the part is solid along both sides down to `depth`.
     let solid = |(qa, qb): (P2, P2)| {
-        [(*a1, qa), (*b0, qb)].iter().all(|(from, end)| {
+        [(*a1, qa), (*b0, qb)].iter().filter(|(from, end)| dot(sub(*end, *from), sub(*end, *from)).sqrt() > 0.02).all(|(from, end)| {
             [0.25, 0.5, 0.75, 0.98].iter().all(|t| {
                 let q = [from[0] + t * (end[0] - from[0]), from[1] + t * (end[1] - from[1])];
                 [0.02, 0.5, 0.98].iter().all(|w| part.mesh.contains(p.frame.to3(q, p.sketch + w * (to - p.sketch))))
