@@ -147,7 +147,7 @@ pub fn undone(program: &Program, bits: &[Bit], off: Off, tolerance: f64) -> Opti
     if of(had) <= 0.5 * whole {
         return None;
     }
-    let mut by: Vec<_> = pairs.into_iter().filter(|p| p.1 == had).collect();
+    let mut by: Vec<_> = pairs.iter().filter(|p| p.1 == had).collect();
     by.sort_by(|a, b| b.0.total_cmp(&a.0));
     let name = |k: usize| program.features[k].name.clone().unwrap_or_else(|| program.features[k].id.clone());
     Some(Undone { had: name(had), all: of(had) >= MOST * whole, by: by.into_iter().map(|p| name(p.2)).collect() })
