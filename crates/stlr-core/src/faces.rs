@@ -374,7 +374,12 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             f.surface = ctx.fit(&f.triangles);
         }
     }
-    swallow(&ctx, &mut model);
+    // Again while any goes: one can lie among others that go first (decision 129-p17.1).
+    for _ in 0..4 {
+        if !swallow(&ctx, &mut model) {
+            break;
+        }
+    }
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
     give_back(&ctx, &mut model);
@@ -991,7 +996,7 @@ fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
 /// An arc's last strip may be up to twice as wide as its others, where the export left out the point
 /// partway (golden pump-impeller on a coarse mesh). It goes to the arc too, as long as it lies no
 /// deeper than the mesh's own chords do on some other cylinder (decision 129-p16.1).
-fn swallow(ctx: &Ctx, model: &mut FaceModel) {
+fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
     let chord = model.faces.iter().filter(|f| matches!(f.surface, Some(Surface::Cylinder { .. })) && trusted(ctx, f)).map(|f| sag(ctx, f)).fold(0.0, f64::max);
     let mut order: Vec<usize> = (0..model.faces.len()).collect();
     order.sort_by_key(|&i| model.faces[i].triangles.len());
@@ -1025,6 +1030,10 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
                 return false;
             }
+            // A lone triangle with all its corners on a curved face is that face's (decision 129-p17.1).
+            if let ([t], false) = (tris.as_slice(), matches!(s, Surface::Plane { .. })) {
+                return ctx.on(&s, *t);
+            }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
             // Twice as wide is four times as deep.
             let deepest = if matches!(s, Surface::Cylinder { .. }) { own.max(chord.min(4.0 * own)) } else { own };
@@ -1046,6 +1055,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+    changed
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
@@ -1897,6 +1907,28 @@ mod tests {
         let middle = |t: usize| ctx.facets[t].map_or(0.0, |f| wall.distance(f.0));
         assert!(middle(1) > middle(0) + 0.005, "{} {}", middle(0), middle(1));
         assert!(ctx.depth(&wall, 1) < ctx.depth(&wall, 0), "{} {}", ctx.depth(&wall, 0), ctx.depth(&wall, 1));
+    }
+
+    #[test]
+    fn a_lone_triangle_with_its_corners_on_a_round_wall_is_the_walls() {
+        // A wall of radius 5.5, 36 facets round. On its top edge stands a triangle 20 degrees wide,
+        // twice a facet: its corners are on the wall, its middle deeper than any of the wall's own.
+        // Read as a flat of its own, as the facets of a coarse mesh can be, it goes to the wall.
+        let at = |deg: f64, z: f64| [5.5 * deg.to_radians().cos(), 5.5 * deg.to_radians().sin(), z];
+        let mut soup = turned(&[(5.5, 0.0), (5.5, 10.0)], 36);
+        soup.triangles.push([at(0.0, 10.0), at(10.0, 10.0), at(20.0, 11.0)]);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let mut m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
+        let t = mesh.triangles.len() as u32 - 1;
+        let mut lone = m.faces[0].clone();
+        let (point, normal) = (mesh.corners(t as usize).expect("corners")[0], mesh.normal_area(t as usize).expect("a normal").0);
+        (lone.triangles, lone.surface) = (vec![t], Some(Surface::Plane { point, normal }));
+        m.faces[0].triangles.retain(|x| *x != t);
+        m.faces.push(lone);
+        m.of[t as usize] = 1;
+        assert!(swallow(&Ctx::new(&mesh), &mut m));
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
     }
 
     #[test]
