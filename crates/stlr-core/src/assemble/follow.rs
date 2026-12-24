@@ -590,6 +590,8 @@ pub(super) fn feet_follow(program: &mut Program) {
 ///   is placed on it ([`program::Hole::plane`]);
 /// - a sketch on a face whose outline 10% more on a diameter would take across what is drawn goes on
 ///   the plane at that end, or on its own plane where a size places that (decision 131-p4b.1).
+///   A sketch that stays on its face has that plane too, for when the builder has to leave the face
+///   (decision 235-p7.1).
 pub(super) fn planes_follow(program: &mut Program) {
     let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
     let value = |e: &str| crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok();
@@ -623,14 +625,17 @@ pub(super) fn planes_follow(program: &mut Program) {
                         moved = true;
                     }
                 }
-                if sketch.face.is_some() && outgrows(sketch, &program.parameters, &rims) {
+                // The builder leaves the face too where its outline cuts what is drawn: the plane it
+                // then draws on is the one at that end (decision 235-p7.1).
+                if sketch.face.is_some() {
+                    let outgrown = outgrows(sketch, &program.parameters, &rims);
                     if let (program::Plane::World { world, offset: Size::Number(v) }, Some((lo, hi))) = (&sketch.plane, span(&sketch.loops)) {
                         let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
                         if let Some(e) = ends.iter().rev().find(|e| e.at(world.axes().0, *v) && e.holds(&sketch.plane, mid)) {
                             sketch.plane = program::Plane::World { world: *world, offset: Size::Expr(e.by.clone()) };
                         }
                     }
-                    if matches!(sketch.plane, program::Plane::World { offset: Size::Expr(_), .. }) {
+                    if outgrown && matches!(sketch.plane, program::Plane::World { offset: Size::Expr(_), .. }) {
                         sketch.face = None;
                     }
                 }
@@ -1439,14 +1444,31 @@ mod tests {
             )
         };
         assert_eq!(of(&boss(16.5)), (false, true));
-        // 10% more stays on the plate.
-        assert_eq!(of(&boss(16.0)), (true, false));
+        // 10% more stays on the plate: on the face still, and its plane is the plate's end too.
+        assert_eq!(of(&boss(16.0)), (true, true));
         // A vane that starts just outside the hub, which grows onto it, and one further out.
         let vane = |x: f64| {
             let b = block("Boss 2", "join", ("XZ", 12.0), ([x, -1.0], [15.0, 1.0]), r#"{"distance": 3, "direction": "positive"}"#);
             boss(8.0) + &b.replace(r#""loops""#, r#""face": [17, 12, 17], "loops""#)
         };
         assert_eq!(of(&vane(8.1)), (false, true));
-        assert_eq!(of(&vane(9.5)), (true, false));
+        assert_eq!(of(&vane(9.5)), (true, true));
+    }
+
+    #[test]
+    fn a_pocket_in_the_end_of_a_raised_body_is_drawn_at_that_end() {
+        // A knob from z 8 to 24, a pocket 6 deep in its top, and a hole in the pocket's floor.
+        let base = block("Base", "new", ("XY", 8.0), ([-20.0, -20.0], [20.0, 20.0]), r#"{"distance": "h", "direction": "positive"}"#);
+        let pocket = block("Pocket 1", "cut", ("XY", 24.0), ([-5.0, -5.0], [5.0, 5.0]), r#"{"distance": "deep", "direction": "negative"}"#).replace(r#""loops""#, r#""face": [15, 15, 24], "loops""#);
+        let hole = r#"{"id": "Hole 1", "kind": "hole", "at": [[0, 0, 18]], "direction": [0, 0, -1], "face": [4, 4, 18], "diameter": 6}"#;
+        let json = format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "knob", "parameters": [{{"name": "h", "value": 16}}, {{"name": "deep", "value": 6}}], "features": [{}{pocket}, {hole}]}}"#, base.trim_start_matches(','));
+        let mut p = Program::from_json(&json).unwrap();
+        planes_follow(&mut p);
+        assert_eq!(p.check(), Ok(()));
+        let by = |plane: &program::Plane| if let program::Plane::World { offset: Size::Expr(e), .. } = plane { e.clone() } else { String::new() };
+        let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!() };
+        assert!(sketch.face.is_some() && by(&sketch.plane) == "8 + h", "{:?}", sketch.plane);
+        let Op::Hole(h) = &p.features[2].op else { panic!() };
+        assert_eq!(h.plane.as_ref().map(by).as_deref(), Some("8 + h - deep"));
     }
 }
