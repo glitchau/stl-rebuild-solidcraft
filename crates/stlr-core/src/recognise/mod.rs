@@ -420,6 +420,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    drop_sideways(&mut out);
     let slots = obround::slots(part, &out);
     out.extend(slots);
     let webs = web::webs(part, &out);
@@ -427,6 +428,14 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let fits = region::fits(part, &out);
     out.extend(fits);
     out
+}
+
+/// A step whose every face belongs to one pocket is that pocket cut from its side: a person draws
+/// the pocket, from its mouth (decision 9-p21.6).
+fn drop_sideways(all: &mut Vec<Candidate>) {
+    let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+    let pockets: Vec<Vec<u32>> = all.iter().filter(|c| c.kind == Kind::Pocket).map(own).collect();
+    all.retain(|c| c.kind != Kind::Step || !pockets.iter().any(|p| own(c).iter().all(|f| p.contains(f))));
 }
 
 #[cfg(test)]

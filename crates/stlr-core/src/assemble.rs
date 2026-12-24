@@ -353,7 +353,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     // Only what the tree's other cuts take away already: the space inside a U under its frames,
     // once their windows are cut (decision 9-p21.5).
     let mut within = ctx.within.borrow_mut();
-    let mut at = |k: usize, p: &crate::recognise::Prism| within.entry((i, k)).or_insert_with(|| grid_within(cut, p)).clone();
+    let mut at = |k: usize, p: &crate::recognise::Prism| *within.entry((i, k)).or_insert_with(|| grid_within(cut, p));
     let mut left = [0u64; GRID_WORDS];
     for &k in chosen {
         if let Shape::Prism(p) = &all[k].shape
@@ -496,8 +496,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 best = Some((i, g));
             }
         }
-        let Some((i, _g)) = best else { break };
-        if std::env::var("STLR_GROW").is_ok() { eprintln!("grow {:?} {:?} {_g:.1} walls {:?}", all[i].kind, all[i].faces, all[i].walls.iter().map(|w| w.face).collect::<Vec<_>>()); }
+        let Some((i, _)) = best else { break };
         chosen.push(i);
         cover.add(ctx, &all[i]);
     }

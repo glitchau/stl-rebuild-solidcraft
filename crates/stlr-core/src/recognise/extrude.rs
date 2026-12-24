@@ -1341,6 +1341,11 @@ mod walled_tests {
         let (c, p) = &pockets[0];
         assert!(c.faces.len() == 1 && (p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 4.0).abs() < 1e-6));
         assert!((p.outer.area() - 800.0).abs() < 1e-3, "{}", p.outer.area());
+        // Nor is it cut from its side.
+        let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+        let all = crate::recognise::tests::seen(&mesh, |part| crate::recognise::candidates(part, 8));
+        let pocket = own(all.iter().find(|c| c.kind == Kind::Pocket).expect("the pocket"));
+        assert!(!all.iter().any(|c| c.kind == Kind::Step && own(c).iter().all(|f| pocket.contains(f))));
     }
 
     #[test]
