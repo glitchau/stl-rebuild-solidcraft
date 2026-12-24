@@ -4010,13 +4010,19 @@ mod tests {
     /// 3), its mouth a 45° cone out to the tube's edge, and three lugs 30° wide in the bore (in to
     /// radius 8, from height 4) whose tops carry the cone on.
     fn lugged_socket() -> crate::mesh::Mesh {
+        let plain: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [10.0, 4.0], [10.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [8.0, 6.0], [8.0, 4.0], [10.0, 4.0], [10.0, 0.0]];
+        lugged(plain, lug, [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]])
+    }
+
+    /// The profile `plain` turned about Z, but `lug` over three stretches of 30°, whose two ends are
+    /// closed by `end`.
+    fn lugged(plain: &[[f64; 2]], lug: &[[f64; 2]], end: [[f64; 2]; 4]) -> crate::mesh::Mesh {
         const N: usize = 120;
         let at = |i: usize, q: [f64; 2]| {
             let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
             [q[0] * t.cos(), q[0] * t.sin(), q[1]]
         };
-        let plain: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [10.0, 4.0], [10.0, 0.0]];
-        let lug: &[[f64; 2]] = &[[10.0, 0.0], [14.0, 0.0], [14.0, 3.0], [12.0, 3.0], [12.0, 10.0], [10.0, 8.0], [8.0, 6.0], [8.0, 4.0], [10.0, 4.0], [10.0, 0.0]];
         let mut soup = crate::stl::Soup::default();
         for i in 0..N {
             for w in (if i % 40 < 10 { lug } else { plain }).windows(2) {
@@ -4025,11 +4031,30 @@ mod tests {
             }
         }
         for i in [0, 40, 80] {
-            let side = |k: usize| [[8.0, 4.0], [10.0, 4.0], [10.0, 8.0], [8.0, 6.0]].map(|q| at(k, q));
+            let side = |k: usize| end.map(|q| at(k, q));
             let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 10));
             soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// About Z, a ring (radii 10 and 12, height 10) with a ledge in to radius 8 up to height 4, and
+    /// three lugs 30° wide on the ledge, in to radius 8.5 and up to height 6.
+    fn lugs_on_a_ledge() -> crate::mesh::Mesh {
+        let plain = [[8.0, 0.0], [12.0, 0.0], [12.0, 10.0], [10.0, 10.0], [10.0, 6.0], [10.0, 4.0], [8.5, 4.0], [8.0, 4.0], [8.0, 0.0]];
+        let lug = [[8.0, 0.0], [12.0, 0.0], [12.0, 10.0], [10.0, 10.0], [10.0, 6.0], [8.5, 6.0], [8.5, 4.0], [8.0, 4.0], [8.0, 0.0]];
+        lugged(&plain, &lug, [[8.5, 4.0], [10.0, 4.0], [10.0, 6.0], [8.5, 6.0]])
+    }
+
+    #[test]
+    fn a_lug_in_a_bore_is_read_on_its_own_side_of_the_wall() {
+        let mesh = lugs_on_a_ledge();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, _, all) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Ring");
+        // The first lug's middle, and a point nearer the axis: its two sides meet there.
+        let (lug, inside) = ([9.25, 9.25 * 15f64.to_radians().tan(), 5.0], [4.0, 4.0 * 15f64.to_radians().tan(), 5.0]);
+        let holds = |q: V3| all.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if p.adds && inside_prism(p, q))).count();
+        assert!(holds(lug) > 0 && holds(inside) == 0, "{} {}", holds(lug), holds(inside));
     }
 
     #[test]
