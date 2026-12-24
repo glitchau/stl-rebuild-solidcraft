@@ -1015,16 +1015,26 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
                 })
         });
         let verts = ctx.vertices(&tris);
+        let flat = matches!(model.faces[id].surface, Some(Surface::Plane { .. }));
+        let mut fitted = None;
         let Some(to) = around.into_iter().find(|&b| {
-            let Some(s) = model.faces[b as usize].surface.clone() else { return false };
+            let Some(mut s) = model.faces[b as usize].surface.clone() else { return false };
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
-                return false;
+                // A round's last strip, left out of its fit (decision 9-p19.7).
+                let Some(round) = flat.then(|| round_with(ctx, &model.faces[b as usize], &s, &verts)).flatten() else { return false };
+                fitted = Some((b, round.clone()));
+                s = round;
             }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
             tris.iter().all(|&t| ctx.depth(&s, t) <= own + ctx.eps)
         }) else {
             continue;
         };
+        if let Some((b, round)) = fitted
+            && b == to
+        {
+            model.faces[to as usize].surface = Some(round);
+        }
         for &t in &tris {
             model.of[t as usize] = to;
         }
@@ -1039,6 +1049,19 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+}
+
+/// The cylinder of `face`, fitted again with the points `more` a hair off it: the one on which every
+/// point of both lies within ε. Grown from one side, a round can stop a strip short of its wall with
+/// a radius a few ε off, and then no fillet joins the two walls.
+fn round_with(ctx: &Ctx, face: &Face, s: &Surface, more: &[V3]) -> Option<Surface> {
+    if !matches!(s, Surface::Cylinder { .. }) || more.iter().any(|p| s.distance(*p) > 5.0 * ctx.eps) {
+        return None;
+    }
+    let mut points = ctx.vertices(&face.triangles);
+    points.extend(more);
+    let round = fit3d::polish(s, &points);
+    (matches!(round, Surface::Cylinder { .. }) && points.iter().all(|p| round.distance(*p) <= ctx.eps)).then_some(round)
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
@@ -1703,6 +1726,33 @@ mod tests {
         assert!(!within_reach(&shaft, &[[5.002, 0.0, 1.0], [5.5, 0.0, 2.0]], eps));
     }
     use crate::stl::Soup;
+
+    #[test]
+    fn a_round_takes_its_last_strip_where_one_cylinder_holds_both() {
+        // A quarter round of radius 3, 10 high, of 22 facets and a last flat strip, `end` its far side.
+        let swallowed = |end: [f64; 2]| {
+            let at = |j: usize| (std::f64::consts::FRAC_PI_2 * j as f64 / 23.0).sin_cos();
+            let mut edges: Vec<[f64; 2]> = (0..23).map(at).map(|(s, c)| [3.0 * c, 3.0 * s]).collect();
+            edges.push(end);
+            let up = |p: [f64; 2], z: f64| [p[0], p[1], z];
+            let triangles = edges.windows(2).flat_map(|w| [[up(w[0], 0.0), up(w[1], 0.0), up(w[1], 10.0)], [up(w[0], 0.0), up(w[1], 10.0), up(w[0], 10.0)]]).collect();
+            let mesh = Mesh::weld(&Soup { triangles, ascii: false }, 1e-9);
+            let ctx = Ctx::new(&mesh);
+            let mut model = FaceModel { of: (0..46).map(|t| u32::from(t >= 44)).collect(), ..FaceModel::default() };
+            // The round's own fit leans to one side: right at its start, off at its end.
+            let round = Surface::Cylinder { origin: [-4e-4, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 3.0004 };
+            assert!(round.distance(up([0.0, 3.0], 0.0)) > ctx.eps);
+            model.faces.push(Face { surface: Some(round), triangles: (0..44).collect(), area: 45.0 });
+            model.faces.push(Face { surface: ctx.fit(&[44, 45]), triangles: vec![44, 45], area: 2.0 });
+            swallow(&ctx, &mut model);
+            let Some(Surface::Cylinder { radius, .. }) = model.faces[0].surface else { panic!("a cylinder") };
+            (model.faces.len(), radius)
+        };
+        let (faces, radius) = swallowed([0.0, 3.0]);
+        assert!(faces == 1 && (radius - 3.0).abs() < 1e-5, "{faces} {radius}");
+        // A strip that leaves the round is a wall of its own, and the round stays as it was.
+        assert_eq!(swallowed([-0.3, 3.0]), (2, 3.0004));
+    }
 
     #[test]
     fn a_sliver_on_two_planes_never_joins_them() {
