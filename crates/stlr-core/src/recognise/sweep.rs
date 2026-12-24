@@ -129,6 +129,16 @@ fn widest_gap(a: &[f64]) -> (usize, f64) {
     (0..n).map(|k| (k, (a[(k + 1) % n] - a[k]).rem_euclid(std::f64::consts::TAU))).max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((0, std::f64::consts::TAU))
 }
 
+/// How much of a circle about the axis through `origin` the points `ps` cover, in radians.
+pub(super) fn turn(ps: &[V3], origin: V3, axis: V3) -> f64 {
+    let (ex, _) = geom::frame(axis);
+    let ey = geom::cross(axis, ex);
+    let tau = std::f64::consts::TAU;
+    let mut round: Vec<f64> = ps.iter().map(|p| geom::sub(*p, origin)).map(|w| geom::dot(w, ey).atan2(geom::dot(w, ex)).rem_euclid(tau)).collect();
+    round.sort_by(f64::total_cmp);
+    tau - widest_gap(&round).1
+}
+
 /// How far `p` is from the line through `origin` along the unit `axis`.
 fn off_line(p: V3, origin: V3, axis: V3) -> f64 {
     let w = geom::sub(p, origin);
@@ -159,6 +169,7 @@ fn leg(part: &Part, at: V3, dir: V3, r: f64, tol: f64) -> Option<f64> {
 pub fn sweeps(part: &Part) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
     let mut rings = rings(part, tol);
+    between_legs(part, &mut rings, tol);
     let mut used = vec![false; rings.len()];
     let mut out = Vec::new();
     let mut seed = 0;
@@ -231,6 +242,41 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
     out
 }
 
+/// Bends for the planes where the face model left every bend in pieces, one a plane, so that the
+/// chain has somewhere to start (decision 129-p8b.1): each between two legs, whole cylinders of
+/// one radius seen from outside, whose lines meet. The rest of the chain follows from it.
+fn between_legs(part: &Part, rings: &mut Vec<Ring>, tol: f64) {
+    let legs: Vec<(u32, V3, V3, f64)> = (0..part.model.faces.len() as u32)
+        .filter_map(|f| {
+            let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { return None };
+            let t = *part.model.faces[f as usize].triangles.first()? as usize;
+            let (normal, _) = part.mesh.normal_area(t)?;
+            let from = geom::sub(part.mesh.corners(t)?[0], *origin);
+            let outside = geom::dot(normal, geom::sub(from, geom::scale(*axis, geom::dot(from, *axis)))) > 0.0;
+            (outside && turn(&part.verts[f as usize], *origin, *axis) >= 1.5 * std::f64::consts::PI).then_some((f, *origin, *axis, *radius))
+        })
+        .collect();
+    for (i, &(f, o, a, r)) in legs.iter().enumerate() {
+        for &(_, p, b, q) in &legs[i + 1..] {
+            let Some(normal) = geom::unit(geom::cross(a, b)) else { continue };
+            let level = geom::dot(o, normal);
+            if (r - q).abs() > 2.0 * tol || geom::dot(a, b).abs() > 0.9998 || (geom::dot(p, normal) - level).abs() > 2.0 * tol {
+                continue;
+            }
+            if rings.iter().any(|g| geom::dot(g.axis, normal).abs() >= 1.0 - 1e-4 && geom::dot(geom::sub(g.centre, o), normal).abs() <= 2.0 * tol && (g.minor - r).abs() <= 2.0 * tol) {
+                continue;
+            }
+            // From the first leg's far end towards where the two lines meet.
+            let meet = geom::dot(geom::cross(geom::sub(p, o), b), normal) / geom::dot(geom::cross(a, b), normal);
+            let (lo, hi) = part.verts[f as usize].iter().map(|v| geom::dot(geom::sub(*v, o), a)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
+            let (at, dir) = if meet > 0.5 * (lo + hi) { (geom::add(o, geom::scale(a, lo)), a) } else { (geom::add(o, geom::scale(a, hi)), geom::scale(a, -1.0)) };
+            if let Some((g, _)) = corner(part, at, dir, hi - lo, r, normal, level, tol) {
+                rings.push(g);
+            }
+        }
+    }
+}
+
 /// A bend that the face model left in pieces (scraps and freeform faces, not one torus): the
 /// round of radius `r` between the leg from `at` along `dir` (whose cylinder reaches `reach`)
 /// and the next leg, a cylinder of radius `r` on a line in the same plane that meets this leg's
@@ -238,7 +284,19 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
 /// on the torus; with the end the leg enters it at.
 #[allow(clippy::too_many_arguments)]
 fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f64, tol: f64) -> Option<(Ring, usize)> {
-    let same_leg = |f: u32, d: V3| matches!(part.surface(f), Some(Surface::Cylinder { axis, radius, .. }) if (radius - r).abs() <= 2.0 * tol && geom::dot(*axis, d).abs() >= 1.0 - 1e-4);
+    // The section's circles: a tube's bore is in pieces too, or a whole torus of its own.
+    let mut radii = vec![r];
+    for f in 0..part.model.faces.len() as u32 {
+        if let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f)
+            && geom::dot(*axis, dir).abs() >= 1.0 - 1e-4
+            && off_line(at, *origin, *axis) <= 2.0 * tol
+            && radii.iter().all(|q| (q - radius).abs() > 2.0 * tol)
+            && *radius < r
+        {
+            radii.push(*radius);
+        }
+    }
+    let same_leg = |f: u32, d: V3| matches!(part.surface(f), Some(Surface::Cylinder { axis, radius, .. }) if radii.iter().any(|q| (radius - q).abs() <= 2.0 * tol) && geom::dot(*axis, d).abs() >= 1.0 - 1e-4);
     let mut best: Option<(f64, (Ring, usize))> = None;
     for f in 0..part.model.faces.len() as u32 {
         let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { continue };
@@ -295,8 +353,8 @@ fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f
         };
         let worst = |major: f64| {
             let c = geom::add(x, geom::scale(bis, major / (0.5 * turn).cos()));
-            let torus = Surface::Torus { centre: c, axis: normal, major, minor: r };
-            let mut d: Vec<f64> = pts.iter().map(|p| torus.distance(*p)).collect();
+            let tori = radii.iter().map(|&minor| Surface::Torus { centre: c, axis: normal, major, minor }).collect::<Vec<_>>();
+            let mut d: Vec<f64> = pts.iter().map(|p| tori.iter().map(|t| t.distance(*p)).fold(f64::INFINITY, f64::min)).collect();
             d.sort_by(f64::total_cmp);
             // A few vertices shared with other faces may stray; the 95th percentile.
             d[(d.len() * 95 / 100).min(d.len() - 1)]
@@ -504,7 +562,13 @@ mod tests {
 
     /// The sweeps found: each with its path's pieces, and whether it explains every face.
     fn found(mesh: &crate::mesh::Mesh) -> Vec<(SweepShape, Vec<String>, bool)> {
-        let (_, model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Tube");
+        found_with(mesh, |_| {})
+    }
+
+    /// [`found`], with the face model changed by `change` first.
+    fn found_with(mesh: &crate::mesh::Mesh, change: impl Fn(&mut crate::faces::FaceModel)) -> Vec<(SweepShape, Vec<String>, bool)> {
+        let (_, mut model, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Tube");
+        change(&mut model);
         let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(mesh, &model, &sharp, &blends, 0.05);
@@ -536,6 +600,33 @@ mod tests {
         }
         assert_eq!(pieces, ["line 30.00", "arc 20.00", "line 50.00"]);
         assert!(every, "every face is the sweep's");
+    }
+
+    /// Leaves every bend with no surface, as the face model leaves one it can't read.
+    fn no_tori(model: &mut crate::faces::FaceModel) {
+        model.faces.iter_mut().filter(|f| matches!(f.surface, Some(Surface::Torus { .. }))).for_each(|f| f.surface = None);
+    }
+
+    #[test]
+    fn a_tube_with_no_bend_read_is_one_sweep_from_its_two_legs() {
+        let all = found_with(&swept(&[Some(30.0), None, Some(50.0)], 30.0, &[8.0, 6.0]), no_tori);
+        assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+        let (s, mut pieces, every) = all[0].clone();
+        assert_eq!(s.radii, vec![8.0, 6.0]);
+        // Either end may start the path.
+        if pieces[0] != "line 30.00" {
+            pieces.reverse();
+        }
+        assert_eq!(pieces, ["line 30.00", "arc 30.00", "line 50.00"]);
+        assert!(every, "every face is the sweep's");
+    }
+
+    #[test]
+    fn a_u_handle_with_no_bend_read_is_one_sweep() {
+        let all = found_with(&swept(&[Some(30.0), None, Some(60.0), None, Some(30.0)], 20.0, &[5.0]), no_tori);
+        assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+        assert_eq!(all[0].1, ["line 30.00", "arc 20.00", "line 60.00", "arc 20.00", "line 30.00"]);
+        assert!(all[0].2);
     }
 
     #[test]
@@ -587,6 +678,28 @@ mod tests {
         assert_eq!(all[0].0.radii, vec![5.0]);
         assert_eq!(all[0].1, ["line 30.00", "arc 20.00", "line 60.00", "arc 20.00", "line 30.00"]);
         assert!(all[0].2);
+    }
+
+    #[test]
+    fn a_mitred_corner_is_no_bend() {
+        // A 10 mm rod 40 up Z, then 50 along X, the two cut off at 45 degrees where they meet: two
+        // legs whose lines meet, with nothing between them.
+        let (m, r) = (48, 5.0);
+        let at = |j: usize| (std::f64::consts::TAU * (j % m) as f64 / m as f64).sin_cos();
+        let (low, mid, far) = (|j| [r * at(j).1, r * at(j).0, 0.0], |j| [r * at(j).1, r * at(j).0, 40.0 - r * at(j).1], |j| [50.0, r * at(j).0, 40.0 - r * at(j).1]);
+        let mut soup = Soup::default();
+        for j in 0..m {
+            let k = j + 1;
+            for (a, b, c, d) in [(low(j), low(k), mid(k), mid(j)), (mid(j), mid(k), far(k), far(j))] {
+                soup.triangles.extend([[a, b, c], [a, c, d]]);
+            }
+            soup.triangles.extend([[[0.0; 3], low(k), low(j)], [[50.0, 0.0, 40.0], far(j), far(k)]]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
+        let legs = model.faces.iter().filter(|f| matches!(f.surface, Some(Surface::Cylinder { radius, .. }) if (radius - r).abs() < 1e-3)).count();
+        assert_eq!(legs, 2, "both legs are read, so only the empty corner refuses the bend");
+        assert!(found(&mesh).is_empty());
     }
 
     #[test]
