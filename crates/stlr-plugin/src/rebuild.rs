@@ -1627,7 +1627,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
-    let rebuilt_tris = deviation::split_long(&rebuilt_tris, size / 40.0, 200_000);
+    let rebuilt_tris = surface::split_on(&rebuilt_tris, &surfaces, size / 40.0, 200_000);
     let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
     let rebuilt_tree = Tree::new(rebuilt_tris.clone());
 
