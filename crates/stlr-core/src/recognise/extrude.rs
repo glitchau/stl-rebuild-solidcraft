@@ -596,6 +596,45 @@ fn clear_of_lips(part: &Part, frame: &Frame, f: u32, (s, h, hm): (f64, f64, f64)
     out
 }
 
+/// The outline `profile` of a cut with its floor on `outer`, from level `h` up to `hm`, drawn
+/// further past the part where it is open, or `None` where [`past`] is enough. What stands beside
+/// the cut may reach further out than that: a snap hook's barb over the lip it grows from. The
+/// piece is often one solid through the cut, so a cut that stopped short left a sliver of it.
+/// Only through empty space.
+fn wide_enough(part: &Part, frame: &Frame, outer: &SharpLoop, (h, hm): (f64, f64), profile: &Loop, tol: f64) -> Option<Loop> {
+    let gap = past(part);
+    let same = part.same_level();
+    let (lo, hi) = (h.min(hm) + same, h.max(hm) - same);
+    let beside: Vec<[f64; 2]> = part.mesh.vertices.iter().filter(|v| (lo..=hi).contains(&frame.level(**v))).map(|v| frame.to2(*v)).collect();
+    let drawn = |wide: f64, all: bool| {
+        let (rs, ..) = runs(part, frame, outer, &|_| true, &|k| if k == EdgeKind::Concave && !all { 0.0 } else { wide }, h, h)?;
+        trace_loop(&rs, tol, reach(part))
+    };
+    // Something beside the cut that ends between one width and the next.
+    let mut last = drawn(gap, true)?;
+    let mut wide = None;
+    for k in 2..=4 {
+        let next = drawn(f64::from(k) * gap, true)?;
+        if beside.iter().any(|q| next.contains(*q) && !last.contains(*q)) {
+            wide = Some(f64::from(k) * gap);
+        }
+        last = next;
+    }
+    let wider = drawn(wide?, false)?;
+    let corners = wider.segs.iter().flat_map(|s| match s {
+        Seg::Line { a, b } => [*a, *b],
+        Seg::Arc { c, r, .. } | Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+    });
+    let (a, b) = corners.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+    let empty = (0..=40).all(|i| {
+        (0..=40).all(|j| {
+            let q = [a[0] + (b[0] - a[0]) * f64::from(i) / 40.0, a[1] + (b[1] - a[1]) * f64::from(j) / 40.0];
+            !wider.contains(q) || profile.contains(q) || [0.02, 0.35, 0.65, 0.98].iter().all(|w| !part.mesh.contains(frame.to3(q, h + w * (hm - h))))
+        })
+    });
+    empty.then_some(wider)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLoop, loops: &[SharpLoop], tol: f64) -> Option<Candidate> {
     let e = frame.normal;
@@ -632,6 +671,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     };
     let mut spans: Vec<WallSpan> = concave.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo).collect();
     let _ = walls;
+    let profile = if lean > 0.0 { profile } else { wide_enough(part, frame, outer, (h, hm), &profile, tol).unwrap_or(profile) };
     let profile = if lean > 0.0 { profile } else { clear_of_lips(part, frame, f, (s, h, hm), profile, outer, &mut spans, tol) };
     // Islands rising to the mouth stay; lower ones are bosses of their own.
     let mut islands = Vec::new();
