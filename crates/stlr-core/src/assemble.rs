@@ -332,7 +332,7 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 /// are not there yet, or above a channel's sides (golden arch-rack). It explains the faces beside
 /// it all the same, and so would be taken before the posts themselves; or a tube's own bore, drawn
 /// round the lugs in it, which hides the lugs (decision 160-p4i.2). Judged only where everything the
-/// tree adds is a plain prism or a revolve.
+/// tree adds is a prism or a revolve.
 fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
     let Shape::Prism(cut) = &all[i].shape else { return false };
     if cut.adds || cut.to.is_none() {
@@ -341,7 +341,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     let mut adders = Vec::new();
     for &k in chosen {
         match &all[k].shape {
-            Shape::Prism(p) if p.adds && p.to.is_some() && p.taper == 0.0 && p.draft.is_none() => adders.push(k),
+            Shape::Prism(p) if p.adds && p.to.is_some() => adders.push(k),
             Shape::Revolve(r) if r.adds => adders.push(k),
             Shape::Revolve(_) => {}
             Shape::Prism(p) if !p.adds => {}
@@ -352,6 +352,9 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     // Asked again for every tree tried, and the same each time.
     !adders.into_iter().any(|k| {
         *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
+            // A sloped side reaches past its sketch, or stops short of it: everything between the
+            // two ends counts (decision 129-p15.1).
+            Shape::Prism(p) if p.taper != 0.0 || p.draft.is_some() => meets(cut, &|q| between_ends(p, q)),
             Shape::Prism(p) => meets(cut, &|q| inside_prism(p, q)),
             Shape::Revolve(r) => {
                 let holds = |q: V3| inside_revolve(r, q, 0.5 * ctx.part.tol);
@@ -495,6 +498,12 @@ fn inside_prism(p: &crate::recognise::Prism, q: V3) -> bool {
     };
     let q2 = p.frame.to2(q);
     h > lo + 1e-6 && h < hi - 1e-6 && p.outer.contains(q2) && !p.islands.iter().any(|i| i.contains(q2))
+}
+
+/// Whether world point `q` lies between the two ends of prism `p`, whatever its outline.
+fn between_ends(p: &crate::recognise::Prism, q: V3) -> bool {
+    let (h, to) = (p.frame.level(q), p.to.unwrap_or(p.sketch));
+    h > p.sketch.min(to) + 1e-6 && h < p.sketch.max(to) - 1e-6
 }
 
 /// Whether world point `q` lies inside the solid of revolve `r`, at least `by` from its sides: a cut
@@ -4166,6 +4175,14 @@ mod tests {
         disc.outer = Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 10.01 }] };
         assert!(!meets(&disc, &|q| inside_revolve(&tube, q, 0.02)));
         assert!(meets(&disc, &|q| inside_revolve(&lug, q, 0.02)));
+        // A drafted boss counts between its two ends, however wide its sketch: a cut beside it
+        // may meet its sloped side, one that ends where it starts doesn't.
+        let mut boss = port(0.0, 1.0);
+        boss.frame = disc.frame;
+        (boss.sketch, boss.to) = (20.0, Some(25.0));
+        assert!(!meets(&disc, &|q| between_ends(&boss, q)));
+        disc.to = Some(21.0);
+        assert!(meets(&disc, &|q| between_ends(&boss, q)));
     }
 
     #[test]
