@@ -415,15 +415,19 @@ fn cut_round(sketch: &program::Sketch, extent: &program::Extent, parameters: &[P
 /// - a world plane at the far side of the first body's sketch is at that side's length, whose other
 ///   end is on the origin;
 /// - a plane at the end of a feature moved so is at that end, and a hole in the end of any feature
-///   is placed on it ([`program::Hole::plane`]).
+///   is placed on it ([`program::Hole::plane`]);
+/// - a sketch on a face whose outline 10% more on a diameter would take across what is drawn goes on
+///   the plane at that end, or on its own plane where a size places that (decision 131-p4b.1).
 pub(super) fn planes_follow(program: &mut Program) {
     let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
     let value = |e: &str| crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok();
     let mut walls: Vec<Vec<Wall>> = Vec::new();
     let mut ends: Vec<End> = Vec::new();
+    let mut rims: Vec<Rim> = Vec::new();
     for k in 0..program.features.len() {
         let mut own = walls_of(&program.features[k], &walls, &value);
         own.extend(round_sides(&program.features[k], &program.parameters, &value));
+        let drawn = rims_of(&program.features[k], &own, &program.parameters, &value);
         let (before, rest) = program.features.split_at_mut(k);
         match &mut rest[0].op {
             Op::Extrude { sketch, extent, operation } => {
@@ -447,6 +451,17 @@ pub(super) fn planes_follow(program: &mut Program) {
                         moved = true;
                     }
                 }
+                if sketch.face.is_some() && outgrows(sketch, &program.parameters, &rims) {
+                    if let (program::Plane::World { world, offset: Size::Number(v) }, Some((lo, hi))) = (&sketch.plane, span(&sketch.loops)) {
+                        let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+                        if let Some(e) = ends.iter().rev().find(|e| e.at(world.axes().0, *v) && e.holds(&sketch.plane, mid)) {
+                            sketch.plane = program::Plane::World { world: *world, offset: Size::Expr(e.by.clone()) };
+                        }
+                    }
+                    if matches!(sketch.plane, program::Plane::World { offset: Size::Expr(_), .. }) {
+                        sketch.face = None;
+                    }
+                }
                 ends.extend(ends_of(sketch, extent, moved, &program.parameters, &value));
             }
             Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
@@ -459,8 +474,108 @@ pub(super) fn planes_follow(program: &mut Program) {
             }
             _ => {}
         }
+        rims.extend(drawn);
         walls.push(own);
     }
+}
+
+/// An edge of a face that a feature leaves, or a curve of a sketch: points along it in the world, and
+/// for a circle its centre, its radius and the size that gives it, if one does.
+struct Rim {
+    points: Vec<V3>,
+    round: Option<(V3, f64, String)>,
+}
+
+impl Rim {
+    /// Whether 10% more on this circle's diameter takes it onto `other`, which is outside it as built.
+    fn grows_onto(&self, other: &Rim) -> bool {
+        let Some((c, r, by)) = self.round.as_ref().filter(|r| !program::words(&r.2).is_empty()) else { return false };
+        // One size gives both, so they grow together.
+        if other.round.as_ref().is_some_and(|o| o.2 == *by) {
+            return false;
+        }
+        let away = other.points.windows(2).map(|w| {
+            let (u, q) = (geom::sub(w[1], w[0]), geom::sub(*c, w[0]));
+            let t = (geom::dot(q, u) / geom::dot(u, u).max(1e-18)).clamp(0.0, 1.0);
+            geom::norm(geom::sub(q, geom::scale(u, t)))
+        });
+        let away = away.fold(f64::INFINITY, f64::min);
+        // A curve is met at its chords: up to a thousandth of its radius inside it.
+        away >= r * (1.0 - 2e-3) && away < 1.1 * r
+    }
+}
+
+/// Points along `c`, a step of 5 degrees or less apart.
+fn along_curve(c: &Curve) -> Vec<[f64; 2]> {
+    let (center, radius, from, by) = match c {
+        Curve::Line([a, b]) => return vec![*a, *b],
+        Curve::Circle { center, radius } => (center, radius, 0.0, std::f64::consts::TAU),
+        Curve::Arc { center, radius, start, end, ccw } => {
+            let turn = |q: &[f64; 2]| (q[1] - center[1]).atan2(q[0] - center[0]);
+            let by = (turn(end) - turn(start)).rem_euclid(std::f64::consts::TAU);
+            (center, radius, turn(start), if *ccw { by } else { by - std::f64::consts::TAU })
+        }
+    };
+    let n = (by.abs().to_degrees() / 5.0).ceil().max(1.0) as usize;
+    (0..=n).map(|i| from + by * i as f64 / n as f64).map(|t| [center[0] + radius * t.cos(), center[1] + radius * t.sin()]).collect()
+}
+
+/// The curves of a sketch in the world, `out` along its normal.
+fn sketched(sketch: &program::Sketch, parameters: &[Parameter], out: f64) -> Vec<Rim> {
+    let plane = super::numbered(parameters, &sketch.plane);
+    let [Some(o), Some(x), Some(y)] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&plane, q)) else { return Vec::new() };
+    let up = geom::scale(geom::cross(geom::sub(x, o), geom::sub(y, o)), out);
+    let at = |q: [f64; 2]| world_of(&plane, q).map(|p| geom::add(p, up));
+    let by = |i: usize| sketch.dimensions.iter().find(|d| d.curve == i && d.kind == DimensionKind::Diameter).map_or(String::new(), |d| d.name.clone());
+    let curves = sketch.loops.iter().flatten().enumerate();
+    curves
+        .map(|(i, c)| Rim {
+            points: along_curve(c).into_iter().filter_map(at).collect(),
+            round: if let Curve::Circle { center, radius } = c { at(*center).map(|p| (p, *radius, by(i))) } else { None },
+        })
+        .collect()
+}
+
+/// The edges of the flat faces `f` leaves: an extrude's at both ends and round its flat sides, and
+/// the ends of its turned `walls`.
+fn rims_of(f: &Feature, walls: &[Wall], parameters: &[Parameter], value: &dyn Fn(&str) -> Option<f64>) -> Vec<Rim> {
+    if let Op::Extrude { sketch, extent, .. } = &f.op {
+        let Some((lo, hi)) = reach(extent, value) else { return Vec::new() };
+        if !lo.is_finite() || !hi.is_finite() {
+            return sketched(sketch, parameters, 0.0);
+        }
+        let (mut rims, far) = (sketched(sketch, parameters, lo), sketched(sketch, parameters, hi));
+        let sides: Vec<Rim> = rims
+            .iter()
+            .zip(&far)
+            .filter(|(a, b)| a.points.len() == 2 && b.points.len() == 2)
+            .map(|(a, b)| Rim { points: vec![a.points[0], a.points[1], b.points[1], b.points[0], a.points[0]], round: None })
+            .collect();
+        rims.extend(far.into_iter().chain(sides));
+        return rims;
+    }
+    let ends = walls.iter().filter_map(|w| Some((w, w.ends?)));
+    ends.flat_map(|(w, e)| {
+        e.map(|p| {
+            let c = geom::add(w.origin, geom::scale(w.dir, geom::dot(geom::sub(p, w.origin), w.dir)));
+            let u = geom::sub(p, c);
+            let v = geom::cross(w.dir, u);
+            let points = (0..=72).map(|i| (f64::from(i) * 5.0).to_radians()).map(|t| geom::add(c, geom::add(geom::scale(u, t.cos()), geom::scale(v, t.sin())))).collect();
+            Rim { points, round: Some((c, w.r, w.by.replace(" / 2", ""))) }
+        })
+    })
+    .collect()
+}
+
+/// Whether 10% more on a diameter, of a circle `sketch` draws or of one of the `rims` on its plane,
+/// takes the one across the other. SolidCraft puts the outline of the face in a sketch on it, and the
+/// outline then cuts what is drawn in pieces.
+fn outgrows(sketch: &program::Sketch, parameters: &[Parameter], rims: &[Rim]) -> bool {
+    let own = sketched(sketch, parameters, 0.0);
+    let plane = super::numbered(parameters, &sketch.plane);
+    let Some((n, v)) = placed(&plane) else { return false };
+    let on = rims.iter().filter(|r| r.points.iter().all(|p| (geom::dot(*p, n) - v).abs() <= 1e-4));
+    on.into_iter().any(|r| own.iter().any(|c| c.grows_onto(r) || r.grows_onto(c)))
 }
 
 /// Where an extrude starts or stops, by a size: a world plane and how far along it, and the box round
@@ -1054,5 +1169,35 @@ mod tests {
         let arc = |start: [f64; 2], end: [f64; 2], ccw: bool| span(&[vec![Curve::Arc { center: [0.0, 0.0], radius: 5.0, start, end, ccw }]]).unwrap();
         assert_eq!(arc([4.0, 3.0], [-4.0, 3.0], true), ([-4.0, 3.0], [4.0, 5.0]));
         assert_eq!(arc([4.0, 3.0], [-4.0, 3.0], false).0[1], -5.0);
+    }
+
+    #[test]
+    fn a_sketch_leaves_a_face_its_circle_would_outgrow() {
+        // A boss of radius `r` on a hexagon-like plate 36 across, and a block beside a hub on it.
+        let of = |rest: &str| {
+            let base = r#"{"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": "h", "direction": "positive"},
+                "sketch": {"plane": {"world": "XZ", "offset": 0}, "loops": [[{"line": [[-18, -18], [18, -18]]}, {"line": [[18, -18], [18, 18]]}, {"line": [[18, 18], [-18, 18]]}, {"line": [[-18, 18], [-18, -18]]}]]}}"#;
+            let mut p = Program::from_json(&format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "nut", "parameters": [{{"name": "h", "value": 12}}, {{"name": "d", "value": 33}}], "features": [{base}{rest}]}}"#)).unwrap();
+            planes_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { sketch, .. } = &p.features.last().unwrap().op else { panic!() };
+            (sketch.face.is_some(), matches!(&sketch.plane, program::Plane::World { offset: Size::Expr(e), .. } if e == "h"))
+        };
+        let boss = |r: f64| {
+            format!(
+                r#", {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"distance": 3, "direction": "positive"}},
+                "sketch": {{"plane": {{"world": "XZ", "offset": 12}}, "face": [17, 12, 17], "loops": [[{{"circle": {{"center": [0, 0], "radius": {r}}}}}]], "dimensions": [{{"name": "d", "type": "diameter", "curve": 0}}]}}}}"#
+            )
+        };
+        assert_eq!(of(&boss(16.5)), (false, true));
+        // 10% more stays on the plate.
+        assert_eq!(of(&boss(16.0)), (true, false));
+        // A vane that starts just outside the hub, which grows onto it, and one further out.
+        let vane = |x: f64| {
+            let b = block("Boss 2", "join", ("XZ", 12.0), ([x, -1.0], [15.0, 1.0]), r#"{"distance": 3, "direction": "positive"}"#);
+            boss(8.0) + &b.replace(r#""loops""#, r#""face": [17, 12, 17], "loops""#)
+        };
+        assert_eq!(of(&vane(8.1)), (false, true));
+        assert_eq!(of(&vane(9.5)), (true, false));
     }
 }
