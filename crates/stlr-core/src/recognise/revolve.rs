@@ -97,7 +97,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
     let mut out = Vec::new();
     // The axes a whole revolve turns about: a branch stands on one of them.
     let mut bases: Vec<(V3, V3)> = Vec::new();
-    for (o, d, area) in axes(part).into_iter().take(3) {
+    for (o, d, area) in axes(part).into_iter().take(MAX_AXES) {
         if area < 0.1 * total {
             continue;
         }
@@ -750,6 +750,10 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
     }
     out
 }
+
+/// The axes looked at for turned bodies, by the area about them: a body and three branches
+/// (decision 9-p17.4). Each must also turn a tenth of the part's surface.
+const MAX_AXES: usize = 4;
 
 /// The widest gap round the axis within one span of a path's faces, in radians: wider is
 /// between two spans (a lug or a slot each).
