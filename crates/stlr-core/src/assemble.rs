@@ -16,6 +16,7 @@ mod follow;
 pub mod search;
 pub(crate) mod setback;
 mod ties;
+mod open_ends;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -3219,13 +3220,17 @@ impl Reading {
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
     /// that follow other features' sizes, and the threads.
     fn finish(&self, t: &mut Tree) {
-        // Each branch from the base's axis, where the tree is no further off the STL for it.
-        let mut from_axis = t.program.clone();
-        if from_the_axis(&mut from_axis) {
-            let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
-            let (now, then) = (off(&t.program), off(&from_axis));
-            if then.0 <= now.0 && then.1 <= now.1 {
-                t.program = from_axis;
+        // Each branch from the base's axis, and each groove past its lug's end, where the tree is no
+        // further off the STL for it.
+        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
+        let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
+        for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends] {
+            let mut redrawn = t.program.clone();
+            if redraw(&mut redrawn) {
+                let (now, then) = (off(&t.program), off(&redrawn));
+                if then.0 <= now.0 && then.1 <= now.1 {
+                    t.program = redrawn;
+                }
             }
         }
         follow::cuts_follow(&mut t.program);

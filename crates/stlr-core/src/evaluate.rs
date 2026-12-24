@@ -1306,7 +1306,7 @@ fn paired(a: &[P2], b: Vec<P2>, step: usize) -> Vec<P2> {
     (0..n).map(|i| b[(i + best) % n]).collect()
 }
 
-fn to_loop(curves: &[Curve]) -> Loop {
+pub(crate) fn to_loop(curves: &[Curve]) -> Loop {
     Loop {
         segs: curves
             .iter()
