@@ -2705,12 +2705,13 @@ fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> b
     same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
 }
 
-/// Whether the fillet `b` runs into a round the other way, an S: that round is made first, in a
-/// feature of its own (decision 9-p21.12).
+/// Whether the fillet `b` runs into a round of its size the other way, an S: that round is made
+/// first, in a feature of its own (decision 9-p21.12). One of another size is in another anyway.
 fn s_curve(blends: &crate::blends::Blends, b: usize) -> bool {
     let b = &blends.blends[b];
-    let other = |x: &crate::blends::Blend| b.supports.contains(&x.face) && x.convex != b.convex && matches!(x.kind, BlendKind::Fillet { .. });
-    matches!(b.kind, BlendKind::Fillet { .. }) && blends.blends.iter().chain(&blends.deep).any(other)
+    let BlendKind::Fillet { r } = b.kind else { return false };
+    let other = |x: &crate::blends::Blend| b.supports.contains(&x.face) && x.convex != b.convex && matches!(x.kind, BlendKind::Fillet { r: q } if (q - r).abs() <= 0.02 * r);
+    blends.blends.iter().chain(&blends.deep).any(other)
 }
 
 /// The middle of a polyline, by length.
@@ -4205,6 +4206,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!((0..5).map(|b| s_curve(&blends, b)).collect::<Vec<_>>(), [false, true, true, false, false]);
+        // Into a hollow round of another size, which has its own fillet.
+        let mut other = blends.clone();
+        other.blends[2].kind = BlendKind::Fillet { r: 1.0 };
+        assert!(!s_curve(&other, 2));
     }
 
     /// A turned socket about Z: a tube (radii 10 and 12, height 10) on a flange (radius 14, height
