@@ -10,7 +10,7 @@
 //! alone still takes the proposals that bring it nearer ([`finish`]). Its tree is kept only where it is nearer than
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
-use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
+use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, least, starts, valid};
 use crate::recognise::{Candidate, Part};
 
 /// The trees kept from one step to the next.
@@ -151,11 +151,10 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
 
 /// The trees `chosen` grown by one proposal, those that explain the most of what it leaves first.
 fn grown_by_one(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Vec<Vec<usize>> {
-    let floor = 1e-4 * ctx.total;
     let cover = cover_of(ctx, all, chosen);
     let from = chosen.first().and_then(|&b| axis_of(&all[b]));
     let open: Vec<usize> = (0..all.len()).filter(|&i| addable(ctx, all, chosen, &cover, i, from)).collect();
-    let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(ctx, &cover, &all[i]))).filter(|(_, g)| *g > floor).collect();
+    let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(ctx, &cover, &all[i]))).filter(|&(i, g)| g > least(ctx, all, &all[i])).collect();
     options.sort_by(|a, b| b.1.total_cmp(&a.1));
     options.into_iter().take(BRANCH).map(|(i, _)| chosen.iter().copied().chain([i]).collect()).collect()
 }
