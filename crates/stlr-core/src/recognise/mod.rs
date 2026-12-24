@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+pub mod cove;
 pub mod extrude;
 pub mod flat;
 pub mod full_round;
@@ -426,6 +427,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    out.extend(cove::coves(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     let hollow = hollow::hollowed(part, &out);
