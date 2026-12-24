@@ -121,8 +121,19 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
             }
             let ok = model.loops.get(f).is_some_and(|ls| {
                 let edges: Vec<_> = ls.iter().flat_map(|l| l.edges.iter()).collect();
-                let touches_blend = edges.iter().any(|e| blend_of.get(e.other as usize).is_some_and(Option::is_some));
-                touches_blend
+                let is_blend = |o: u32| blend_of.get(o as usize).is_some_and(Option::is_some);
+                let touches_blend = edges.iter().any(|e| is_blend(e.other));
+                // Between three blends or more and one other face, it is the corner they leave,
+                // though a mesh of few facets bends where it meets that face (decision 9-p22.3).
+                let distinct = |blend: bool| {
+                    let mut o: Vec<u32> = edges.iter().map(|e| e.other).filter(|&o| is_blend(o) == blend).collect();
+                    o.sort_unstable();
+                    o.dedup();
+                    o.len()
+                };
+                let corner = distinct(true) >= 3 && distinct(false) <= 1;
+                corner
+                    || touches_blend
                     && edges.iter().all(|e| {
                         let o = e.other as usize;
                         blend_of.get(o).is_some_and(Option::is_some) || corner_patch.get(o).copied().unwrap_or(false) || e.kind == EdgeKind::Tangent
