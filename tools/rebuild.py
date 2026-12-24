@@ -165,7 +165,7 @@ def main():
             flex = result.get("flex_test") or {}
             flex_bad = [r["name"] for r in flex.get("results", []) if not r.get("ok")]
             print(
-                f"{name}: {result.get('verdict')}; {result.get('mode')}: "
+                f"{name}: {result.get('verdict')}; " + (f"design {result['design']}; " if result.get("design") else "") + f"{result.get('mode')}: "
                 + ", ".join(f"{v} {k}" for k, v in kinds.items())
                 + f"; volume {vol.get('difference_percent', float('nan')):+.4f}%; "
                 f"stl->rebuilt {dev.get('stl_to_rebuilt', {}).get('max_mm', float('nan')):.4f} mm, "
