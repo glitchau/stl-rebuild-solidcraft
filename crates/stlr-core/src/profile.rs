@@ -225,7 +225,8 @@ impl Loop {
         Loop { segs: self.segs.iter().rev().map(Seg::reversed).collect() }
     }
 
-    fn polygon(&self) -> Vec<P2> {
+    /// Points along the loop, for tests of where it lies (not geometry output).
+    pub fn polygon(&self) -> Vec<P2> {
         let mut out = Vec::new();
         for s in &self.segs {
             s.polyline(&mut out);
