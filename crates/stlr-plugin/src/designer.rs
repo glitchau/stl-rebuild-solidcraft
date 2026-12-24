@@ -76,9 +76,10 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
 
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
-/// the gaps can sit on.
-fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
+/// the gaps can sit on, and one that has the shape already is named with what undoes it: `undone`.
+fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, tolerance: f64) {
     let whole = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as u32).collect() };
+    let mut places: Vec<Vec<u32>> = Vec::new();
     let spots: Vec<missing::Spot> = gaps
         .iter_mut()
         .map(|g| {
@@ -86,7 +87,9 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
             // A place's faces: those it holds at least half of.
             let mut held: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
             let triangles = g.as_object_mut().and_then(|o| o.remove("triangles")).unwrap_or(Value::Null);
-            whole(&triangles).iter().filter_map(|&t| model.of.get(t as usize)).for_each(|&f| *held.entry(f).or_default() += 1);
+            let triangles = whole(&triangles);
+            triangles.iter().filter_map(|&t| model.of.get(t as usize)).for_each(|&f| *held.entry(f).or_default() += 1);
+            places.push(triangles);
             faces.extend(held.into_iter().filter(|(f, n)| model.faces.get(*f as usize).is_some_and(|x| 2 * n >= x.triangles.len())).map(|x| x.0));
             let corner = |v: &Value| serde_json::from_value::<V3>(v.clone()).ok();
             let of_faces = || geom::bounds(faces.iter().filter_map(|&f| model.faces.get(f as usize)).flat_map(|f| &f.triangles).filter_map(|&t| mesh.corners(t as usize)).flatten());
@@ -101,16 +104,42 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
             missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
+    // The features the solid has: one that SolidCraft refused undoes nothing.
+    let mut built = program.clone();
+    built.features.retain(|f| !spots.iter().any(|s| s.feature.as_deref() == Some(f.id.as_str())));
     for m in missing::describe(mesh, model, program, &spots) {
         let Some(&first) = m.spots.first() else { continue };
+        let undone = spots[first].off.and_then(|off| {
+            let mut triangles: Vec<u32> = m.spots.iter().flat_map(|&s| places[s].iter().copied()).collect();
+            let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
+            triangles.sort_by(|a, b| area(*b).total_cmp(&area(*a)));
+            // Just off the STL, where the model is wrong: in its material or out of it.
+            let by = OFF_BY * tolerance * if off == missing::Off::Missing { -1.0 } else { 1.0 };
+            let bit = |&t: &u32| {
+                let ((n, area), [a, b, c]) = mesh.normal_area(t as usize).zip(mesh.corners(t as usize))?;
+                let middle = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+                Some(missing::Bit { at: geom::add(middle, geom::scale(n, by)), area, face: model.of.get(t as usize).copied() })
+            };
+            let bits: Vec<missing::Bit> = triangles.iter().take(BITS).filter_map(bit).collect();
+            Some((off, missing::undone(&built, &bits, off, tolerance)?))
+        });
         for &s in &m.spots {
             gaps[s]["kind"] = json!(m.kind);
             gaps[s]["on"] = json!(m.on);
             gaps[s]["text"] = json!(m.text);
             gaps[s]["part_of"] = json!(first);
+            if let Some((off, u)) = &undone {
+                gaps[s]["text"] = json!(format!("{}; {}", m.text, u.text(*off)));
+                gaps[s]["undone"] = json!({"feature": u.had, "by": u.by});
+            }
         }
     }
 }
+
+/// How many tolerances off the STL's surface it is asked which feature undid a place.
+const OFF_BY: f64 = 4.0;
+/// The most triangles of a gap asked about, the largest first.
+const BITS: usize = 200;
 
 /// [`say`] for the gaps of a finished reply that nothing has described yet, whatever found them: a
 /// solid of the routes has no tree of features for a gap to sit on.
@@ -123,7 +152,7 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
     };
     if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
         let model = stlr_core::faces::faces_within(&mesh, crate::blend_build::FACE_WORK);
-        say(gaps, &mesh, &model, &Program::new(""));
+        say(gaps, &mesh, &model, &Program::new(""), 0.0);
     }
     gaps.iter_mut().for_each(unsaid);
     reply
@@ -522,7 +551,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
         }
         host::progress(1.0, "Done");
-        say(&mut gaps, &mesh, model, &log);
+        say(&mut gaps, &mesh, model, &log, tolerance);
         notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
         let mut reply = json!({
             "body": Value::Null, "reference": reference, "mode": "designer", "bodies": bodies, "features": made, "parameters": [],
@@ -598,7 +627,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             gaps.push(gap);
         }
     }
-    say(&mut gaps, &mesh, model, &log);
+    say(&mut gaps, &mesh, model, &log, tolerance);
     if is_given {
         explained = (1.0 - gaps.iter().filter_map(|g| g["area_mm2"].as_f64()).sum::<f64>() / all_area).max(0.0);
     }
