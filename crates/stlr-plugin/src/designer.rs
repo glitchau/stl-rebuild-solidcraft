@@ -83,6 +83,7 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
         .iter_mut()
         .map(|g| {
             let mut faces = whole(&g["faces"]);
+            let all = whole(&g.as_object_mut().and_then(|o| o.remove("whole")).unwrap_or(Value::Null));
             // A place's faces: those it holds at least half of.
             let mut held: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
             let triangles = g.as_object_mut().and_then(|o| o.remove("triangles")).unwrap_or(Value::Null);
@@ -98,7 +99,7 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
                 Some(_) => Some(missing::Off::Mixed),
                 None => None,
             };
-            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces, whole: all }
         })
         .collect();
     for m in missing::describe(mesh, model, program, &spots) {
@@ -563,12 +564,19 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
             gap["at"] = on_surface(&mesh, model, &g.faces);
+            // The region it is what's left of, for its name.
+            if let Some(from) = tree.gaps.iter().find(|t| g.faces.iter().any(|f| t.faces.contains(f))).filter(|t| t.faces.len() > g.faces.len()) {
+                gap["whole"] = json!(from.faces);
+            }
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {
             let left: Vec<u32> = faces.iter().copied().filter(lacks).collect();
             if !left.is_empty() || (!is_given && faces.is_empty()) {
                 refuse(&mut gaps, &mut log, id, &left, why);
+                if let Some(gap) = gaps.last_mut().filter(|_| left.len() < faces.len()) {
+                    gap["whole"] = json!(faces);
+                }
             }
         }
         check
