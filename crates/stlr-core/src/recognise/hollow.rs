@@ -22,6 +22,8 @@ const EPS: f64 = 1e-3;
 struct Split {
     solid: Vec<Seg>,
     cavity: Vec<Seg>,
+    /// The thinnest and the thickest wall, from the middle of each of the cavity's lines out.
+    wall: [f64; 2],
 }
 
 /// The profile `lp`'s chain on the axis's side and its outer one, each closed to the axis: the
@@ -52,6 +54,11 @@ fn split(lp: &Loop) -> Option<Split> {
         }
     };
     let (inner, outer) = if first { (one, two) } else { (two, one) };
+    let wall = inner.iter().fold([f64::INFINITY, 0.0], |[l, h]: [f64; 2], s| {
+        let m = [0.5 * (s.start()[0] + s.end()[0]), 0.5 * (s.start()[1] + s.end()[1])];
+        let d = outer.iter().map(|o| seg_distance(o, m)).fold(f64::INFINITY, f64::min);
+        [l.min(d), h.max(d)]
+    });
     let closed = |mut c: Vec<Seg>| -> Option<Vec<Seg>> {
         let (s, e) = (c.first()?.start(), c.last()?.end());
         for (a, b) in [(e, [0.0, e[1]]), ([0.0, e[1]], [0.0, s[1]]), ([0.0, s[1]], s)] {
@@ -61,7 +68,7 @@ fn split(lp: &Loop) -> Option<Split> {
         }
         Some(c)
     };
-    Some(Split { solid: closed(outer)?, cavity: closed(inner)? })
+    Some(Split { solid: closed(outer)?, cavity: closed(inner)?, wall })
 }
 
 /// Between the sketch plane of revolve `r` and (radius, height) about its axis.
@@ -161,6 +168,10 @@ pub fn hollowed(part: &Part, all: &[Candidate]) -> Vec<Candidate> {
         }
         let Some(lp) = r.loops.iter().max_by(|a, b| a.area().total_cmp(&b.area())) else { continue };
         let Some(split) = split(&super::revolve::mapped(lp, &|q| to_rh(r, q))) else { continue };
+        // A shell makes a wall as thick everywhere, in one feature.
+        if split.wall[1] - split.wall[0] <= 2.0 * tol {
+            continue;
+        }
         let rh = |p: V3| {
             let w = geom::sub(p, r.origin);
             let h = geom::dot(w, r.dir);
@@ -211,6 +222,7 @@ mod tests {
             let s = split(&lp).expect("a tube");
             assert!((area(&s.solid) - 3000.0).abs() < 1e-6 && s.solid.len() == 4, "{:?}", s.solid);
             assert!((area(&s.cavity) - (24.0 * 10.0 + 28.0 * 90.0)).abs() < 1e-6 && s.cavity.len() == 5, "{:?}", s.cavity);
+            assert!((s.wall[0] - 2.0).abs() < 1e-6 && s.wall[1] > 5.0, "{:?}", s.wall);
         }
     }
 
