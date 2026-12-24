@@ -25,17 +25,17 @@ make that tree read well.
    - Add the one feature that belongs there, to the Program (then do step 7) or with SolidCraft's own
      commands. Don't mix the two: building again loses what was added by hand. If you can't say what
      kind of feature it is, leave the gap.
-   - Run inspect.compare with the rebuilt body as a, the STL's mesh body (reference in the reply) as
-     b, and my tolerance. The gap's place must be gone from regions, and no new one there. If not,
-     undo it. Go by this and not by the gaps of a build, which can still list a gap you filled.
+   - Check that the gap is gone and that there is no new one. If not, undo it. After a build, read
+     its gaps. After adding a feature by hand, run inspect.compare with the rebuilt body as a, the
+     STL's mesh body (reference in the reply) as b, and my tolerance, and read regions.
    - A note on the annotation plane "Missing features" marks each gap. Delete the note of a gap you
-     filled if it is still there.
+     filled by hand.
 6. Improve the tree by editing the Program: give the features and parameters names that say what
    they are, merge or split features, reorder them, turn equal features into a pattern. Never add a
    feature just to close a gap, and never use legacy_routes. If you finished the design by hand,
    rename things in SolidCraft instead and skip step 7.
-7. Undo the last run, then run stl-rebuild.build with the edited Program (as text, without its
-   leftovers), the same file, units and tolerance. Keep whichever tree checks better.
+7. Undo the last run, then run stl-rebuild.build with the edited Program (as text), the same
+   file, units and tolerance. Keep whichever tree checks better.
 8. Tell me the tree in a sentence or two, the verdict, the gaps (where, how big, what kind of
    surface), the volume difference, the largest deviation and the flex test, as the reply gives
    them. A part outside tolerance is reported as outside tolerance.

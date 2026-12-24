@@ -3261,6 +3261,11 @@ impl Reading {
         (self.off(&next, &[]) < self.off(tree, refused) - FITS).then_some((next, searched.map_or(0, |s| s.1)))
     }
 
+    /// `faces` as gaps: in connected regions, the largest first.
+    pub fn gaps(&self, faces: &[u32]) -> Vec<Gap> {
+        regions(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), faces)
+    }
+
     /// How far `tree`, less its features `refused`, is off the STL, by the tester: the larger of
     /// the surface's share and the volume's.
     pub fn off(&self, tree: &Tree, refused: &[String]) -> f64 {
