@@ -22,8 +22,6 @@ pub enum Off {
 #[derive(Debug, Clone, Default)]
 pub struct Spot {
     pub faces: Vec<u32>,
-    /// All the faces of the region or feature it is what's left of; empty where it is all of it.
-    pub whole: Vec<u32>,
     /// Which way it is off, where the model was measured there.
     pub off: Option<Off>,
     /// The feature that was meant to make it and couldn't be built, or that made it wrong.
@@ -86,18 +84,9 @@ pub fn describe(mesh: &Mesh, model: &FaceModel, program: &Program, spots: &[Spot
             let mut faces: Vec<u32> = of.iter().flat_map(|&s| spots[s].faces.iter().copied()).filter(|&f| (f as usize) < model.faces.len()).collect();
             faces.sort_unstable();
             faces.dedup();
-            let mut shape = shape(mesh, model, &faces);
-            let mut part = false;
-            if shape.is_none() && of.iter().any(|&s| !spots[s].whole.is_empty()) {
-                // What is left of a feature is often no shape by itself: then the feature is told.
-                let mut whole: Vec<u32> = of.iter().flat_map(|&s| spots[s].whole.iter().copied()).filter(|&f| (f as usize) < model.faces.len()).chain(faces.iter().copied()).collect();
-                whole.sort_unstable();
-                whole.dedup();
-                shape = self::shape(mesh, model, &whole);
-                part = shape.is_some();
-            }
+            let shape = shape(mesh, model, &faces);
             let on = sits_on(model, program, &faces);
-            let text = words(model, spots, &of, &faces, shape.as_ref(), part, on.as_deref());
+            let text = words(model, spots, &of, &faces, shape.as_ref(), on.as_deref());
             (of.iter().map(|&s| spots[s].area).sum(), Missing { kind: if sheets(spots, &of) { "sheet" } else { shape.map_or("unknown", |s| s.kind) }, spots: of, faces, on, text })
         })
         .collect();
@@ -118,35 +107,21 @@ fn groups(model: &FaceModel, spots: &[Spot]) -> Vec<Vec<usize>> {
         one_axis(x, y) && apart <= 0.5 * size(a).min(size(b))
     };
     let mut group: Vec<usize> = (0..spots.len()).collect();
-    let join = |group: &mut Vec<usize>, i: usize, j: usize| {
-        let (from, to) = (group[i], group[j]);
-        group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
-    };
-    let opposed = |a: &Spot, b: &Spot| matches!((a.off, b.off), (Some(x), Some(y)) if x != y);
     for i in 0..spots.len() {
         for j in 0..i {
             let (a, b) = (&spots[i], &spots[j]);
+            let opposed = matches!((a.off, b.off), (Some(x), Some(y)) if x != y);
             let one = match (&a.feature, &b.feature) {
                 (Some(x), Some(y)) => x == y,
                 (None, None) => meet(a, b) || follow(a, b),
-                _ => false,
+                // A refused feature takes in the scraps beside it, not a region much larger than it.
+                (Some(_), None) => b.area <= SCRAPS * a.area && meet(a, b),
+                (None, Some(_)) => a.area <= SCRAPS * b.area && meet(a, b),
             };
-            if one && !opposed(a, b) {
-                join(&mut group, i, j);
+            if one && !opposed && group[i] != group[j] {
+                let (from, to) = (group[i], group[j]);
+                group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
             }
-        }
-    }
-    // A refused feature takes in the scraps beside it, not a region much larger than it. That goes
-    // for all that is one with the scrap: a scrap never ties the feature to what lies behind it.
-    let together = group.clone();
-    let area = |g: usize| (0..spots.len()).filter(|&k| together[k] == g).map(|k| spots[k].area).sum::<f64>();
-    for i in (0..spots.len()).filter(|&i| spots[i].feature.is_none()) {
-        let beside = |j: &usize| spots[*j].feature.is_some() && area(together[i]) <= SCRAPS * area(together[*j]) && meet(&spots[i], &spots[*j]) && !opposed(&spots[i], &spots[*j]);
-        // Joined to one feature only, so that two refused ones stay two.
-        if group[i] == together[i]
-            && let Some(j) = (0..spots.len()).find(beside)
-        {
-            join(&mut group, i, j);
         }
     }
     let mut out: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
@@ -476,11 +451,10 @@ fn side_name(d: V3) -> Option<&'static str> {
     (0..3).find(|&i| d[i].abs() >= ALONG).map(|i| NAMES[i][usize::from(d[i] < 0.0)])
 }
 
-fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: Option<&Shape>, part: bool, on: Option<&str>) -> String {
+fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: Option<&Shape>, on: Option<&str>) -> String {
     let (lo, hi) = of.iter().fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), &s| ([0, 1, 2].map(|i| lo[i].min(spots[s].lo[i])), [0, 1, 2].map(|i| hi[i].max(spots[s].hi[i]))));
     let what = match shape {
         _ if sheets(spots, of) => format!("a face of no thickness within {} mm, which the STL lacks", [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
-        Some(s) if part => format!("part of {}: {} face(s) of the STL within {} mm", s.size, faces.len(), [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
         Some(s) => s.size.clone(),
         None => {
             let mut kinds: Vec<&str> = faces.iter().map(|&f| model.faces[f as usize].kind()).collect();
@@ -638,31 +612,6 @@ mod tests {
         let found = describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Hole 1".to_string()), ..floor }, rest]);
         assert_eq!(found.len(), 2);
         assert!(!found[0].text.contains("Hole 1") && found[1].text.starts_with("Hole 1, "), "{found:?}");
-    }
-
-    #[test]
-    fn a_scrap_does_not_tie_a_refused_feature_to_the_region_behind_it() {
-        // The pocket's floor was refused; one of its walls is a scrap that also meets the plate.
-        let (mesh, model) = load("block-pocket");
-        let floor = |s: &Side| (s.middle[2] - 12.0).abs() < 0.1;
-        let wall = |s: &Side| (s.middle[0] - 45.0).abs() < 0.1;
-        let of = |keep: &dyn Fn(&Side) -> bool| spot(&mesh, &model, pick(&mesh, &model, keep));
-        let spots = [of(&|s| !floor(s) && !wall(s)), Spot { feature: Some("Pocket 1".to_string()), ..of(&floor) }, of(&wall)];
-        let found = describe(&mesh, &model, &Program::new("part"), &spots);
-        assert_eq!(found.iter().map(|m| m.spots.clone()).collect::<Vec<_>>(), [vec![0, 2], vec![1]]);
-        assert!(!found[0].text.contains("Pocket 1") && found[1].text.starts_with("Pocket 1, "), "{found:?}");
-    }
-
-    #[test]
-    fn what_is_left_of_a_feature_keeps_its_name() {
-        // One wall of a pocket is missing, and the other faces fit: the place is the wall's.
-        let (mesh, model) = load("block-pocket");
-        let whole = pick(&mesh, &model, |s| (s.middle[2] - 12.0).abs() < 0.1 || (s.middle[2] - 16.0).abs() < 0.1);
-        let wall = spot(&mesh, &model, pick(&mesh, &model, |s| (s.middle[0] - 45.0).abs() < 0.1));
-        let left = [Spot { whole, feature: Some("Pocket 1".to_string()), ..wall }];
-        let found = describe(&mesh, &model, &based(&model, &left), &left);
-        assert_eq!((found[0].kind, found[0].faces.len()), ("pocket", 1));
-        assert_eq!(found[0].text, "Pocket 1, part of a pocket, 30 x 20 mm and 8 mm deep: 1 face(s) of the STL within 0 x 20 x 8 mm, in the top of Base, around (45, 20, 16)");
     }
 
     #[test]

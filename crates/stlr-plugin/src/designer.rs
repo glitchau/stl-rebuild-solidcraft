@@ -74,6 +74,29 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
     }).collect())
 }
 
+/// Takes out of a rebuild's `gaps` and `leftovers` the gaps where nothing is off, by the check's
+/// `still`, and says which faces they had. The others stay as they were, with all their faces, and
+/// so does one without faces, such as a knurl.
+fn drop_filled(gaps: &mut Vec<Value>, leftovers: &mut Vec<stlr_core::program::Leftover>, still: &Value) -> std::collections::BTreeSet<u32> {
+    let faces = |g: &Value| -> Vec<u32> { serde_json::from_value(g["faces"].clone()).unwrap_or_default() };
+    let mut fits = std::collections::BTreeSet::new();
+    let mut k = 0;
+    gaps.retain(|g| {
+        let of = faces(g);
+        let stays = of.is_empty() || still[k] == true;
+        k += 1;
+        if !stays {
+            fits.extend(of);
+        }
+        stays
+    });
+    for (k, gap) in gaps.iter_mut().enumerate() {
+        gap["region"] = json!(k);
+    }
+    leftovers.retain(|l| l.faces.is_empty() || !l.faces.iter().all(|f| fits.contains(f)));
+    fits
+}
+
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
 /// the gaps can sit on.
@@ -83,7 +106,6 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
         .iter_mut()
         .map(|g| {
             let mut faces = whole(&g["faces"]);
-            let all = whole(&g.as_object_mut().and_then(|o| o.remove("whole")).unwrap_or(Value::Null));
             // A place's faces: those it holds at least half of.
             let mut held: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
             let triangles = g.as_object_mut().and_then(|o| o.remove("triangles")).unwrap_or(Value::Null);
@@ -99,7 +121,7 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
                 Some(_) => Some(missing::Off::Mixed),
                 None => None,
             };
-            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces, whole: all }
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
     for m in missing::describe(mesh, model, program, &spots) {
@@ -538,10 +560,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
 
     host::progress(0.85, "Checking the rebuild against the STL");
-    // Only what the design still lacks is a gap, whoever built it (decisions 160-p4b.1 and
-    // 160-p4h.2): the reading's own gaps are looked at again, and so are the features SolidCraft
-    // refused.
-    let mut check = {
+    let mut check = if is_given {
+        // Only what this design still lacks is a gap, whoever built it (decision 160-p4b.1): the
+        // reading's own gaps are looked at again, and so are the features SolidCraft refused.
         let refused = |f: &u32| not_made.iter().any(|n| n.1.contains(f));
         let own: Vec<u32> = tree.gaps.iter().flat_map(|g| g.faces.iter().copied()).filter(|f| !refused(f)).collect();
         let mut faces: Vec<u32> = own.iter().chain(not_made.iter().flat_map(|n| &n.1)).copied().filter(|f| (*f as usize) < model.faces.len()).collect();
@@ -552,32 +573,32 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         let lacks = |f: &u32| faces.binary_search(f).is_ok_and(|i| check["still"][i] == true);
         gaps.clear();
         log.leftovers.clear();
-        let (own, fits): (Vec<u32>, Vec<u32>) = own.into_iter().partition(lacks);
-        if !is_given && !fits.is_empty() {
-            let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
-            notes.push(format!("no feature explains {} face(s) of the STL, {} mm\u{b2} in all, but the model fits the STL there, so they are no gap", fits.len(), r2(area)));
-        }
-        let own = read.reading.gaps(&own);
-        // One with no faces (a knurl) stays, in a given design while something is off in its place.
+        let own = read.reading.gaps(&own.into_iter().filter(lacks).collect::<Vec<_>>());
+        // One with no faces (a knurl) stays while something is off in its place.
         let off_at = |g: &Gap| check["places"].as_array().into_iter().flatten().any(|p| (0..3).all(|i| p["bbox"]["min"][i].as_f64() <= Some(g.max[i]) && p["bbox"]["max"][i].as_f64() >= Some(g.min[i])));
-        for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && (!is_given || off_at(g)))) {
+        for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
             gap["at"] = on_surface(&mesh, model, &g.faces);
-            // The region it is what's left of, for its name.
-            if let Some(from) = tree.gaps.iter().find(|t| g.faces.iter().any(|f| t.faces.contains(f))).filter(|t| t.faces.len() > g.faces.len()) {
-                gap["whole"] = json!(from.faces);
-            }
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {
-            let left: Vec<u32> = faces.iter().copied().filter(lacks).collect();
-            if !left.is_empty() || (!is_given && faces.is_empty()) {
-                refuse(&mut gaps, &mut log, id, &left, why);
-                if let Some(gap) = gaps.last_mut().filter(|_| left.len() < faces.len()) {
-                    gap["whole"] = json!(faces);
-                }
+            let faces: Vec<u32> = faces.iter().copied().filter(lacks).collect();
+            if !faces.is_empty() {
+                refuse(&mut gaps, &mut log, id, &faces, why);
             }
+        }
+        check
+    } else {
+        // A gap where nothing is off goes, and the others stay as they were read, with all their
+        // faces: what is left of a region has no name of its own (decision 160-p4h.2).
+        let triangles = |g: &Value| -> Vec<u32> { g["faces"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)).flat_map(|f| f.triangles.iter().copied()).collect() };
+        let regions: Vec<Vec<u32>> = gaps.iter().map(triangles).collect();
+        let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        let fits = drop_filled(&mut gaps, &mut log.leftovers, &check["still"]);
+        if !fits.is_empty() {
+            let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+            notes.push(format!("no feature explains {} face(s) of the STL, {} mm\u{b2} in all, but the model fits the STL there, so they are no gap", fits.len(), r2(area)));
         }
         check
     };
@@ -1015,6 +1036,25 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_stays_whole_while_anything_in_it_is_off() {
+        let gap = |k: u32, faces: &[u32], feature: Option<&str>| {
+            let mut gap = json!({"region": k, "area_mm2": 5.0, "faces": faces});
+            if let Some(id) = feature {
+                gap["feature"] = json!(id);
+            }
+            gap
+        };
+        let left = |k: u32, faces: &[u32]| stlr_core::program::Leftover { region: k, kind: "plane".to_string(), area_mm2: 5.0, faces: faces.to_vec(), centre: None };
+        let mut gaps = vec![gap(0, &[1, 2, 3], None), gap(1, &[4], None), gap(2, &[], None), gap(3, &[5, 6], Some("Fillet 1")), gap(4, &[7], Some("Chamfer 1"))];
+        let mut leftovers = vec![left(0, &[1, 2, 3]), left(1, &[4]), left(2, &[]), left(3, &[5, 6]), left(4, &[7])];
+        // Something is off in the first and the fillet; the check has nothing to say of a knurl.
+        let fits = drop_filled(&mut gaps, &mut leftovers, &json!([true, false, false, true, false]));
+        assert_eq!(gaps, [gap(0, &[1, 2, 3], None), gap(1, &[], None), gap(2, &[5, 6], Some("Fillet 1"))]);
+        assert_eq!(leftovers.iter().map(|l| l.region).collect::<Vec<_>>(), [0, 2, 3]);
+        assert_eq!(fits.into_iter().collect::<Vec<_>>(), [4, 7]);
+    }
 
     #[test]
     fn a_gap_nothing_described_says_what_the_check_found() {

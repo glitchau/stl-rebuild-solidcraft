@@ -213,7 +213,7 @@ fn places_off(reply: &Value, params: &Value, source: &Source) -> Result<(Vec<Val
     let (Some(body), Some(tolerance)) = (reply["body"].as_str(), reply["check"]["tolerance_mm"].as_f64()) else {
         return Err("there is no solid to compare".to_string());
     };
-    let check = check_places(&mesh, body, tolerance, &[]).map_err(said)?;
+    let check = check_faces(&mesh, body, tolerance, &[]).map_err(said)?;
     let places = check["places"].as_array().cloned().unwrap_or_default();
     let gaps = crate::designer::place_gaps(&places, 0).map_err(said)?;
     Ok((gaps.into_iter().map(|g| g.0).collect(), check["small_places"].as_u64().unwrap_or(0)))
@@ -1567,27 +1567,28 @@ pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginErr
     check_with(mesh, body, tolerance, true, Listed::Nothing)
 }
 
-/// [`check`], whose reply also has `places`, everywhere the two solids part beyond tolerance
-/// apart from the STL's triangles in `listed`: a gap has those already (decision 160-p1.2).
-pub fn check_places(mesh: &Mesh, body: &str, tolerance: f64, listed: &[bool]) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Listed::Triangles(listed))
+/// [`check`], whose reply also has `places`, everywhere the two solids part beyond tolerance, for a
+/// design that may have what the gaps lacked. `faces` are those of the STL with a gap so far, each
+/// by its triangles. The check's `still` says which of them the model really lacks, by more than
+/// half their area: a gap has those already (decision 160-p1.2). What is off in the others is a
+/// place like any.
+pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Listed::Faces(faces, 0.5))
 }
 
-/// As [`check_places`], for a design that may have what the gaps lacked: the faces of the STL with
-/// a gap so far, each by its triangles. The check's `still` says which of them the model really
-/// lacks, by more than half their area; what is off in the others is a place like any.
-pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Listed::Faces(faces))
+/// As [`check_faces`], for whole gaps, each by the triangles of all its faces: `still` says which
+/// have anything off, and what is off in those is in no place.
+pub fn check_gaps(mesh: &Mesh, body: &str, tolerance: f64, gaps: &[&[u32]]) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Listed::Faces(gaps, 0.0))
 }
 
 /// What a check knows of the gaps there are already.
 enum Listed<'a> {
     /// No places are asked for.
     Nothing,
-    /// Which of the STL's triangles have one.
-    Triangles(&'a [bool]),
-    /// The faces that had one, to be looked at again.
-    Faces(&'a [&'a [u32]]),
+    /// The faces that had one, to be looked at again, and the share of its area above which one is
+    /// still off.
+    Faces(&'a [&'a [u32]], f64),
 }
 
 /// [`check`] for a trial that only compares means and volumes (`multi::better`, the lugs'
@@ -1736,9 +1737,9 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
     let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let (mut small, mut within) = (0, tolerance);
-    let mut still = vec![false; if let Listed::Faces(faces) = &listed { faces.len() } else { 0 }];
+    let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
     let places = match listed {
-        Listed::Triangles(_) | Listed::Faces(_) if !ok => {
+        Listed::Faces(..) if !ok => {
             let limit = tolerance + sag;
             // Which side of the model a point of the STL lies on: outside it, the model lacks material.
             let beyond = |p: V3| {
@@ -1758,8 +1759,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             };
             let listed = match listed {
                 Listed::Nothing => Vec::new(),
-                Listed::Triangles(listed) => listed.to_vec(),
-                Listed::Faces(faces) => {
+                Listed::Faces(faces, share) => {
                     let mut doubts = Doubts::default();
                     let mut found: Vec<(usize, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
@@ -1775,7 +1775,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                     found.iter().zip(&real).filter(|(_, real)| **real).for_each(|((f, a), _)| lacking[*f] += a);
                     let mut listed = vec![false; stl_tris.len()];
                     for ((ts, lacks), still) in faces.iter().zip(&lacking).zip(&mut still) {
-                        *still = *lacks > 0.5 * ts.iter().map(|t| area(*t)).sum::<f64>();
+                        *still = *lacks > share * ts.iter().map(|t| area(*t)).sum::<f64>();
                         ts.iter().filter(|t| *still && (**t as usize) < stl_tris.len()).for_each(|t| listed[*t as usize] = true);
                     }
                     listed
