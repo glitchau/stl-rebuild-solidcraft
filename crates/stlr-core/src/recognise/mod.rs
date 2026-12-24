@@ -19,6 +19,7 @@ pub mod shell;
 pub mod sweep;
 pub mod trace;
 pub mod turn_steps;
+pub mod undercut;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;
@@ -430,5 +431,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(fits);
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
+    let slots = undercut::undercuts(part, &mut out);
+    out.extend(slots);
     out
 }
