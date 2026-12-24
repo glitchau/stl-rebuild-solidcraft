@@ -12,6 +12,7 @@ pub mod flat;
 pub mod full_round;
 pub mod hole;
 pub mod loft;
+pub mod notch;
 pub mod rail;
 pub mod region;
 pub mod revolve;
@@ -416,6 +417,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(flat::flats(part));
     let troughs = trough::troughs(part, &out);
     out.extend(troughs);
+    out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
     out.extend(rounds);
     let rails = rail::rails(part);
