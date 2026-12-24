@@ -477,37 +477,50 @@ impl Tester {
 
     /// How far from `edge` (a sharp edge of the body so far) a round of radius `r` reaches: its
     /// faces meet the round r / tan(a / 2) from the edge, where a is the corner's angle, in the
-    /// material or out of it, read on a small circle round the edge's middle. Ten percent is added,
-    /// and the reach is at least r (a corner the reading can't place: 4r; no corner there: 0).
+    /// material or out of it, read on a small circle round the edge's middle, small enough that one
+    /// half its size reads the same angle: a wide circle runs out of a thin wall (decision
+    /// 9-p22.4). Ten percent is added, and the reach is at least r (a corner the reading can't
+    /// place: 4r; no corner there: 0).
     fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
         let k = edge.len() / 2;
         let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
         let Some(t) = geom::unit(geom::sub(*b, *a)) else { return 4.0 * r };
         let m = geom::scale(geom::add(*a, *b), 0.5);
         let (u, v) = geom::frame(t);
-        let rho = (0.5 * r).max(4.0 * self.band);
-        let (mut inside, mut known) = (0, 0);
-        for i in 0..72 {
-            let th = (i as f64 * 5.0).to_radians();
-            let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
-            match self.at_with(q, self.steps.len(), true) {
-                Tri::In => {
-                    inside += 1;
-                    known += 1;
+        let read = |rho: f64| -> Option<f64> {
+            let (mut inside, mut known) = (0, 0);
+            for i in 0..72 {
+                let th = (i as f64 * 5.0).to_radians();
+                let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
+                match self.at_with(q, self.steps.len(), true) {
+                    Tri::In => {
+                        inside += 1;
+                        known += 1;
+                    }
+                    Tri::Out => known += 1,
+                    Tri::Unknown => {}
                 }
-                Tri::Out => known += 1,
-                Tri::Unknown => {}
             }
+            (known >= 36).then_some(360.0 * inside as f64 / known as f64)
+        };
+        let least = 4.0 * self.band;
+        let mut rho = (0.5 * r).max(least);
+        let mut found = read(rho);
+        while 0.5 * rho >= least {
+            rho *= 0.5;
+            let Some(next) = read(rho) else { break };
+            let settled = found.is_some_and(|f| (f - next).abs() <= 15.0);
+            if settled {
+                break;
+            }
+            found = Some(next);
         }
-        if known < 36 {
-            return 4.0 * r;
-        }
+        let Some(phi) = found else { return 4.0 * r };
         // No corner there at all, only air or only material: there is nothing to round (decision
         // 9-p18.2).
-        if inside == 0 || inside == known {
+        if phi <= 0.0 || phi >= 360.0 {
             return 0.0;
         }
-        let phi = 360.0 * inside as f64 / known as f64;
         let alpha = phi.min(360.0 - phi).clamp(20.0, 180.0);
         (1.1 * r / (0.5 * alpha).to_radians().tan()).max(r)
     }
@@ -1489,6 +1502,15 @@ mod tests {
         assert_eq!(at(&rounded(corner, 4.0), [-10.0, 0.0, 2.0]), Tri::In, "past it");
         // It used to reach 6.2 times its radius from the line, over the whole plate.
         assert_eq!(at(&rounded(air, 15.0), [0.0, 0.0, 2.0]), Tri::In, "no corner to round");
+        // A round of 8 inside the corner of an L of walls 1 thick: a circle of half its radius
+        // leaves the walls, and read a corner sharper than the walls' right angle.
+        let mut l = p.clone();
+        let c = [[-19.0, -9.0], [30.0, -9.0], [30.0, 20.0], [-19.0, 20.0]];
+        let inside = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 0.0.into() }, vec![(0..4).map(|k| Curve::Line([c[k], c[(k + 1) % 4]])).collect()]);
+        l.features.push(feat("Inside", Op::Extrude { sketch: inside, extent: Extent { distance: Some(5.0.into()), ..Default::default() }, operation: Operation::Cut }));
+        l.features.push(feat("Round", Op::Fillet(crate::program::Fillet::new(vec![EdgeRef::SharpEdge([[-19.0, -9.0, 0.0], [-19.0, -9.0, 5.0]])], 8.0.into()))));
+        assert_eq!(at(&l, [-9.0, -9.5, 2.0]), Tri::In, "past the round");
+        assert_eq!(at(&l, [-15.0, -9.5, 2.0]), Tri::Unknown, "in its reach");
         // A tree whose round hides most of the part is not ranked by the few points left.
         let point = |x: f64, y: f64| crate::sample::Point { p: [x, y, 2.0], inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
         let pts: Vec<_> = (0..20).flat_map(|i| (0..10).map(move |j| point(f64::from(i) * 1.7 - 16.0, f64::from(j) * 1.9 - 9.0))).collect();
