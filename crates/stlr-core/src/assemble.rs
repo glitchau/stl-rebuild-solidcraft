@@ -1963,7 +1963,13 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let built_on = |m: &[usize]| {
         let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
         let touches = |i: usize| all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| beside.contains(&f) && !of_base(f));
-        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| (added(i) || leans) && touches(i))
+        // The floor of a channel down a tapered base's side can be the longer of the faces beside
+        // the chamfer: the side itself is there on either hand of it.
+        let floor = |b: usize, s: u32| {
+            let sides = part.model.loops.get(blends[b].face as usize).into_iter().flatten().flat_map(|l| &l.edges).filter(|e| of_base(e.other) && !blends[b].supports.contains(&e.other)).count();
+            leans && sides >= 2 && order.iter().skip(1).any(|&i| !added(i) && all[i].faces.contains(&s))
+        };
+        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s) || floor(b, s))) && order.iter().skip(1).any(|&i| (added(i) || leans) && touches(i))
     };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
