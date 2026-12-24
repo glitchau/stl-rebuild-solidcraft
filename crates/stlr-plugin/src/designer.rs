@@ -14,6 +14,7 @@ use stlr_core::faces::FaceModel;
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::missing;
+use stlr_core::profile::Seg;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
@@ -226,11 +227,7 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
             "profile_area_mm2": r2(p.outer.area()),
             "taper_deg": (p.taper != 0.0).then(|| r2(p.taper)),
         }),
-        Shape::Revolve(rv) => json!({
-            "axis_origin": round3(rv.origin),
-            "axis_direction": round3(rv.dir),
-            "profile_curves": rv.loops.iter().map(|l| l.segs.len()).sum::<usize>(),
-        }),
+        Shape::Revolve(rv) => turned_json(rv),
         Shape::Loft(lf) => json!({
             "direction": round3(lf.frame.normal),
             "section_levels_mm": lf.levels.map(r2),
@@ -253,6 +250,53 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
         }),
     };
     json!({"id": i, "kind": c.kind.name(), "feature": c.kind.feature_kind(), "faces": faces, "confidence": c.confidence, "shape": shape})
+}
+
+/// The most curves of a turned profile whose corners `analyse` lists: a thread's has hundreds.
+const PROFILE: usize = 60;
+
+/// A turned shape with the sizes to draw it by: how far its profile reaches from the axis and
+/// along it, from `axis_origin`, and each corner as [distance from the axis, place along it].
+fn turned_json(rv: &stlr_core::recognise::revolve::RevolveShape) -> Value {
+    let from = if let stlr_core::program::Plane::Frame { origin, .. } = rv.plane { origin } else { [0.0; 3] };
+    let corner = |p: [f64; 2]| {
+        let v = geom::sub(geom::add(from, geom::add(geom::scale(rv.x, p[0]), geom::scale(rv.y, p[1]))), rv.origin);
+        let along = geom::dot(v, rv.dir);
+        [geom::norm(geom::sub(v, geom::scale(rv.dir, along))), along]
+    };
+    let r4 = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
+    let loops: Vec<Vec<[f64; 2]>> = rv.loops.iter().map(|l| l.segs.iter().map(|s| corner(s.start()).map(r4)).collect()).collect();
+    let arcs: Vec<f64> = rv.loops.iter().flat_map(|l| &l.segs).filter_map(|s| if let Seg::Arc { r, .. } | Seg::Circle { r, .. } = s { Some(r4(*r)) } else { None }).collect();
+    let curves = loops.iter().map(Vec::len).sum::<usize>();
+    // An arc can reach past its ends, where it turns back.
+    let turns = |s: &Seg| -> Vec<[f64; 2]> {
+        let (c, r, on): (_, _, Box<dyn Fn(f64) -> bool>) = match *s {
+            Seg::Line { .. } => return Vec::new(),
+            Seg::Circle { c, r } => (c, r, Box::new(|_| true)),
+            Seg::Arc { c, r, a, b, ccw } => {
+                let at = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let (from, to) = if ccw { (at(a), at(b)) } else { (at(b), at(a)) };
+                let turn = move |x: f64| (x - from).rem_euclid(std::f64::consts::TAU);
+                (c, r, Box::new(move |x| turn(x) <= turn(to)))
+            }
+        };
+        (0..4).map(|k| f64::from(k) * std::f64::consts::FRAC_PI_2).filter(|x| on(*x)).map(|x| corner([c[0] + r * x.cos(), c[1] + r * x.sin()]).map(r4)).collect()
+    };
+    let ends: Vec<[f64; 2]> = loops.iter().flatten().copied().chain(rv.loops.iter().flat_map(|l| &l.segs).flat_map(turns)).collect();
+    let reach = |i: usize| ends.iter().map(|c| c[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    let ((inner, outer), (lo, hi)) = (reach(0), reach(1));
+    json!({
+        "axis_origin": round3(rv.origin),
+        "axis_direction": round3(rv.dir),
+        "adds": rv.adds,
+        "angle_deg": rv.angle.map(r4),
+        "middle_direction": rv.angle.map(|_| round3(rv.radial)),
+        "diameters_mm": [r4(2.0 * inner), r4(2.0 * outer)],
+        "along_axis_mm": [lo, hi],
+        "profile_curves": curves,
+        "profile_mm": (curves <= PROFILE).then_some(loops),
+        "arc_radii_mm": arcs,
+    })
 }
 
 /// Turns the triangles the right way out when they all face inwards (a negative volume): the
@@ -1036,6 +1080,30 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_candidate_has_the_sizes_to_draw_it_by() {
+        // A lug 20 degrees of the way round Y, drawn on a plane whose x is at 120 degrees.
+        let x = [-0.5, 0.0, 0.75f64.sqrt()];
+        let pts = [[32.4, 7.0], [35.0, 7.0], [35.0, 9.0], [32.4, 9.0]];
+        let segs = (0..4).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % 4] }).collect();
+        let origin = [0.0, 100.0, 0.0];
+        let mut lug = stlr_core::recognise::revolve::RevolveShape {
+            plane: stlr_core::program::Plane::Frame { origin, x_dir: x, y_dir: [0.0, 1.0, 0.0] },
+            x, y: [0.0, 1.0, 0.0], loops: vec![stlr_core::profile::Loop { segs }], origin: [0.0; 3], dir: [0.0, 1.0, 0.0],
+            up: true, angle: Some(20.0), adds: true, radial: x, branch: false, opening: None,
+        };
+        let told = turned_json(&lug);
+        assert_eq!((&told["diameters_mm"], &told["along_axis_mm"]), (&json!([64.8, 70.0]), &json!([107.0, 109.0])));
+        assert_eq!((&told["angle_deg"], &told["adds"], &told["middle_direction"]), (&json!(20.0), &json!(true), &json!(round3(x))));
+        assert_eq!(told["profile_mm"], json!([[[32.4, 107.0], [35.0, 107.0], [35.0, 109.0], [32.4, 109.0]]]));
+        // A bead's round side reaches past its corners.
+        lug.loops = vec![stlr_core::profile::Loop { segs: vec![Seg::Line { a: [35.0, 9.0], b: [35.0, 5.0] }, Seg::Arc { c: [35.0, 7.0], r: 2.0, a: [35.0, 5.0], b: [35.0, 9.0], ccw: true }] }];
+        assert_eq!((&turned_json(&lug)["diameters_mm"], &turned_json(&lug)["arc_radii_mm"]), (&json!([70.0, 74.0]), &json!([2.0])));
+        // A whole turn has no middle.
+        lug.angle = None;
+        assert!(turned_json(&lug)["angle_deg"].is_null() && turned_json(&lug)["middle_direction"].is_null());
+    }
 
     #[test]
     fn a_gap_nothing_described_says_what_the_check_found() {
