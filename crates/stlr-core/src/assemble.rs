@@ -1540,6 +1540,57 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
     true
 }
 
+/// Names the sizes of a turned base's outline `l`, after its first: a tray that ribs hold inside a
+/// tube, revolved with it (decision 131-p4e.2). Its largest diameter is not named where the tube's
+/// wall is less than a tenth of that wall's diameter away: the gap to the wall is, so a wider tube
+/// takes the tray along. `sk` is left as it was where the outline can't be named that way.
+#[allow(clippy::too_many_arguments)]
+fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2], [f64; 2]), snap_tol: f64, params: &mut Vec<Parameter>, diameters: &mut Vec<(V3, V3, f64, String)>, axis: (V3, V3)) {
+    let mut own = program::Sketch::new(sk.plane.clone(), vec![sk.loops[l].clone()]);
+    let known = diameters.len();
+    if !name_turned(&mut own, lp, (at, dir), &format!("base_{}", l + 1), snap_tol, params, diameters, axis) {
+        return;
+    }
+    let before: usize = sk.loops[..l].iter().map(Vec::len).sum();
+    let radius = |q: [f64; 2]| ((q[0] - at[0]) * dir[1] - (q[1] - at[1]) * dir[0]).abs();
+    let place = |q: [f64; 2]| (q[0] - at[0]) * dir[0] + (q[1] - at[1]) * dir[1];
+    // A line along the axis: its radius, and where it runs.
+    let along = |c: &Curve| match c {
+        Curve::Line([a, b]) if (radius(*a) - radius(*b)).abs() <= 1e-6 => Some((radius(*a), place(*a).min(place(*b)), place(*a).max(place(*b)))),
+        _ => None,
+    };
+    // The nearest wall of the first outline round the largest diameter this one named.
+    let largest = diameters.get(known).cloned();
+    let gap = largest.as_ref().and_then(|(.., v, n)| {
+        let half = format!("{n} / 2");
+        let (_, lo, hi) = own.dimensions.iter().filter(|d| d.name == half && d.to.is_none()).find_map(|d| along(&own.loops[0][d.curve]))?;
+        let round = sk.loops[0].iter().enumerate().filter_map(|(j, c)| Some((j, along(c)?))).filter(|(_, w)| w.0 > v / 2.0 + 1e-6 && w.0 - v / 2.0 < 0.2 * w.0 && w.1.max(lo) < w.2.min(hi) - 1e-6);
+        let (j, w) = round.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        Some((n.clone(), half, j, w.0 - v / 2.0))
+    });
+    if let Some((n, half, j, width)) = gap {
+        params.retain(|p| p.name != n);
+        diameters.remove(known);
+        let name = add_param(params, format!("base_{}_gap", l + 1), profile::typed(width, snap_tol), "profile.size", Unit::Mm);
+        let across = if dir[0].abs() < 1e-9 { SketchAxis::XAxis } else { SketchAxis::YAxis };
+        for d in own.dimensions.iter_mut().filter(|d| d.name == half) {
+            // `to` is the first outline's curve: taken back by `before`, which is added below.
+            *d = Dimension { name: name.clone(), to: Some(j.wrapping_sub(before)), along: Some(across), ..d.clone() };
+        }
+    }
+    let moved = |i: usize| i.wrapping_add(before);
+    sk.dimensions.extend(own.dimensions.into_iter().map(|d| Dimension { curve: moved(d.curve), to: d.to.map(moved), ..d }));
+    sk.constraints.extend(own.constraints.into_iter().map(|c| match c {
+        Constraint::Symmetric { curves, about } => Constraint::Symmetric { curves: curves.map(moved), about },
+        Constraint::Horizontal(i) => Constraint::Horizontal(moved(i)),
+        Constraint::Vertical(i) => Constraint::Vertical(moved(i)),
+        Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
+        Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
+        Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
+    }));
+    sk.loops[l] = own.loops.remove(0);
+}
+
 /// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
 fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
     let off = geom::sub(p, o);
@@ -2279,6 +2330,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
                         let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
                         sk.dimensions.push(Dimension { name: n, kind, curve, to, along: None });
+                    }
+                }
+                if first {
+                    for l in 1..loops.len() {
+                        name_inner(&mut sk, l, &loops[l], (at, dir), snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir));
                     }
                 }
                 prog.features.push(Feature {
@@ -4674,6 +4730,31 @@ mod tests {
         let mut at = Program::from_json(&json.replace(r#"{"world": "XZ", "offset": 0}"#, r#"{"world": "XZ", "offset": "z"}"#).replace(r#"{"name": "e", "value": 10}"#, r#"{"name": "e", "value": 10}, {"name": "z", "value": 0}"#)).unwrap();
         cut_from(&mut at);
         assert_eq!(at.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e", "z"]);
+    }
+
+    #[test]
+    fn a_tray_inside_a_tube_is_named_by_its_gap_to_the_tube() {
+        // A tube 60 across with a 2.5 wall, and a tray (an L) from radius 8 to `r` inside it.
+        let named = |r: f64| {
+            let tube = poly(&[[27.5, 0.0], [30.0, 0.0], [30.0, 40.0], [27.5, 40.0]]);
+            let tray = poly(&[[8.0, 0.0], [r, 0.0], [r, 20.0], [r - 2.0, 20.0], [r - 2.0, 4.0], [8.0, 4.0]]);
+            let mut sk = program::Sketch::new(program::Plane::World { world: program::WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves(&tube), curves(&tray)]);
+            let (mut params, mut diameters, axis) = (Vec::new(), Vec::new(), ([0.0; 3], [0.0, 1.0, 0.0]));
+            let on = ([0.0, 0.0], [0.0, 1.0]);
+            assert!(name_turned(&mut sk, &tube, on, "base", 0.01, &mut params, &mut diameters, axis));
+            name_inner(&mut sk, 1, &tray, on, 0.01, &mut params, &mut diameters, axis);
+            let of_tray: Vec<(String, usize, Option<usize>)> = sk.dimensions.iter().filter(|d| d.curve >= 4).map(|d| (d.name.clone(), d.curve, d.to)).collect();
+            (of_tray, params.into_iter().map(|p| (p.name, p.value)).collect::<Vec<_>>())
+        };
+        // 2 mm inside the tube's bore (its curve 3): the gap, on the tray's outside (its curve 1).
+        let (dims, params) = named(25.5);
+        assert!(dims.contains(&("base_2_gap".to_string(), 5, Some(3))), "{dims:?}");
+        assert!(params.contains(&("base_2_gap".to_string(), 2.0)), "{params:?}");
+        assert!(!params.iter().any(|p| (p.1 - 51.0).abs() < 1e-6), "{params:?}");
+        // Far inside it: a diameter of its own.
+        let (dims, params) = named(18.0);
+        assert!(dims.contains(&("base_2_diameter / 2".to_string(), 5, None)), "{dims:?}");
+        assert!(params.contains(&("base_2_diameter".to_string(), 36.0)), "{params:?}");
     }
 
     #[test]
