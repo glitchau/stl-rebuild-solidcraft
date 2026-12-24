@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use crate::geom::{self, V3};
 use crate::profile::{Loop, Seg, P2};
-use crate::program::{Axis, Curve, EdgeRef, ExtentDirection, Feature, Op, Operation, Pattern, Plane, Program, Size};
+use crate::program::{Axis, Curve, EdgeRef, ExtentDirection, Feature, Op, Operation, Pattern, Plane, Program, Size, Threaded};
 
 /// In, out, or not known here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +127,8 @@ enum Tool {
     Draft { faces: Vec<(V3, V3)>, origin: V3, pull: V3, tan: f64 },
     /// Not known within a thread's band, whose teeth start where SolidCraft starts them.
     Thread(crate::thread::Thread),
+    /// A section wound round its frame's y axis from where it is drawn, `pitch` up each turn.
+    Coil { frame: Frame, region: Region, pitch: f64, turns: f64, left: bool },
     Loft(Lofted),
     /// Not known inside the box, out of the body outside it.
     Hull { lo: V3, hi: V3 },
@@ -452,6 +454,10 @@ impl Tester {
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
+            Op::Thread(Threaded { groove: Some(g), pitch, left, .. }) => {
+                let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: Self::region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
+                Step { tool, op: Operation::Cut }
+            }
             Op::Thread(t) => {
                 let dir = geom::unit(t.dir).ok_or("a thread's direction is zero")?;
                 let depth = 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0;
@@ -469,6 +475,7 @@ impl Tester {
                     diameter: t.diameter,
                     residual: 0.0,
                     triangles: Vec::new(),
+                    groove: None,
                 };
                 Step { tool: Tool::Thread(band), op: Operation::Intersect }
             }
@@ -771,6 +778,24 @@ impl Tester {
                     } else {
                         Tri::Out
                     });
+                }
+                out
+            }
+            Tool::Coil { frame, region, pitch, turns, left } => {
+                let ([x, y], w) = frame.local(p);
+                let r = x.hypot(w);
+                // Anticlockwise about y, from x: y × x is -n, so that way is towards -n.
+                let turn = (if *left { w } else { -w }).atan2(x) / std::f64::consts::TAU;
+                let turn = turn.rem_euclid(1.0);
+                let mut out = Tri::Out;
+                // The turns whose section can reach this height.
+                let mut at = turn + (y / pitch - turn).floor() - 1.0;
+                for _ in 0..4 {
+                    let q = [r, y - at * pitch];
+                    let here = if region.edge(q) <= band { Tri::Unknown } else { Tri::of(region.holds(q)) };
+                    let past = std::f64::consts::TAU * r * (-at).max(at - turns);
+                    out = out.or(if here != Tri::Out && past.abs() <= band { Tri::Unknown } else if past < 0.0 { here } else { Tri::Out });
+                    at += 1.0;
                 }
                 out
             }

@@ -3308,12 +3308,23 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
         let from = geom::add(th.origin, geom::scale(th.dir, th.start));
         let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
         let (x, _) = geom::frame(th.dir);
+        let groove = th.groove.map(|g| {
+            // A little past its mouth, so that no edge lies on the wall it is cut from: by less
+            // than half the crest between two turns.
+            let lean = 0.5 * (g.mouth_width - g.root_width) / (g.mouth - g.root);
+            let past = (0.1 * th.pitch).min(0.2 * (th.pitch - g.mouth_width) / lean.abs()) * (g.mouth - g.root).signum();
+            let (root, mouth) = (0.5 * g.root_width, 0.5 * g.mouth_width + past * lean);
+            let corners = [[g.root, -root], [g.mouth + past, -mouth], [g.mouth + past, mouth], [g.root, root]].map(|q| q.map(round6));
+            let outline = (0..4).map(|k| Curve::Line([corners[k], corners[(k + 1) % 4]])).collect();
+            let plane = Plane::Frame { origin: geom::add(th.origin, geom::scale(th.dir, g.first)).map(round6), x_dir: g.out, y_dir: th.dir };
+            program::Groove { sketch: program::Sketch::new(plane, vec![outline]), turns: round6((g.last - g.first) / th.pitch) }
+        });
         t.program.features.push(Feature {
             id: id.clone(),
             name: Some(id.clone()),
             after: Vec::new(),
             op: Op::Thread(program::Threaded {
-                face: geom::add(mid, geom::scale(x, 0.5 * th.diameter)).map(round6),
+                face: geom::add(mid, geom::scale(x, 0.5 * th.plain())).map(round6),
                 from: from.map(round6),
                 dir: th.dir,
                 length: round6(th.end - th.start),
@@ -3321,6 +3332,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
                 diameter: th.diameter,
                 pitch: th.pitch,
                 left: !th.right_hand,
+                groove,
             }),
             explains: None,
             confidence: 1.0,
@@ -3328,7 +3340,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
         t.kinds.push((id, "thread"));
         // The thread names its cylinder's size (decision 9-p5e.1): a diameter of the thread's own
         // is no parameter. The thread can't follow it, 10% larger, to no ISO size.
-        let names: Vec<String> = t.program.parameters.iter().filter(|p| p.name.contains("diameter") && (p.value - th.diameter).abs() <= 1e-6).map(|p| p.name.clone()).collect();
+        let names: Vec<String> = t.program.parameters.iter().filter(|p| p.name.contains("diameter") && (p.value - th.plain()).abs() <= 1e-6).map(|p| p.name.clone()).collect();
         for name in names {
             unname(&mut t.program, &name);
         }
