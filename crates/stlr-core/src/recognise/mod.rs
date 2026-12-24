@@ -411,6 +411,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(flat::flats(part));
     let rounds = full_round::full_rounds(part, &out);
     let posts = slope::posts(part, &out);
+    out.retain(|c| !slope::without_slope(c, &posts, part.tol));
     out.extend(rounds);
     out.extend(posts);
     let rails = rail::rails(part);

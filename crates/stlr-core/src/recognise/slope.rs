@@ -223,3 +223,28 @@ pub fn posts(part: &Part, bodies: &[Candidate]) -> Vec<Candidate> {
     }
     out
 }
+
+/// Whether `c` is one of the `posts` read without its slope: a prism along the wall to the same far
+/// end, as wide and as high at most.
+pub fn without_slope(c: &Candidate, posts: &[Candidate], tol: f64) -> bool {
+    let Shape::Prism(p) = &c.shape else { return false };
+    let Some(to) = p.to.filter(|_| p.adds) else { return false };
+    let bounds = |mut points: Vec<P2>, k: usize| {
+        points.sort_by(|a, b| a[k].total_cmp(&b[k]));
+        Some((points.first()?[k], points.last()?[k]))
+    };
+    posts.iter().filter(|q| q.adds()).any(|q| {
+        let Shape::Prism(q) = &q.shape else { return false };
+        let ends = [Some(q.sketch), q.to];
+        let corners: Vec<V3> = q.outer.segs.iter().flat_map(|g| ends.into_iter().flatten().map(move |l| (g.start(), l))).map(|(a, l)| q.frame.to3(a, l)).collect();
+        let level = |v: &V3| p.frame.level(*v);
+        let (lo, hi) = corners.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), l| (a.min(l), b.max(l)));
+        let same_end = [p.sketch, to].iter().any(|l| (l - lo).abs() <= tol || (l - hi).abs() <= tol);
+        let within = (0..2).all(|k| {
+            let of = |v: Vec<P2>| bounds(v, k);
+            let (Some(a), Some(b)) = (of(p.outer.segs.iter().map(Seg::start).collect()), of(corners.iter().map(|v| p.frame.to2(*v)).collect())) else { return false };
+            a.0 >= b.0 - tol && a.1 <= b.1 + tol
+        });
+        same_end && within
+    })
+}
