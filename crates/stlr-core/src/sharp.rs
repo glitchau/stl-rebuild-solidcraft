@@ -79,7 +79,15 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         let chamfer_face = |f: u32| blends.blends.iter().find(|x| x.face == f && matches!(x.kind, BlendKind::Chamfer { .. }));
         if let BlendKind::Chamfer { d1, d2 } = b.kind {
             let joins_chamfer = b.supports.iter().any(|&s| chamfer_face(s).is_some() && area(s) <= area(b.face));
-            let wide = [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            let wide = |b: &crate::blends::Blend, d1: f64, d2: f64| [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            // One side of a rim whose other sides are chamfered as much, into wider faces, is a
+            // chamfer too (decision 9-p21.8).
+            let rim = |b: &crate::blends::Blend| blends.blends.iter().any(|x| {
+                let BlendKind::Chamfer { d1: a1, d2: a2 } = x.kind else { return false };
+                let near = |p: f64, q: f64| (p - q).abs() <= tol;
+                x.face != b.face && x.convex == b.convex && x.supports.iter().any(|s| b.supports.contains(s)) && (near(a1, d1) && near(a2, d2) || near(a1, d2) && near(a2, d1)) && !wide(x, a1, a2)
+            });
+            let wide = wide(b, d1, d2) && !rim(b);
             if joins_chamfer || wide {
                 continue;
             }

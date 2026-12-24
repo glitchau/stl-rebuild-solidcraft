@@ -10,12 +10,14 @@ pub mod extrude;
 pub mod flat;
 pub mod hole;
 pub mod loft;
+pub mod obround;
 pub mod rail;
 pub mod region;
 pub mod revolve;
 pub mod shell;
 pub mod sweep;
 pub mod trace;
+pub mod web;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;
@@ -418,7 +420,50 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    let slots = obround::slots(part, &out);
+    out.extend(slots);
+    let webs = web::webs(part, &out);
+    out.extend(webs);
     let fits = region::fits(part, &out);
     out.extend(fits);
     out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::profile::P2;
+
+    /// A section made of quadrilaterals (each counter-clockwise, sharing whole sides), extruded
+    /// along z from 0 to `h`.
+    pub(crate) fn extruded(quads: &[[P2; 4]], h: f64) -> Mesh {
+        let key = |q: P2| q.map(|v| (v * 1e6).round() as i64);
+        let sides: Vec<(P2, P2)> = quads.iter().flat_map(|q| (0..4).map(|k| (q[k], q[(k + 1) % 4]))).filter(|(a, b)| key(*a) != key(*b)).collect();
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: [V3; 4]| soup.triangles.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]].into_iter().filter(|t| geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]))) > 1e-12));
+        for q in quads {
+            quad(q.map(|p| [p[0], p[1], h]));
+            quad([q[3], q[2], q[1], q[0]].map(|p| [p[0], p[1], 0.0]));
+        }
+        for &(a, b) in &sides {
+            if !sides.iter().any(|&(c, d)| key(c) == key(b) && key(d) == key(a)) {
+                quad([[a[0], a[1], 0.0], [b[0], b[1], 0.0], [b[0], b[1], h], [a[0], a[1], h]]);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// `f` on the mesh as the recognisers see it.
+    pub(crate) fn seen<T>(mesh: &Mesh, f: impl FnOnce(&Part) -> T) -> T {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(mesh, u64::MAX);
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        f(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+    }
+
+    /// The least and greatest x and y of a loop's corners.
+    pub(crate) fn bounds(l: &Loop) -> [f64; 4] {
+        l.segs.iter().map(|s| s.start()).fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])])
+    }
 }
