@@ -1965,7 +1965,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let drawn: Vec<(u32, usize)> =
         blends.iter().filter_map(|b| Some((b.face, chosen.iter().copied().find(|&i| part.verts.get(b.face as usize).is_some_and(|v| draws(&all[i].shape, v, part.same_level())))?))).collect();
     taken.extend(drawn.iter().map(|d| d.0));
-    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some))).collect();
+    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some) || part.blends.deep.iter().any(|d| d.face == s))).collect();
     let level_of = |b: usize| -> usize {
         let mut l = 0;
         let mut at = b;
@@ -1996,8 +1996,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         // A variable round is a feature of its own.
         // Of every level: a round running on round another one of its size (a top outline round
         // over a vertical round) is the same pick (the group goes at its members' last level).
-        let key = (level_of(b), k, x, if k == 1 { b as i64 } else { y });
-        match groups.iter_mut().find(|(g, _)| (g.1, g.2, g.3) == (key.1, key.2, key.3)) {
+        // One that runs into a round the other way (an S) goes one fillet later.
+        let key = (level_of(b) + usize::from(s_curve(part.blends, b)), k, x, if k == 1 { b as i64 } else { y });
+        match groups.iter_mut().find(|(g, v)| (g.1, g.2, g.3) == (key.1, key.2, key.3) && s_curve(part.blends, v[0]) == s_curve(part.blends, b)) {
             Some((g, v)) => {
                 g.0 = g.0.max(key.0);
                 v.push(b);
@@ -2536,6 +2537,18 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         }
     }
 
+    // Rounds as deep as their steps come first: the others run into them (decision 9-p21.9).
+    let mut deep: Vec<Vec<&crate::blends::Blend>> = Vec::new();
+    for b in part.blends.deep.iter().filter(|b| b.sharp_edge.len() >= 2 && !taken.contains(&b.face) && b.supports.iter().all(|&s| explained_face(s))) {
+        match deep.iter_mut().find(|g| g[0].convex == b.convex && size_key(&g[0].kind) == size_key(&b.kind)) {
+            Some(g) => g.push(b),
+            None => deep.push(vec![b]),
+        }
+    }
+    deep.sort_by_key(|g| g[0].convex);
+    for members in &deep {
+        deep_fillet(part, snap_tol, members, &mut prog, &mut params, &mut kinds, &mut blend_k.0);
+    }
     for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::Last) {
         blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
@@ -2692,25 +2705,57 @@ fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> b
     same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
 }
 
+/// Whether the fillet `b` runs into a round the other way, an S: that round is made first, in a
+/// feature of its own (decision 9-p21.12).
+fn s_curve(blends: &crate::blends::Blends, b: usize) -> bool {
+    let b = &blends.blends[b];
+    let other = |x: &crate::blends::Blend| b.supports.contains(&x.face) && x.convex != b.convex && matches!(x.kind, BlendKind::Fillet { .. });
+    matches!(b.kind, BlendKind::Fillet { .. }) && blends.blends.iter().chain(&blends.deep).any(other)
+}
+
+/// The middle of a polyline, by length.
+fn middle(pts: &[V3]) -> V3 {
+    let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let l = geom::norm(geom::sub(w[1], w[0]));
+        if acc + l >= 0.5 * total && l > 0.0 {
+            let t = (0.5 * total - acc) / l;
+            return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
+        }
+        acc += l;
+    }
+    pts.first().copied().unwrap_or([0.0; 3])
+}
+
+/// The Fillet feature for rounds of one size that are as deep as their steps, with the balls where
+/// they meet.
+fn deep_fillet(part: &Part, snap_tol: f64, members: &[&crate::blends::Blend], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut usize) {
+    let Some(BlendKind::Fillet { r }) = members.first().map(|b| b.kind.clone()) else { return };
+    let mut faces: Vec<u32> = members.iter().map(|b| b.face).collect();
+    let balls = (0..part.model.faces.len() as u32).filter(|&f| {
+        matches!(part.surface(f), Some(crate::surface::Surface::Sphere { radius, .. }) if (radius - r).abs() <= part.tol)
+            && part.model.loops.get(f as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).filter(|e| members.iter().any(|b| b.face == e.other)).count() >= 2)
+    });
+    faces.extend(balls.collect::<Vec<_>>());
+    let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
+    *k += 1;
+    let label = format!("Fillet {k}");
+    let name = add_param(params, format!("fillet_{k}_radius"), snap(r, snap_tol), "fillet.radius", Unit::Mm);
+    let ends = |b: &crate::blends::Blend| [b.sharp_edge.first(), b.sharp_edge.last()].into_iter().flatten().map(|p| p.map(round6)).collect();
+    let mut fl = Fillet::new(members.iter().map(|b| EdgeRef::Point(middle(&b.sharp_edge).map(round6))).collect(), Size::Expr(name));
+    fl.tangent_chain = false;
+    let explains = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: members.iter().map(|b| ends(b)).collect() });
+    prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains, confidence: 1.0 });
+    kinds.push((label, "fillet"));
+}
+
 /// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
 /// feature whose rims they are, each rim is still whole: it is picked once.
 #[allow(clippy::too_many_arguments)]
 fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
     let blends = &part.blends.blends;
     let kind = &kind;
-    let mid = |pts: &[V3]| -> V3 {
-        let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
-        let mut acc = 0.0;
-        for w in pts.windows(2) {
-            let l = geom::norm(geom::sub(w[1], w[0]));
-            if acc + l >= 0.5 * total && l > 0.0 {
-                let t = (0.5 * total - acc) / l;
-                return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
-            }
-            acc += l;
-        }
-        pts.first().copied().unwrap_or([0.0; 3])
-    };
         // Blends that make whole tangent chains are picked as a designer does: one edge of each
         // chain, the chain followed (a box's bottom round all round from one edge). Picks of
         // every piece go astray when the sizes change.
@@ -2725,7 +2770,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         } else {
             members.to_vec()
         };
-        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(mid(&blends[b].sharp_edge).map(round6))).collect();
+        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(middle(&blends[b].sharp_edge).map(round6))).collect();
         let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
         // Corner patches beside these blends go with them.
         for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
@@ -4129,6 +4174,19 @@ mod tests {
             let joins: Vec<bool> = (1..5).map(|i| rises_from(ctx, &all, &[0], i)).collect();
             assert_eq!(joins, [true, false, false, false]);
         });
+    }
+
+    #[test]
+    fn a_round_that_runs_into_one_the_other_way_is_an_s() {
+        let round = |face: u32, supports: [u32; 2], convex: bool| crate::blends::Blend { face, kind: BlendKind::Fillet { r: 3.0 }, supports, sharp_edge: Vec::new(), convex };
+        // Faces 2 and 3 are hollow rounds, 2 as deep as its step. 4 runs into 2, 5 into 3, 6 into
+        // neither, and 7 into 4, which goes its own way.
+        let blends = crate::blends::Blends {
+            blends: vec![round(3, [0, 1], false), round(4, [0, 2], true), round(5, [1, 3], true), round(6, [0, 1], true), round(7, [1, 4], true)],
+            deep: vec![round(2, [0, 1], false)],
+            ..Default::default()
+        };
+        assert_eq!((0..5).map(|b| s_curve(&blends, b)).collect::<Vec<_>>(), [false, true, true, false, false]);
     }
 
     /// A turned socket about Z: a tube (radii 10 and 12, height 10) on a flange (radius 14, height
