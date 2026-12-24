@@ -110,7 +110,8 @@ features is wrong, not their number. Look in the `program` for features that rea
 Where `text` names two features, they are two: add them one after the other.
 `stl-rebuild.analyse` changes nothing, and its `candidates` list the shapes the plugin read,
 some of which may be the missing one. An extrude or a hole comes with its levels or diameter; a turned
-shape (`axis_direction`) comes without sizes. Take those from a like feature in the `program`, or
+shape (`axis_direction`) with its `diameters_mm`, its place `along_axis_mm` from `axis_origin`, its
+`angle_deg` if it goes part of the way round, and its outline in `profile_mm`. For any other size,
 measure the STL's mesh body: it is hidden in the design under the name in `reference`. If you still
 can't name the feature, leave the gap.
 
