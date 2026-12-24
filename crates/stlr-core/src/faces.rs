@@ -721,8 +721,20 @@ fn rank(s: &Surface) -> u8 {
 /// straddled two faces, a flat face can come out as a nearly flat cone (golden cross-plate), and a
 /// chamfer band as a sphere.
 fn simplify(ctx: &Ctx, model: &mut FaceModel) {
-    let axes = ctx.axes.borrow().clone();
-    for f in &mut model.faces {
+    let known = ctx.axes.borrow().clone();
+    // The axes of the round faces beside each as well: the known ones are the first few of a part
+    // with many rounds, and a chamfer round a corner turns about the corner's (decision 9-p21.13).
+    let beside: Vec<Vec<(V3, V3)>> = (0..model.faces.len() as u32).map(|id| {
+        let mut around: Vec<u32> = model.faces[id as usize].triangles.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f != id).collect();
+        around.sort_unstable();
+        around.dedup();
+        around.into_iter().filter_map(|f| match model.faces[f as usize].surface {
+            Some(Surface::Cylinder { origin, axis, .. }) => Some((origin, axis)),
+            Some(Surface::Cone { apex, axis, .. }) => Some((apex, axis)),
+            _ => None,
+        }).filter(|x| !known.contains(x)).collect()
+    }).collect();
+    for (f, beside) in model.faces.iter_mut().zip(&beside) {
         let Some(cur) = f.surface.clone() else { continue };
         let below = rank(&cur);
         if below == 0 {
@@ -745,7 +757,8 @@ fn simplify(ctx: &Ctx, model: &mut FaceModel) {
             d[d.len() / 2] <= reach
         };
         let found = free.or_else(|| {
-            axes.iter()
+            known.iter()
+                .chain(beside)
                 .filter(|(p, a)| near(*p, *a))
                 .flat_map(|(p, a)| fit3d::about_axis_kinds(&s, *p, *a, ctx.eps, below))
                 .map(|(c, _)| c)
@@ -1725,6 +1738,37 @@ mod tests {
         // The wall stays apart from the top.
         let faces: Vec<Vec<u32>> = model.faces.iter().map(|f| { let mut t = f.triangles.clone(); t.sort_unstable(); t }).collect();
         assert!(faces.iter().all(|f| !(f.contains(&0) && f.contains(&3))), "{faces:?}");
+    }
+
+    #[test]
+    fn a_chamfer_round_a_corner_turns_about_the_corners_axis() {
+        // A quarter of a bore of radius 10, 5 deep, and the 45° chamfer of 2.4 at its mouth. The
+        // chamfer is one strip between two circles that are cut into 10 and 11 steps, so no cone
+        // is found from its facets alone. It came as a sphere.
+        let at = |r: f64, k: usize, n: usize, z: f64| {
+            let t = std::f64::consts::FRAC_PI_2 * k as f64 / n as f64;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        let mut soup = Soup::default();
+        for k in 0..10 {
+            let (a, b) = (at(10.0, k, 10, 0.0), at(10.0, k + 1, 10, 0.0));
+            soup.triangles.extend([[a, b, [b[0], b[1], -5.0]], [a, [b[0], b[1], -5.0], [a[0], a[1], -5.0]]]);
+        }
+        for k in 0..11 {
+            soup.triangles.push([at(12.4, k, 11, 2.4), at(12.4, k + 1, 11, 2.4), at(10.0, k.min(10), 10, 0.0)]);
+        }
+        for k in 0..10 {
+            soup.triangles.push([at(10.0, k, 10, 0.0), at(12.4, k + 1, 11, 2.4), at(10.0, k + 1, 10, 0.0)]);
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: (0..41).map(|t| u32::from(t >= 20)).collect(), ..FaceModel::default() };
+        for (tris, surface) in [((0..20).collect::<Vec<u32>>(), Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 10.0 }), ((20..41).collect(), Surface::Sphere { centre: [0.0, 0.0, 12.4], radius: 15.93 })] {
+            let area = tris.iter().map(|&t| ctx.facets[t as usize].map_or(0.0, |f| f.2)).sum();
+            model.faces.push(Face { surface: Some(surface), triangles: tris, area });
+        }
+        simplify(&ctx, &mut model);
+        assert!(matches!(model.faces[1].surface, Some(Surface::Cone { half_angle, .. }) if (half_angle - 45f64.to_radians()).abs() < 1e-3), "{:?}", model.faces[1].surface);
     }
 
     #[test]
