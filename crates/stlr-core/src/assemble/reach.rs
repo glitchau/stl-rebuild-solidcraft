@@ -15,6 +15,9 @@ use crate::program::{Curve, Dimension, DimensionKind, ExtentDirection, Feature, 
 /// to be in the tree and in the STL: a round on an edge takes a few.
 const MOST: f64 = 0.9;
 
+/// How far from a side the part is looked for, in mm.
+const NEAR: f64 = 0.002;
+
 /// How far a foot is carried on, at most, as a share of the join's own size that way.
 const FAR: f64 = 1.0;
 
@@ -158,7 +161,14 @@ fn carried(program: &Program, k: usize, mesh: &Mesh, tol: f64) -> Option<(Side, 
     let at = |q: &V3, foot: &Foot, by: f64| geom::add(*q, geom::scale(foot.out, by));
     // What isn't known to be out of the part may hold the join.
     let part = |q: V3| tester.before(k, q);
-    let holds = feet.iter().any(|f| f.points.iter().any(|q| [-tol, tol].iter().any(|by| part(at(q, f, *by)) != Tri::Out)));
+    // A patch of it, twice the points' inset wide: along a round's crown the part is there too, but
+    // hardly wider than a line.
+    let patch = |f: &Foot, q: V3| {
+        let Some(u) = geom::unit(geom::cross(f.out, if f.out[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] })) else { return true };
+        let v = geom::cross(f.out, u);
+        [[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]].iter().all(|w| part(geom::add(q, geom::scale(geom::add(geom::scale(u, w[0]), geom::scale(v, w[1])), 2.0 * tol))) != Tri::Out)
+    };
+    let holds = feet.iter().any(|f| f.points.iter().any(|q| [-NEAR, NEAR].iter().any(|by| patch(f, at(q, f, *by)))));
     let inside = feet[0].points.iter().any(|q| (1..4).any(|i| part(at(q, &feet[0], -f64::from(i) / 4.0 * feet[0].length)) != Tri::Out));
     if holds || inside {
         return None;
@@ -264,11 +274,21 @@ mod tests {
         Feature { id: id.into(), name: None, after: Vec::new(), op: Op::Extrude { sketch, extent, operation }, explains: None, confidence: 1.0 }
     }
 
+    /// A rail along Y, 4 wide, its flat sides up to 21 and its fully round top to 23.
+    fn rail() -> Feature {
+        let c = [[1.5, 0.0], [5.5, 0.0], [5.5, -21.0], [1.5, -21.0]];
+        let round = Curve::Arc { center: [3.5, -21.0], radius: 2.0, start: c[2], end: c[3], ccw: false };
+        let sketch = Sketch::new(Plane::World { world: WorldPlane::XZ, offset: Size::Number(0.0) }, vec![vec![Curve::Line([c[0], c[1]]), Curve::Line([c[1], c[2]]), round, Curve::Line([c[3], c[0]])]]);
+        let extent = Extent { distance: Some(Size::Number(40.0)), ..Extent::default() };
+        Feature { op: Op::Extrude { sketch, extent, operation: Operation::Join }, ..on_end(0.0) }
+    }
+
     /// A slab 21 high and beside a post's foot a piece up to 23; the post stands on 23.
     fn notched(post: Feature) -> Program {
         let mut p = Program::new("Part");
         p.features.push(block("Base", WorldPlane::XY, 0.0, [0.0, 0.0], [30.0, 8.0], Size::Number(21.0), Operation::New));
         p.features.push(block("Boss 1", WorldPlane::XY, 3.0, [7.0, 0.0], [20.0, 8.0], Size::Number(20.0), Operation::Join));
+        p.features.push(Feature { id: "Branch 1".into(), ..rail() });
         p.features.push(post);
         for (name, value) in [("post_height", 10.0), ("post_length", 7.0)] {
             p.parameters.push(Parameter { name: name.into(), value, role: String::new(), comment: String::new(), unit: Default::default() });
@@ -298,13 +318,13 @@ mod tests {
         let part = solid([0.0; 3], [7.0, 8.0, 33.0]);
         for post in [on_end(23.0), on_side()] {
             let mut p = notched(post);
-            let gap = [3.0, 4.0, 22.0];
+            let gap = [0.7, 4.0, 22.0];
             assert_eq!(Tester::new(&p, 1e-3).expect("a tester").classify(gap), Tri::Out);
             assert!(joins_reach(&mut p, &part, 0.05));
             assert_eq!(p.check(), Ok(()));
             assert!((p.parameters[0].value - 12.0).abs() < 1e-9 && (p.parameters[1].value - 7.0).abs() < 1e-9, "{:?}", p.parameters);
             let t = Tester::new(&p, 1e-3).expect("a tester");
-            assert_eq!([gap, [3.0, 4.0, 32.9], [3.0, 4.0, 33.1]].map(|q| t.classify(q)), [Tri::In, Tri::In, Tri::Out]);
+            assert_eq!([gap, [0.7, 4.0, 32.9], [0.7, 4.0, 33.1]].map(|q| t.classify(q)), [Tri::In, Tri::In, Tri::Out]);
             // Once it reaches the part it stays.
             assert!(!joins_reach(&mut p, &part, 0.05));
         }
