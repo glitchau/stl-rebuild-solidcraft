@@ -10,8 +10,10 @@
 use serde_json::{Value, json};
 use stlr_core::assemble::{self, Gap};
 use stlr_core::evaluate::Tri;
+use stlr_core::faces::FaceModel;
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
+use stlr_core::missing;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
@@ -68,8 +70,80 @@ fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>, Pl
     let name = |id: &Value| made["features"].as_array().into_iter().flatten().find(|f| f["id"] == *id && !id.is_null()).and_then(|f| f["name"].as_str());
     Ok(places.iter().enumerate().map(|(i, p)| {
         let why = place_text(p["kind"].as_str().unwrap_or(""), name(&p["made_by"]));
-        (json!({"region": count + i, "area_mm2": p["area_mm2"], "faces": [], "at": p["at"], "bbox": p["bbox"], "off": p["kind"], "why": why}), why)
+        (json!({"region": count + i, "area_mm2": p["area_mm2"], "faces": [], "at": p["at"], "bbox": p["bbox"], "off": p["kind"], "why": why, "triangles": p["triangles"]}), why)
     }).collect())
+}
+
+/// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
+/// the region of the largest gap of the same missing feature. The features of `program` are those
+/// the gaps can sit on.
+fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
+    let whole = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as u32).collect() };
+    let spots: Vec<missing::Spot> = gaps
+        .iter_mut()
+        .map(|g| {
+            let mut faces = whole(&g["faces"]);
+            // A place's faces: those it holds at least half of.
+            let mut held: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
+            let triangles = g.as_object_mut().and_then(|o| o.remove("triangles")).unwrap_or(Value::Null);
+            whole(&triangles).iter().filter_map(|&t| model.of.get(t as usize)).for_each(|&f| *held.entry(f).or_default() += 1);
+            faces.extend(held.into_iter().filter(|(f, n)| model.faces.get(*f as usize).is_some_and(|x| 2 * n >= x.triangles.len())).map(|x| x.0));
+            let corner = |v: &Value| serde_json::from_value::<V3>(v.clone()).ok();
+            let of_faces = || geom::bounds(faces.iter().filter_map(|&f| model.faces.get(f as usize)).flat_map(|f| &f.triangles).filter_map(|&t| mesh.corners(t as usize)).flatten());
+            let (lo, hi) = corner(&g["bbox"]["min"]).zip(corner(&g["bbox"]["max"])).or_else(of_faces).unwrap_or_default();
+            let off = match g["off"].as_str() {
+                Some("missing") => Some(missing::Off::Missing),
+                Some("extra") => Some(missing::Off::Extra),
+                Some("sheet") => Some(missing::Off::Sheet),
+                Some(_) => Some(missing::Off::Mixed),
+                None => None,
+            };
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
+        })
+        .collect();
+    for m in missing::describe(mesh, model, program, &spots) {
+        let Some(&first) = m.spots.first() else { continue };
+        for &s in &m.spots {
+            gaps[s]["kind"] = json!(m.kind);
+            gaps[s]["on"] = json!(m.on);
+            gaps[s]["text"] = json!(m.text);
+            gaps[s]["part_of"] = json!(first);
+        }
+    }
+}
+
+/// [`say`] for the gaps of a finished reply that nothing has described yet, whatever found them: a
+/// solid of the routes has no tree of features for a gap to sit on.
+pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
+    let Some(gaps) = reply["gaps"].as_array_mut().filter(|g| g.iter().any(undescribed)) else { return reply };
+    let mesh = match source {
+        Source::File => entries::load(params).ok().map(|m| m.0),
+        Source::Body(name) => entries::load_body(name).ok(),
+        Source::Part(_) => None,
+    };
+    if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
+        let model = stlr_core::faces::faces_within(&mesh, crate::blend_build::FACE_WORK);
+        say(gaps, &mesh, &model, &Program::new(""));
+    }
+    gaps.iter_mut().for_each(unsaid);
+    reply
+}
+
+fn undescribed(gap: &Value) -> bool {
+    gap["text"].is_null()
+}
+
+/// A gap that could not be described says what the check found there.
+fn unsaid(gap: &mut Value) {
+    if let Some(o) = gap.as_object_mut() {
+        o.remove("triangles");
+    }
+    if undescribed(gap) {
+        gap["kind"] = json!("unknown");
+        gap["on"] = Value::Null;
+        gap["text"] = gap["why"].clone();
+        gap["part_of"] = gap["region"].clone();
+    }
 }
 
 /// What is wrong at a place, which way it is off, and by which feature.
@@ -448,6 +522,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
         }
         host::progress(1.0, "Done");
+        say(&mut gaps, &mesh, model, &log);
         notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
         let mut reply = json!({
             "body": Value::Null, "reference": reference, "mode": "designer", "bodies": bodies, "features": made, "parameters": [],
@@ -523,6 +598,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             gaps.push(gap);
         }
     }
+    say(&mut gaps, &mesh, model, &log);
     if is_given {
         explained = (1.0 - gaps.iter().filter_map(|g| g["area_mm2"].as_f64()).sum::<f64>() / all_area).max(0.0);
     }
@@ -931,6 +1007,17 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_nothing_described_says_what_the_check_found() {
+        let mut found = json!({"region": 3, "why": "the STL has material here that the model lacks", "triangles": [1, 2]});
+        unsaid(&mut found);
+        assert_eq!(found, json!({"region": 3, "why": "the STL has material here that the model lacks", "kind": "unknown", "on": null, "text": "the STL has material here that the model lacks", "part_of": 3}));
+        let told = json!({"region": 1, "why": "x", "text": "a round hole", "kind": "round hole", "on": "Base", "part_of": 0});
+        let mut same = told.clone();
+        unsaid(&mut same);
+        assert_eq!(same, told);
+    }
 
     #[test]
     fn a_run_asks_until_an_option_is_chosen() {
