@@ -718,19 +718,27 @@ fn sides_on_walls(sketch: &mut program::Sketch, axis: &Axis, walls: &[Vec<Wall>]
 
 /// The dimensions of a lug or slot whose outline no size names (one with arcs, a snap's hook): its
 /// side on a named wall by that wall, and its other corners by how far they are from that side, so
-/// that the whole outline goes with the wall. None where no side of it lies on one.
+/// that the whole outline goes with the wall. A corner between two arcs is held by its place along
+/// the axis instead: both arcs run nearly along it there, so a rounded distance from the wall would
+/// move it far. None where no side of it lies on one.
 fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<Dimension> {
     let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
     let Some((side, w)) = curves.iter().enumerate().find_map(|(i, c)| if let Curve::Line(ends) = c { Some((i, wall_under(&sketch.plane, axis, *ends, walls)?)) } else { None }) else {
         return Vec::new();
     };
     let across = |q: [f64; 2]| world_of(&sketch.plane, [0.0; 2]).zip(world_of(&sketch.plane, q)).is_some_and(|(o, q)| geom::dot(geom::sub(q, o), axis.dir).abs() < 1e-6);
-    let along = if across([1.0, 0.0]) { program::SketchAxis::XAxis } else { program::SketchAxis::YAxis };
+    let (along, up) = if across([1.0, 0.0]) { (program::SketchAxis::XAxis, 1) } else { (program::SketchAxis::YAxis, 0) };
+    let next = |i: usize| curves.iter().position(|n| n.start() == curves[i].end());
     let off = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(0.0, |p| off_axis(p, (axis.origin, axis.dir)));
     let mut out = vec![Dimension { name: w.by.clone(), kind: DimensionKind::Distance, curve: side, to: None, along: None }];
     for (i, c) in curves.iter().enumerate() {
         if let Curve::Arc { radius, .. } = c {
             out.push(Dimension { name: text(*radius), kind: DimensionKind::Radius, curve: i, to: None, along: None });
+        }
+        if matches!(c, Curve::Arc { .. }) && next(i).is_some_and(|n| matches!(curves[n], Curve::Arc { .. })) {
+            let other = if up == 1 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis };
+            out.push(Dimension { name: text(c.end()[up].abs()), kind: DimensionKind::Distance, curve: i, to: None, along: Some(other) });
+            continue;
         }
         // A corner on the wall is there already, and a line along the axis carries its start's distance on.
         let (from, r) = (off(c.start()), off(c.end()));
@@ -880,6 +888,10 @@ mod tests {
         };
         assert_eq!(followed(on_tube("", &hook(27.5)), 1).0, ["d / 2 - wall", "1.5", "0.5", "2"]);
         assert!(followed(on_tube("", &hook(27.0)), 1).0.is_empty(), "off the wall");
+        // Two arcs that meet do so at a place along the axis: here 12.5 up.
+        let two = hook(27.5)
+            .replace(r#"{"line": [[25.5, 12.5], [25.5, 10]]}"#, r#"{"arc": {"center": [35.468627, 11.25], "radius": 10.046708, "start": [25.5, 12.5], "end": [25.5, 10], "ccw": true}}"#);
+        assert_eq!(followed(on_tube("", &two), 1).0, ["d / 2 - wall", "1.5", "0.5", "12.5", "10.046708", "2"]);
     }
 
     #[test]
