@@ -3517,7 +3517,8 @@ pub(crate) fn cut_from(program: &mut Program) {
 /// as a branch read as a revolve does (decisions 236 and 9-p2f.1). Its walls end on a curve where
 /// it leaves the base, so the STL doesn't show where it starts. An end just inside the base's
 /// surface is no wall there, but the base's shell offsets it like one, and leaves material behind.
-/// Whether any branch was moved.
+/// One drawn from its outer end inwards is turned round to start there too: which way a branch is
+/// drawn depends on the mesh (decision 129-p19.1). Whether any branch was moved.
 fn from_the_axis(program: &mut Program) -> bool {
     let Some(Feature { op: Op::Revolve { axis, angle: None, .. }, .. }) = program.features.first() else { return false };
     let axis = axis.clone();
@@ -3535,8 +3536,8 @@ fn from_the_axis(program: &mut Program) -> bool {
     let mut moved = false;
     for f in &mut program.features[1..] {
         let Op::Extrude { sketch, extent, operation: Operation::Join } = &mut f.op else { continue };
-        let [lp] = sketch.loops.as_slice() else { continue };
-        let [Curve::Circle { center, .. }] = lp.as_slice() else { continue };
+        let [lp] = sketch.loops.as_mut_slice() else { continue };
+        let [Curve::Circle { center, .. }] = lp.as_mut_slice() else { continue };
         let program::Plane::Frame { origin, x_dir, y_dir } = &mut sketch.plane else { continue };
         if sketch.face.is_some() || extent.direction != ExtentDirection::Positive || extent.distance2.is_some() || extent.through_all2 || extent.taper.is_some() {
             continue;
@@ -3552,7 +3553,7 @@ fn from_the_axis(program: &mut Program) -> bool {
         let root = (geom::dot(w, out) - geom::dot(w, axis.dir) * along) / (1.0 - along * along);
         let at = geom::sub(geom::add(from, geom::scale(out, root)), axis.origin);
         let apart = geom::norm(geom::sub(at, geom::scale(axis.dir, geom::dot(at, axis.dir))));
-        if root >= -1e-3 || apart > 0.01 {
+        if apart > 0.01 {
             continue;
         }
         let length = match &mut extent.distance {
@@ -3563,10 +3564,21 @@ fn from_the_axis(program: &mut Program) -> bool {
             },
             _ => continue,
         };
-        // Its end stays where it is.
-        let whole = profile::snap(*length - root, 0.01);
-        *origin = geom::add(*origin, geom::scale(out, *length - whole)).map(round6);
-        *length = whole;
+        // Its outer end stays where it is.
+        if root < -1e-3 {
+            let whole = profile::snap(*length - root, 0.01);
+            *origin = geom::add(*origin, geom::scale(out, *length - whole)).map(round6);
+            *length = whole;
+        } else if root > *length + 1e-3 {
+            // Drawn from that end, and short of the axis.
+            let whole = profile::snap(root, 0.01);
+            *origin = geom::add(*origin, geom::scale(out, whole)).map(round6);
+            *y_dir = geom::scale(*y_dir, -1.0);
+            center[1] = -center[1];
+            *length = whole;
+        } else {
+            continue;
+        }
         moved = true;
     }
     moved
@@ -4640,6 +4652,12 @@ mod tests {
         assert_eq!(p.parameters[0].value, 40.0);
         let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!("an extrude") };
         assert_eq!(world_of(&sketch.plane, [40.0, 0.0]), Some([0.0, 40.0, 0.0]));
+        // The same branch drawn from its outer end, at x = 40, inwards to x = 15.
+        let inwards = json.replace("\"origin\": [15, 0, 0]", "\"origin\": [40, 0, 0]").replace("\"y_dir\": [0, 0, 1]}, \"loops\"", "\"y_dir\": [0, 0, -1]}, \"loops\"");
+        let mut turned = Program::from_json(&inwards).unwrap();
+        assert!(inwards != json && from_the_axis(&mut turned));
+        let Op::Extrude { sketch: t, .. } = &turned.features[1].op else { panic!("an extrude") };
+        assert_eq!((turned.parameters[0].value, &t.plane, &t.loops), (40.0, &sketch.plane, &sketch.loops));
         // It starts there already; it passes the axis by; its length is another feature's too.
         assert!(!from_the_axis(&mut p));
         let aside = json.replace("[40, 0], \"radius\"", "[40, 5], \"radius\"");
