@@ -18,6 +18,7 @@ pub mod search;
 pub(crate) mod setback;
 mod ties;
 mod open_ends;
+mod reach;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -1597,6 +1598,8 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
 
 /// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
 fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
+    // A slanted direction written to six places is not quite one long.
+    let [d, e] = [d, e].map(|v| geom::scale(v, 1.0 / geom::norm(v).max(1e-12)));
     let off = geom::sub(p, o);
     let across = geom::sub(off, geom::scale(d, geom::dot(off, d)));
     geom::dot(d, e).abs() > 1.0 - 1e-9 && geom::norm(across) <= 1e-6
@@ -3349,11 +3352,12 @@ impl Reading {
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
     /// that follow other features' sizes, and the threads.
     fn finish(&self, t: &mut Tree) {
-        // Each branch from the base's axis, and each groove past its lug's end, where the tree is no
-        // further off the STL for it.
+        // Each branch from the base's axis, each groove past its lug's end, and each join on into the
+        // part, where the tree is no further off the STL for it.
         let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
         let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
-        for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends] {
+        let reach = |p: &mut Program| reach::joins_reach(p, &self.mesh, self.tol);
+        for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends, &reach] {
             let mut redrawn = t.program.clone();
             if redraw(&mut redrawn) {
                 let (now, then) = (off(&t.program), off(&redrawn));
@@ -3366,7 +3370,9 @@ impl Reading {
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
         follow::from_walls(&mut t.program);
+        follow::feet_follow(&mut t.program);
         follow::planes_follow(&mut t.program);
+        follow::slopes_hold(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
         if let Some(k) = &self.knurl {
