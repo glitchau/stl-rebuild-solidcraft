@@ -265,6 +265,13 @@ pub struct Tester {
     corners: bool,
 }
 
+/// The steps that matter in a small ball ([`Tester::near`]), after the state `from`: each a
+/// feature's own solid, the step it is applied at and, for a copy, its transform.
+struct Near {
+    from: Tri,
+    steps: Vec<(usize, usize, Option<Map>)>,
+}
+
 /// The directions from a cube's centre to the points of a grid on its surface, `n` steps from the
 /// centre to a side, each of unit length: 26 with 1 (the cube's neighbours), 98 with 2.
 fn directions(n: i32) -> Vec<V3> {
@@ -514,11 +521,12 @@ impl Tester {
         let m = geom::scale(geom::add(*a, *b), 0.5);
         let (u, v) = geom::frame(t);
         let rho = (0.5 * r).max(4.0 * self.band);
+        let near = self.near(m, rho);
         let (mut inside, mut known) = (0, 0);
         for i in 0..72 {
             let th = (i as f64 * 5.0).to_radians();
             let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
-            match self.at_with(q, self.steps.len(), true) {
+            match self.at_near(&near, q) {
                 Tri::In => {
                     inside += 1;
                     known += 1;
@@ -588,13 +596,13 @@ impl Tester {
 
     /// How many of `n` points on a circle of radius `rho` round `m`, square to `along`, the sharp
     /// body so far holds, and how many of them it answers for.
-    fn round(&self, m: V3, along: V3, rho: f64, n: usize) -> Option<(usize, usize)> {
+    fn round(&self, near: &Near, m: V3, along: V3, rho: f64, n: usize) -> Option<(usize, usize)> {
         let (u, v) = geom::frame(geom::unit(along)?);
         let (mut inside, mut known) = (0, 0);
         for i in 0..n {
             let th = std::f64::consts::TAU * i as f64 / n as f64;
             let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
-            match self.at_with(q, self.steps.len(), true) {
+            match self.at_near(near, q) {
                 Tri::In => {
                     inside += 1;
                     known += 1;
@@ -616,11 +624,12 @@ impl Tester {
         let there = |a: V3, b: V3, hollow: Option<bool>| {
             let (m, d) = (geom::scale(geom::add(a, b), 0.5), geom::sub(b, a));
             // A round larger than the part leaves all of it inside a wide circle: narrower ones count too.
-            let mixed = |rho: f64| self.round(m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
+            let near = self.near(m, (0.5 * r).max(8.0 * self.band));
+            let mixed = |rho: f64| self.round(&near, m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
             let least = 4.0 * self.band;
             let some = std::iter::successors(Some((0.5 * r).max(least)), |rho| Some(0.5 * rho).filter(|q| *q >= least)).any(mixed);
             // On a flat face half of a small circle is inside, within ten degrees.
-            some && self.round(m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| {
+            some && self.round(&near, m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| {
                 let (full, bare) = (2 * inside > known + 4, 2 * inside + 4 < known);
                 known < 48 || hollow.map_or(full || bare, |h| if h { full } else { bare })
             })
@@ -698,6 +707,72 @@ impl Tester {
             state = self.apply(state, k, p);
         }
         state
+    }
+
+    /// What of the sharp body so far matters within `rho` of `m` ([`Tester::at_near`]): a step whose
+    /// solid holds that whole ball, or none of it, is settled here once for all points in it.
+    fn near(&self, m: V3, rho: f64) -> Near {
+        let mut near = Near { from: Tri::Out, steps: Vec::new() };
+        let mut add = |i: usize, k: usize, map: Option<Map>| {
+            let c = map.map_or(m, |t| t.back(m));
+            let op = self.steps[i].op;
+            match self.same_within(i, c, rho) {
+                // It changes nothing here.
+                Some(Tri::Out) if !matches!(op, Operation::Intersect | Operation::Trim) => {}
+                // It settles all that came before.
+                Some(Tri::In) if matches!(op, Operation::New | Operation::Join | Operation::Cut) => {
+                    near.steps.clear();
+                    near.from = if op == Operation::Cut { Tri::Out } else { Tri::In };
+                }
+                _ => near.steps.push((i, k, map)),
+            }
+        };
+        for (k, step) in self.steps.iter().enumerate() {
+            match &step.tool {
+                Tool::Bands { .. } | Tool::Draft { .. } | Tool::Thread(_) => {}
+                Tool::Copies { seeds, maps } => maps.iter().for_each(|t| seeds.iter().for_each(|&i| add(i, k, Some(*t)))),
+                _ => add(k, k, None),
+            }
+        }
+        near
+    }
+
+    /// The sharp body so far at `p`, a point of the ball `near` was made for: the answer of
+    /// [`Tester::at_with`].
+    fn at_near(&self, near: &Near, p: V3) -> Tri {
+        near.steps.iter().fold(near.from, |state, &(i, k, map)| {
+            let step = &self.steps[i];
+            self.spend(1);
+            if let Tool::Shell { thickness, open } = &step.tool
+                && map.is_none()
+            {
+                return if state == Tri::In { self.shell(p, k, *thickness, open) } else { state };
+            }
+            if settled(state, step.op) {
+                return state;
+            }
+            let q = map.map_or(p, |t| t.back(p));
+            combine(state, self.tool(i, q), step.op, self.trim_outside(i, q))
+        })
+    }
+
+    /// Step `i`'s own solid at every point within `rho` of `m`, where it is the same at all of them
+    /// and that is easily seen: an extrusion with its faces further off.
+    fn same_within(&self, i: usize, m: V3, rho: f64) -> Option<Tri> {
+        self.spend(1);
+        let Tool::Extrude { frame, region, lo, hi, taper } = &self.steps[i].tool else { return None };
+        let (q, w) = frame.local(m);
+        // A little more than `rho`, for rounding.
+        let (rho, band) = (rho + 1e-6, self.band);
+        if w + rho < lo - band || w - rho > hi + band {
+            return Some(Tri::Out);
+        }
+        if region.unknown || (w - lo).abs() <= rho + band || (w - hi).abs() <= rho + band {
+            return None;
+        }
+        let limit = rho + band + (w.abs() + rho) * taper.abs();
+        let (inside, edge) = self.region_at(region, q, limit);
+        (edge > limit).then(|| Tri::of(inside))
     }
 
     fn apply(&self, state: Tri, k: usize, p: V3) -> Tri {
@@ -1680,6 +1755,33 @@ mod tests {
             assert_eq!(t.classify(q), Tri::In, "boss at {q:?}");
         }
         assert_eq!(t.classify([10.6, 10.6, 5.0]), Tri::Out, "between bosses");
+    }
+
+    #[test]
+    fn near_a_point_the_steps_that_matter_answer_as_the_whole_body() {
+        // The plate with a tapered boss in a row of three, an oblong cut through it and a hole.
+        let mut p = plate();
+        let on = |offset: f64, loops| Sketch::new(Plane::World { world: WorldPlane::XY, offset: offset.into() }, loops);
+        let boss = Extent { distance: Some(4.0.into()), taper: Some((-10.0).into()), ..Default::default() };
+        p.features.push(feat("Boss", Op::Extrude { sketch: on(5.0, vec![rect(6.0, 6.0)]), extent: boss, operation: Operation::Join }));
+        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 8.0.into(), dir2: None, count2: None, spacing2: None } })));
+        p.features.push(feat("Cut", Op::Extrude { sketch: on(-1.0, vec![vec![Curve::Circle { center: [8.0, 3.0], radius: 3.0 }]]), extent: Extent { distance: Some(8.0.into()), ..Default::default() }, operation: Operation::Cut }));
+        let t = Tester::new(&p, 0.05).unwrap();
+        let upto = t.steps.len();
+        let mut seen = [0; 3];
+        for i in 0..4000_u32 {
+            // Spread over the part and a little past it, each asked from a ball it lies in.
+            let u = |k: f64| (f64::from(i) * k).fract();
+            let m = [-22.0 + 46.0 * u(0.618_034), -12.0 + 24.0 * u(0.754_878), -2.0 + 13.0 * u(0.569_840)];
+            let rho = [0.2, 1.5, 6.0][i as usize % 3];
+            let q = geom::add(m, geom::scale([u(0.414_214) - 0.5, u(0.732_051) - 0.5, u(0.236_068) - 0.5], rho));
+            let whole = t.at_with(q, upto, true);
+            assert_eq!(t.at_near(&t.near(m, rho), q), whole, "{q:?} from {m:?}");
+            seen[match whole { Tri::In => 0, Tri::Out => 1, Tri::Unknown => 2 }] += 1;
+        }
+        assert!(seen.iter().all(|n| *n > 50), "{seen:?}");
+        // Far from every face no step is left.
+        assert!(t.near([-15.0, 0.0, 2.5], 1.0).steps.is_empty());
     }
 
     #[test]
