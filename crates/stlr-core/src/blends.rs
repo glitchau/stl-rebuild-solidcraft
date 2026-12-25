@@ -179,6 +179,20 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
     for f in order {
         let face = &model.faces[f];
+        // A round its rolling ball showed: its walls are known.
+        if let Some(round) = model.rounds.iter().find(|x| x.face as usize == f) {
+            let [s1, s2] = round.walls;
+            let (Some(a), Some(b), Some(t)) = (model.faces[s1 as usize].surface.clone(), model.faces[s2 as usize].surface.clone(), touch[f].get(&s1)) else { continue };
+            let sharp = sharp_edge(&a, &b, &t.points);
+            if !sharp.is_empty() {
+                // Convex when the sharp edge it replaced is outside it.
+                let own = facets(f);
+                let away: f64 = own.iter().filter_map(|(c, n)| sharp.iter().min_by(|p, q| geom::norm(geom::sub(**p, *c)).total_cmp(&geom::norm(geom::sub(**q, *c)))).map(|p| geom::dot(geom::sub(*p, *c), *n).signum())).sum();
+                blend_of.insert(f as u32, out.blends.len());
+                out.blends.push(Blend { face: f as u32, kind: BlendKind::Fillet { r: round.radius }, supports: [s1, s2], sharp_edge: sharp, convex: away > 0.0 });
+            }
+            continue;
+        }
         let Some(surface) = &face.surface else { continue };
         let mut around: Vec<(u32, Touch)> = touch[f].iter().map(|(k, v)| (*k, v.clone())).collect();
         around.sort_by(|a, b| b.1.length.total_cmp(&a.1.length).then(a.0.cmp(&b.0)));
