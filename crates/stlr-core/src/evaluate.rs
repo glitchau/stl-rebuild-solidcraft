@@ -433,7 +433,7 @@ impl Tester {
                 // A round meets its faces r / tan(half the corner's angle) from the sharp edge (a
                 // star's 36-degree points: 3.1r); each edge's angle is read from the body so far.
                 let mut step = blend_step(f, &fl.edges, r, self.band);
-                self.drop_edges_not_there(&mut step, r);
+                self.drop_edges_not_there(&mut step, r, &fl.hollow);
                 if let Tool::Bands { edges, reaches, .. } = &mut step.tool {
                     *reaches = edges.iter().map(|e| self.round_reach(e, r) + self.band).collect();
                     // A setback corner's patch reaches further into the faces than the rounds do.
@@ -454,7 +454,7 @@ impl Tester {
                 }
                 // A chamfer is set by its distances along the faces.
                 let mut step = blend_step(f, &ch.edges, 1.5 * r, self.band);
-                self.drop_edges_not_there(&mut step, r);
+                self.drop_edges_not_there(&mut step, r, &[]);
                 step
             }
             Op::Loft(l) => {
@@ -613,20 +613,25 @@ impl Tester {
 
     /// Takes out of a blend of size `r` the stretches of its edges the body so far doesn't have:
     /// nothing but space, or nothing but material, round them, or a flat face with no edge on it.
-    /// SolidCraft makes no blend there, so nothing is unknown there (decision 9-p21.14).
-    fn drop_edges_not_there(&self, step: &mut Step, r: f64) {
+    /// SolidCraft makes no blend there, so nothing is unknown there (decision 9-p21.14). Nor is an
+    /// outer edge the place of a hollow round, or a hollow one of an outer round: `hollow` says
+    /// which each edge should be, where it is known (decision 9-p21.17).
+    fn drop_edges_not_there(&self, step: &mut Step, r: f64, hollow: &[bool]) {
         let Tool::Bands { edges, reaches, .. } = &mut step.tool else { return };
-        let there = |a: V3, b: V3| {
+        let there = |a: V3, b: V3, hollow: Option<bool>| {
             let (m, d) = (geom::scale(geom::add(a, b), 0.5), geom::sub(b, a));
             // A round larger than the part leaves all of it inside a wide circle: narrower ones count too.
             let mixed = |rho: f64| self.round(m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
             let least = 4.0 * self.band;
             let some = std::iter::successors(Some((0.5 * r).max(least)), |rho| Some(0.5 * rho).filter(|q| *q >= least)).any(mixed);
             // On a flat face half of a small circle is inside, within ten degrees.
-            some && self.round(m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| known < 48 || (2 * inside).abs_diff(known) > 4)
+            some && self.round(m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| {
+                let (full, bare) = (2 * inside > known + 4, 2 * inside + 4 < known);
+                known < 48 || hollow.map_or(full || bare, |h| if h { full } else { bare })
+            })
         };
         let mut kept = (Vec::new(), Vec::new());
-        for (edge, reach) in edges.drain(..).zip(reaches.drain(..)) {
+        for (k, (edge, reach)) in edges.drain(..).zip(reaches.drain(..)).enumerate() {
             let total: f64 = edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
             // In stretches about twice the blend's size, eight at most.
             let step = (2.0 * r).max(total / 8.0);
@@ -638,7 +643,7 @@ impl Tester {
                 for i in 0..n {
                     let at = |i: usize| if i == n { w[1] } else { geom::add(w[0], geom::scale(d, i as f64 / n as f64)) };
                     let (a, b) = (at(i), at(i + 1));
-                    if there(a, b) {
+                    if there(a, b, hollow.get(k).copied()) {
                         if run.is_empty() {
                             run.push(a);
                         }
@@ -1538,7 +1543,7 @@ mod tests {
         for chamfer in [false, true] {
             let mut p = plate();
             let refs = edges.iter().map(|e| EdgeRef::SharpEdge(*e)).collect();
-            let op = if chamfer { Op::Chamfer(Chamfer { edges: refs, distance: 1.0.into(), distance2: None, angle: None, tangent_chain: false }) } else { Op::Fillet(Fillet { edges: refs, radius: 1.0.into(), radius2: None, start: None, tangent_chain: false, corner: None, setbacks: Vec::new() }) };
+            let op = if chamfer { Op::Chamfer(Chamfer { edges: refs, distance: 1.0.into(), distance2: None, angle: None, tangent_chain: false }) } else { Op::Fillet(Fillet { tangent_chain: false, ..Fillet::new(refs, 1.0.into()) }) };
             let mut f = feat("Blend 1", op);
             f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: edges.iter().map(|e| e.to_vec()).collect() });
             p.features.push(f);
@@ -1549,6 +1554,21 @@ mod tests {
             assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::In);
             assert_eq!(t.classify([5.0, 9.5, 2.5]), Tri::In);
             assert_eq!(t.classify([5.0, 10.5, 2.5]), Tri::Out);
+        }
+    }
+
+    #[test]
+    fn a_hollow_round_on_an_outer_edge_hides_nothing() {
+        use crate::program::{Explains, Fillet};
+        // The plate's outer edge, up its corner: a round that takes the corner away is there, one
+        // that would fill a hollow corner is not.
+        let edge = [[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]];
+        for (hollow, answer) in [(vec![], Tri::Unknown), (vec![false], Tri::Unknown), (vec![true], Tri::In)] {
+            let mut p = plate();
+            let mut f = feat("Round", Op::Fillet(Fillet { hollow, ..Fillet::new(vec![EdgeRef::SharpEdge(edge)], 1.0.into()) }));
+            f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: vec![edge.to_vec()] });
+            p.features.push(f);
+            assert_eq!(Tester::new(&p, 0.025).expect("a tester").classify([19.9, 9.9, 2.5]), answer);
         }
     }
 
