@@ -130,6 +130,23 @@ pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
         .collect()
 }
 
+/// The round walls of an extruded circle that a size gives: a cap or a disc is as round as a turned
+/// one (decision 235-p10.1). By the circles' diameters: axis, radius and `base_diameter / 2`.
+pub(super) fn round_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> Vec<Radius> {
+    let Op::Extrude { sketch, operation: Operation::New | Operation::Join, .. } = &f.op else { return Vec::new() };
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let sized = sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Diameter && !program::words(&d.name).is_empty());
+    sized
+        .filter_map(|d| {
+            let Curve::Circle { center, radius } = curves.get(d.curve)? else { return None };
+            let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&sketch.plane, q));
+            let (o, x, y) = (o?, x?, y?);
+            let (at, r) = (world_of(&sketch.plane, *center)?, 0.5 * value(&d.name)?);
+            ((r - radius).abs() <= SAME).then(|| (at, geom::cross(geom::sub(x, o), geom::sub(y, o)), r, format!("{} / 2", d.name)))
+        })
+        .collect()
+}
+
 /// Every turned wall of `f`: a full revolve's ([`turned_walls`]; a lug's own faces are no wall) and a sweep's round its legs, those no
 /// size names by their number, and the inside a shell gives each wall `before` it.
 fn walls_of(f: &Feature, before: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f64>) -> Vec<Wall> {
@@ -286,6 +303,14 @@ pub(super) fn from_walls(program: &mut Program) {
                     {
                         sides.push(Dimension { name: depths.from(&w, r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
                     }
+                }
+                // A rib at a slant, one straight side facing the axis: its other sides keep their
+                // distance from the axis. Auto-constrain gave them their lengths, and a rib drawn
+                // from a wider wall then conflicted.
+                let slants = |c: &Curve| matches!(c, Curve::Line([a, b]) if (a[0] - b[0]).abs() > SAME && (a[1] - b[1]).abs() > SAME);
+                if curves.iter().any(|c| facing(c).is_some_and(|r| (r - w.r).abs() > SAME)) {
+                    let held_too: Vec<Dimension> = curves.iter().enumerate().filter(|(_, c)| slants(c) && facing(c).is_none()).filter_map(|(i, c)| held(i, c)).filter(|s| !sketch.dimensions.iter().chain(&sides).any(|d| d.curve == s.curve)).collect();
+                    sides.extend(held_too);
                 }
                 sketch.dimensions.extend(sides);
             }
@@ -1245,6 +1270,36 @@ mod tests {
         let (dims, params) = followed(on_tube("", &rib), 1);
         assert_eq!(dims, ["d / 2", "d / 2 + boss_1_depth"]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 1.5)));
+    }
+
+    #[test]
+    fn a_grip_rib_goes_with_the_round_cap_it_stands_on() {
+        // A cap 60 across, extruded, and a rib 2 wide on its side, turned from x towards y.
+        let side = 899f64.sqrt();
+        let rib = |turn: f64, center: f64| {
+            let (s, c) = turn.to_radians().sin_cos();
+            let at = |x: f64, y: f64| format!("[{}, {}]", x * c - y * s + center, x * s + y * c);
+            let (a, b, d, e) = (at(side, -1.0), at(31.5, -1.0), at(31.5, 1.0), at(side, 1.0));
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cap", "parameters": [{{"name": "d", "value": 60}}], "features": [
+                {{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 18, "direction": "positive"}},
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "dimensions": [{{"name": "d", "type": "diameter", "curve": 0}}],
+                    "loops": [[{{"circle": {{"center": [{center}, 0], "radius": 30}}}}]]}}}},
+                {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"distance": 14, "direction": "positive"}},
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                    "loops": [[{{"line": [{a}, {b}]}}, {{"line": [{b}, {d}]}}, {{"line": [{d}, {e}]}}, {{"arc": {{"center": [{center}, 0], "radius": 30, "start": {e}, "end": {a}, "ccw": false}}}}]]}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            super::super::ends_follow(&mut p);
+            followed(p, 1)
+        };
+        let (dims, params) = rib(0.0, 0.0);
+        assert_eq!(dims, ["d / 2", "d / 2 + boss_1_depth"]);
+        assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 1.5)));
+        // At a slant its two sides are held as well.
+        assert_eq!(rib(75.0, 0.0).0, ["d / 2", "d / 2 + boss_1_depth", "1", "1"]);
+        // About a point that isn't the sketch's origin nothing would hold the rest of it.
+        assert!(rib(0.0, 5.0).0.is_empty());
     }
 
     #[test]
