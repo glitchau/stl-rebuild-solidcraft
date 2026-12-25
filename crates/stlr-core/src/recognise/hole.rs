@@ -414,14 +414,14 @@ mod tests {
 
     #[test]
     fn a_hole_that_goes_on_from_a_wider_ones_drill_point_is_a_hole_of_its_own() {
-        // A bore of 7, 10 deep with a drill point of 90 degrees, and a hole of 3 from there to 20.
-        let mesh = bored(&[(3.5, 0.0), (3.5, 10.0), (1.5, 12.0), (1.5, 20.0), (0.0, 20.0)]);
+        // A bore of 7, 4 deep with a drill point of 90 degrees, and a hole of 3 from there to 28.
+        let mesh = bored(&[(3.5, 0.0), (3.5, 4.0), (1.5, 6.0), (1.5, 28.0), (0.0, 28.0)]);
         let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
         let mut holes: Vec<(f64, f64, f64)> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some((h.diameter, h.at[2], h.depth.unwrap_or(f64::INFINITY))) } else { None }).collect();
         holes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let near = |(a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)| (a - x).abs() < 0.02 && (b - y).abs() < 0.02 && (c - z).abs() < 0.02;
-        assert!(holes.len() == 2 && near(holes[0], (3.0, 12.0, 8.0)) && near(holes[1], (7.0, 0.0, 10.0)), "{holes:?}");
-        // The wide one is drilled first.
+        assert!(holes.len() == 2 && near(holes[0], (3.0, 6.0, 22.0)) && near(holes[1], (7.0, 0.0, 4.0)), "{holes:?}");
+        // The wide one is drilled first, though the narrow one explains more.
         let t = read.tree(None, "Block", &[]).0;
         let wide = t.program.parameters.iter().find(|p| p.name == "hole_1_diameter").map(|p| p.value);
         assert!(wide.is_some_and(|d| (d - 7.0).abs() < 0.02), "{:?}", t.program.parameters);
