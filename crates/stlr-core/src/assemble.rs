@@ -3302,8 +3302,9 @@ impl Reading {
     /// that follow other features' sizes, and the threads.
     fn finish(&self, t: &mut Tree) {
         // Each branch from the base's axis, each groove past its lug's end, and each join on into the
-        // part, where the tree is no further off the STL for it.
-        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
+        // part, where the tree is no further off the STL for it. By the area and volume it gets wrong,
+        // not their shares of what the tester can judge: that changes with the tree (decision 129-p19.2).
+        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| c.wrong());
         let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
         let reach = |p: &mut Program| reach::joins_reach(p, &self.mesh, self.tol);
         for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends, &reach] {
