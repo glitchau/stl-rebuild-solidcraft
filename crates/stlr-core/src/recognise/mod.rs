@@ -16,6 +16,7 @@ pub mod notch;
 pub mod rail;
 pub mod region;
 pub mod revolve;
+pub mod hollow;
 pub mod rim;
 pub mod ring;
 pub mod shell;
@@ -47,6 +48,9 @@ pub enum Kind {
     Hole,
     /// The body hollowed to one wall thickness.
     Shell,
+    /// A step of the hollow reading of a turned tube with branches ([`hollow`]): its solid base, its
+    /// cavity or a branch's bore. They come together, in a tree that starts from them.
+    Hollow,
     /// A turned base: a half profile revolved about an axis.
     Revolve,
     /// A loft between two sections: a base, or joined to or cut from the part.
@@ -60,7 +64,7 @@ impl Kind {
     pub fn feature_kind(self) -> &'static str {
         match self {
             Kind::Prism | Kind::Boss => "extrude",
-            Kind::Pocket | Kind::Step | Kind::Through => "cut",
+            Kind::Pocket | Kind::Step | Kind::Through | Kind::Hollow => "cut",
             Kind::Hole => "hole",
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
@@ -78,6 +82,7 @@ impl Kind {
             Kind::Through => "through cut",
             Kind::Hole => "hole",
             Kind::Shell => "shell",
+            Kind::Hollow => "hollow",
             Kind::Revolve => "revolve",
             Kind::Loft => "loft",
             Kind::Sweep => "sweep",
@@ -436,5 +441,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
+    let hollow = hollow::hollowed(part, &out);
+    out.extend(hollow);
     out
 }
