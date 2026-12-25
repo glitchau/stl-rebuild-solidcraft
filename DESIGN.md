@@ -70,6 +70,7 @@ Every command below exists in SolidCraft 0.59.0 (decision 177).
 | Shell | `solid.shell` | Boxes, enclosures and branched tubes with an even wall |
 | Draft | `solid.draft` | Walls leaning from a pull direction, where a tapered extrude can't make them |
 | Loft, sweep | `solid.loft`, `solid.sweep` | Transitions between two profiles; a profile along a path |
+| Knurl: V grooves, one way or crossed (decision 9-p20.13) | `solid.sweep` with a twist | A grip round a nut or a knob |
 | Fillet: constant, variable, setback corners | `solid.fillet` | Edge rounds |
 | Chamfer: equal, two distances, angle | `solid.chamfer` | Edge chamfers |
 

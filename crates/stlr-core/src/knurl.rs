@@ -370,6 +370,23 @@ mod tests {
     }
 
     #[test]
+    fn a_knurl_on_a_part_with_a_step_follows_its_own_round() {
+        // tools/make_knurled_knob.py: a head 30 by 12 with 36 grooves each way, on a hub 18 by 8.
+        let soup = crate::stl::parse(include_bytes!("../../../stl-rebuild/tests/stl/knurled-knob.stl")).expect("an STL");
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let g = knurl(&mesh, 0.05).and_then(|k| k.grooves).expect("its grooves");
+        assert_eq!((g.hand, g.lead), (Hand::Both, 144.0), "{g:?}");
+        assert!(g.ends[0].left.is_some() && g.ends[1].left.is_some(), "{g:?}");
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Knob");
+        assert!(off < 0.005 && tree.gaps.is_empty(), "{off} {:?} {:?}", tree.program.features, tree.gaps);
+        let Some(crate::program::Op::Knurl(n)) = tree.program.features.last().map(|f| &f.op) else { panic!("{:?}", tree.program.features) };
+        let named = |s: &crate::program::Size, value: f64| matches!(s, crate::program::Size::Expr(e) if tree.program.parameters.iter().any(|p| p.name == *e && (p.value - value).abs() < 0.02));
+        // The head is turned in one profile with its hub: the knurl has a length of its own.
+        assert!(named(&n.diameter, 30.0) && n.length == 12.0.into() && named(&n.depth, 0.8), "{n:?} {:?}", tree.program.parameters);
+        assert_eq!(tree.program.check(), Ok(()));
+    }
+
+    #[test]
     fn a_knurls_hand_and_lead_are_read() {
         let one = |by: f64| move |t: f64, up: f64| 9.3 + 0.7 * wave(30.0 * t + by * up + 0.3);
         for (by, hand) in [(-2.0, Hand::Right), (2.0, Hand::Left)] {
