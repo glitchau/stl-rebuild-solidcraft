@@ -591,7 +591,9 @@ fn hold_foot(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
 /// that is an end of the whole profile.
 fn foot(curves: &Value, k: usize) -> Vec<String> {
     const ON: f64 = 1e-4;
-    let lines = curves.as_array().into_iter().flatten().filter_map(|c| {
+    // The profile's own lines: an angle's dimension draws the axis itself too, 100 mm to both sides.
+    let drawn = curves.as_array().into_iter().flatten().filter(|c| c["construction"].as_bool() != Some(true));
+    let lines = drawn.filter_map(|c| {
         let place = |v: &Value| v[k].as_f64();
         Some((place(&c["start_at"])?, place(&c["end_at"])?, c))
     });
@@ -1480,6 +1482,12 @@ mod tests {
         // A cup's section about Y: its rim 40 up, its spigot's end and its tray's both at 0.
         let cup = |by: f64| json!([line("l1", [30.0, 40.0 + by], [30.0, by]), line("l2", [30.0, by], [27.0, by]), line("l3", [27.0, by], [12.0, 5.0 + by]), line("l4", [12.0, 5.0 + by], [12.0, by]), line("l5", [12.0, by], [0.0, by])]);
         assert_eq!(foot(&cup(0.0), 1), ["l2.start", "l2.end", "l5.start", "l5.end"]);
+        // The axis is drawn too, as a construction line, once a slope has an angle.
+        let mut angled = cup(0.0);
+        let mut across = line("l6", [0.0, -100.0], [0.0, 100.0]);
+        across["construction"] = json!(true);
+        angled.as_array_mut().expect("curves").push(across);
+        assert_eq!(foot(&angled, 1), foot(&cup(0.0), 1));
         // Its end somewhere else, or a shoulder at the origin with the part on both sides of it.
         assert!(foot(&cup(3.0), 1).is_empty());
         assert!(foot(&cup(-5.0), 1).is_empty());
