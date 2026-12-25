@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(found.len(), 2);
         let Shape::Revolve(r) = &found[1].shape else { panic!("a turned cut") };
         assert!(!r.adds && r.loops.len() == 2 && (r.angle.unwrap() - 62.18).abs() < 0.02, "{r:?}");
-        assert!(slope_round::rounded(&found[1]).eq([1, 1]) && slope_round::rounded(&found[0]).next().is_none());
+        assert!(slope_round::rounded(&found[1]).eq([0, 0]) && slope_round::rounded(&found[0]).next().is_none());
         // Each loop is the corner outside a quarter round of 2.
         assert!(r.loops[0].contains([15.1, -1.9]) && r.loops[1].contains([15.1, 1.9]) && !r.loops.iter().any(|l| l.contains([16.0, 0.0])), "{:?}", r.loops);
         let Shape::Prism(p) = &found[0].shape else { panic!("a prism") };

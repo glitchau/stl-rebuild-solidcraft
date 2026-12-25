@@ -302,14 +302,21 @@ mod tests {
     #[test]
     fn a_round_top_that_rises_to_a_post_is_the_walls_section_turned() {
         let mesh = rising_wall(false);
-        let (all, tree) = found(&mesh);
-        let rises = turned(&all);
+        let (mut all, tree) = found(&mesh);
+        // The post is read with its slope and the cuts that round it, so the rise is not added too.
+        assert!(turned(&all).is_empty() && all.iter().any(|c| super::super::slope_round::rounded(c).next().is_some()));
+        // Without those cuts it is.
+        all.retain(|c| super::super::slope_round::rounded(c).next().is_none());
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let rises = crests(&Part::new(&mesh, &model, &sharp, &blends, 0.05), &mut all);
+        let rises = turned(&rises);
         let [r] = rises[..] else { panic!("{} rises", rises.len()) };
         assert!((r.angle.unwrap_or(0.0) - 60.0).abs() < 0.05, "{:?}", r.angle);
         assert!(geom::norm(geom::sub(r.origin, [0.0, 7.0 + 300f64.sqrt(), 43.0])) < 0.01, "{:?}", r.origin);
-        assert!(tree.kinds.iter().any(|k| k.1 == "revolve"), "{:?}", tree.kinds);
         let (off, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
-        assert!(off.surface_share < 0.01 && off.volume_share < 0.01, "{off:?}");
+        assert!(off.surface_share < 0.01 && off.volume_share < 0.01, "{off:?} {:?}", tree.kinds);
     }
 
     #[test]
