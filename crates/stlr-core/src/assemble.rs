@@ -2508,23 +2508,26 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Steep sides: one Draft of the sides of this feature and its copies (decision 6-p8b.1).
                 if let Some(d) = &p.draft {
-                    let mut faces = d.faces.clone();
+                    // Sides that lean from another plane (a mirrored groove's end) have a Draft of their own.
+                    let mut drafts = vec![(d.origin, d.pull, d.faces.clone())];
                     let copies: Vec<usize> = patterns.iter().find(|(seed, _, _)| *seed == i).map(|(_, m, _)| m.clone()).into_iter().flatten().chain(pair).collect();
-                    {
-                        for &j in copies.iter().filter(|&&j| j != i) {
-                            if let Shape::Prism(q) = &all[j].shape
-                                && let Some(e) = &q.draft
-                            {
-                                faces.extend(e.faces.iter().copied());
-                            }
+                    for &j in copies.iter().filter(|&&j| j != i) {
+                        let Shape::Prism(q) = &all[j].shape else { continue };
+                        let Some(e) = &q.draft else { continue };
+                        let one = |(o, n, _): &&mut (V3, V3, Vec<V3>)| geom::dot(*n, e.pull) > 1.0 - 1e-9 && geom::dot(geom::sub(e.origin, *o), *n).abs() <= part.tol;
+                        match drafts.iter_mut().find(one) {
+                            Some(x) => x.2.extend(e.faces.iter().copied()),
+                            None => drafts.push((e.origin, e.pull, e.faces.clone())),
                         }
                     }
                     let a = profile::snap_steps(d.angle, 0.05, &[1.0, 0.5, 0.25]);
                     let name = add_param(&mut params, format!("{key}_draft_angle"), a, "draft.angle", Unit::Deg);
-                    let dlabel = format!("{label} draft");
-                    let draft = program::Drafted { faces, angle: Size::Expr(name), origin: d.origin, normal: d.pull };
-                    prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
-                    kinds.push((dlabel, "draft"));
+                    for (n, (origin, normal, faces)) in drafts.into_iter().enumerate() {
+                        let dlabel = if n == 0 { format!("{label} draft") } else { format!("{label} draft {}", n + 1) };
+                        let draft = program::Drafted { faces, angle: Size::Expr(name.clone()), origin, normal };
+                        prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
+                        kinds.push((dlabel, "draft"));
+                    }
                 }
             }
             Shape::Revolve(rv) => {
