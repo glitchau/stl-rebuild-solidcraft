@@ -96,9 +96,12 @@ pub fn ridge_slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
             (flat(*foot) && ridge.len() + 1 == part.sharp.neighbours(f).len() && !ridge.is_empty()).then_some((f, *foot, ridge))
         })
         .collect();
-    let cut_already = |a: u32, b: u32| {
+    // Cut already by one of about the slot's size, `room`. One far larger takes in what lies over the
+    // whole foot, or beside the ridge, and is another reading of the part.
+    let cut_already = |a: u32, b: u32, room: f64| {
         let on = |c: &Candidate, f: u32| c.faces.contains(&f) || c.walls.iter().any(|w| w.face == f);
-        others.iter().any(|c| matches!(c.kind, Kind::Pocket | Kind::Step | Kind::Through) && on(c, a) && on(c, b))
+        let small = |c: &Candidate| !matches!(&c.shape, Shape::Prism(Prism { outer, sketch, to: Some(to), .. }) if outer.area() * (to - sketch).abs() > 2.0 * room);
+        others.iter().any(|c| matches!(c.kind, Kind::Pocket | Kind::Step | Kind::Through) && small(c) && on(c, a) && on(c, b))
     };
     let mut out = Vec::new();
     for (i, (a, foot, ridge)) in sides.iter().enumerate() {
@@ -107,7 +110,7 @@ pub fn ridge_slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
             // The ridge goes on past the slot: each of its faces beside one side has its like
             // beside the other.
             let goes_on = ridge.len() == ridge_b.len() && ridge.iter().all(|&g| ridge_b.iter().any(|&h| g == h || part.one_surface(g, h)));
-            if other != foot || !goes_on || geom::dot(na, part.outward[*b as usize]) > -1.0 + 1e-6 || geom::dot(na, up).abs() > 1e-6 || cut_already(*a, *b) {
+            if other != foot || !goes_on || geom::dot(na, part.outward[*b as usize]) > -1.0 + 1e-6 || geom::dot(na, up).abs() > 1e-6 {
                 continue;
             }
             let frame = Frame::along(up);
@@ -134,6 +137,9 @@ pub fn ridge_slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
                 continue;
             }
             let (w0, w1) = (if empty(w0 - gap, w0) { w0 - gap } else { w0 }, if empty(w1, w1 + gap) { w1 + gap } else { w1 });
+            if cut_already(*a, *b, (lb - la) * (w1 - w0) * (top - floor).abs()) {
+                continue;
+            }
             let mut corners = [(la, w0), (lb, w0), (lb, w1), (la, w1)].map(|(x, y)| frame.to2(at(x, y, floor)));
             let turn = (corners[1][0] - corners[0][0]) * (corners[2][1] - corners[1][1]) - (corners[1][1] - corners[0][1]) * (corners[2][0] - corners[1][0]);
             if turn < 0.0 {
@@ -280,6 +286,10 @@ mod tests {
         assert!((p.outer.area() - 14.0 * 7.0).abs() < 1e-9 && p.outer.contains(p.frame.to2([28.1, -0.9, 5.0])) && p.outer.contains(p.frame.to2([41.9, 5.9, 5.0])), "{p:?}");
         // One that another cut makes already is not proposed again.
         assert!(ridge_slots(&part, &found).is_empty());
+        // The stand is its side view and the cut, with no piece of the lip as a solid of its own.
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Stand");
+        let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+        assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == 2, "{off} {made:?}");
     }
 
     #[test]

@@ -417,8 +417,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(rounds);
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
+    let bars: Vec<u32> = rails.iter().flat_map(|r| r.faces.iter().copied()).collect();
     for c in &mut out {
-        rail::split_walls(part, c, &rails);
+        rail::split_walls(part, c, &bars);
     }
     out.extend(rails);
     out.extend(hole::holes(part));
@@ -426,7 +427,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
-    out.extend(region::ridge_slots(part, &out));
+    let slots = region::ridge_slots(part, &out);
+    let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
+    for c in &mut out {
+        rail::split_walls(part, c, &sides);
+    }
+    out.extend(slots);
     let fits = region::fits(part, &out);
     out.extend(fits);
     let hollow = hollow::hollowed(part, &out);
