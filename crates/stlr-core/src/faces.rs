@@ -1310,7 +1310,7 @@ const WHOLE: usize = 32;
 
 /// The patch's triangles not yet in a face: one face per connected piece, on the one surface that
 /// goes through all of it, or freeform. No seed was tried in it yet, so it can be a face like any
-/// other (decision 9-p22.10); a piece of few triangles isn't tried, as many surfaces go through one.
+/// other (decision 9-p22.11); a piece of few triangles isn't tried, as many surfaces go through one.
 fn freeform_rest(ctx: &Ctx, members: &[u32], free: &mut [bool], model: &mut FaceModel) {
     for &seed in members {
         if !free[seed as usize] {
