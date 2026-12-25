@@ -248,9 +248,9 @@ pub fn design(reply: &Value) -> &'static str {
 
 /// An unfinished tree's note: what to do with it.
 fn unfinished(reply: &Value) -> String {
-    let gaps = reply["gaps"].as_array().map_or(0, Vec::len);
+    let gaps = crate::designer::count(reply["gaps"].as_array().map_or(&[], Vec::as_slice));
     format!(
-        "this design is unfinished: its features explain {:.0}% of the STL's surface, and `gaps` lists {gaps} place(s) where something is still missing. It can be finished by hand or by an agent, one gap at a time",
+        "this design is unfinished: its features explain {:.0}% of the STL's surface, and `gaps` lists what is still missing: {gaps}. It can be finished by hand or by an agent, one gap at a time",
         100.0 * reply["explained_share"].as_f64().unwrap_or(0.0)
     )
 }
@@ -262,7 +262,8 @@ fn complete(reply: &Value) -> String {
     }
     let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
     let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
-    format!("the design is complete: its mesh is coarser than the tolerance, so SolidCraft was asked about every place in doubt. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm")
+    // What a round of the STL lacks of its circle, between two of its corners, is no fault of the model.
+    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds")
 }
 
 /// A reply of `build` with what came of the Program given, by [`design`]'s rule, as a rebuild's
@@ -417,8 +418,8 @@ fn already_there(bodies: &[Value], mesh: &Mesh) -> Option<String> {
 }
 
 /// `name`, or with the first number that makes it one `taken` hasn't.
-fn free_name(name: String, taken: &[&str]) -> String {
-    let free = |n: &String| !taken.contains(&n.as_str());
+pub fn free_name(name: String, taken: &[impl AsRef<str>]) -> String {
+    let free = |n: &String| !taken.iter().any(|t| t.as_ref() == n);
     std::iter::once(name.clone()).chain((2..).map(|k| format!("{name} {k}"))).find(free).unwrap_or(name)
 }
 
@@ -2237,7 +2238,7 @@ mod tests {
         let done = reply(0.003, true, json!([]));
         assert!(done["design"] == "complete" && said(&done, 1).contains("No corner of the STL is more than 0.004 mm off, and nothing else more than 0.063 mm"));
         let part = reply(0.2, false, json!([{}, {}]));
-        assert!(part["design"] == "unfinished" && said(&part, 0).starts_with("Unfinished: about 20%") && said(&part, 2).contains("lists 2 place(s)"));
+        assert!(part["design"] == "unfinished" && said(&part, 0).starts_with("Unfinished: about 20%") && said(&part, 2).contains("still missing: 2 gap(s)"));
         let far = reply(0.6, false, json!([]));
         assert!(far["design"] == "not usable" && said(&far, 1).starts_with("this Program doesn't make a usable design: 60%"));
         let fits = says_design(json!({"body": "part", "verdict": "within tolerance", "notes": []}));
