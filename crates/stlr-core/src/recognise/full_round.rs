@@ -172,7 +172,7 @@ fn corner_cut_past(part: &Part, f: u32, round: &FullRound, e: V3, s: f64, gap: [
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mesh::Mesh;
 
@@ -242,7 +242,7 @@ mod tests {
     }
 
     /// A wall 4 thick (x), 40 long (y) and 12 high, its top a full round of 2.
-    fn wall() -> crate::stl::Soup {
+    pub(crate) fn wall() -> crate::stl::Soup {
         const N: usize = 48;
         let arc = |k: usize| std::f64::consts::PI * k as f64 / N as f64;
         let mut section = vec![[-2.0, 0.0], [2.0, 0.0]];
