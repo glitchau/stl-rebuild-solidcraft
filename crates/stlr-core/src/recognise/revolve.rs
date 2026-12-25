@@ -43,7 +43,7 @@ pub struct RevolveShape {
 
 /// The axes things turn about: (a point on the axis nearest the world origin, its direction),
 /// by the area of the faces about them, largest first.
-fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
+pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
     let tol = part.tol.max(1e-3);
     let mut out: Vec<(V3, V3, f64)> = Vec::new();
     for (f, face) in part.model.faces.iter().enumerate() {
@@ -494,7 +494,7 @@ fn groove_cut(part: &Part, o: V3, d: V3, &[r, wall, h0, h1]: &[f64; 4]) -> Optio
 /// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
 /// `d`), with its corner rounds and square chamfers left to Fillet and Chamfer features, and the
 /// faces it makes. `None` for a plain disc or tube, or where it makes no face.
-fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
+pub(super) fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
     revolve_shape(part, o, d, half, false)
 }
 

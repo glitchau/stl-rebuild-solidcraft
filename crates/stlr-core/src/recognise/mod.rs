@@ -16,6 +16,7 @@ pub mod region;
 pub mod revolve;
 pub mod hollow;
 pub mod shell;
+pub mod slanted;
 pub mod sweep;
 pub mod trace;
 
@@ -426,6 +427,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
+    out.extend(slanted::slanted(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     let hollow = hollow::hollowed(part, &out);
