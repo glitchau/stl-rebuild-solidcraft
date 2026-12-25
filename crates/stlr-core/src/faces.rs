@@ -790,13 +790,13 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
         around.sort_unstable();
         around.dedup();
         let near: Vec<(u32, Surface)> = around.into_iter().filter(|&f| trusted(ctx, &model.faces[f as usize])).filter_map(|f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
-        // What lies on no face beside it, when that is one simpler face (decision 129-p20.1).
+        // What lies on no face beside it, when that is a flat (decision 129-p20.1).
         let between = || {
             let rest: Vec<u32> = tris.iter().copied().filter(|&t| !near.iter().any(|(_, s)| ctx.on(s, t))).collect();
             if rest.is_empty() || rest.len() == tris.len() {
                 return None;
             }
-            let s = ctx.fit(&rest).filter(|s| rank(s) <= 2 && rank(s) < rank(&own) && rest.iter().all(|&t| ctx.on(s, t)))?;
+            let s = ctx.fit(&rest).filter(|s| rank(s) == 0 && rest.iter().all(|&t| ctx.on(s, t)))?;
             Some((None, s, rest))
         };
         let most = |s: &Surface| Some(tris.iter().copied().filter(|&t| ctx.on(s, t)).collect::<Vec<u32>>()).filter(|on| 2.0 * area(on) > area(&tris));
