@@ -450,9 +450,24 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(webs);
     let fits = region::fits(part, &out);
     out.extend(fits);
+    out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
     out
+}
+
+/// Whether the STL has no material anywhere in the prism `p`, by a grid of points in it: a boss
+/// whose outline was closed on the wrong side, such as the sector between the axis of a bore and the
+/// lug on its wall (decision 160-p4i.3). A boss with a hole through its middle has some.
+fn empty(part: &Part, p: &Prism) -> bool {
+    let Some(to) = p.to else { return false };
+    let poly = p.outer.polygon();
+    let (lo, hi) = poly.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), q| ([l[0].min(q[0]), l[1].min(q[1])], [h[0].max(q[0]), h[1].max(q[1])]));
+    const N: usize = 12;
+    let at = |i: usize, k: usize| lo[k] + (i as f64 + 0.5) / N as f64 * (hi[k] - lo[k]);
+    let mut points = (0..N * N).map(|i| [at(i / N, 0), at(i % N, 1)]).filter(|q| p.outer.contains(*q) && !p.islands.iter().any(|l| l.contains(*q))).peekable();
+    // Too thin for the grid: not judged.
+    points.peek().is_some() && !points.any(|q| [0.5, 0.1, 0.9].iter().any(|t| part.mesh.contains(p.frame.to3(q, p.sketch + t * (to - p.sketch)))))
 }
 
 /// A step whose every face belongs to one pocket is that pocket cut from its side: a person draws
