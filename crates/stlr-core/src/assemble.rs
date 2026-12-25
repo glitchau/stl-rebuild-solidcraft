@@ -1322,7 +1322,32 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         along.insert(0, longest);
     }
     settle(&mut uf, &mut pts, &mut out);
+    // A cone's wall has one angle on both its sides (decision 131-p4i.1). A length that ends on one
+    // of them waits for that side's angle, below. Named first, it left that side to follow from its
+    // two ends, and a changed angle turned the other side alone, out through it.
+    let cone = |i: usize| {
+        let at = |i: usize| {
+            let (a, b) = (rt(pts[i]), rt(pts[next(i)]));
+            let deg = slope(&pts, i).0;
+            let is_round = kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5;
+            is_round.then(|| if a.1 < b.1 { (a, b) } else { (b, a) })
+        };
+        let Some(((ra, ta), (rb, tb))) = at(i) else { return false };
+        let s = (rb - ra) / (tb - ta);
+        (0..n).filter(|&j| j != i).any(|j| {
+            let Some(((rc, tc), (rd, td))) = at(j) else { return false };
+            // As steep, side by side for most of their length, and a thin wall apart.
+            let wall = (rc + (ta - tc) * s - ra).abs();
+            let beside = tb.min(td) - ta.max(tc);
+            ((rd - rc) / (td - tc) - s).abs() <= 1e-3 && beside > 0.5 * (tb - ta) && wall > 1e-6 && wall < 0.2 * rb.max(rd)
+        })
+    };
+    let cones: Vec<usize> = (0..n).filter(|&i| cone(i)).collect();
+    let waits: Vec<usize> = along.iter().skip(1).map(|l| l.0).filter(|&i| cones.contains(&next(i)) || cones.contains(&((i + n - 1) % n))).collect();
     for (k, &(i, len)) in along.iter().enumerate() {
+        if waits.contains(&i) {
+            continue;
+        }
         if tie(&mut uf, n + i, n + next(i)) {
             let name = named(&out, "length");
             out.push((name, DimensionKind::Length, i, len, false, (None, None)));
@@ -1437,6 +1462,14 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         tie(&mut uf, p, axis);
         let r = rt(pts[p]).0;
         out.push((format!("{}", (r * 1e9).round() / 1e9), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
+    }
+    // The lengths that waited, where the cone's angle didn't give them.
+    for &(i, len) in along.iter().filter(|l| waits.contains(&l.0)) {
+        if tie(&mut uf, n + i, n + next(i)) {
+            let name = named(&out, "length");
+            out.push((name, DimensionKind::Length, i, len, false, (None, None)));
+            settle(&mut uf, &mut pts, &mut out);
+        }
     }
     // The profile through the points as they now are (arcs never move).
     let segs = (0..n).map(|i| match segs[i] {
@@ -4537,6 +4570,19 @@ mod tests {
         assert_eq!(names(30.0)[..3], [n("diameter", 64.0, None), n("wall", 2.0, Some(0)), n("diameter_2", 6.0, None)]);
         // A 4 mm rim takes 10% more.
         assert_eq!(names(28.0)[..3], [n("diameter", 64.0, None), n("diameter_2", 56.0, None), n("diameter_3", 6.0, None)]);
+    }
+
+    #[test]
+    fn a_cones_wall_has_its_angle_on_both_sides() {
+        // The owner's HYDRO_4: a tube with a spigot, and a cone at 40° inside it, down to a 24 mm pipe.
+        let (tan, y) = (40f64.to_radians().tan(), 32.730960905);
+        let p = poly(&[[37.5, 54.25], [35.0, 51.75], [35.0, 37.0], [32.0, 37.0], [32.0, 34.0], [66.0 - y, y], [10.0, y - (56.0 - y) / tan], [10.0, 0.0], [12.0, 0.0], [12.0, 31.311345285 - 22.688654715 / tan],
+                       [34.688654715, 31.311345285], [35.0, 31.0], [35.0, 14.25], [29.75, 9.0], [29.75, 0.0], [34.75, 0.0], [34.75, 4.0], [32.25, 6.5], [32.25, 9.0], [37.5, 14.25]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let of = |i: usize| sizes.iter().filter(|s| s.2 == i).map(|s| s.0.as_str()).collect::<Vec<_>>();
+        assert!(of(5).contains(&"angle_2") && of(9).contains(&"angle_2"), "{:?}", sized(&sizes));
+        // The pipe inside then ends where the cone does: 5 mm long, and no size.
+        assert!(!sizes.iter().any(|s| s.2 == 6 && s.1 == DimensionKind::Length), "{:?}", sized(&sizes));
     }
 
     #[test]
