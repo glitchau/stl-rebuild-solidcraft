@@ -11,6 +11,7 @@
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
 use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
+use crate::program::Op;
 use crate::recognise::{Candidate, Part};
 
 /// The trees kept from one step to the next.
@@ -135,6 +136,13 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
         best = best.map(|b| finish(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last));
     }
     let used = prefixes.borrow().work();
+    let bare = |chosen: &[usize]| -> f64 {
+        let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
+        let blends: Vec<String> = tree.program.features.iter().filter(|f| matches!(f.op, Op::Fillet(_) | Op::Chamfer(_))).map(|f| f.id.clone()).collect();
+        let sharp = super::leave_out(&tree.program, &blends).0;
+        crate::evaluate::score_with(&sharp, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+    };
+    let best = best.map(|b| behind_blends(&mut ctx, all, b, &score, &bare));
     let found = best.map(|(chosen, off)| {
         let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
         if off > FITS { clean_up(part, tree, off, &pts, volume, ctx.total, &mut prefixes.borrow_mut()) } else { (tree, off) }
@@ -174,6 +182,37 @@ fn finish(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: 
         });
         let Some(next) = nearer else { break };
         best = next;
+    }
+    best
+}
+
+/// The search's nearest tree with the bodies that a blend hides from the tester. Its answers are
+/// unknown in the band round a blend, so a body there, such as the flat between two walls' round
+/// tops behind their corner's fillet, brings the tree no nearer. One that explains a face nothing
+/// else does is added where the tree without its blends comes nearer for it, and the tree with
+/// them is no further off (decision 9-p16f.1).
+fn behind_blends(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: &dyn Fn(&[usize]) -> f64, bare: &dyn Fn(&[usize]) -> f64) -> (Vec<usize>, f64) {
+    let floor = 1e-4 * ctx.total;
+    let from = best.0.first().and_then(|&b| axis_of(&all[b]));
+    let mut sharp = None;
+    for i in (0..all.len()).filter(|&i| all[i].adds()) {
+        let cover = cover_of(ctx, all, &best.0);
+        if best.0.contains(&i) || !addable(ctx, all, &best.0, &cover, i, from) || gain(ctx, &cover, &all[i]) <= floor {
+            continue;
+        }
+        let grown: Vec<usize> = best.0.iter().copied().chain([i]).collect();
+        if !valid(ctx, all, &grown) {
+            continue;
+        }
+        let (before, after) = (*sharp.get_or_insert_with(|| bare(&best.0)), bare(&grown));
+        if after >= before - FITS {
+            continue;
+        }
+        let off = score(&grown);
+        if off <= best.1 + 0.1 * FITS {
+            best = (grown, off);
+            sharp = Some(after);
+        }
     }
     best
 }
@@ -293,5 +332,14 @@ mod tests {
         assert_eq!(finish(&mut ctx, &all, (plate.clone(), off), &score, &|| false), (plate.clone(), off), "no work left");
         let (tree, off) = finish(&mut ctx, &all, (plate, off), &score, &|| true);
         assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
+    }
+
+    #[test]
+    fn a_flat_behind_a_fillet_is_in_the_tree() {
+        // Two walls with round tops that meet in a corner of 15: the flat between the tops lies in
+        // the corner fillet's band, where the tester can't tell.
+        let (tree, off, _) = search_tree(&crate::recognise::level::tests::corner(25.0), 0.05, u64::MAX, WORK, "Walls");
+        let ops: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert!(tree.gaps.is_empty() && off <= FITS, "{ops:?} {off} {:?}", tree.gaps);
     }
 }
