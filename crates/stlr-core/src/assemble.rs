@@ -70,8 +70,15 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
+    /// Which prisms share space.
+    meets: Meets,
+}
+
+/// Which prisms share space.
+#[derive(Default)]
+struct Meets {
     /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
-    meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    known: std::cell::RefCell<HashMap<(usize, usize), bool>>,
     /// For a cut and a prism, which points of the cut's grid lie in the prism ([`cuts_nothing`]).
     within: std::cell::RefCell<HashMap<(usize, usize), [u64; GRID_WORDS]>>,
 }
@@ -353,7 +360,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     }
     // Asked again for every tree tried, and the same each time.
     if !adders.into_iter().any(|k| {
-        *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
+        *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
             Shape::Prism(p) => meets(cut, &|q| inside_prism(p, q)),
             Shape::Revolve(r) => {
                 let holds = |q: V3| inside_revolve(r, q, 0.5 * ctx.part.tol);
@@ -370,7 +377,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     }
     // Only what the tree's other cuts take away already: the space inside a U under its frames,
     // once their windows are cut (decision 9-p21.5).
-    let mut within = ctx.within.borrow_mut();
+    let mut within = ctx.meets.within.borrow_mut();
     let mut at = |k: usize, p: &crate::recognise::Prism| *within.entry((i, k)).or_insert_with(|| grid_within(cut, p));
     let mut left = [0u64; GRID_WORDS];
     for &k in chosen {
@@ -456,7 +463,7 @@ fn rises_from(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool 
     let ((lo, hi), (blo, bhi)) = ((p.sketch.min(pt), p.sketch.max(pt)), (b.sketch.min(bt), b.sketch.max(bt)));
     // From one end of the base, past its other.
     let past = (lo - blo).abs() <= same && hi > bhi + same || (hi - bhi).abs() <= same && lo < blo - same;
-    past && *ctx.meets.borrow_mut().entry((i, chosen[0])).or_insert_with(|| meets(p, &|q| inside_prism(b, q)))
+    past && *ctx.meets.known.borrow_mut().entry((i, chosen[0])).or_insert_with(|| meets(p, &|q| inside_prism(b, q)))
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
@@ -1680,7 +1687,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), within: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
@@ -1846,7 +1853,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), within: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
@@ -4214,7 +4221,7 @@ mod tests {
     /// `f` in a tree about any part: these rules look at the candidates alone.
     fn with_ctx(f: impl FnOnce(&Ctx)) {
         crate::recognise::tests::seen(&crate::recognise::tests::extruded(&[[[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]], 20.0), |part| {
-            f(&Ctx { part, dirs: Vec::new(), total: 1.0, wanted: Vec::new(), meets: Default::default(), within: Default::default() });
+            f(&Ctx { part, dirs: Vec::new(), total: 1.0, wanted: Vec::new(), meets: Default::default() });
         });
     }
 
