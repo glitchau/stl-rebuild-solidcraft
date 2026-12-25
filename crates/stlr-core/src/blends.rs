@@ -16,12 +16,14 @@
 //! - **Chains** are blends of one kind and size joined tangentially end to end; a sphere fillet that
 //!   meets three or more fillets of its radius is a rolling-ball **corner**.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::faces::{EdgeKind, FaceModel};
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
 use crate::surface::Surface;
+
+mod rolling;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlendKind {
@@ -367,6 +369,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
             }
         }
     }
+    let gone_on = rolling::go_on(mesh, model, &touch, &mut out.blends, &mut blend_of);
     // Rolling-ball corners: spheres tangent to three or more fillets of their radius (their own
     // supports are those fillets, so they are not blends of their own).
     for (f, face) in model.faces.iter().enumerate() {
@@ -425,19 +428,21 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let mut chains: Vec<BlendChain> = groups.into_values().map(|blends| BlendChain { blends }).collect();
     chains.sort_by_key(|c| c.blends[0]);
     out.chains = chains;
-    out.setbacks = setbacks(&out.blends, crate::faces::eps(mesh));
+    out.setbacks = setbacks(&out.blends, &gone_on, crate::faces::eps(mesh));
     out
 }
 
 /// Setback corners: vertices where the straight sharp edges of three or more fillets of one
 /// radius meet (each line within `reach` of it), beyond each fillet's end by more than 1.2 r (a
-/// rolling ball's sphere starts r from a square corner's vertex).
-fn setbacks(blends: &[Blend], eps: f64) -> Vec<Setback> {
+/// rolling ball's sphere starts r from a square corner's vertex). Not of `scraps`, the faces a
+/// fillet goes on over ([`rolling`]): a short one looks straight.
+fn setbacks(blends: &[Blend], scraps: &HashSet<u32>, eps: f64) -> Vec<Setback> {
     let reach = (50.0 * eps).max(1e-3);
     // The straight fillets: (index, radius, first, last, direction).
     let lines: Vec<(usize, f64, V3, V3, V3)> = blends
         .iter()
         .enumerate()
+        .filter(|(_, b)| !scraps.contains(&b.face))
         .filter_map(|(i, b)| {
             let BlendKind::Fillet { r } = b.kind else { return None };
             let (&a, &z) = (b.sharp_edge.first()?, b.sharp_edge.last()?);
