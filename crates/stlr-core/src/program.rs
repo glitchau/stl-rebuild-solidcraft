@@ -789,7 +789,10 @@ impl Program {
     fn call(&mut self, parameter: impl Fn(&str) -> String, name: impl Fn(&str) -> String) {
         // Each old name, a stand-in and the new one: a new name can be another's old one.
         let known: Vec<(String, String, String)> = self.parameters.iter().enumerate().map(|(i, p)| (p.name.clone(), format!("stand_in_{i}_"), parameter(&p.name))).collect();
-        let new = |old: &str| known.iter().find(|k| k.0 == old).map(|k| k.2.clone());
+        let again = |e: &str| {
+            let apart = known.iter().fold(e.to_string(), |e, (old, stand_in, _)| rename(&e, old, stand_in));
+            known.iter().fold(apart, |e, (_, stand_in, new)| rename(&e, stand_in, new))
+        };
         for p in &mut self.parameters {
             p.name = parameter(&p.name);
         }
@@ -797,12 +800,7 @@ impl Program {
             f.name = Some(name(f.name.as_deref().unwrap_or(&f.id)));
             for size in f.sizes_mut() {
                 if let Size::Expr(e) = size {
-                    for (old, stand_in, _) in &known {
-                        *e = rename(e, old, stand_in);
-                    }
-                    for (_, stand_in, new) in &known {
-                        *e = rename(e, stand_in, new);
-                    }
+                    *e = again(e);
                 }
             }
             let sketches: Vec<&mut Sketch> = match &mut f.op {
@@ -814,7 +812,8 @@ impl Program {
             for s in sketches {
                 s.name = s.name.as_deref().map(&name);
                 for d in &mut s.dimensions {
-                    d.name = new(&d.name).unwrap_or_else(|| d.name.clone());
+                    // A turned profile's is half a diameter: `d / 2`, no name alone.
+                    d.name = again(&d.name);
                 }
             }
         }
@@ -1250,6 +1249,26 @@ mod tests {
         assert_eq!((p.parameters.iter().any(|x| x.name == "plate_length"), p.features[0].name.as_deref()), (true, Some("Base")));
         p.of_run(2);
         assert_eq!(p, first);
+    }
+
+    #[test]
+    fn a_dimension_of_half_a_diameter_gets_the_new_name_too() {
+        // Golden bulkhead-fitting built twice: the second revolve's sketch followed the first one's
+        // diameters (decision 160-p4c.2).
+        let mut p = Program::from_json(E14).expect("parses");
+        let half = |p: &mut Program| {
+            let Op::Extrude { sketch, .. } = &mut p.features[0].op else { panic!("an extrude") };
+            std::mem::replace(&mut sketch.dimensions[0].name, "plate_length / 2".into())
+        };
+        half(&mut p);
+        let given = p.clone();
+        p.of_run(2);
+        assert_eq!(half(&mut p.clone()), "plate_length_2 / 2");
+        p.without_run(2);
+        assert_eq!(half(&mut p), "plate_length / 2");
+        let mut p = given;
+        p.of_body(1);
+        assert_eq!(half(&mut p), "body_1_plate_length / 2");
     }
 
     #[test]

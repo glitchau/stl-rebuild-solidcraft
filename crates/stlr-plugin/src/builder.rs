@@ -21,7 +21,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::profile::{self, Loop, Seg};
 use stlr_core::program::{self, Axis, Curve, EdgeRef, ExtentDirection, Feature, Hole, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit};
 
-use crate::features::{Sketch, add_feature_checked, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
+use crate::features::{Sketch, add_feature_checked, classified, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
 use crate::rebuild::{round_len, round3};
 
 /// What one Program feature made in SolidCraft. Kept for the reply and the design (WP4.3), which
@@ -304,7 +304,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
         Op::Thread(t) => {
             // A modelled thread on the face's cylinder, from its end at `from`; SolidCraft sets
             // the face to the thread's size first (decision 9-p5b.1).
-            let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "designation": t.size, "modeled": true, "from": round3(t.from),
+            let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "target_bodies": [body], "designation": t.size, "modeled": true, "from": round3(t.from),
                                  "extent": "length", "length": format!("{}", (t.length * 1000.0).round() / 1000.0)});
             if t.left {
                 def["hand"] = json!("left");
@@ -936,11 +936,25 @@ fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
 
 /// Whether the body has a face at `p` (a point of the plane `x`, `y`): `p` and points a little
 /// to each side are on its surface (a point on an edge is on two faces, and SolidCraft refuses
-/// it as ambiguous).
-fn face_there(body: &str, p: V3, x: V3, y: V3) -> bool {
+/// it as ambiguous). The face as `sketch.create` takes it, by its body and its place among the
+/// body's faces: an earlier design in the same place has a face at the point too (decision
+/// 160-p4c.1).
+fn face_there(body: &str, p: V3, x: V3, y: V3) -> Option<Value> {
     let e = 0.05;
     let around = [p, geom::add(p, geom::scale(x, e)), geom::add(p, geom::scale(x, -e)), geom::add(p, geom::scale(y, e)), geom::add(p, geom::scale(y, -e))];
-    on_body(body, &around).is_ok_and(|on| on.iter().all(|x| *x))
+    let there = classified(body, &around).ok().filter(|on| on.iter().all(|c| c["class"] == "on"))?;
+    // Met from just outside it, along its normal.
+    let out: V3 = serde_json::from_value(there[0]["normal"].clone()).ok()?;
+    let ray = json!({"origin": geom::add(p, geom::scale(out, 0.01)), "dir": geom::scale(out, -1.0)});
+    let reply = step("view.pick", json!({"rays": [ray], "bodies": [body]})).ok()?;
+    face_pick(body, p, &reply["hits"][0])
+}
+
+/// The face a ray met at `p`, as `sketch.create` takes it; `None` where it met another place.
+fn face_pick(body: &str, p: V3, hit: &Value) -> Option<Value> {
+    let near = hit["depth"].as_f64().is_some_and(|d| (d - 0.01).abs() < 0.005);
+    let index = hit["face"].as_u64().filter(|_| near && hit["body"] == body)?;
+    Some(json!({"face": round3(p), "body": body, "index": index}))
 }
 
 pub fn to_loop(curves: &[Curve]) -> Loop {
@@ -1018,7 +1032,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     // Loose curves bound regions of their own: only whole loops say what one region should be.
     let drawn: Vec<Loop> = if sk.curves.is_empty() { sk.loops.iter().map(|l| to_loop(l)).collect() } else { Vec::new() };
-    let face = sk.face.filter(|p| face_there(body, *p, x, y));
+    let face = sk.face.and_then(|p| face_there(body, p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
     let mut picked: Option<Value> = None;
@@ -1030,7 +1044,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         picked = material_loops(&inspected);
         (id, dof, profiles, curves) = (sketch, 0, u64::from(picked.is_some()), n);
     } else {
-        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})), None)?;
+        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face, None)?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
             picked = regions_at(&id, &points, if on_face { Some((&drawn, o, x, y)) } else { None })?;
@@ -1276,10 +1290,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
         let (origin, px, py) = plane.unwrap_or((first, x, y));
         let on_plane = h.plane.as_ref().map_or_else(|| json!({"origin": round3(origin), "x_dir": px, "y_dir": py}), |p| plane_value(p, origin, px, py));
-        let on = match h.face.filter(|p| face_there(body, *p, px, py)) {
-            Some(p) => json!({"face": round3(p)}),
-            None => on_plane,
-        };
+        let on = h.face.and_then(|p| face_there(body, p, px, py)).unwrap_or(on_plane);
         let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
         for p in &h.at {
@@ -1351,6 +1362,17 @@ mod tests {
         };
         assert_eq!((name(1), name(2)), ("Holes 2 (1) points".to_string(), "Holes 2 (2) points".to_string()));
         assert_eq!(points_sketch(&tree.features[0]), "Holes 2 points");
+    }
+
+    #[test]
+    fn a_face_is_picked_on_its_own_body() {
+        // Golden slotted-link built twice: at one point, a face of each design (issue #160).
+        let hit = |body: &str, depth: f64| json!({"body": body, "face": 3, "depth": depth});
+        let p = [35.8333333, -5.3333333, 6.0];
+        assert_eq!(face_pick("Link 2", p, &hit("Link 2", 0.01)), Some(json!({"face": round3(p), "body": "Link 2", "index": 3})));
+        assert_eq!(face_pick("Link 2", p, &hit("Link", 0.01)), None);
+        assert_eq!(face_pick("Link 2", p, &hit("Link 2", 4.0)), None);
+        assert_eq!(face_pick("Link 2", p, &Value::Null), None);
     }
 
     #[test]

@@ -433,10 +433,11 @@ pub fn on_body(body: &str, points: &[V3]) -> Result<Vec<bool>, String> {
 /// a level from the STL's extent (a hole across a round bar) is the outermost mesh vertex,
 /// 0.025 µm inside the rebuilt cylinder (golden cross-drilled), and a fitted tab top sat
 /// 0.13 µm below the STL's (golden cable-clip). SolidCraft drills only from a point on a face.
+/// Only `body` is met: an earlier design can stand in the same place (decision 160-p4c.1).
 pub fn onto_surface(body: &str, points: &[V3], into: V3, limit: f64) -> Result<Vec<V3>, String> {
     let reach = 2.0 * limit;
     let rays: Vec<Value> = points.iter().map(|p| json!({"origin": round3(geom::add(*p, geom::scale(into, -reach))), "dir": into})).collect();
-    let reply = step("view.pick", json!({"rays": rays}))?;
+    let reply = step("view.pick", json!({"rays": rays, "bodies": [body]}))?;
     let hits = reply["hits"].as_array().cloned().unwrap_or_default();
     Ok(points
         .iter()
