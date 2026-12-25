@@ -187,6 +187,15 @@ pub struct HoleShape {
     pub mouth_face: Option<u32>,
 }
 
+impl HoleShape {
+    /// Whether this hole starts further down the axis of the hole `wide`, on its way in.
+    pub(crate) fn goes_on_from(&self, wide: &Self, tol: f64) -> bool {
+        let on = geom::sub(self.at, wide.at);
+        let down = geom::dot(on, wide.into);
+        self.diameter < wide.diameter - tol && geom::dot(self.into, wide.into) >= CAP_COS && down > tol && geom::norm(geom::sub(on, geom::scale(wide.into, down))) <= tol
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Shape {
     Prism(Prism),
