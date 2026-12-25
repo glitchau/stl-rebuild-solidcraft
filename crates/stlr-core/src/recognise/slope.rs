@@ -189,6 +189,7 @@ fn trims(part: &Part, s: &Slope, body: &Candidate, p: &Prism, sunk: f64, across:
         }
         let sign = geom::dot(f.normal, s.up).signum();
         let line = Loop { segs: run.clone() };
+        // The outline's arc is within the tolerance of the wall's surface, and the wall's own points are too.
         let on = |w: &&WallSpan| part.verts.get(w.face as usize).is_some_and(|vs| vs.iter().all(|v| line.boundary_distance(f.to2(*v)) <= 2.0 * part.tol));
         let walls = body.walls.iter().filter(on).map(|w| WallSpan { face: w.face, dir: s.up, lo: s.from, hi: part.span(w.face, s.up).1 }).filter(|w| w.hi > w.lo + part.tol).collect();
         out.push(Candidate {
