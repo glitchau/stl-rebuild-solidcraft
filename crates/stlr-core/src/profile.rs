@@ -799,6 +799,8 @@ pub fn typed(v: f64, tol: f64) -> f64 {
 /// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
 /// another line: parallel, square to it, or equally long.
 pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
+    let clean = without_noise(lp, tol);
+    let lp = &clean;
     if let Some((c, r)) = lp.circle() {
         return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
     }
@@ -821,6 +823,20 @@ pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
         Some(out) if keeps_relations(lp, &out) => out,
         _ => lp.clone(),
     }
+}
+
+/// The most an STL's 32-bit numbers and the fits on them put a coordinate off a typed number, in mm.
+const NOISE: f64 = 1e-5;
+
+/// The loop with every coordinate and radius that only the STL's noise keeps off a typed number put
+/// on it, corners between slanted lines too (decision 255-p5.1): 35.900002 is 35.9. The others keep
+/// their values. Unchanged where that would undo what its lines have with each other.
+fn without_noise(lp: &Loop, tol: f64) -> Loop {
+    if tol < 0.5 * TYPED {
+        return lp.clone();
+    }
+    let value = |v: f64| Some(typed(v, tol)).filter(|t| (t - v).abs() <= NOISE).unwrap_or(v);
+    snap_loop_with(lp, &value, 2.0 * NOISE, true).filter(|out| keeps_relations(lp, out)).unwrap_or_else(|| lp.clone())
 }
 
 /// Whether `new` (the same segments as `old`, moved a little) keeps what a designer sees in the
@@ -1346,6 +1362,18 @@ mod tests {
         let Seg::Arc { c, r, a, b, .. } = out.segs[1] else { panic!("an arc") };
         assert!((r - 2.97).abs() < 1e-12 && (c[0] - 17.03).abs() < 1e-12, "{out:?}");
         assert!(dist(a, [17.03, -2.97]) < 1e-9 && dist(b, [17.03, 2.97]) < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn a_corner_loses_the_stls_noise_though_its_other_place_is_not_round() {
+        // A slot 4 wide with a point at each end at 55 degrees, as read from an STL.
+        let slot = polygon(&[[5.77e-6, 39.606294], [2.0, 36.750001], [2.0, 26.749999], [5.77e-6, 23.893703], [-2.0, 26.749999], [-2.0, 36.750001]]);
+        let ends: Vec<P2> = typed_loop(&slot, 0.01, 0.025).segs.iter().map(Seg::end).collect();
+        for want in [[2.0, 36.75], [2.0, 26.75], [0.0, 23.893703], [-2.0, 26.75], [-2.0, 36.75], [0.0, 39.606294]] {
+            assert!(ends.iter().any(|p| dist(*p, want) < 1e-9), "{want:?} in {ends:?}");
+        }
+        // Half a micron from round is a size of its own.
+        assert_eq!(without_noise(&polygon(&[[0.0, 0.0], [7.5005, 0.0], [3.0, 4.0]]), 0.01).segs[0].end(), [7.5005, 0.0]);
     }
 
     #[test]
