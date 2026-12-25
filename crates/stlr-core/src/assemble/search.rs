@@ -331,7 +331,7 @@ mod tests {
         let all = crate::recognise::candidates(&part, 6);
         let wanted = vec![true; model.faces.len()];
         let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
-        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default(), within: Default::default() };
         let typed = std::cell::RefCell::new(super::super::Typed::default());
         let score = |chosen: &[usize]| {
             let tree = build_with(&part, &all, "Block", chosen.to_vec(), &mut typed.borrow_mut());
