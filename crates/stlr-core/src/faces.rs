@@ -614,6 +614,21 @@ pub fn edge_curve(a: &Surface, b: &Surface, points: &[V3]) -> EdgeCurve {
 /// A mesh edge between two faces: its vertices, the angle across it, and whether it is convex.
 type EdgeSeg = (u32, u32, f64, bool);
 
+/// Whether a round and a flat face touch along a line, as near as the mesh tells: the flat face lies
+/// one radius from the round's axis, within ε. A round's last strip lies within ε of its wall over a
+/// few degrees, so the wall can take it, and the round then ends that much short of the line where
+/// they touch (decision 9-p19.8).
+fn touching(ctx: &Ctx, model: &FaceModel, (a, b): (u32, u32)) -> bool {
+    let surface = |f: u32| model.faces.get(f as usize).and_then(|x| x.surface.as_ref());
+    match (surface(a), surface(b)) {
+        (Some(Surface::Cylinder { origin, axis, radius }), Some(Surface::Plane { point, normal })) | (Some(Surface::Plane { point, normal }), Some(Surface::Cylinder { origin, axis, radius })) => {
+            let off = geom::dot(geom::sub(*point, *origin), *normal).abs();
+            geom::dot(*axis, *normal).abs() < 1e-3 && (off - radius).abs() <= ctx.eps
+        }
+        _ => false,
+    }
+}
+
 /// The edges between the faces (E1 step 5) and the corners where three or more meet (step 6).
 fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
     let mesh = ctx.mesh;
@@ -687,7 +702,7 @@ fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
                 continue;
             }
             let angle = angle / n as f64;
-            let kind = if angle < 2.0 {
+            let kind = if angle < 2.0 || (angle < 5.0 && touching(ctx, model, pair)) {
                 EdgeKind::Tangent
             } else if 2 * convex >= n {
                 EdgeKind::Convex
@@ -1030,7 +1045,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
         let Some(to) = around.into_iter().find(|&b| {
             let Some(mut s) = model.faces[b as usize].surface.clone() else { return false };
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
-                // A round's last strip, left out of its fit (decision 9-p19.7).
+                // A round's last strip, left out of its fit (decision 9-p19.8).
                 let Some(round) = flat.then(|| round_with(ctx, &model.faces[b as usize], &s, &verts)).flatten() else { return false };
                 fitted = Some((b, round.clone()));
                 s = round;
@@ -1069,7 +1084,7 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
 }
 
 /// The cylinder of `face`, fitted again with the points `more` a hair off it: the one on which every
-/// point of both lies within ε. Grown from one side, a round can stop a strip short of its wall with
+/// point of both lies within 3ε (an export's round is often a curve that only comes near a circle). Grown from one side, a round can stop a strip short of its wall with
 /// a radius a few ε off, and then no fillet joins the two walls.
 fn round_with(ctx: &Ctx, face: &Face, s: &Surface, more: &[V3]) -> Option<Surface> {
     if !matches!(s, Surface::Cylinder { .. }) || more.iter().any(|p| s.distance(*p) > 5.0 * ctx.eps) {
@@ -1078,7 +1093,7 @@ fn round_with(ctx: &Ctx, face: &Face, s: &Surface, more: &[V3]) -> Option<Surfac
     let mut points = ctx.vertices(&face.triangles);
     points.extend(more);
     let round = fit3d::polish(s, &points);
-    (matches!(round, Surface::Cylinder { .. }) && points.iter().all(|p| round.distance(*p) <= ctx.eps)).then_some(round)
+    (matches!(round, Surface::Cylinder { .. }) && points.iter().all(|p| round.distance(*p) <= 3.0 * ctx.eps)).then_some(round)
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
@@ -1743,6 +1758,21 @@ mod tests {
         assert!(!within_reach(&shaft, &[[5.002, 0.0, 1.0], [5.5, 0.0, 2.0]], eps));
     }
     use crate::stl::Soup;
+
+    #[test]
+    fn a_round_that_ends_short_of_its_wall_touches_it() {
+        let mesh = Mesh::weld(&Soup { triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 10.0, 10.0]]], ascii: false }, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        // A round of radius 3 along z beside a flat face square to y, `y` from its axis.
+        let beside = |y: f64, normal: V3| {
+            let faces = [Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 3.0 }, Surface::Plane { point: [-5.0, y, 1.0], normal }];
+            let model = FaceModel { faces: faces.map(|s| Face { surface: Some(s), triangles: Vec::new(), area: 1.0 }).to_vec(), ..FaceModel::default() };
+            touching(&ctx, &model, (0, 1)) && touching(&ctx, &model, (1, 0))
+        };
+        assert!(beside(3.0 + 0.5 * ctx.eps, [0.0, 1.0, 0.0]) && beside(-3.0, [0.0, 1.0, 0.0]));
+        // A wall that cuts into the round or stands off it, and one across the round's end.
+        assert!(!beside(3.0 - 3.0 * ctx.eps, [0.0, 1.0, 0.0]) && !beside(3.0 + 3.0 * ctx.eps, [0.0, 1.0, 0.0]) && !beside(3.0, [0.0, 0.0, 1.0]));
+    }
 
     #[test]
     fn a_round_takes_its_last_strip_where_one_cylinder_holds_both() {
