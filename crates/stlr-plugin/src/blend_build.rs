@@ -132,7 +132,7 @@ pub fn build(ctx: &Context, params: &mut Params, body: &str, features: &mut Vec<
 }
 
 /// An edge of the rebuilt body: its start, middle and end.
-type BodyEdge = (V3, V3, V3);
+pub type BodyEdge = (V3, V3, V3);
 
 /// At most this many edges are listed: `model.edges` gives about 300 bytes an edge (up to 570
 /// with long blend names), and a reply over SolidCraft's 1 MiB result limit ends the run, which
@@ -149,7 +149,7 @@ pub fn list_edges(body: &str) -> Result<Option<Value>, String> {
 }
 
 /// The body's edges (none when there are too many to list).
-fn body_edges(body: &str) -> Result<Vec<BodyEdge>, String> {
+pub fn body_edges(body: &str) -> Result<Vec<BodyEdge>, String> {
     let Some(edges) = list_edges(body)? else { return Ok(Vec::new()) };
     Ok(edges["edges"]
         .as_array()
