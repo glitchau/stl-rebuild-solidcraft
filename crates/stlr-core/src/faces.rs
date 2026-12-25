@@ -842,10 +842,11 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
         around.sort_unstable();
         around.dedup();
         let near: Vec<(u32, Surface)> = around.into_iter().filter(|&f| trusted(ctx, &model.faces[f as usize])).filter_map(|f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
-        // What lies on no face beside it, when that is a flat (decision 129-p20.1).
+        // What lies on no face beside it, when that is a flat (decision 129-p20.1). One triangle is
+        // flat whatever it was cut from, so it shows nothing.
         let between = || {
             let rest: Vec<u32> = tris.iter().copied().filter(|&t| !near.iter().any(|(_, s)| ctx.on(s, t))).collect();
-            if rest.is_empty() || rest.len() == tris.len() {
+            if rest.len() < 2 || rest.len() == tris.len() {
                 return None;
             }
             let s = ctx.fit(&rest).filter(|s| rank(s) == 0 && rest.iter().all(|&t| ctx.on(s, t)))?;
@@ -2276,10 +2277,11 @@ mod tests {
         assert_eq!((of, kinds), (vec![0, 1, 2, 2, 2, 2], vec!["cylinder", "plane", "torus"]));
     }
 
-    #[test]
-    fn a_cylinder_through_a_flat_and_a_row_of_the_round_either_side_is_the_flat() {
-        // The top of a rib, 1 mm wide between two 1.5 mm rounds in rows of 15° (golden u-channel on
-        // a coarse mesh). Its four edges lie on a cylinder of 3.5 mm.
+    /// The top of a rib, 1 mm wide between two 1.5 mm rounds in rows of 15° (golden u-channel on a
+    /// coarse mesh), after [`give_back`]. The flat's four edges and the first row of either round
+    /// lie on one cylinder of 3.5 mm. `flat`: how many of the flat's six triangles that face has;
+    /// the others are in no face.
+    fn rib_given_back(flat: usize) -> Vec<(&'static str, usize)> {
         let round = |deg: f64| [0.5 + 1.5 * deg.to_radians().sin(), 1.5 * deg.to_radians().cos()];
         let mut rows: Vec<[f64; 2]> = (0..=6).rev().map(|k| round(15.0 * k as f64)).map(|[x, z]| [-x, z]).collect();
         rows.extend((0..=6).map(|k| round(15.0 * k as f64)));
@@ -2293,13 +2295,27 @@ mod tests {
         let mesh = Mesh::weld(&soup, 1e-9);
         let ctx = Ctx::new(&mesh);
         let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        let no_face = 36 + flat..42;
         for bands in [0..5, 5..8, 8..13] {
-            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 6))).collect();
+            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 6)) && !no_face.contains(&(*t as usize))).collect();
             push(&mut model, &ctx, ctx.fit(&tris), tris);
         }
         assert_eq!(model.faces.iter().map(Face::kind).collect::<Vec<_>>(), ["cylinder"; 3]);
         give_back(&ctx, &mut model);
-        assert_eq!(model.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>(), [("cylinder", 36), ("plane", 6), ("cylinder", 36)]);
+        model.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect()
+    }
+
+    #[test]
+    fn a_cylinder_through_a_flat_and_a_row_of_the_round_either_side_is_the_flat() {
+        assert_eq!(rib_given_back(6), [("cylinder", 36), ("plane", 6), ("cylinder", 36)]);
+    }
+
+    #[test]
+    fn one_triangle_of_a_curved_face_is_no_flat() {
+        // Golden block-setback-corners on a coarse mesh: a corner's torus of five triangles, one of
+        // them on no face beside it.
+        assert_eq!(rib_given_back(1), [("cylinder", 30), ("cylinder", 13), ("cylinder", 30)]);
+        assert_eq!(rib_given_back(2)[1], ("plane", 2));
     }
 
     /// A neck 5 mm in radius and 2 mm high between two 0.5 mm rounds (golden turned-pin-blends).
