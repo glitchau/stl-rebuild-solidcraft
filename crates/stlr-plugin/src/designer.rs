@@ -75,6 +75,13 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
     }).collect())
 }
 
+/// Whether a place is only the knurl's missing teeth, which have a gap of their own: `knurl` has the
+/// STL's triangles that are the knurl's.
+fn of_knurl(place: &Value, knurl: &[bool]) -> bool {
+    let ours = |t: &Value| t.as_u64().is_some_and(|t| knurl.get(t as usize) == Some(&true));
+    place["kind"] == "missing" && place["triangles"].as_array().is_some_and(|ts| !ts.is_empty() && ts.iter().all(ours))
+}
+
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
 /// the gaps can sit on, and one that has the shape already is named with what undoes it: `undone`.
@@ -134,6 +141,11 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
                 gaps[s]["undone"] = json!({"feature": u.had, "by": u.by});
             }
         }
+    }
+    // A knurl has no faces to be described by: the reading says what it is.
+    for g in gaps.iter_mut().filter(|g| g["surfaces"] == json!(["knurl"])) {
+        g["kind"] = json!("knurl");
+        g["text"] = g["why"].clone();
     }
 }
 
@@ -659,7 +671,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         explained = (explained + idle_area / all_area).min(1.0);
     }
     // Nothing is off without a gap: the places no gap has yet (decision 160-p1.2).
-    if let Value::Array(places) = check["places"].take() {
+    if let Value::Array(mut places) = check["places"].take() {
+        let knurl = read.reading.knurl_on_stl();
+        places.retain(|p| !of_knurl(p, &knurl));
         let small = check["small_places"].as_u64().unwrap_or(0);
         if small > 0 {
             notes.push(format!("the model and the STL also part in {small} spot(s) under {:.2} mm across", 10.0 * tolerance));
@@ -1105,6 +1119,21 @@ mod tests {
         // A whole turn has no middle.
         lug.angle = None;
         assert!(turned_json(&lug)["angle_deg"].is_null() && turned_json(&lug)["middle_direction"].is_null());
+    }
+
+    #[test]
+    fn a_knurls_missing_teeth_are_no_second_gap() {
+        let place = |kind: &str, triangles: Value| json!({"kind": kind, "triangles": triangles});
+        let knurl = [false, true, true];
+        assert!(of_knurl(&place("missing", json!([1, 2])), &knurl));
+        // Off elsewhere too, off the other way, or a part without a knurl: still a gap.
+        assert!(!of_knurl(&place("missing", json!([0, 1])), &knurl));
+        assert!(!of_knurl(&place("extra", json!([1, 2])), &knurl));
+        assert!(!of_knurl(&place("missing", json!([])), &knurl) && !of_knurl(&place("missing", json!([1])), &[]));
+        // And the knurl's own gap says what it is.
+        let mut gaps = [json!({"region": 0, "area_mm2": 888.0, "faces": [], "surfaces": ["knurl"], "why": "a knurl of 46 teeth"})];
+        say(&mut gaps, &Mesh::default(), &FaceModel::default(), &Program::new(""), 0.05);
+        assert_eq!((&gaps[0]["kind"], &gaps[0]["text"]), (&json!("knurl"), &json!("a knurl of 46 teeth")));
     }
 
     #[test]
