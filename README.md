@@ -40,7 +40,7 @@ python -I tools/rebuild.py part.stl --tolerance 0.05 --out out/runs
 
 When the reply's `design` says `unfinished`, the model is most of the part and `gaps` lists what is missing or wrong. Each missing feature is also marked in the design by a note, on the annotation plane "Missing features" (12 at most, and one that counts the rest). Take them one at a time:
 
-1. **Read the note.** "Missing" says which feature to add, such as "a round hole, 22 mm across and 30 mm long, in Base", or how large the place is where the plugin can't name it. "Too much material" usually means that a cut is missing there.
+1. **Read the note.** "Missing" says which feature to add, such as "a round hole, 22 mm across and 30 mm long, in Base", or how large the place is where the plugin can't name it. "Too much material" usually means that a cut is missing there. The design may already have the feature: a later cut can take a lug away, and a later boss can fill a bore. Then change the order, or cut again.
 2. **Add the feature** in SolidCraft, on the rebuilt body. The STL is in the design as a hidden mesh body to measure from.
 3. **Compare the two bodies** (`inspect.compare`) at your tolerance. The place should no longer differ.
 4. **Delete the note.** Deleting the annotation plane removes all of them.

@@ -9,6 +9,7 @@
 pub mod bore;
 pub mod extrude;
 pub mod flat;
+pub mod full_round;
 pub mod hole;
 pub mod loft;
 pub mod rail;
@@ -414,6 +415,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(channels);
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
+    let rounds = full_round::full_rounds(part, &out);
+    out.extend(rounds);
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
     for c in &mut out {
