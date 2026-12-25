@@ -1630,7 +1630,7 @@ mod tests {
             name: None,
             after: Vec::new(),
             op: Op::Extrude {
-                sketch: Sketch { name: None, plane: Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) }, face: None, loops: vec![rect(w, w)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, plane: Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) }, face: None, loops: vec![rect(w, w)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 extent: Extent { distance: Some(Size::Number(d)), ..Extent::default() },
                 operation,
             },
