@@ -365,8 +365,8 @@ type Tie = [std::rc::Rc<assemble::Tree>; 2];
 type ReadKey = (rebuild::MeshKey, u64, String);
 
 thread_local! {
-    /// The last mesh's reading, kept for the run: when the designer tree beats the routes it is
-    /// made again, and reading it was most of a big part's time (decision 77-p2.2).
+    /// The last mesh's reading, kept for the run: a mesh read twice in a run is read once, and
+    /// [`each_body`] takes the search's work it left (decision 77-p2.2).
     static READ: std::cell::RefCell<Option<(ReadKey, Read)>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -525,7 +525,6 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // Features refused, or one built differently: the tree read again without what the first was
     // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
     let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
-    let mut back = false;
     if proposed && !read.settled && !wrong.is_empty() {
         host::progress(0.5, "Reading the features SolidCraft refused another way");
         let next = read.reading.again(&tree, &wrong, read.work, &settings.body_name, &mut Vec::new());
@@ -534,12 +533,11 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             let mut other = next.program.clone();
             other.body_name = settings.body_name.clone();
             let other_nth = own_names(&mut other);
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
-            back = true;
-            let again = checkpoint()?;
+            let first = checkpoint()?;
+            go_back(&before, true)?;
             let second = build(&other)?;
             if second.body.is_some() && second.off < done.off {
-                features::step("edit.restore_checkpoint", json!({"checkpoint": again, "forget": true})).map_err(PluginError::Unsupported)?;
+                forget(&first)?;
                 let what = wrong.join(", ");
                 read.reread = Some(if done.not_made.is_empty() {
                     format!("SolidCraft built {what} of the first tree differently, so the STL was read another way")
@@ -549,15 +547,12 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
                 (done, program, tree, nth) = (second, other, std::rc::Rc::new(next), other_nth);
                 read.tree = tree.clone();
             } else {
-                // It comes out no nearer: the first tree again.
-                features::step("edit.restore_checkpoint", json!({"checkpoint": again})).map_err(PluginError::Unsupported)?;
-                done = build(&program)?;
+                // It comes out no nearer: the first tree, as it was built (decision 315-p1.1).
+                go_back(&first, false)?;
             }
         }
     }
-    if !back {
-        features::step("edit.restore_checkpoint", json!({"checkpoint": before, "forget": true})).map_err(PluginError::Unsupported)?;
-    }
+    forget(&before)?;
     read.settled = true;
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
@@ -740,8 +735,19 @@ fn free_run(program: &Program, taken: &(Vec<String>, Vec<String>)) -> Option<usi
 }
 
 /// A point of the design to go back to.
-fn checkpoint() -> Result<Value, PluginError> {
+pub fn checkpoint() -> Result<Value, PluginError> {
     Ok(features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone())
+}
+
+/// Back to a checkpoint. With `keep`, it and the later ones stay, so that what was built since can
+/// be put back too (decision 315-p1.1).
+pub fn go_back(to: &Value, keep: bool) -> Result<(), PluginError> {
+    features::step("edit.restore_checkpoint", json!({"checkpoint": to, "keep": keep})).map_err(PluginError::Unsupported).map(|_| ())
+}
+
+/// Drops a checkpoint; the design stays.
+pub fn forget(checkpoint: &Value) -> Result<(), PluginError> {
+    features::step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true})).map_err(PluginError::Unsupported).map(|_| ())
 }
 
 /// Builds `program`'s features one by one; those SolidCraft refuses are left out.
