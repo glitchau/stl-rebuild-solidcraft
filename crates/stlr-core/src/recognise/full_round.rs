@@ -9,7 +9,8 @@ use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
 use crate::surface::Surface;
 
-use super::extrude::past;
+use super::extrude;
+use super::flat::past;
 use super::trace::Trace;
 use super::{Candidate, Frame, Kind, Part, Prism, Shape, WALL_SIN, WallSpan};
 
@@ -87,20 +88,30 @@ pub fn full_rounds(part: &Part, plates: &[Candidate]) -> Vec<Candidate> {
 
 /// The cut of the corner between the round `f` and the plate's side at `s` along `e`.
 fn corner_cut(part: &Part, f: u32, round: &FullRound, e: V3, s: f64) -> Option<Candidate> {
+    // Out past the plate's end by more than a tenth of its length, and past its side by more than a
+    // tenth of its thickness: a plate made 10% larger leaves no sliver outside the cut (decision
+    // 235-p7.2). Where something else of the part stands there, a hair past, as any step.
+    let (lo, hi) = part.extent(round.out);
+    let near = extrude::past(part);
+    corner_cut_past(part, f, round, e, s, [near.max(past(0.5 * (hi - lo))), near.max(past(round.radius))]).or_else(|| corner_cut_past(part, f, round, e, s, [near; 2]))
+}
+
+/// [`corner_cut`], `gap` past the plate's end and past its side.
+fn corner_cut_past(part: &Part, f: u32, round: &FullRound, e: V3, s: f64, gap: [f64; 2]) -> Option<Candidate> {
     let up = geom::scale(e, s);
     let frame = Frame::along(round.axis);
-    let (r, gap) = (round.radius, past(part));
+    let r = round.radius;
     let (c, x, y) = (frame.to2(round.origin), frame.to2(round.out), frame.to2(up));
     let at = |a: f64, b: f64| -> P2 { [c[0] + a * x[0] + b * y[0], c[1] + a * x[1] + b * y[1]] };
     // From the side's tangent line out past both faces of the corner, and back along the round.
-    let q = [at(0.0, r), at(0.0, r + gap), at(r + gap, r + gap), at(r + gap, 0.0), at(r, 0.0)];
+    let q = [at(0.0, r), at(0.0, r + gap[1]), at(r + gap[0], r + gap[1]), at(r + gap[0], 0.0), at(r, 0.0)];
     let mut segs: Vec<Seg> = (0..4).map(|i| Seg::Line { a: q[i], b: q[i + 1] }).collect();
     segs.push(Seg::Arc { c, r, a: q[4], b: q[0], ccw: x[0] * y[1] - x[1] * y[0] > 0.0 });
     let outer = Loop { segs };
     // Right through where the round runs the whole part, else as far as the round goes.
     let ((lo, hi), (from, to)) = (part.sharp_span(f, frame.normal), part.extent(frame.normal));
     let through = lo - from <= part.tol && to - hi <= part.tol;
-    let (sketch, end) = if through { (from - gap, None) } else { (lo, Some(hi)) };
+    let (sketch, end) = if through { (from - extrude::past(part), None) } else { (lo, Some(hi)) };
     // Nothing of the part may stand where the cut goes.
     let taken = |p: &V3| (through || (lo + part.tol..=hi - part.tol).contains(&frame.level(*p))) && outer.contains(frame.to2(*p)) && outer.boundary_distance(frame.to2(*p)) > part.tol;
     if part.mesh.vertices.iter().any(taken) {
@@ -165,6 +176,10 @@ mod tests {
         assert_eq!(kinds, ["extrude", "cut"], "{:?}", tree.gaps);
         assert!(off < 3e-3 && tree.gaps.is_empty(), "{off} {:?}", tree.gaps);
         let crate::program::Op::Extrude { sketch, .. } = &tree.program.features[0].op else { panic!("an extrude") };
+        // Made 10% longer, the plate still ends inside the corner cuts, which start at y -5.
+        let crate::program::Op::Extrude { sketch: cut, .. } = &tree.program.features[1].op else { panic!("a cut") };
+        let far = cut.loops.iter().flatten().map(|c| c.start()[0]).fold(f64::INFINITY, f64::min);
+        assert!(far < -4.9, "{cut:?}");
         // Four sides and the two corner rounds: the front runs along the round's outermost line.
         assert_eq!(sketch.loops[0].len(), 6);
         let front = sketch.loops[0].iter().map(|c| c.start()[1]).fold(f64::INFINITY, f64::min);
