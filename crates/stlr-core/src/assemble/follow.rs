@@ -635,6 +635,8 @@ pub(super) fn feet_follow(program: &mut Program) {
 ///   end is on the origin;
 /// - a plane at the end of a feature moved so is at that end, and a hole in the end of any feature
 ///   is placed on it ([`program::Hole::plane`]);
+/// - a cut on no face that goes into the solid from the end of a feature starts at that end (decision
+///   9-p19.14): one drawn past the edge of a boss's top is at `boss_1_height`;
 /// - a sketch on a face whose outline 10% more on a diameter would take across what is drawn goes on
 ///   the plane at that end, or on its own plane where a size places that (decision 131-p4b.1).
 ///   A sketch that stays on its face has that plane too, for when the builder has to leave the face
@@ -659,7 +661,7 @@ pub(super) fn planes_follow(program: &mut Program) {
                     let mut by = beside(sketch, extent, *operation, &walls, &value);
                     if matches!(sketch.plane, program::Plane::World { .. }) {
                         by = by.or_else(|| before.first().and_then(|f| far_side(f, n, v, &value)))
-                            .or_else(|| ends.iter().rev().find(|e| e.moved && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
+                            .or_else(|| ends.iter().rev().find(|e| (e.moved || cuts_into(sketch, extent, *operation, e)) && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
                     }
                     if let Some(by) = by {
                         let offset = Size::Expr(by);
@@ -686,7 +688,7 @@ pub(super) fn planes_follow(program: &mut Program) {
                         sketch.face = None;
                     }
                 }
-                ends.extend(ends_of(sketch, extent, moved, &program.parameters, &value));
+                ends.extend(ends_of(sketch, extent, *operation, moved, &program.parameters, &value));
             }
             Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
                 let Some(d) = h.direction else { walls.push(own); continue };
@@ -811,6 +813,9 @@ struct End {
     by: String,
     /// Its plane follows a wall.
     moved: bool,
+    /// Which way along the normal the solid lies from it: back into a body from its end, on past a
+    /// cut's floor.
+    into: f64,
     x: V3,
     y: V3,
     lo: [f64; 2],
@@ -829,6 +834,17 @@ impl End {
     fn holds(&self, plane: &program::Plane, q: [f64; 2]) -> bool {
         world_of(plane, q).is_some_and(|p| self.over(p))
     }
+}
+
+/// Whether a sketch on no face is a cut into the solid at `e` (decision 9-p19.14). One on a face
+/// follows the face.
+fn cuts_into(sketch: &program::Sketch, extent: &program::Extent, operation: Operation, e: &End) -> bool {
+    let way = match extent.direction {
+        program::ExtentDirection::Positive => 1.0,
+        program::ExtentDirection::Negative => -1.0,
+        program::ExtentDirection::Symmetric => return false,
+    };
+    operation == Operation::Cut && sketch.face.is_none() && extent.distance2.is_none() && way == e.into
 }
 
 /// A plane's normal, and how far along it the plane is.
@@ -898,7 +914,7 @@ fn reach(extent: &program::Extent, value: &dyn Fn(&str) -> Option<f64>) -> Optio
 }
 
 /// The ends of an extrude that a size places ([`End`]).
-fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, parameters: &[Parameter], value: &dyn Fn(&str) -> Option<f64>) -> Vec<End> {
+fn ends_of(sketch: &program::Sketch, extent: &program::Extent, operation: Operation, moved: bool, parameters: &[Parameter], value: &dyn Fn(&str) -> Option<f64>) -> Vec<End> {
     let (program::Plane::World { world, offset }, Some((lo, hi))) = (&sketch.plane, span(&sketch.loops)) else { return Vec::new() };
     let program::Plane::World { offset: Size::Number(v), .. } = super::numbered(parameters, &sketch.plane) else { return Vec::new() };
     let (normal, x, y) = world.axes();
@@ -906,7 +922,9 @@ fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, para
         Size::Number(v) => text(*v),
         Size::Expr(e) => e.clone(),
     };
-    let mut out = vec![(v, start.clone())];
+    // The solid lies the way a body goes from its start and a cut from its mouth.
+    let way = if extent.direction == program::ExtentDirection::Negative { -1.0 } else { 1.0 };
+    let mut out = vec![(v, start.clone(), way)];
     if let (Some(d), None) = (&extent.distance, &extent.distance2)
         && extent.direction != program::ExtentDirection::Symmetric
         && let Some((a, b)) = reach(extent, value)
@@ -917,9 +935,9 @@ fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, para
             Size::Expr(e) if program::words(e).len() == 1 && value(e).is_some() => e.clone(),
             Size::Expr(e) => format!("({e})"),
         };
-        out.push((v + far, if v == 0.0 && sign == "+" { d } else { format!("{start} {sign} {d}") }));
+        out.push((v + far, if v == 0.0 && sign == "+" { d } else { format!("{start} {sign} {d}") }, if operation == Operation::Cut { way } else { -way }));
     }
-    out.into_iter().filter(|e| !program::words(&e.1).is_empty()).map(|(v, by)| End { world: *world, normal, v, by, moved, x, y, lo, hi }).collect()
+    out.into_iter().filter(|e| !program::words(&e.1).is_empty()).map(|(v, by, into)| End { world: *world, normal, v, by, moved, into, x, y, lo, hi }).collect()
 }
 
 /// The round sides of an extruded circle a size names, as walls about its axis.
@@ -1591,6 +1609,23 @@ mod tests {
         // A hole on no end, or beside it.
         assert_eq!(of(hole(50.0, 0.0)), ["none"]);
         assert_eq!(of(hole(60.0, 12.0)), ["none"]);
+    }
+
+    #[test]
+    fn a_cut_from_a_boss_top_starts_at_the_boss_height() {
+        let cut = |id: &str, at: f64, (lo, hi): ([f64; 2], [f64; 2]), extent: &str| block(id, "cut", ("XY", at), (lo, hi), extent);
+        let base = block("Base", "new", ("XY", 0.0), ([0.0, 10.0], [20.0, 20.0]), r#"{"distance": 80, "direction": "positive"}"#);
+        let boss = block("Boss 1", "join", ("XY", 0.0), ([0.0, 0.0], [20.0, 10.0]), r#"{"distance": "h", "direction": "positive"}"#);
+        let down = r#"{"distance": "deep", "direction": "negative"}"#;
+        let json = |rest: &str| format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "b", "parameters": [{{"name": "h", "value": 27}}, {{"name": "deep", "value": 9}}], "features": [{}{boss}{rest}]}}"#, base.trim_start_matches(", "));
+        let of = |rest: String| planes(Program::from_json(&json(&rest)).unwrap());
+        // One past the boss's edge, and one on from its floor.
+        let corner = ([-1.0, -1.0], [6.0, 5.0]);
+        assert_eq!(of(cut("Step 1", 27.0, corner, down) + &cut("Step 2", 18.0, corner, down)), ["0", "h", "h - deep"]);
+        // Not one up from the top, at another height, or beside the boss.
+        assert_eq!(of(cut("Step 1", 27.0, corner, r#"{"distance": "deep", "direction": "positive"}"#)), ["0", "27"]);
+        assert_eq!(of(cut("Step 1", 26.0, corner, down)), ["0", "26"]);
+        assert_eq!(of(cut("Step 1", 27.0, ([0.0, 12.0], [5.0, 18.0]), down)), ["0", "27"]);
     }
 
     #[test]
