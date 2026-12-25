@@ -3601,6 +3601,21 @@ impl Reading {
         Some(model)
     }
 
+    /// Which of the STL's triangles are the knurl's: its teeth, and those of the ends that reach out
+    /// to them. Empty without one.
+    pub fn knurl_on_stl(&self) -> Vec<bool> {
+        let Some(k) = &self.knurl else { return Vec::new() };
+        let (of, whole) = &self.pieces;
+        let mut on = vec![false; *whole];
+        for t in k.touching(&self.mesh) {
+            let t = if of.is_empty() { t } else { of.get(t).map_or(usize::MAX, |&w| w as usize) };
+            if let Some(o) = on.get_mut(t) {
+                *o = true;
+            }
+        }
+        on
+    }
+
     /// The tree chosen from the candidates but those of `without` (their places in
     /// [`Reading::candidates`]): by the search within `work`, or `assemble`'s. With how far off the
     /// search's tree is, and the work it took.
