@@ -3245,9 +3245,6 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
 pub struct Reading {
     /// The mesh the tree is read from: the STL's, its threads and knurl pressed to plain cylinders.
     mesh: crate::mesh::Mesh,
-    /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
-    /// how many the STL has.
-    pieces: (Vec<u32>, usize),
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
     tol: f64,
@@ -3255,6 +3252,9 @@ pub struct Reading {
     sharp: crate::sharp::SharpModel,
     pub model: crate::faces::FaceModel,
     pub candidates: Vec<Candidate>,
+    /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
+    /// how many the STL has.
+    pieces: (Vec<u32>, usize),
 }
 
 impl Reading {
@@ -3272,7 +3272,7 @@ impl Reading {
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
         let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, pieces: (of, whole), threads, knurl, tol, blends, sharp, model, candidates }
+        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates, pieces: (of, whole) }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
