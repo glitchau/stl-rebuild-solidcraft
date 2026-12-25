@@ -1604,7 +1604,7 @@ pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) ->
 }
 
 /// As [`check_faces`], for whole gaps, each by the triangles of all its faces: `still` says which
-/// have anything off, and what is off in those is in no place.
+/// have anything off, `listed` how much ([`crate::amounts::put`]), and what is off in those is in no place.
 pub fn check_gaps(mesh: &Mesh, body: &str, tolerance: f64, gaps: &[&[u32]]) -> Result<Value, PluginError> {
     check_with(mesh, body, tolerance, true, Listed::Faces(gaps, 0.0))
 }
@@ -1765,6 +1765,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let (mut small, mut within) = (0, tolerance);
     let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
+    // What is off in each listed face or gap: the area lacking material, that with too much, the most in mm.
+    let mut amounts = vec![[0.0_f64; 3]; still.len()];
     let places = match listed {
         Listed::Faces(..) if !ok => {
             let limit = tolerance + sag;
@@ -1788,21 +1790,24 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 Listed::Nothing => Vec::new(),
                 Listed::Faces(faces, share) => {
                     let mut doubts = Doubts::default();
-                    let mut found: Vec<(usize, f64)> = Vec::new();
+                    let mut found: Vec<(usize, u32, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
                         let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
                         if by <= sure {
                             doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
                         }
-                        found.push((f, area(t)));
+                        found.push((f, t, by));
                     }
                     let real = doubts.settle(body, found.len(), |p| mesh.contains(p))?;
-                    let mut lacking = vec![0.0; faces.len()];
-                    found.iter().zip(&real).filter(|(_, real)| **real).for_each(|((f, a), _)| lacking[*f] += a);
+                    for (&(f, t, by), _) in found.iter().zip(&real).filter(|(_, real)| **real) {
+                        let missing = beyond(middle(&stl_tris[t as usize]));
+                        amounts[f][usize::from(!missing)] += area(t);
+                        amounts[f][2] = amounts[f][2].max(by);
+                    }
                     let mut listed = vec![false; stl_tris.len()];
-                    for ((ts, lacks), still) in faces.iter().zip(&lacking).zip(&mut still) {
-                        *still = *lacks > share * ts.iter().map(|t| area(*t)).sum::<f64>();
+                    for ((ts, of), still) in faces.iter().zip(&amounts).zip(&mut still) {
+                        *still = of[0] + of[1] > share * ts.iter().map(|t| area(*t)).sum::<f64>();
                         ts.iter().filter(|t| *still && (**t as usize) < stl_tris.len()).for_each(|t| listed[*t as usize] = true);
                     }
                     listed
@@ -1844,6 +1849,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     };
     Ok(json!({
         "still": still,
+        "listed": amounts,
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {

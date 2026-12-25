@@ -661,6 +661,10 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
                 refuse(&mut gaps, &mut log, id, &faces, why);
             }
         }
+        for gap in &mut gaps {
+            let of: Vec<u32> = serde_json::from_value(gap["faces"].clone()).unwrap_or_default();
+            crate::amounts::put(gap, of.iter().filter_map(|f| faces.binary_search(f).ok()).map(|i| &check["listed"][i]));
+        }
         check
     } else {
         // A gap where nothing is off goes, and the others stay as they were read, with all their
@@ -668,6 +672,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         let triangles = |g: &Value| -> Vec<u32> { g["faces"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)).flat_map(|f| f.triangles.iter().copied()).collect() };
         let regions: Vec<Vec<u32>> = gaps.iter().map(triangles).collect();
         let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        for (k, gap) in gaps.iter_mut().enumerate() {
+            crate::amounts::put(gap, [&check["listed"][k]]);
+        }
         let fits = drop_filled(&mut gaps, &mut log.leftovers, &check["still"]);
         if !fits.is_empty() {
             let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
@@ -677,6 +684,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
+        c.remove("listed");
     }
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
@@ -701,6 +709,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         }
     }
     say(&mut gaps, &mesh, model, &log, tolerance);
+    crate::amounts::tell(&mut gaps);
     if is_given {
         explained = (1.0 - gaps.iter().filter_map(|g| g["area_mm2"].as_f64()).sum::<f64>() / all_area).max(0.0);
     }
