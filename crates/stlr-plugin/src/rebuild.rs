@@ -1767,13 +1767,23 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = |t: usize| limits[t] + 3.0 * chord;
             let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limits[t]);
-            // How far a triangle of the STL is off, where it is off at all.
-            let off_by = |t: usize, tri: &[V3; 3]| {
+            // How far each triangle of the STL is off, where it is off at all. Beside a face whose
+            // surface SolidCraft doesn't list, up to the mesh's chord is taken off what was measured:
+            // one that fits only by that is asked about too (decision 160-p4s.1).
+            let mut lenient: Vec<(f64, usize)> = Vec::new();
+            let mut offs: Vec<Option<f64>> = stl_tris.iter().enumerate().map(|(t, tri)| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
-                let mid = exact(middle(tri)).unwrap_or(0.0);
+                let (mid, listed) = surface::distance(middle(tri), &rebuilt_tree, &surfaces, chord).unwrap_or((0.0, true));
                 let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
+                if fits && !listed && rebuilt_tree.nearest(middle(tri)).is_some_and(|n| n.0 > limits[t]) {
+                    lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
+                }
                 (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
-            };
+            }).collect();
+            for t in most_area(lenient, ASKED) {
+                offs[t] = Some(limits[t]);
+            }
+            let off_by = |t: usize| offs.get(t).copied().flatten();
             let listed = match listed {
                 Listed::Nothing => Vec::new(),
                 Listed::Faces(faces, share) => {
@@ -1781,7 +1791,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                     let mut found: Vec<(usize, u32, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
-                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
+                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize)?))) else { continue };
                         if by <= sure(t as usize) {
                             doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
                         }
@@ -1807,7 +1817,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // Where each off triangle of the STL is in the list; a listed one is in no place.
             let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
             for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
-                let Some(by) = off_by(t, tri) else { continue };
+                let Some(by) = off_by(t) else { continue };
                 index[t] = Some(off.len());
                 if by <= sure(t) {
                     doubts.stand_off(off.len(), sides(t, middle(tri)));
@@ -1991,6 +2001,16 @@ impl Doubts {
         }
         real
     }
+}
+
+/// The most triangles that are asked about only because the model's mesh is coarse there: two to
+/// four points each, about as many as [`both_ways`] asks.
+const ASKED: usize = 4000;
+
+/// The `most` triangles of the largest area.
+fn most_area(mut of: Vec<(f64, usize)>, most: usize) -> Vec<usize> {
+    of.sort_by(|a, b| b.0.total_cmp(&a.0));
+    of.into_iter().take(most).map(|x| x.1).collect()
 }
 
 /// A place smaller than this many tolerances every way is a spot.
@@ -2207,6 +2227,8 @@ mod tests {
         assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.5)), [1.0, 1.0, 0.0]);
         assert_eq!(among(&[(1.0, [0.0; 3]), (1.0, [10.0, 0.0, 0.0]), (4.0, [9.0, 0.0, 0.0])]), Some([9.0, 0.0, 0.0]));
         assert_eq!(among(&[]), None);
+        // Where too many are in doubt, the largest are asked about.
+        assert_eq!(most_area(vec![(1.0, 7), (3.0, 8), (2.0, 9)], 2), [8, 9]);
     }
 
     #[test]
