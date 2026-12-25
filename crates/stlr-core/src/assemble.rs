@@ -2182,10 +2182,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
     // Blends of a turned base's own rims, one of which later cuts split, go straight after the base,
     // as its designer rounds the whole rim before cutting through it (decision 9-p1.6). So do a
-    // boss's, straight after the boss (decision 9-p5f.3). The feature they follow, by its place.
+    // boss's, straight after the boss (decision 9-p5f.3), and those of a round base that is
+    // extruded (decision 235-p8.1). The feature they follow, by its place.
     let rims = |i: usize, s: u32| match &all[i].shape {
         Shape::Revolve(r) => order.first() == Some(&i) && r.angle.is_none() && all[i].faces.contains(&s),
-        Shape::Prism(p) => all[i].kind == Kind::Boss && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
+        Shape::Prism(p) => (all[i].kind == Kind::Boss || order.first() == Some(&i) && p.outer.circle().is_some()) && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
         _ => false,
     };
     // And blends wholly on the base's own faces that a piece added later touches: the base was
@@ -2238,6 +2239,19 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             !blends[b].convex && upright && blends[b].supports.iter().all(|&s| of_base(s) && crest(s))
         })
     };
+    // And the rounds of the base's own corners, over its whole height, where a boss stands on the
+    // face they run into: a boss made larger reaches the rounds, and can't be in their way when it
+    // comes after them (decision 235-p8.2).
+    let corners_under = |m: &[usize]| {
+        let Some((base, Shape::Prism(p))) = order.first().map(|&i| (i, &all[i].shape)) else { return false };
+        let (Some(to), n) = (p.to, p.frame.normal) else { return false };
+        let ends: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).filter(|&f| all[base].faces.contains(&f) && part.cap_side(f, n).is_some()).collect();
+        let corner = |b: usize| {
+            let (lo, hi) = part.verts[blends[b].face as usize].iter().map(|q| geom::dot(*q, n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+            blends[b].convex && (lo - p.sketch.min(to)).abs() <= part.tol && (hi - p.sketch.max(to)).abs() <= part.tol && blends[b].supports.iter().all(|&s| of_base(s) && part.is_wall(s, n))
+        };
+        p.adds && m.iter().all(|&b| corner(b)) && order.iter().skip(1).any(|&i| added(i) && all[i].needs.iter().any(|f| ends.contains(f)))
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -2245,7 +2259,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
         if !shell_outer.is_empty() {
             None
-        } else if built_on(m) || under_a_crest(m) {
+        } else if built_on(m) || under_a_crest(m) || corners_under(m) {
             order.first().copied()
         } else if split() {
             whole()
@@ -2917,10 +2931,16 @@ fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
 }
 
 /// [`same_rim`], or between the pieces of one cylinder that a cut right across it left: two flats
-/// leave a round head as two faces (decision 9-p3d.2).
+/// leave a round head as two faces (decision 9-p3d.2). Slits across a tube's end leave its flat end
+/// in pieces too (decision 235-p8.1).
 fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
     let round = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Cylinder { .. }));
-    let same = |f: u32, g: u32| f == g || round(f) && part.one_surface(f, g);
+    let flat = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Plane { .. }));
+    let same = |f: u32, g: u32| f == g || (round(f) || flat(f)) && part.one_surface(f, g);
+    // Two flat faces cut in pieces are no one rim: a box's edge, cut through, is as often two.
+    if [a, b].iter().any(|x| x.supports.iter().all(|&f| flat(f))) {
+        return same_rim(a, b);
+    }
     let ([a0, a1], [b0, b1]) = (a.supports, b.supports);
     same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
 }
@@ -5365,6 +5385,77 @@ mod tests {
         assert_eq!(ids.iter().filter(|i| i.starts_with("Chamfer")).count(), 1, "{ids:?}");
         let Op::Chamfer(ch) = &tree.program.features[2].op else { panic!("a chamfer") };
         assert_eq!(ch.edges.len(), 1);
+    }
+
+    /// A tube 20 across, 15 high and 5 thick with its outer top edge chamfered, and two opposite slits
+    /// 40 degrees wide right through its wall, from the top down to z 8.
+    fn slit_tube() -> crate::mesh::Mesh {
+        let full: &[[f64; 2]] = &[[5.0, 0.0], [10.0, 0.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [5.0, 15.0], [5.0, 8.0], [5.0, 0.0]];
+        let cut: &[[f64; 2]] = &[[5.0, 0.0], [10.0, 0.0], [10.0, 8.0], [5.0, 8.0], [5.0, 0.0]];
+        let at = |j: usize, q: [f64; 2]| {
+            let a = std::f64::consts::TAU * (j % 72) as f64 / 72.0;
+            [q[0] * a.cos(), q[0] * a.sin(), q[1]]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..72 {
+            for w in (if j % 36 < 8 { cut } else { full }).windows(2) {
+                soup.triangles.extend([[at(j, w[0]), at(j + 1, w[0]), at(j + 1, w[1])], [at(j, w[0]), at(j + 1, w[1]), at(j, w[1])]]);
+            }
+        }
+        let side = [[5.0, 8.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [5.0, 15.0]];
+        for (j, k) in [0, 36].into_iter().flat_map(|j| (1..4).map(move |k| (j, k))) {
+            soup.triangles.push([at(j + 8, side[0]), at(j + 8, side[k]), at(j + 8, side[k + 1])]);
+            soup.triangles.push([at(j, side[0]), at(j, side[k + 1]), at(j, side[k])]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_tubes_rim_is_chamfered_before_slits_cut_its_end_in_pieces() {
+        // The slits leave the tube's end as two faces, and its outside as one.
+        let mesh = slit_tube();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Adapter");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids[..2], ["Base", "Chamfer 1"], "{ids:?}");
+        let Op::Chamfer(ch) = &tree.program.features[1].op else { panic!("a chamfer") };
+        assert!(ch.edges.len() == 1 && !ids.contains(&"Chamfer 2"), "{ids:?}");
+    }
+
+    /// A plate 60 x 40 x 4 with 5 mm rounds at its corners, and with `boss` a block 3 high on it, 4 mm
+    /// inside its edges.
+    fn rounded_plate(boss: bool) -> crate::mesh::Mesh {
+        // Each corner's round, as points (x, y), and the block's corner beside it.
+        let ring: Vec<([f64; 2], [f64; 2])> = [(1.0, 1.0, 0.0), (-1.0, 1.0, 0.25), (-1.0, -1.0, 0.5), (1.0, -1.0, 0.75)].iter().flat_map(|&(x, y, turn)| {
+            (0..=12).map(move |k| {
+                let a = std::f64::consts::TAU * (turn + k as f64 / 48.0);
+                ([x * 25.0 + 5.0 * a.cos(), y * 15.0 + 5.0 * a.sin()], [x * 26.0, y * 16.0])
+            })
+        }).collect();
+        let at = |q: [f64; 2], z: f64| [q[0], q[1], z];
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+        for j in 0..ring.len() {
+            let ((a, c), (b, d)) = (ring[j], ring[(j + 1) % ring.len()]);
+            quad(at(a, 0.0), at(b, 0.0), at(b, 4.0), at(a, 4.0));
+            quad([0.0; 3], at(b, 0.0), at(a, 0.0), [0.0; 3]);
+            let top = if boss { 7.0 } else { 4.0 };
+            quad(at(a, 4.0), at(b, 4.0), at(d, 4.0), at(c, 4.0));
+            quad(at(c, 4.0), at(d, 4.0), at(d, top), at(c, top));
+            quad([0.0, 0.0, top], at(c, top), at(d, top), [0.0, 0.0, top]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_plates_corners_are_rounded_before_a_boss_goes_on_it() {
+        let ids = |boss: bool| {
+            let mesh = rounded_plate(boss);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            tree(&mesh, 0.05, u64::MAX, "Lid").0.program.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(true), ["Base", "Fillet 1", "Boss 1"]);
+        assert_eq!(ids(false), ["Base", "Fillet 1"]);
     }
 
     #[test]
