@@ -36,7 +36,10 @@ better than it is.
   `stl-rebuild.rebuild-mesh`: just `tolerance`, and `mesh: [{"type": "body", "name": ...}]` when
   the design has more than one mesh. It takes meshes of up to 16,384 triangles.
 - Each plugin call is one undo step. Undo the last rebuild or build before building again. Without
-  that, the build can fail, or the design keeps the old part in the same place as the new one.
+  that, the design keeps the old part in the same place as the new one. Do so only to compare the
+  two: the new body, features and parameters get names of their own (`bracket 2`, `Base (2)`,
+  `base_width_2`), as the reply lists them. An extrude up to a face (`extent.to`) follows the old
+  part's face there, so undo first when the Program has one.
 - Never add a feature only to close a gap. Add one only when you can say what kind of feature is
   missing there. Leave a gap you can't name, and tell the user where it is.
 - Which of two equally good designs to build is the user's decision, not yours. Ask when the reply's
@@ -52,7 +55,7 @@ better than it is.
    - `features`: each SolidCraft feature made, its `kind` and how many faces it explains;
    - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
      longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
-   - `design` (from `rebuild` and `rebuild-mesh`): `complete`, `unfinished` (kept with its gaps),
+   - `design` (from `rebuild`, `rebuild-mesh` and `build`): `complete`, `unfinished` (kept with its gaps),
      `routes` (a solid of an older method; `gaps` says where it is off) or `not usable`;
    - `gaps`: each place where something is missing or wrong, with `area_mm2`, `at` (a point on the
      surface there) and `why`, and most with `bbox`, their box in mm. See "Finishing a design from
@@ -90,7 +93,8 @@ take the next.
 **1. Read the gap.** `text` says what is missing where the plugin can tell, such as "a round hole,
 22 mm across and 30 mm long, in Base": its `kind`, its size and the feature it sits `on`. The size is
 read from the faces to 0.1 mm, so measure before you draw. Gaps with the same `part_of` are one
-missing feature. Where `text` says "something the plugin can't name", go by the sort of gap:
+missing feature. Those with the same `alike` are equal in kind and size, such as the copies of a
+pattern, and `text` says where the others are: add the feature once and pattern it. Where `text` says "something the plugin can't name", go by the sort of gap:
 
 | The gap has | What it means |
 |---|---|
@@ -98,8 +102,10 @@ missing feature. Where `text` says "something the plugin can't name", go by the 
 | `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
-**2. See whether the design already has it.** The gap doesn't say so, and then the order of the
-features is wrong, not their number. Look in the `program` for features that reach into the gap's `bbox`:
+**2. See whether the design already has it.** Then the order of the features is wrong, not their
+number. Where the plugin can tell, `undone` names the `feature` that has the shape and those that undo
+it (`by`), and `text` ends with it: "the design has it already, in Lug 1, and Step 1 cuts it away".
+Without `undone`, look in the `program` for features that reach into the gap's `bbox`:
 
 - `missing`, and an earlier feature adds that very shape: a later cut takes it away. Move the cut
   before it, or remove the cut if the STL doesn't show it.
@@ -110,7 +116,8 @@ features is wrong, not their number. Look in the `program` for features that rea
 Where `text` names two features, they are two: add them one after the other.
 `stl-rebuild.analyse` changes nothing, and its `candidates` list the shapes the plugin read,
 some of which may be the missing one. An extrude or a hole comes with its levels or diameter; a turned
-shape (`axis_direction`) comes without sizes. Take those from a like feature in the `program`, or
+shape (`axis_direction`) with its `diameters_mm`, its place `along_axis_mm` from `axis_origin`, its
+`angle_deg` if it goes part of the way round, and its outline in `profile_mm`. For any other size,
 measure the STL's mesh body: it is hidden in the design under the name in `reference`. If you still
 can't name the feature, leave the gap.
 
@@ -131,16 +138,16 @@ refine in SolidCraft, not through the Program.
 
 **5. Check that the gap is gone** and that there is no new one. If not, undo and look again.
 
-- **After a `build`,** read `gaps`: it lists only what the design it built still lacks. The design is
-  complete when `verdict` is `within tolerance`, or when `check.confirmed` is `true`. In the second case
-  `verdict` can still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and
-  SolidCraft found nothing off at the places in doubt. Report both.
+- **After a `build`,** read `design` and `gaps`. `complete` means that nothing is left to finish.
+  `unfinished` means that `gaps` lists what this design still lacks. With `complete`, `verdict` can
+  still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and SolidCraft
+  found nothing off at the places in doubt. Report both.
 - **After adding a feature in SolidCraft,** run SolidCraft's `inspect.compare` with `a` the reply's
   `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.
 
 **6. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
-"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it. A `build` that finds nothing to mark leaves none, and any other makes them anew.
+"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it, and where there are too many, so do those with the same `alike`. A `build` that finds nothing to mark leaves none, and any other makes them anew.
 After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`).
 
 An STL of several bodies has a reply for each in `trees`. `build` checks a Program against the

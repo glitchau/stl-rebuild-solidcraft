@@ -203,10 +203,12 @@ pub fn distinct(surfaces: &[Surface]) -> Vec<Surface> {
 ///
 /// Near a face of a kind not listed (a torus, a cone, a spline), the distance to the mesh can be
 /// up to `chord` more than the true one, since the mesh's facets cut inside curved faces; that
-/// share is taken off, so such a point is judged generously, never harshly. The flag says which
-/// way it was measured.
+/// share is taken off, so such a point is judged generously, never harshly. That holds beside a
+/// known surface too, when the facet nearest to `p` is on none: a wide chord reaches from a spline
+/// fillet to the wall it meets, and the wall's distance is not the body's (decision 9-p17.12). The
+/// flag says which way it was measured.
 pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<(f64, bool)> {
-    let (mesh_d, q) = tree.nearest(p)?;
+    let (mesh_d, q, facet) = tree.nearest_triangle(p)?;
     let near = 2.0 * chord + 1e-6;
     // A face counts when its surface passes near the mesh point nearest `p`, and `p` projected
     // onto it lands on the body (within the face's trim, not on its plane beyond its edge).
@@ -219,7 +221,9 @@ pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<
         .map(|s| s.distance(p))
         .filter(|d| *d <= mesh_d + chord + 1e-6)
         .fold(f64::INFINITY, f64::min);
-    Some(if exact.is_finite() { (exact, true) } else { ((mesh_d - chord).max(0.0), false) })
+    let by_mesh = (mesh_d - chord).max(0.0);
+    let listed = || tree.triangle(facet).is_none_or(|t| surfaces.iter().any(|s| t.iter().all(|c| s.distance(*c) <= ON)));
+    Some(if exact.is_finite() && (exact <= by_mesh || listed()) { (exact, true) } else { (by_mesh, false) })
 }
 
 /// `p`, a point of a body's mesh made with chord tolerance `chord`, moved onto the nearest of
@@ -234,6 +238,84 @@ pub fn onto(p: V3, surfaces: &[Surface], chord: f64) -> V3 {
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map_or(p, |(_, s)| s.project(p))
 }
+
+/// The facets of a body's mesh cut until no edge is over `max_len` long, at most `limit` of them
+/// (as [`crate::deviation::split_long`] does), with each new corner on the body: on the surface its
+/// own facet lies on, and where the cut edge is shared with another face, on both faces' surfaces.
+/// A cut's corner is inside a curved face by up to the mesh's chord, and there the nearest surface
+/// can be another face's, carried on past its edge: [`onto`] moved such a point off the body and
+/// the check counted it as beyond tolerance (decision 129-p13.1).
+pub fn split_on(tris: &[[V3; 3]], surfaces: &[Surface], max_len: f64, limit: usize) -> Vec<[V3; 3]> {
+    let long = |t: &[V3; 3], k: usize| geom::norm(geom::sub(t[k], t[(k + 1) % 3]));
+    let key = |t: &[V3; 3], k: usize| {
+        let q = |p: V3| p.map(|c| (c * 1e6).round() as i64);
+        let (a, b) = (q(t[k]), q(t[(k + 1) % 3]));
+        (a.min(b), a.max(b))
+    };
+    // The surface of each facet that is cut, and those on either side of each edge that is.
+    let own: Vec<Option<usize>> = tris.iter().map(|t| (0..3).any(|k| long(t, k) > max_len).then(|| own_surface(t, surfaces)).flatten()).collect();
+    let mut beside: std::collections::HashMap<_, Vec<Option<usize>>> = std::collections::HashMap::new();
+    for (t, own) in tris.iter().zip(&own) {
+        (0..3).filter(|&k| long(t, k) > max_len).for_each(|k| beside.entry(key(t, k)).or_default().push(*own));
+    }
+    type Sides = Option<(usize, usize)>;
+    let mut todo: Vec<([V3; 3], [Sides; 3], Option<usize>)> = tris
+        .iter()
+        .zip(&own)
+        .map(|(t, own)| {
+            let sides = [0, 1, 2].map(|k| {
+                let own = (*own)?;
+                match beside.get(&key(t, k))?.iter().find(|o| **o != Some(own)) {
+                    Some(Some(other)) => Some((own.min(*other), own.max(*other))),
+                    // The face beside it is of a kind that isn't known, so neither is their edge.
+                    Some(None) => None,
+                    None => Some((own, own)),
+                }
+            });
+            (*t, sides, *own)
+        })
+        .collect();
+    let mut out = Vec::with_capacity(tris.len());
+    while let Some((t, sides, own)) = todo.pop() {
+        let (k, longest) = (0..3).map(|k| (k, long(&t, k))).fold((0, 0.0), |m, e| if e.1 > m.1 { e } else { m });
+        if longest <= max_len || out.len() + todo.len() + 2 > limit {
+            out.push(t);
+            continue;
+        }
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let middle = geom::scale(geom::add(a, b), 0.5);
+        let on = sides[k].and_then(|(i, j)| Some(on_both(middle, surfaces.get(i)?, surfaces.get(j)?)));
+        // An edge's true middle is near the chord's: anything else is another crossing.
+        let m = on.filter(|p| geom::norm(geom::sub(*p, middle)) <= 0.5 * longest).unwrap_or(middle);
+        let inner = own.map(|o| (o, o));
+        todo.push(([a, m, c], [sides[k], inner, sides[(k + 2) % 3]], own));
+        todo.push(([m, b, c], [sides[k], sides[(k + 1) % 3], inner], own));
+    }
+    out
+}
+
+/// `p` moved onto two surfaces at once, by turns, or onto the one they both are.
+fn on_both(p: V3, a: &Surface, b: &Surface) -> V3 {
+    let mut p = a.project(p);
+    for _ in 0..100 {
+        if b.distance(p) <= 0.1 * ON {
+            break;
+        }
+        p = a.project(b.project(p));
+    }
+    p
+}
+
+/// The surface a facet's corners all lie on; of several, the one that faces most as it does.
+fn own_surface(t: &[V3; 3], surfaces: &[Surface]) -> Option<usize> {
+    let n = geom::unit(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0])))?;
+    let middle = geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0);
+    let along = |s: &Surface| s.normal(middle).map_or(0.0, |m| geom::dot(m, n).abs());
+    surfaces.iter().enumerate().filter(|(_, s)| t.iter().all(|c| s.distance(*c) <= ON)).max_by(|a, b| along(a.1).total_cmp(&along(b.1))).map(|x| x.0)
+}
+
+/// A mesh's corner this near a surface, in mm, is on it.
+const ON: f64 = 1e-5;
 
 /// [`distance`] for many points, summed up.
 pub fn one_way_exact(points: &[V3], tree: &Tree, surfaces: &[Surface], chord: f64, tolerance: f64) -> OneWay {
@@ -261,6 +343,67 @@ mod tests {
 
     use super::*;
     use crate::mesh::tests::box_soup;
+
+    #[test]
+    fn a_cut_facet_stays_on_its_own_face() {
+        // A facet 20 mm long across 10° of a tube of radius 30, and beside it the surface of a
+        // boss, carried on under the tube's: the facet's middle is nearer that one.
+        let a = [0.0, 0.0, 1.0];
+        let wall = |radius: f64| Surface::Cylinder { origin: [0.0; 3], axis: a, radius };
+        let (own, other) = (wall(30.0), wall(29.9));
+        let at = |deg: f64, z: f64| [30.0 * deg.to_radians().cos(), 30.0 * deg.to_radians().sin(), z];
+        let facet = [at(0.0, 0.0), at(10.0, 0.0), at(10.0, 20.0)];
+        let surfaces = [other.clone(), own.clone()];
+        let worst = |tris: &[[V3; 3]]| tris.iter().flatten().map(|p| own.distance(onto(*p, &surfaces, 0.12))).fold(0.0, f64::max);
+        assert!(worst(&crate::deviation::split_long(&[facet], 3.0, 1000)) > 0.09);
+        let cut = split_on(&[facet], &surfaces, 3.0, 1000);
+        assert!(cut.len() > 10 && worst(&cut) < 1e-9, "{} pieces, {} off", cut.len(), worst(&cut));
+        // On no surface it knows, a facet is cut as it was.
+        assert_eq!(split_on(&[facet], &[other], 3.0, 1000), crate::deviation::split_long(&[facet], 3.0, 1000));
+    }
+
+    #[test]
+    fn a_cut_edge_stays_on_both_its_faces() {
+        // The rim where a cone meets a flat top, one facet each, 12° of it: on the cone alone the
+        // cut's corner rises over the top, and on the top alone it hangs in the hole.
+        let cone = Surface::Cone { apex: [0.0; 3], axis: [0.0, 0.0, 1.0], half_angle: std::f64::consts::FRAC_PI_4 };
+        let top = Surface::Plane { point: [0.0, 0.0, 30.0], normal: [0.0, 0.0, 1.0] };
+        let at = |r: f64, deg: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin(), 30.0];
+        let below = geom::scale(at(30.0, 6.0), 0.9);
+        let facets = [[at(30.0, 0.0), at(30.0, 12.0), at(40.0, 6.0)], [at(30.0, 12.0), at(30.0, 0.0), below]];
+        let rim = |tris: &[[V3; 3]]| -> Vec<f64> {
+            let on: Vec<V3> = tris.iter().flatten().copied().filter(|p| p[0].hypot(p[1]) < 30.5 && p[2] > 29.5).collect();
+            on.iter().map(|p| (p[0].hypot(p[1]) - 30.0).abs().max((p[2] - 30.0).abs())).collect()
+        };
+        let surfaces = [cone, top];
+        for facets in [facets, [facets[1], facets[0]]] {
+            let cut = rim(&split_on(&facets, &surfaces, 4.0, 1000));
+            assert!(cut.len() > 4 && cut.iter().all(|d| *d < 1e-5), "{cut:?}");
+        }
+        assert!(rim(&crate::deviation::split_long(&facets, 4.0, 1000)).iter().any(|d| *d > 0.1));
+        // With no known surface on the other side, the corner is where the chord has it.
+        let one = rim(&split_on(&facets, &surfaces[1..], 4.0, 1000));
+        assert!(one.iter().any(|d| *d > 0.1), "{one:?}");
+    }
+
+    #[test]
+    fn a_wall_just_off_is_off_all_along_beside_another_surface() {
+        // The part's tube has radius 30 and the body's 30.06, with a tolerance of 0.05. A surface
+        // of radius 30 beside it would take the cut's corners, and hide them.
+        let wall = |radius: f64| Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius };
+        let at = |r: f64, deg: f64, z: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin(), z];
+        let part: Vec<[V3; 3]> = (-20..120).flat_map(|i| {
+            let (a, b) = (0.1 * f64::from(i), 0.1 * f64::from(i + 1));
+            [[at(30.0, a, -5.0), at(30.0, b, -5.0), at(30.0, b, 25.0)], [at(30.0, a, -5.0), at(30.0, b, 25.0), at(30.0, a, 25.0)]]
+        }).collect();
+        let part = Tree::new(part);
+        let facet = [at(30.06, 0.0, 0.0), at(30.06, 10.0, 0.0), at(30.06, 10.0, 20.0)];
+        let surfaces = [wall(30.0), wall(30.06)];
+        // The least any new corner is off the part.
+        let least = |tris: &[[V3; 3]]| tris.iter().flatten().filter(|p| !facet.contains(p)).filter_map(|p| part.nearest(onto(*p, &surfaces, 0.12))).map(|n| n.0).fold(f64::INFINITY, f64::min);
+        assert!(least(&crate::deviation::split_long(&[facet], 3.0, 1000)) < 0.01);
+        assert!(least(&split_on(&[facet], &surfaces, 3.0, 1000)) > 0.055);
+    }
 
     #[test]
     fn a_facet_point_goes_onto_its_cylinder_and_a_far_one_stays() {
@@ -321,5 +464,28 @@ mod tests {
         let w = one_way_exact(&[[5.0, 5.0, 1.003]], &tree, &[top, side], 0.01, 0.002);
         assert!((w.max - 0.003).abs() < 1e-12);
         assert_eq!(w.beyond, 1);
+    }
+
+    #[test]
+    fn a_point_on_a_face_not_listed_is_not_measured_from_the_wall_beside_it() {
+        // Two walls, one of them bent a little, that meet in a rounded edge, 2 mm in radius, in
+        // three facets. The round is not listed, as a spline's face isn't.
+        let at = |deg: f64, z: f64| [8.0 + 2.0 * deg.to_radians().cos(), 8.0 + 2.0 * deg.to_radians().sin(), z];
+        let outline = |z: f64| [[10.0, 0.0, z], at(0.0, z), at(30.0, z), at(60.0, z), at(90.0, z), [0.0, 10.0, z]];
+        let (low, high) = (outline(0.0), outline(10.0));
+        let tris: Vec<[V3; 3]> = (0..5).flat_map(|i| [[low[i], low[i + 1], high[i + 1]], [low[i], high[i + 1], high[i]]]).collect();
+        let tree = Tree::new(tris);
+        let bent = 10.0 - (1e6f64 - 16.0).sqrt();
+        let walls = [Surface::Cylinder { origin: [bent, 4.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 1000.0 }, Surface::Plane { point: [0.0, 10.0, 0.0], normal: [0.0, 1.0, 0.0] }];
+        // The round's middle is 0.59 mm from either wall, and on the body.
+        let (off, exact) = distance(at(45.0, 5.0), &tree, &walls, 0.6).unwrap();
+        assert!(off == 0.0 && !exact, "{off} {exact}");
+        // Where the round begins, and on a wall, the walls count as before.
+        assert_eq!(distance([10.0, 8.0, 5.0], &tree, &walls, 0.6).map(|x| x.1), Some(true));
+        let (off, exact) = distance([bent + 1000.3, 4.0, 5.0], &tree, &walls, 0.6).unwrap();
+        assert!((off - 0.3).abs() < 1e-9 && exact, "{off} {exact}");
+        // Off the round by more than the chord still counts.
+        let (off, _) = distance([10.5, 10.5, 5.0], &tree, &walls, 0.6).unwrap();
+        assert!(off > 0.4, "{off}");
     }
 }
