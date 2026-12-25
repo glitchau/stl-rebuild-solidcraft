@@ -255,6 +255,36 @@ fn unfinished(reply: &Value) -> String {
     )
 }
 
+/// A complete design's note, also where the check's own mesh is too coarse to show it.
+fn complete(reply: &Value) -> String {
+    if reply["verdict"].as_str() == Some("within tolerance") {
+        return "the designer tree is within tolerance".to_string();
+    }
+    let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
+    let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
+    format!("the design is complete: its mesh is coarser than the tolerance, so SolidCraft was asked about every place in doubt. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm")
+}
+
+/// A reply of `build` with what came of the Program given, by [`design`]'s rule, as a rebuild's
+/// reply says it (decision 160-p4e.1).
+fn says_design(mut reply: Value) -> Value {
+    let state = design(&reply);
+    let note = match (state, unusable(&reply)) {
+        ("complete", _) => complete(&reply),
+        (_, Some(why)) => format!("this Program doesn't make a usable design: {why}"),
+        _ => unfinished(&reply),
+    };
+    let far = far_off(&reply);
+    reply["design"] = json!(state);
+    if let Some(notes) = reply["notes"].as_array_mut() {
+        notes.push(json!(note));
+        if let Some(far) = far {
+            notes.insert(0, json!(format!("Unfinished: {far}")));
+        }
+    }
+    reply
+}
+
 /// The designer tree where it is usable, else the better of both pipelines (decisions 208 and
 /// 160-p1.1): a usable tree is kept with its gaps, however near the routes would come, for a
 /// person or an agent to finish. Without one, the route-based rebuild runs too (0.8.0's turned,
@@ -311,9 +341,7 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
     let design = if route == "routes" { "routes" } else { design(&reply) };
     let unfinished = unfinished(&reply);
     let far = far_off(&reply).filter(|_| design == "unfinished");
-    let within = reply["verdict"].as_str() == Some("within tolerance");
-    let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
-    let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
+    let complete = complete(&reply);
     reply["route"] = json!(route);
     reply["design"] = json!(design);
     reply["compared"] = json!({"designer_off_percent": pct(designer), "routes_off_percent": routes.map(pct)});
@@ -322,8 +350,7 @@ fn with_route(mut reply: Value, route: &str, designer: f64, routes: Option<f64>)
             ("routes", Some(r)) => format!("built by the routes (turned, extrusions, sides, sections): {}% of the STL's surface off both ways, against the designer tree's {}%", pct(r), pct(designer)),
             (_, Some(r)) => format!("the designer tree was kept: {}% of the STL's surface off both ways, against the routes' {}%", pct(designer), pct(r)),
             _ if design == "unfinished" => unfinished,
-            _ if !within => format!("the design is complete: its mesh is coarser than the tolerance, so SolidCraft was asked about every place in doubt. No corner of the STL is more than {:.3} mm off, and nothing else more than {:.3} mm", stl_max, confirmed),
-            _ => "the designer tree is within tolerance".to_string(),
+            _ => complete,
         }));
         if let Some(far) = far {
             notes.insert(0, json!(format!("Unfinished: {far}")));
@@ -442,7 +469,7 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
         if has("recipe") && !has("program") {
             return Err(host::invalid("recipe", "a recipe is for the retired routes (legacy_routes: true); build takes a Program (`program`), from analyse or a rebuild reply"));
         }
-        return crate::designer::build(params);
+        return crate::designer::build(params).map(says_design);
     }
     let recipe = params.get("recipe").ok_or_else(|| host::invalid("recipe", "give the recipe to build, from analyse or a rebuild reply"))?;
     let recipe = match recipe {
@@ -1628,7 +1655,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
-    let rebuilt_tris = deviation::split_long(&rebuilt_tris, size / 40.0, 200_000);
+    let rebuilt_tris = surface::split_on(&rebuilt_tris, &surfaces, size / 40.0, 200_000);
     let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
     let rebuilt_tree = Tree::new(rebuilt_tris.clone());
 
@@ -2192,6 +2219,23 @@ mod tests {
         let mut doubted = tree(0.003, 3.0, 0.0);
         doubted["check"]["confirmed"] = json!(true);
         assert_eq!(design(&doubted), "complete");
+    }
+
+    #[test]
+    fn a_given_program_says_what_came_of_it() {
+        let reply = |off: f64, confirmed: bool, gaps: Value| says_design(json!({"body": "part", "verdict": "outside tolerance", "explained_share": 0.9, "gaps": gaps, "notes": ["another note"], "check": {
+            "both_ways": {"volume_off_share": off, "volume_missing_mm3": 1.0, "volume_extra_mm3": 0.0}, "confirmed": confirmed, "confirmed_within_mm": 0.063, "deviation": {"stl_to_rebuilt": {"max_mm": 0.004}},
+        }}));
+        let said = |r: &Value, i: usize| r["notes"][i].as_str().unwrap_or("").to_string();
+        // The mesh of the check is too coarse for the verdict, and nothing was off.
+        let done = reply(0.003, true, json!([]));
+        assert!(done["design"] == "complete" && said(&done, 1).contains("No corner of the STL is more than 0.004 mm off, and nothing else more than 0.063 mm"));
+        let part = reply(0.2, false, json!([{}, {}]));
+        assert!(part["design"] == "unfinished" && said(&part, 0).starts_with("Unfinished: about 20%") && said(&part, 2).contains("lists 2 place(s)"));
+        let far = reply(0.6, false, json!([]));
+        assert!(far["design"] == "not usable" && said(&far, 1).starts_with("this Program doesn't make a usable design: 60%"));
+        let fits = says_design(json!({"body": "part", "verdict": "within tolerance", "notes": []}));
+        assert!(fits["design"] == "complete" && said(&fits, 0) == "the designer tree is within tolerance");
     }
 
     #[test]
