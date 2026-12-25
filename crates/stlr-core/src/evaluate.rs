@@ -226,6 +226,16 @@ struct Step {
     op: Operation,
 }
 
+/// An extrusion's place ([`Tester::prism`]).
+pub(crate) struct Prism {
+    pub o: V3,
+    pub x: V3,
+    pub y: V3,
+    pub n: V3,
+    pub lo: f64,
+    pub hi: f64,
+}
+
 /// A Program made ready to test points against.
 pub struct Tester {
     steps: Vec<Step>,
@@ -561,6 +571,19 @@ impl Tester {
     /// Whether the finished solid holds `p`.
     pub fn classify(&self, p: V3) -> Tri {
         self.at(p, self.steps.len())
+    }
+
+    /// The body before feature `k`, at `p`.
+    pub(crate) fn before(&self, k: usize, p: V3) -> Tri {
+        self.at(p, k)
+    }
+
+    /// Feature `k` as an extrusion: its sketch's frame, and between which heights along the normal.
+    pub(crate) fn prism(&self, k: usize) -> Option<Prism> {
+        match &self.steps.get(k)?.tool {
+            Tool::Extrude { frame, lo, hi, .. } => Some(Prism { o: frame.o, x: frame.x, y: frame.y, n: frame.n, lo: *lo, hi: *hi }),
+            _ => None,
+        }
     }
 
     /// The body after the first `upto` steps, at `p`.
