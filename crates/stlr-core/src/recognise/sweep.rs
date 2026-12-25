@@ -451,8 +451,9 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], normal: V3, tol: f64) 
     Some(Candidate { kind: Kind::Sweep, shape: Shape::Sweep(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 0.85 })
 }
 
-/// The faces the sweep makes: every vertex on one of its circles carried along the path, or on
-/// a cap at either end.
+/// The faces the sweep makes: every facet on one of its circles carried along the path, or on a cap
+/// at either end. A facet from the circle to the cap is on neither: a chamfer round the
+/// mouth, which on a coarse mesh has no points but those on its two edges (golden elbow-90-bayonet).
 fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
     let x = s.dir;
     let y = geom::cross(s.normal, s.dir);
@@ -494,13 +495,12 @@ fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
     let band = 3.0 * tol;
     (0..part.model.faces.len() as u32)
         .filter(|&f| {
-            let vs = &part.verts[f as usize];
-            !vs.is_empty()
-                && vs.iter().all(|p| {
-                    let d = beside(*p);
-                    s.radii.iter().any(|r| (d - r).abs() <= band)
-                        || caps.iter().any(|(c, n)| geom::dot(geom::sub(*p, *c), *n).abs() <= band && geom::norm(geom::sub(*p, *c)) <= s.radii[0] + band)
-                })
+            let on_circle = |r: f64, p: &V3| (beside(*p) - r).abs() <= band;
+            let on_cap = |(c, n): (V3, V3), p: &V3| geom::dot(geom::sub(*p, c), n).abs() <= band && geom::norm(geom::sub(*p, c)) <= s.radii[0] + band;
+            let on_one = |t: u32| {
+                part.mesh.corners(t as usize).is_none_or(|q| s.radii.iter().any(|&r| q.iter().all(|p| on_circle(r, p))) || caps.iter().any(|&c| q.iter().all(|p| on_cap(c, p))))
+            };
+            !part.verts[f as usize].is_empty() && part.model.faces[f as usize].triangles.iter().all(|&t| on_one(t))
         })
         .collect()
 }
@@ -600,6 +600,19 @@ mod tests {
         }
         assert_eq!(pieces, ["line 30.00", "arc 20.00", "line 50.00"]);
         assert!(every, "every face is the sweep's");
+    }
+
+    #[test]
+    fn a_mouths_chamfer_is_not_the_sweeps() {
+        // Golden elbow-90-bayonet on a coarse mesh: the only points of the chamfer round
+        // the bore's mouth are those on the bore and on the end.
+        let mut mesh = swept(&[Some(30.0), None, Some(50.0)], 20.0, &[8.0, 5.0]);
+        for p in mesh.vertices.iter_mut().filter(|p| p[0] > 70.0 - 1e-6 && p[1].hypot(p[2] - 50.0) < 7.0) {
+            *p = [p[0], p[1] * 6.0 / 5.0, 50.0 + (p[2] - 50.0) * 6.0 / 5.0];
+        }
+        let all = found(&mesh);
+        assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+        assert!(!all[0].2, "the chamfer is left to be read as one");
     }
 
     /// Leaves every bend with no surface, as the face model leaves one it can't read.
