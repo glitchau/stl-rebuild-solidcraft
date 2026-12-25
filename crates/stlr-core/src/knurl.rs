@@ -154,6 +154,13 @@ impl Knurl {
         }
         mesh.moved(vertices)
     }
+
+    /// A point of the knurl on `mesh`, the STL's or the pressed one: a corner halfway along it.
+    pub fn at(&self, mesh: &Mesh) -> Option<V3> {
+        let along = |p: &V3| geom::dot(*p, self.dir);
+        let half = along(&geom::scale(geom::add(self.min, self.max), 0.5));
+        self.vertices.iter().filter_map(|&v| mesh.vertices.get(v as usize)).copied().min_by(|a, b| (along(a) - half).abs().total_cmp(&(along(b) - half).abs()))
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +208,13 @@ mod tests {
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
         assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole"], "{:?}", tree.program.features);
         assert!(off < 0.005, "{off}");
+        // Its place is on the model's round outside, halfway up, and not in the ring's empty middle.
+        let pressed = k.pressed(&mesh);
+        let at = k.at(&pressed).expect("a place");
+        let half = geom::scale(geom::add(k.min, k.max), 0.5);
+        let out = geom::sub(at, half);
+        let up = geom::dot(out, k.dir);
+        assert!((geom::norm(geom::sub(out, geom::scale(k.dir, up))) - 0.5 * k.root).abs() < 1e-3 && up.abs() < 0.5, "{at:?}");
         // The knurl is the one gap, in the tree and in its Program.
         assert_eq!(tree.gaps.iter().map(|g| g.kinds.join(" ")).collect::<Vec<_>>(), ["knurl"]);
         assert_eq!(tree.program.leftovers.len(), 1);
