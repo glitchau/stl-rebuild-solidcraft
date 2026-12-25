@@ -18,6 +18,7 @@ use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
 use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
+use crate::surface::Surface;
 
 use super::trace::{Run, Trace, trace_loop};
 use super::full_round::{corners, full_round};
@@ -39,9 +40,48 @@ pub fn inside_point(part: &Part, f: u32) -> Option<V3> {
     Some(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0))
 }
 
-/// Whether face `f` lies inside `lp` seen along the frame (its inside point does).
+/// Whether face `f` lies inside `lp` seen along the frame (its inside point does), or in a corner of
+/// it that a round fills.
 fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
-    inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
+    inside_point(part, f).map(|p| frame.to2(p)).is_some_and(|q| lp.contains(q) || filled_corner(part, frame, lp, q))
+}
+
+/// Whether `q` lies in what a round in an inside corner of `lp`, along the frame's normal, fills: the
+/// outline has the corner sharp, and the caps go on over the round (decision 9-p22.7).
+fn filled_corner(part: &Part, frame: &Frame, lp: &Loop, q: P2) -> bool {
+    part.blends.blends.iter().filter(|b| !b.convex).any(|b| {
+        let (Some(Surface::Cylinder { origin, axis, radius }), Some(at)) = (part.surface(b.face), b.sharp_edge.first()) else { return false };
+        let (c, v) = (frame.to2(*origin), frame.to2(*at));
+        if geom::dot(*axis, frame.normal).abs() < super::CAP_COS || lp.boundary_distance(v) > part.tol {
+            return false;
+        }
+        // Along the way from the round's middle to the corner, and across it.
+        let (cv, cq) = ([v[0] - c[0], v[1] - c[1]], [q[0] - c[0], q[1] - c[1]]);
+        let far = cv[0].hypot(cv[1]);
+        let (along, across) = ((cv[0] * cq[0] + cv[1] * cq[1]) / far, (cv[0] * cq[1] - cv[1] * cq[0]).abs() / far);
+        // The walls touch the circle at an angle from that way whose cosine is radius / far: `q` is
+        // outside the circle, between the two touching points, and inside both walls.
+        let cos = radius / far;
+        let sin = (1.0 - cos * cos).max(0.0).sqrt();
+        let d = along.hypot(across);
+        d >= radius - part.tol && along >= d * cos && along * cos + across * sin <= radius + part.tol
+    })
+}
+
+/// Whether most of face `f` lies inside `lp` seen along the frame, by its facets' middles. A
+/// straight bridge can leave a thin slice of a face that ends on a round wall outside.
+fn mostly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
+    let Some(face) = part.model.faces.get(f as usize) else { return false };
+    let (mut inside, mut all) = (0.0, 0.0);
+    for &t in &face.triangles {
+        if let (Some(c), Some((_, a))) = (part.mesh.corners(t as usize), part.mesh.normal_area(t as usize)) {
+            all += a;
+            if lp.contains(frame.to2(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0))) {
+                inside += a;
+            }
+        }
+    }
+    inside > 0.5 * all
 }
 
 /// Whether face `f` lies wholly inside `lp` seen along the frame: every vertex inside it or on its
@@ -149,7 +189,7 @@ pub(super) fn reach(part: &Part) -> f64 {
 pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     let frame = Frame::along(d);
     let e = frame.normal;
-    let mut out = Vec::new();
+    let mut out = super::rib::ribs(part, d);
     let mut whole: Vec<(Candidate, Vec<u32>)> = Vec::new();
     let tol = part.tol.max(1e-3);
     for c in 0..part.model.faces.len() as u32 {
@@ -167,13 +207,29 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         if concave > 0 {
             out.extend(floor_cut(part, &frame, c, s, h, outer, loops, tol));
         }
-        for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
+        for inner in loops.iter().filter(|l| !l.outer) {
             out.extend(through_cut(part, &frame, c, s, h, inner, tol));
+        }
+        for inner in loops.iter().filter(|l| !l.outer) {
+            out.extend(mouth_cut(part, &frame, c, s, h, inner, tol));
         }
         for foot in loops.iter().filter(|l| !l.outer) {
             whole.extend(notched_boss(part, &frame, c, s, h, foot, tol));
         }
     }
+    // A groove closed at both ends is read from either: once, from its lower end, is enough.
+    let mut closed: Vec<Vec<u32>> = Vec::new();
+    out.sort_by_key(|c| c.kind == Kind::Step && c.faces.len() > 1 && matches!(&c.shape, Shape::Prism(p) if p.to.is_some_and(|t| t < p.sketch)));
+    out.retain(|c| {
+        if c.kind != Kind::Step || c.faces.len() < 2 {
+            return true;
+        }
+        let mut ends = c.faces.clone();
+        ends.sort_unstable();
+        let new = !closed.contains(&ends);
+        closed.push(ends);
+        new
+    });
     // The same boss with the notches in its outline, over a disc as high as their floors, is an
     // extrude for each level (DESIGN.md §2, rule 1).
     let replaced = |c: &Candidate| c.kind == Kind::Boss && whole.iter().any(|(w, notches)| c.faces.first().is_some_and(|f| w.faces.contains(f)) && c.walls.iter().any(|x| notches.contains(&x.face)));
@@ -253,6 +309,62 @@ fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: 
     }
     let pull = geom::scale(e, (to - foot).signum());
     Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
+}
+
+/// Rounds the corner of `lp` between two lines that a circle about `c` of radius `r` touches both
+/// of: `false`, and nothing changed, where there is none.
+fn round_corner(lp: &mut Loop, c: P2, r: f64, tol: f64) -> bool {
+    let foot = |a: P2, b: P2| -> Option<P2> {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let t = ((c[0] - a[0]) * d[0] + (c[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+        let q = [a[0] + t * d[0], a[1] + t * d[1]];
+        (t > 0.0 && t < 1.0 && ((c[0] - q[0]).hypot(c[1] - q[1]) - r).abs() <= tol).then_some(q)
+    };
+    let n = lp.segs.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (Seg::Line { a, b }, Seg::Line { a: p, b: q }) = (lp.segs[i].clone(), lp.segs[j].clone()) else { continue };
+        let (Some(from), Some(to)) = (foot(a, b), foot(p, q)) else { continue };
+        // The corner between them, not the far side of a slot's two parallel lines.
+        let turn = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
+        if n < 3 || (b[0] - c[0]).hypot(b[1] - c[1]) <= r || turn.abs() < 1e-9 {
+            continue;
+        }
+        lp.segs[i] = Seg::Line { a, b: from };
+        lp.segs[j] = Seg::Line { a: to, b: q };
+        lp.segs.insert(i + 1, Seg::Arc { c, r, a: from, b: to, ccw: turn > 0.0 });
+        return true;
+    }
+    false
+}
+
+/// The flat end at the mouth `hm` of a groove along `frame` that slopes from the groove's floor out
+/// to its open side: the level of its foot, the Draft that leans an upright end so, and its face.
+/// `walls`: the groove's own. Its floor is the one the end leans away from.
+fn sloped_end(part: &Part, frame: &Frame, (s, hm): (f64, f64), walls: &[u32]) -> Option<(f64, Draft, u32)> {
+    let e = frame.normal;
+    let same = part.same_level();
+    let flat = |w: u32| matches!(part.surface(w), Some(crate::surface::Surface::Plane { .. }));
+    (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && flat(g) && !walls.contains(&g)).find_map(|g| {
+        let n = *part.outward.get(g as usize)?;
+        // It faces the far end, and leans.
+        let faces_in = -s * geom::dot(n, e);
+        let lean = faces_in.clamp(-1.0, 1.0).acos();
+        if !(1f64.to_radians()..=STEEP).contains(&lean) || (far_end(part, g, e, s, false) - hm).abs() > same {
+            return None;
+        }
+        let beside: Vec<u32> = part.sharp.neighbours(g).iter().filter(|(w, k)| *k == EdgeKind::Concave && walls.contains(w)).map(|(w, _)| *w).collect();
+        let out = geom::unit(geom::sub(n, geom::scale(e, geom::dot(n, e))))?;
+        let floor = *beside.iter().find(|&&w| flat(w) && geom::dot(part.outward[w as usize], out) > 1.0 - 1e-6)?;
+        let foot = far_end(part, floor, e, s, false);
+        // A side of the groove holds it as well: open at both, its outline along that side has it.
+        if beside.len() < 2 || (foot - hm).abs() <= same || (far_end(part, g, e, s, true) - foot).abs() > same {
+            return None;
+        }
+        let q = inside_point(part, g)?;
+        let on_end = geom::add(q, geom::scale(e, foot - geom::dot(q, e)));
+        Some((foot, Draft { angle: lean.to_degrees(), faces: vec![on_end], origin: inside_point(part, floor)?, pull: out }, g))
+    })
 }
 
 /// Replaces `lp`'s arc `i`, between two lines, by the line where `out` is `off`: `false`, and
@@ -358,11 +470,25 @@ fn lengthwise(frame: &Frame, lp: &Loop, i: usize, lean: f64, (foot, top): (f64, 
     Some(Prism { frame: g, outer, islands: Vec::new(), sketch, to: Some(end), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None })
 }
 
+/// The full rounds that wall `w` ends in on its side `s` along `e`: where each leaves the wall, and
+/// its crest.
+fn crests(part: &Part, w: u32, e: V3, s: f64) -> Vec<(f64, f64)> {
+    if !matches!(part.surface(w), Some(crate::surface::Surface::Plane { .. })) {
+        return Vec::new();
+    }
+    let rounds = part.sharp.neighbours(w).into_iter().filter(|x| x.1 == EdgeKind::Tangent).filter_map(|(g, _)| full_round(part, g, part.outward[w as usize]));
+    rounds.filter(|r| s * geom::dot(r.out, e) > super::CAP_COS).map(|r| (geom::dot(r.origin, e), geom::dot(r.origin, e) + s * r.radius)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
     let reach_b = if bridged { part.size } else { reach(part) };
     let bridge = |at: f64| runs_with(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at, (false, true)).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
+    // Bridged, the profile still holds the cap: sides that lean apart towards a wall it stands on
+    // meet on the far side of it (decision 9-p21.10).
+    let bridged_at_cap = bridge(h);
+    let beside = bridged && bridged_at_cap.as_ref().is_some_and(|x| !mostly_within(part, frame, c, &x.0));
     // A rib between two walls: its concave runs along them can't be bridged, so they are its
     // profile's ends (the walls it meets, not its own).
     // With `steep`, its sides may lean further than a taper's, and a Draft makes them.
@@ -376,7 +502,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         walls.retain(|w| !met.contains(w));
         (!walls.is_empty()).then_some((profile, walls, lean))
     };
-    let (found, span, steep) = match bridge(h) {
+    let (found, span, steep) = match bridged_at_cap.filter(|_| !beside) {
         Some(x) => (Some(x), false, false),
         None => match spanning(h, false) {
             Some(x) => (Some(x), true, false),
@@ -386,7 +512,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let Some((profile, walls, lean)) = found else { return Vec::new() };
     // The profile at another level (a drafted prism's changes with it).
     let at = |lvl: f64| if span { spanning(lvl, steep) } else { bridge(lvl) }.map(|x| x.0);
-    if profile.area() < 1e-9 {
+    if profile.area() < 1e-9 || (bridged && super::slit::slit_floor(part, frame, &walls, &profile, tol)) {
         return Vec::new();
     }
     // The cap is on the prism's end: a wall's own opening, whose sides are its only edges that turn
@@ -396,11 +522,20 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     }
     let same = part.same_level();
     let ended: Vec<(Vec<u32>, f64)> = walls.iter().map(|&w| carried_on(part, w, e, s, capped_end(part, w, e, s > 0.0).unwrap_or_else(|| far_end(part, w, e, s, true)))).collect();
-    let fars: Vec<f64> = ended.iter().map(|x| x.1).collect();
+    // A wall that ends in a full round is as high as the round's crest (decision 9-p22.2).
+    let crests: Vec<(f64, f64)> = walls.iter().flat_map(|&w| crests(part, w, e, -s)).collect();
+    let crest = |f: f64| crests.iter().find(|(from, to)| (f - from) * (f - to) <= 0.0 || (f - from).abs() <= tol).map_or(f, |c| c.1);
+    let fars: Vec<f64> = ended.iter().map(|x| crest(x.1)).collect();
     // Nearest and farthest ends, into the material (−s).
     let deeper = |a: f64, b: f64| if s > 0.0 { a < b } else { a > b };
     let nearest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(m, x) { x } else { m });
     let farthest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(x, m) { x } else { m });
+    // Such a lug whose walls end at different levels is no extrude, but a turned one with a slanted
+    // top. So is one that stands on a round wall.
+    let on_round = || outer.edges.iter().any(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other) && !matches!(part.surface(x.other), Some(crate::surface::Surface::Plane { .. })));
+    if beside && ((farthest - nearest).abs() > same || on_round()) {
+        return Vec::new();
+    }
     let mut ends = vec![nearest];
     if (farthest - nearest).abs() > same {
         ends.push(farthest);
@@ -460,7 +595,9 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         let met: Vec<u32> = if span { outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave && part.sharp.kept(x.other)).map(|x| x.other).collect() } else { Vec::new() };
         // Its own bottom lies wholly inside its profile: a larger face it is flush with (a rib
         // flush with the flange it stands on) doesn't make it a solid of its own (decision 240).
-        let own_bottom = bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
+        // Nor does a lug's whose sides lean apart towards the wall it stands on: it joins that wall
+        // (decision 9-p21.10).
+        let own_bottom = !beside && bottoms.iter().any(|&g| wholly_within(part, frame, g, &profile, tol));
         let spans_walls = stood.is_empty() && !own_bottom && !met.is_empty();
         let boss = (!stood.is_empty() && !own_bottom) || spans_walls;
         let stood = if spans_walls { met } else { stood };
@@ -635,6 +772,64 @@ fn clear_of_lips(part: &Part, frame: &Frame, f: u32, (s, h, hm): (f64, f64, f64)
     out
 }
 
+/// The outline `profile` of a cut with its floor on `outer`, from level `h` up to `hm`, drawn
+/// further past the part where it is open, or `None` where [`past`] is enough. What stands beside
+/// the cut may reach further out than that: a snap hook's barb over the lip it grows from. The
+/// piece is often one solid through the cut, so a cut that stopped short left a sliver of it.
+/// Only through empty space.
+fn wide_enough(part: &Part, frame: &Frame, outer: &SharpLoop, (h, hm): (f64, f64), profile: &Loop, tol: f64) -> Option<Loop> {
+    let gap = past(part);
+    let same = part.same_level();
+    let (lo, hi) = (h.min(hm) + same, h.max(hm) - same);
+    let drawn = |wide: f64, all: bool| {
+        let (rs, ..) = runs(part, frame, outer, &|_| true, &|k| if k == EdgeKind::Concave && !all { 0.0 } else { wide }, h, h)?;
+        trace_loop(&rs, tol, reach(part))
+    };
+    let bounds = |lp: &Loop| {
+        let corners = lp.segs.iter().flat_map(|s| match s {
+            Seg::Line { a, b } => [*a, *b],
+            Seg::Arc { c, r, .. } | Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+        });
+        corners.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]))
+    };
+    // Something beside the cut that ends between one width and the next: the mesh's points past the
+    // first width and within the last, few of a large mesh's.
+    let (first, last) = (drawn(gap, true)?.outline(), drawn(4.0 * gap, true)?);
+    let ((a, b), last) = (bounds(&last), last.outline());
+    let beside: Vec<[f64; 2]> = part.mesh.vertices.iter().filter(|v| (lo..=hi).contains(&frame.level(**v))).map(|v| frame.to2(*v))
+        .filter(|q| (0..2).all(|k| (a[k]..=b[k]).contains(&q[k])) && last.contains(*q) && !first.contains(*q)).collect();
+    if beside.is_empty() {
+        return None;
+    }
+    let (two, three) = (drawn(2.0 * gap, true)?.outline(), drawn(3.0 * gap, true)?.outline());
+    let wide = if beside.iter().any(|q| !three.contains(*q)) { 4.0 } else if beside.iter().any(|q| !two.contains(*q)) { 3.0 } else { 2.0 };
+    let wider = drawn(wide * gap, false)?;
+    let ((a, b), drawn_past, within) = (bounds(&wider), wider.outline(), profile.outline());
+    // The facets over the drawn box, in the sketch's axes: one line up a column finds all it crosses,
+    // and going round every facet for every point took a minute on a large mesh.
+    let stats = part.mesh.stats();
+    if stats.open_edges != 0 || stats.nonmanifold_edges != 0 {
+        return None;
+    }
+    let facets: Vec<[V3; 3]> = (0..part.mesh.triangles.len())
+        .filter_map(|t| part.mesh.corners(t))
+        .map(|t| t.map(|p| { let q = frame.to2(p); [q[0], q[1], frame.level(p)] }))
+        .filter(|t| (0..2).all(|k| t.iter().any(|p| p[k] >= a[k]) && t.iter().any(|p| p[k] <= b[k])))
+        .collect();
+    let empty = (0..40).all(|i| {
+        (0..40).all(|j| {
+            // Off the middle of its cell, where an edge of the mesh may well run.
+            let q = [a[0] + (b[0] - a[0]) * (f64::from(i) + 0.437) / 40.0, a[1] + (b[1] - a[1]) * (f64::from(j) + 0.561) / 40.0];
+            if !drawn_past.contains(q) || within.contains(q) {
+                return true;
+            }
+            let crossed = crate::sample::column_crossings(&facets, q[0], q[1]);
+            [0.02, 0.35, 0.65, 0.98].iter().all(|w| crossed.iter().filter(|c| c.0 > h + w * (hm - h)).map(|c| c.1).sum::<i32>() == 0)
+        })
+    });
+    empty.then_some(wider)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLoop, loops: &[SharpLoop], tol: f64) -> Option<Candidate> {
     let e = frame.normal;
@@ -671,6 +866,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     };
     let mut spans: Vec<WallSpan> = concave.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo).collect();
     let _ = walls;
+    let profile = if lean > 0.0 { profile } else { wide_enough(part, frame, outer, (h, hm), &profile, tol).unwrap_or(profile) };
     let profile = if lean > 0.0 { profile } else { clear_of_lips(part, frame, f, (s, h, hm), profile, outer, &mut spans, tol) };
     // Islands rising to the mouth stay; lower ones are bosses of their own.
     let mut islands = Vec::new();
@@ -695,14 +891,76 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
         .find(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Convex && concave.contains(o)));
     let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
+    // An end that slopes up to the mouth is drafted: the cut starts at its foot (decision 9-p21.15).
+    let slope = if tp == 0.0 && islands.is_empty() { sloped_end(part, frame, (s, hm), &concave) } else { None };
+    let (start, draft, end) = slope.map_or((hm, None, None), |(foot, d, g)| (foot, Some(d), Some(g)));
+    let face_point = if draft.is_some() { None } else { mouth.and_then(|g| inside_point(part, g)) };
+    // A groove along the direction, closed at the mouth's end too: that end faces the floor over
+    // the same outline, and the one cut makes both (decision 9-p21.1).
+    let mut faces = vec![f];
+    faces.extend(end);
+    faces.extend((0..part.model.faces.len() as u32).filter(|&g| {
+        part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - hm).abs() <= same && wholly_within(part, frame, g, &profile, tol) && part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && concave.contains(o))
+    }));
     Some(Candidate {
         kind: if open { Kind::Step } else { Kind::Pocket },
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp, draft: None }),
-        faces: vec![f],
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: start, to: Some(h), towards: -s, adds: false, face_point, taper: tp, draft }),
+        faces,
         walls: spans,
         needs: Vec::new(),
         short: Vec::new(),
         confidence: if open { 0.9 } else { 1.0 },
+    })
+}
+
+/// A pocket whose floor other cuts go through (decision 9-p21.6): the floor's own outline is
+/// broken where they do, but the mouth, the inner loop `inner` of cap `c`, is whole. The cut goes
+/// from the mouth down to the floor: a cap facing the same way that a wall of the loop stands on.
+fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLoop, tol: f64) -> Option<Candidate> {
+    let e = frame.normal;
+    if !inner.edges.iter().all(|x| x.kind == EdgeKind::Convex) {
+        return None;
+    }
+    let (rs, walls, lean) = runs(part, frame, inner, &|_| true, &|_| 0.0, h, h)?;
+    if lean > 0.0 || rs.len() < 3 {
+        return None;
+    }
+    let same = part.same_level();
+    let depth = |level: f64| s * (h - level);
+    let floor = (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && depth(part.level(g, e)) > same).filter(|&g| {
+        let next = part.sharp.neighbours(g);
+        let on = |k: EdgeKind| next.iter().any(|(o, x)| *x == k && (k != EdgeKind::Concave || walls.contains(o)));
+        // Cut through straight down: a bar with slanted sides across an opening is no floor.
+        on(EdgeKind::Concave) && on(EdgeKind::Convex) && next.iter().all(|(o, x)| *x != EdgeKind::Convex || part.is_wall(*o, e))
+    }).min_by(|&a, &b| depth(part.level(a, e)).total_cmp(&depth(part.level(b, e))))?;
+    let to = part.level(floor, e);
+    let ends = |w: u32| depth(far_end(part, w, e, s, true));
+    if walls.iter().any(|&w| ends(w) < depth(to) - same) {
+        return None;
+    }
+    let profile = trace_loop(&rs, tol, reach(part))?;
+    if !within(part, frame, floor, &profile) {
+        return None;
+    }
+    // A corner's round that goes on past the floor is an end of the cut through it too: no fillet
+    // can end on it, so it is drawn (decision 9-p21.16).
+    let (mut profile, mut faces) = (profile, vec![floor]);
+    for b in part.blends.blends.iter().filter(|b| !b.convex && b.supports.iter().all(|w| walls.contains(w)) && ends(b.face) > depth(to) + same) {
+        if let Some(crate::surface::Surface::Cylinder { origin, axis, radius }) = part.surface(b.face)
+            && geom::dot(*axis, e).abs() > 1.0 - 1e-6
+            && round_corner(&mut profile, frame.to2(*origin), *radius, tol)
+        {
+            faces.push(b.face);
+        }
+    }
+    Some(Candidate {
+        kind: Kind::Pocket,
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to: Some(to), towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0, draft: None }),
+        faces,
+        walls: walls.iter().map(|&w| WallSpan { face: w, dir: e, lo: h.min(to), hi: h.max(to) }).collect(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.9,
     })
 }
 
@@ -738,14 +996,18 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
             })
         })
     });
-    if !opposite {
+    // Or the walls end where walls that lean go on from them: the straight mouth of a duct or a
+    // funnel, cut down to there. The rest of the opening is another feature's.
+    let goes_on = |w: u32| part.sharp.neighbours(w).iter().any(|&(g, _)| part.cap_side(g, e).is_none() && !part.is_wall(g, e) && (part.sharp_span(g, e).0 - hf).abs().min((part.sharp_span(g, e).1 - hf).abs()) <= same);
+    // A cut right through is proposed once, from its upper end.
+    if opposite && s < 0.0 || !opposite && !walls.iter().all(|&w| goes_on(w)) {
         return None;
     }
     let profile = trace_loop(&rs, tol, reach(part))?;
     // Through all when nothing lies beyond the far cap; else to it and a little past.
     let (lo, hi) = part.extent(e);
     let beyond = if s > 0.0 { hf - lo } else { hi - hf };
-    let to = if beyond <= same { None } else { Some(hf - s * past(part).min(0.5 * beyond)) };
+    let to = if !opposite { Some(hf) } else if beyond <= same { None } else { Some(hf - s * past(part).min(0.5 * beyond)) };
     let spans: Vec<WallSpan> = walls
         .iter()
         .map(|&w| {
@@ -1456,6 +1718,184 @@ pub(crate) mod walled_tests {
         assert!(tree.kinds.iter().all(|k| k.1 == "extrude"), "{:?}", tree.kinds);
         let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(score.surface_share.max(score.volume_share) <= 2e-3, "{score:?}");
+    }
+
+    fn floors(mesh: &crate::mesh::Mesh, dir: usize) -> Vec<(Candidate, Prism)> {
+        super::super::tests::seen(mesh, |part| {
+            super::super::candidates(part, 6).into_iter().filter_map(|c| match c.shape.clone() {
+                Shape::Prism(p) if !p.adds && p.frame.normal[dir].abs() > 0.9 => Some((c, p)),
+                _ => None,
+            }).collect()
+        })
+    }
+
+    #[test]
+    fn a_groove_closed_at_both_ends_is_one_cut_that_makes_both() {
+        // A groove along y in the block's side, from y 10 to 40.
+        let mesh = cells(&[0.0, 4.0, 20.0], &[0.0, 10.0, 40.0, 50.0], &[0.0, 5.0, 10.0, 30.0], &|i, j, k| !(i == 0 && j == 1 && k == 1));
+        let along: Vec<Candidate> = super::super::tests::seen(&mesh, |part| super::along(part, [0.0, 1.0, 0.0])).into_iter().filter(|c| !c.adds()).collect();
+        assert_eq!(along.len(), 1, "{along:?}");
+        assert_eq!(along[0].faces.len(), 2);
+        let Shape::Prism(p) = &along[0].shape else { panic!("no prism") };
+        assert!((p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 40.0).abs() < 1e-6));
+    }
+
+    /// A block 40 x 10 x 20 with a groove in its top, from z 3 up and 5 deep: its floor from x 7 to
+    /// 30, an upright end at x 30, and one that slopes from x 7 up to x 2.
+    fn ramped_groove() -> crate::mesh::Mesh {
+        let mut soup = crate::stl::Soup::default();
+        let mut face = |out: V3, tris: &[[V3; 3]]| {
+            for t in tris {
+                let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+                soup.triangles.push(if geom::dot(n, out) > 0.0 { *t } else { [t[0], t[2], t[1]] });
+            }
+        };
+        let quad = |a: V3, b: V3, c: V3, d: V3| [[a, b, c], [a, c, d]];
+        let at = |z: f64| [[0.0, 0.0, z], [40.0, 0.0, z], [40.0, 10.0, z], [30.0, 10.0, z], [30.0, 5.0, z], [7.0, 5.0, z], [2.0, 10.0, z], [0.0, 10.0, z]];
+        let (b, m, [a0, a1, a2, a3, a4, a5, a6, a7]) = (at(0.0), at(3.0), at(20.0));
+        face([0.0, 0.0, 1.0], &[[a0, a5, a6], [a0, a6, a7], [a0, a1, a4], [a0, a4, a5], [a1, a2, a4], [a2, a3, a4]]);
+        face([0.0, 0.0, 1.0], &quad(m[3], m[4], m[5], m[6]));
+        face([0.0, 0.0, -1.0], &quad(b[0], b[1], b[2], b[7]));
+        face([0.0, -1.0, 0.0], &quad(b[0], b[1], a1, a0));
+        face([-1.0, 0.0, 0.0], &quad(b[0], b[7], a7, a0));
+        face([1.0, 0.0, 0.0], &quad(b[1], b[2], a2, a1));
+        face([0.0, 1.0, 0.0], &[[b[7], m[6], a7], [a7, m[6], a6], [b[7], b[2], m[3]], [b[7], m[3], m[6]], [b[2], a2, m[3]], [a2, a3, m[3]]]);
+        face([-1.0, 0.0, 0.0], &quad(m[3], m[4], a4, a3));
+        face([0.0, 1.0, 0.0], &quad(m[4], m[5], a5, a4));
+        face([1.0, 1.0, 0.0], &quad(m[5], m[6], a6, a5));
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_grooves_end_that_slopes_up_to_its_mouth_is_drafted() {
+        let mesh = ramped_groove();
+        let drafted: Vec<_> = floors(&mesh, 0).into_iter().filter(|(_, p)| p.draft.is_some()).collect();
+        assert_eq!(drafted.len(), 1, "{drafted:?}");
+        let (c, p) = &drafted[0];
+        assert!((p.sketch - 7.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 30.0).abs() < 1e-6) && c.faces.len() == 2, "{c:?}");
+        let d = p.draft.as_ref().expect("its draft");
+        assert!((d.angle - 45.0).abs() < 1e-6 && (d.origin[1] - 5.0).abs() < 1e-6 && d.pull[1] > 0.999, "{d:?}");
+        assert!((d.faces[0][0] - 7.0).abs() < 1e-6 && d.faces[0][1] > 5.0 && d.faces[0][1] < 10.0, "{d:?}");
+    }
+
+    #[test]
+    fn a_corner_two_lines_make_is_rounded_where_the_circle_touches_both() {
+        let c = [[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
+        let rect = Loop { segs: (0..4).map(|i| Seg::Line { a: c[i], b: c[(i + 1) % 4] }).collect() };
+        // The first corner, where the last line meets the first one, and one inside the loop.
+        for (centre, at) in [([5.0, 5.0], 4), ([25.0, 15.0], 2)] {
+            let mut lp = rect.clone();
+            assert!(round_corner(&mut lp, centre, 5.0, 0.01));
+            assert_eq!(lp.segs.len(), 5);
+            assert!(matches!(lp.segs[at], Seg::Arc { ccw: true, .. }), "{lp:?}");
+            assert!((lp.area() - (600.0 - 25.0 * (1.0 - std::f64::consts::FRAC_PI_4))).abs() < 1e-9, "{}", lp.area());
+            assert!((0..5).all(|i| lp.segs[i].end() == lp.segs[(i + 1) % 5].start()), "{lp:?}");
+        }
+        // It touches one line only, or none.
+        let mut lp = rect.clone();
+        assert!(!round_corner(&mut lp, [15.0, 5.0], 5.0, 0.01) && !round_corner(&mut lp, [15.0, 10.0], 5.0, 0.01));
+        assert_eq!(lp.segs.len(), 4);
+    }
+
+    #[test]
+    fn a_pocket_whose_floor_is_cut_through_is_read_from_its_mouth() {
+        // A pocket x 10 to 50 in the top, down to z 4, and two slots through its floor that reach
+        // its ends: only a bar of the floor is left.
+        let mesh = cells(&[0.0, 10.0, 20.0, 40.0, 50.0, 60.0], &[0.0, 10.0, 30.0, 40.0], &[0.0, 4.0, 10.0], &|i, j, k| !(j == 1 && (1..4).contains(&i) && (k == 1 || i != 2)));
+        let pockets: Vec<_> = floors(&mesh, 2).into_iter().filter(|(c, _)| c.kind == Kind::Pocket).collect();
+        assert_eq!(pockets.len(), 1, "{pockets:?}");
+        let (c, p) = &pockets[0];
+        assert!(c.faces.len() == 1 && (p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 4.0).abs() < 1e-6));
+        assert!((p.outer.area() - 800.0).abs() < 1e-3, "{}", p.outer.area());
+        // Nor is it cut from its side.
+        let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+        let all = crate::recognise::tests::seen(&mesh, |part| crate::recognise::candidates(part, 8));
+        let pocket = own(all.iter().find(|c| c.kind == Kind::Pocket).expect("the pocket"));
+        assert!(!all.iter().any(|c| c.kind == Kind::Step && own(c).iter().all(|f| pocket.contains(f))));
+    }
+
+    #[test]
+    fn a_lug_whose_sides_lean_apart_towards_its_wall_stands_on_it() {
+        // A plate x 0 to 4, 40 wide and 30 high. On it a lug from z 10 to 15, 14 wide at the plate
+        // and 4 at its end, x 9.
+        let lug = [[4.0, 13.0], [9.0, 18.0], [9.0, 22.0], [4.0, 27.0]];
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], out: V3| {
+            let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+            soup.triangles.push(if geom::dot(n, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        let mut quad = |q: [V3; 4], out: V3| {
+            push([q[0], q[1], q[2]], out);
+            push([q[0], q[2], q[3]], out);
+        };
+        let (ys, zs) = ([0.0, 13.0, 27.0, 40.0], [0.0, 10.0, 15.0, 30.0]);
+        for j in 0..3 {
+            for k in 0..3 {
+                let at = |x: f64| [[x, ys[j], zs[k]], [x, ys[j + 1], zs[k]], [x, ys[j + 1], zs[k + 1]], [x, ys[j], zs[k + 1]]];
+                quad(at(0.0), [-1.0, 0.0, 0.0]);
+                if (j, k) != (1, 1) {
+                    quad(at(4.0), [1.0, 0.0, 0.0]);
+                }
+            }
+            for (z, out) in [(0.0, -1.0), (30.0, 1.0)] {
+                quad([[0.0, ys[j], z], [4.0, ys[j], z], [4.0, ys[j + 1], z], [0.0, ys[j + 1], z]], [0.0, 0.0, out]);
+            }
+            for (y, out) in [(0.0, -1.0), (40.0, 1.0)] {
+                quad([[0.0, y, zs[j]], [4.0, y, zs[j]], [4.0, y, zs[j + 1]], [0.0, y, zs[j + 1]]], [0.0, out, 0.0]);
+            }
+        }
+        for (z, out) in [(10.0, -1.0), (15.0, 1.0)] {
+            quad(lug.map(|q| [q[0], q[1], z]), [0.0, 0.0, out]);
+        }
+        for (k, out) in [(0, [1.0, -1.0, 0.0]), (1, [1.0, 0.0, 0.0]), (2, [1.0, 1.0, 0.0])] {
+            let (a, b) = (lug[k], lug[k + 1]);
+            quad([[a[0], a[1], 10.0], [b[0], b[1], 10.0], [b[0], b[1], 15.0], [a[0], a[1], 15.0]], out);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Plate");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["Base", "Boss 1"]);
+        assert!(tree.gaps.is_empty(), "{:?}", tree.gaps);
+        let (score, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
+        assert!(score.surface_share.max(score.volume_share) <= 1e-3, "{score:?}");
+    }
+
+    #[test]
+    fn an_outline_holds_most_of_its_face() {
+        let mesh = super::super::tests::extruded(&[[[0.0, 0.0], [20.0, 0.0], [14.0, 5.0], [6.0, 5.0]]], 3.0);
+        super::super::tests::seen(&mesh, |part| {
+            let frame = Frame::along([0.0, 0.0, 1.0]);
+            let top = (0..part.model.faces.len() as u32).find(|&f| part.cap_side(f, frame.normal) == Some(1.0)).expect("the top");
+            let outline = |q: &[[f64; 2]]| {
+                let q: Vec<P2> = q.iter().map(|p| frame.to2([p[0], p[1], 3.0])).collect();
+                Loop { segs: (0..q.len()).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % q.len()] }).collect() }
+            };
+            // Its own outline, and that without a thin slice at its foot.
+            assert!(mostly_within(part, &frame, top, &outline(&[[0.0, 0.0], [20.0, 0.0], [14.0, 5.0], [6.0, 5.0]])));
+            assert!(mostly_within(part, &frame, top, &outline(&[[0.5, 0.4], [19.5, 0.4], [14.0, 5.0], [6.0, 5.0]])));
+            // Where its slanted sides meet, past its short end.
+            assert!(!mostly_within(part, &frame, top, &outline(&[[6.0, 5.0], [14.0, 5.0], [10.0, 8.33]])));
+        });
+    }
+
+    /// How far out in y the cut of a ledge at z 3 is drawn, beside a snap hook from x 20 to 40
+    /// whose barb, up at z 8 to 10, stands `barb` out over the ledge's front at y 4.
+    fn cut_beside_a_barb(barb: f64) -> f64 {
+        let mesh = cells(&[0.0, 20.0, 40.0, 60.0], &[0.0, 4.0, 4.0 + barb], &[0.0, 3.0, 8.0, 10.0], &|i, j, k| if j == 0 { k == 0 || i == 1 } else { i == 1 && k == 2 });
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hook");
+        let ys = cands.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Step && !p.adds && p.frame.normal[2].abs() > 0.9 && (p.sketch.abs() - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t.abs() - 3.0).abs() < 1e-6) => Some(p),
+            _ => None,
+        });
+        ys.flat_map(|p| p.outer.segs.iter().map(|s| p.frame.to3(s.start(), 10.0)[1])).fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn a_steps_cut_goes_past_the_barb_beside_it() {
+        // A millimetre past the ledge clears a barb of 0.8, and one of 1.2 takes two.
+        assert!((cut_beside_a_barb(0.8) - 5.0).abs() < 1e-6, "{}", cut_beside_a_barb(0.8));
+        assert!((cut_beside_a_barb(1.2) - 6.0).abs() < 1e-6, "{}", cut_beside_a_barb(1.2));
     }
 
     #[test]
