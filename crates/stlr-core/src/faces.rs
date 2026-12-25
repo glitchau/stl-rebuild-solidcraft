@@ -3,6 +3,8 @@
 //! smooth patches (runs of faces meeting tangentially); each is split into faces by growing them
 //! from seeds while every vertex stays within ε of a fitted surface, the simplest that fits.
 
+mod rough;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::fit3d::{self, Chord, Facet, Sample};
@@ -390,6 +392,10 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
         swallow(&ctx, &mut model);
     }
     edges_and_corners(&ctx, &mut model);
+    if rough::join(&ctx, &mut model) {
+        model.edges.clear();
+        edges_and_corners(&ctx, &mut model);
+    }
     boundary_loops(&ctx, &mut model);
     model
 }
