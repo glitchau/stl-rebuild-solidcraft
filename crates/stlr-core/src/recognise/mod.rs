@@ -568,4 +568,27 @@ pub(crate) mod tests {
     pub(crate) fn bounds(l: &Loop) -> [f64; 4] {
         l.segs.iter().map(|s| s.start()).fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])])
     }
+
+    /// Quadrilaterals (each counter-clockwise, sharing whole sides), each a solid between its own two
+    /// heights, together a closed mesh.
+    pub(crate) fn stepped(quads: &[([P2; 4], [f64; 2])]) -> Mesh {
+        let key = |q: P2| q.map(|v| (v * 1e6).round() as i64);
+        let mut zs: Vec<f64> = quads.iter().flat_map(|q| q.1).collect();
+        zs.sort_by(f64::total_cmp);
+        zs.dedup();
+        let sides: std::collections::HashMap<_, [f64; 2]> = quads.iter().flat_map(|(q, z)| (0..4).map(move |k| ((key(q[k]), key(q[(k + 1) % 4])), *z))).collect();
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: [V3; 4]| soup.triangles.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]].into_iter().filter(|t| geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]))) > 1e-9));
+        for (q, [lo, hi]) in quads {
+            quad(q.map(|p| [p[0], p[1], *hi]));
+            quad([q[3], q[2], q[1], q[0]].map(|p| [p[0], p[1], *lo]));
+            for (a, b) in (0..4).map(|k| (q[k], q[(k + 1) % 4])).filter(|(a, b)| key(*a) != key(*b)) {
+                let beside = sides.get(&(key(b), key(a)));
+                for w in zs.windows(2).filter(|w| w[0] >= *lo && w[1] <= *hi && !beside.is_some_and(|z| w[0] >= z[0] && w[1] <= z[1])) {
+                    quad([[a[0], a[1], w[0]], [b[0], b[1], w[0]], [b[0], b[1], w[1]], [a[0], a[1], w[1]]]);
+                }
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
 }
