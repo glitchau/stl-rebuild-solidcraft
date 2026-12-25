@@ -754,7 +754,7 @@ mod tests {
         let (mesh, model) = load("block-pocket");
         let extra = Spot { off: Some(Off::Extra), lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 21.0], area: 8.0, ..Spot::default() };
         let found = describe(&mesh, &model, &based(&model, &[]), &[extra]);
-        assert_eq!((found[0].kind, found[0].text.as_str()), ("unknown", "something the plugin can't name within 4 x 2 x 1 mm, around (3, 3, 20.5)"));
+        assert_eq!((found[0].kind, found[0].text.as_str()), ("unknown", "material that only the model has within 4 x 2 x 1 mm, around (3, 3, 20.5)"));
         let sheet = Spot { off: Some(Off::Sheet), lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 20.0], area: 8.0, ..Spot::default() };
         let found = describe(&mesh, &model, &based(&model, &[]), &[sheet]);
         assert_eq!((found[0].kind, found[0].text.as_str()), ("sheet", "a face of no thickness within 4 x 2 x 0 mm, which the STL lacks, around (3, 3, 20)"));
