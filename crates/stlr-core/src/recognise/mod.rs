@@ -1,30 +1,46 @@
 //! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
 //! with the faces it explains. Extrusions ([`extrude`]), holes ([`hole`]) and shells
-//! ([`shell`]), revolves ([`revolve`]) and lofts ([`loft`]).
+//! ([`shell`]), revolves ([`revolve`]), lofts ([`loft`]) and round tops that rise ([`crest`]).
 //!
 //! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
 pub mod block;
+pub mod bore;
+pub mod cove;
+pub mod crest;
 pub mod extrude;
 pub mod flat;
+mod arm;
 pub mod full_round;
 pub mod hole;
+pub mod lettering;
+pub mod level;
 pub mod loft;
 pub mod notch;
+pub mod obround;
+pub mod pin;
 pub mod rail;
 pub mod region;
 pub mod revolve;
+pub mod rib;
 pub mod hollow;
 pub mod rim;
 pub mod ring;
 pub mod room;
+pub mod slit;
 pub mod shell;
+pub mod slanted;
+pub mod slope;
+pub mod slope_round;
 pub mod sweep;
+pub mod tower;
 pub mod trace;
 pub mod trough;
 pub mod turn_steps;
+pub mod undercut;
+pub mod web;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;
@@ -182,6 +198,15 @@ pub struct HoleShape {
     pub tip_angle: Option<f64>,
     /// The face the hole starts on.
     pub mouth_face: Option<u32>,
+}
+
+impl HoleShape {
+    /// Whether this hole starts further down the axis of the hole `wide`, on its way in.
+    pub(crate) fn goes_on_from(&self, wide: &Self, tol: f64) -> bool {
+        let on = geom::sub(self.at, wide.at);
+        let down = geom::dot(on, wide.into);
+        self.diameter < wide.diameter - tol && geom::dot(self.into, wide.into) >= CAP_COS && down > tol && geom::norm(geom::sub(on, geom::scale(wide.into, down))) <= tol
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -412,7 +437,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
-        out.extend(extrude::tapered(part, d));
+        let mut tapered = extrude::tapered(part, d);
+        out.extend(tower::towers(part, d, &mut tapered));
+        out.extend(tapered);
         out.extend(ring::ringed(part, d));
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
@@ -431,23 +458,111 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(troughs);
     out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
+    let posts = slope::posts(part, &out);
+    out.retain(|c| !slope::without_slope(c, &posts, part.tol));
     out.extend(rounds);
+    out.extend(posts);
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
+    let bars: Vec<u32> = rails.iter().flat_map(|r| r.faces.iter().copied()).collect();
     for c in &mut out {
-        rail::split_walls(part, c, &rails);
+        rail::split_walls(part, c, &bars);
     }
     out.extend(rails);
     out.extend(hole::holes(part));
     let rims = rim::rim_holes(part, &out);
     out.extend(rims);
+    out.extend(bore::stepped_bores(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     out.extend(sweep::sweeps(part));
+    let crests = crest::crests(part, &mut out);
+    out.extend(crests);
     out.extend(revolve::corner_cuts(part));
+    drop_sideways(&mut out);
+    let slots = obround::slots(part, &out);
+    obround::drop_steps(&mut out, &slots);
+    out.extend(slots);
+    let webs = web::webs(part, &out);
+    out.extend(webs);
+    let pins = pin::pins(part, &out);
+    out.extend(pins);
+    let slots = region::ridge_slots(part, &out);
+    let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
+    for c in &mut out {
+        rail::split_walls(part, c, &sides);
+    }
+    out.extend(slots);
+    out.extend(level::levels(part));
+    out.extend(cove::coves(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
+    out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
+    let slots = undercut::undercuts(part, &mut out);
+    out.extend(slots);
     out
+}
+
+/// Whether the STL has no material anywhere in the prism `p`, by a grid of points in it: a boss
+/// whose outline was closed on the wrong side, such as the sector between the axis of a bore and the
+/// lug on its wall (decision 160-p4i.3). A boss with a hole through its middle has some.
+fn empty(part: &Part, p: &Prism) -> bool {
+    let Some(to) = p.to else { return false };
+    let poly = p.outer.polygon();
+    let (lo, hi) = poly.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), q| ([l[0].min(q[0]), l[1].min(q[1])], [h[0].max(q[0]), h[1].max(q[1])]));
+    const N: usize = 12;
+    let at = |i: usize, k: usize| lo[k] + (i as f64 + 0.5) / N as f64 * (hi[k] - lo[k]);
+    let mut points = (0..N * N).map(|i| [at(i / N, 0), at(i % N, 1)]).filter(|q| p.outer.contains(*q) && !p.islands.iter().any(|l| l.contains(*q))).peekable();
+    // Too thin for the grid: not judged.
+    points.peek().is_some() && !points.any(|q| [0.5, 0.1, 0.9].iter().any(|t| part.mesh.contains(p.frame.to3(q, p.sketch + t * (to - p.sketch)))))
+}
+
+/// A step whose every face belongs to one pocket is that pocket cut from its side: a person draws
+/// the pocket, from its mouth (decision 9-p21.6).
+fn drop_sideways(all: &mut Vec<Candidate>) {
+    let own = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
+    let pockets: Vec<Vec<u32>> = all.iter().filter(|c| c.kind == Kind::Pocket).map(own).collect();
+    all.retain(|c| c.kind != Kind::Step || !pockets.iter().any(|p| own(c).iter().all(|f| p.contains(f))));
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::profile::P2;
+
+    /// A section made of quadrilaterals (each counter-clockwise, sharing whole sides), extruded
+    /// along z from 0 to `h`.
+    pub(crate) fn extruded(quads: &[[P2; 4]], h: f64) -> Mesh {
+        let key = |q: P2| q.map(|v| (v * 1e6).round() as i64);
+        let sides: Vec<(P2, P2)> = quads.iter().flat_map(|q| (0..4).map(|k| (q[k], q[(k + 1) % 4]))).filter(|(a, b)| key(*a) != key(*b)).collect();
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: [V3; 4]| soup.triangles.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]].into_iter().filter(|t| geom::norm(geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]))) > 1e-12));
+        for q in quads {
+            quad(q.map(|p| [p[0], p[1], h]));
+            quad([q[3], q[2], q[1], q[0]].map(|p| [p[0], p[1], 0.0]));
+        }
+        for &(a, b) in &sides {
+            if !sides.iter().any(|&(c, d)| key(c) == key(b) && key(d) == key(a)) {
+                quad([[a[0], a[1], 0.0], [b[0], b[1], 0.0], [b[0], b[1], h], [a[0], a[1], h]]);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// `f` on the mesh as the recognisers see it.
+    pub(crate) fn seen<T>(mesh: &Mesh, f: impl FnOnce(&Part) -> T) -> T {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(mesh, u64::MAX);
+        let blends = crate::blends::blends(mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        f(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+    }
+
+    /// The least and greatest x and y of a loop's corners.
+    pub(crate) fn bounds(l: &Loop) -> [f64; 4] {
+        l.segs.iter().map(|s| s.start()).fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])])
+    }
 }

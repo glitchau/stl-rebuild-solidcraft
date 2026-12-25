@@ -43,7 +43,7 @@ pub struct RevolveShape {
 
 /// The axes things turn about: (a point on the axis nearest the world origin, its direction),
 /// by the area of the faces about them, largest first.
-fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
+pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
     let tol = part.tol.max(1e-3);
     let mut out: Vec<(V3, V3, f64)> = Vec::new();
     for (f, face) in part.model.faces.iter().enumerate() {
@@ -133,6 +133,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
     out.extend(branch_revolves(part, &bases));
     out.extend(standing_revolves(part, &bases));
     out.extend(bends(part));
+    out.extend(super::slanted::slanted(part));
     out
 }
 
@@ -335,9 +336,10 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             if half.iter().flat_map(|l| &l.segs).all(square) {
                 continue;
             }
-            // Solid where it has a straight bore: the hole through it is a feature of its own.
+            // Solid where it has a straight bore: the hole through it is a feature of its own, and
+            // so is the hole's counterbore (decision 235-p5.1).
             // A piece that carries on a tube is drawn with its bore, as the tube is.
-            let half = if behind { half } else { solid_branch(&half, root).map_or(half, |(lp, _)| vec![lp]) };
+            let half = if behind { half } else { solid_branch(&half, root).map_or(half, |(lp, _)| vec![without_counterbore(&lp, root)]) };
             let Some(mut c) = revolve_of(part, o, up, &half) else { continue };
             // The face it stands on is another's. A piece that carries on a tube stands on no face:
             // the ring is its own end, and it needs the tube.
@@ -424,6 +426,33 @@ fn solid_branch(half: &[Loop], root: f64) -> Option<(Loop, [f64; 2])> {
     None
 }
 
+/// A solid piece's profile ([`solid_branch`]) without the counterbore in its free end: a flat floor
+/// from the axis out to a wall straight along it, which ends in the flat end. The end is carried on
+/// to the axis. A hole starts on that end, and has no face to start on where the piece leaves its
+/// counterbore empty (decision 235-p5.1).
+fn without_counterbore(lp: &Loop, root: f64) -> Loop {
+    const EPS: f64 = 1e-3;
+    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) <= EPS;
+    let n = lp.segs.len();
+    for lp in [lp.clone(), lp.reversed()] {
+        // The end, the wall, the floor and the axis, one after the other.
+        for k in 0..n {
+            let at = |j: usize| &lp.segs[(k + j) % n];
+            let (Seg::Line { a: end, b: rim }, Seg::Line { a: mouth, b: foot }, Seg::Line { a: floor, b: middle }, Seg::Line { a: _, b: last }) = (at(0), at(1), at(2), at(3)) else { continue };
+            let flat = |p: &[f64; 2], q: &[f64; 2]| (p[1] - q[1]).abs() <= EPS && p[0] > q[0] + EPS;
+            let drilled = near(*rim, *mouth) && near(*foot, *floor) && (mouth[0] - foot[0]).abs() <= EPS && flat(end, rim) && flat(floor, middle);
+            if n < 6 || !drilled || middle[0].abs() > EPS || !near(*last, [0.0, root]) || (rim[1] - root).abs() <= (foot[1] - root).abs() {
+                continue;
+            }
+            let mut segs = vec![Seg::Line { a: *end, b: [0.0, end[1]] }, Seg::Line { a: [0.0, end[1]], b: *last }];
+            segs.extend((4..n).map(|j| at(j).clone()));
+            let solid = Loop { segs };
+            return if solid.signed_area() < 0.0 { solid.reversed() } else { solid };
+        }
+    }
+    lp.clone()
+}
+
 /// A half profile without the square grooves in its outer walls, and each groove's section: its
 /// floor's radius, the wall's and its two heights. A groove is a line in across the axis, its floor
 /// along it, and a line out again to the wall it left.
@@ -496,7 +525,7 @@ fn groove_cut(part: &Part, o: V3, d: V3, &[r, wall, h0, h1]: &[f64; 4]) -> Optio
 /// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
 /// `d`), with its corner rounds and square chamfers left to Fillet and Chamfer features, and the
 /// faces it makes. `None` for a plain disc or tube, or where it makes no face.
-fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
+pub(super) fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
     revolve_shape(part, o, d, half, false)
 }
 
@@ -755,7 +784,7 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
 
 /// The axes looked at for turned bodies, by the area about them: a body and three branches
 /// (decision 9-p17.4). Each must also turn a tenth of the part's surface.
-const MAX_AXES: usize = 4;
+pub(super) const MAX_AXES: usize = 4;
 
 /// The widest gap round the axis within one span of a path's faces, in radians: wider is
 /// between two spans (a lug or a slot each).
@@ -996,6 +1025,25 @@ mod tests {
         assert!(without_grooves(&step).1.is_empty());
         let uneven = closed(&[[0.0, 0.0], [20.0, 0.0], [20.0, 40.0], [18.0, 40.0], [18.0, 43.0], [21.0, 43.0], [21.0, 60.0], [0.0, 60.0]]);
         assert!(without_grooves(&uneven).1.is_empty());
+    }
+
+    #[test]
+    fn a_standing_pieces_counterbore_is_left_to_its_hole() {
+        // A spigot 16 across under a flange at height 0, with a groove round it, an 8 mm bore, and an
+        // 11 mm counterbore 10 deep in its end at 12.
+        let pts = [[4.0, 0.0], [8.0, 0.0], [8.0, 4.0], [6.6, 4.0], [6.6, 6.0], [8.0, 6.0], [8.0, 11.0], [7.0, 12.0], [5.5, 12.0], [5.5, 2.0], [4.0, 2.0]];
+        for lp in [closed(&pts), closed(&pts).reversed()] {
+            let (bored, _) = solid_branch(&[lp], 0.0).expect("a solid reading");
+            let solid = without_counterbore(&bored, 0.0);
+            assert!((solid.area() - bored.area() - 5.5 * 10.0).abs() < 1e-9, "{:?}", solid.segs);
+            assert_eq!(solid.segs.len(), 9);
+            assert!(solid.signed_area() > 0.0 && solid.segs.iter().any(|s| s.start() == [0.0, 12.0]));
+            // Solid already: the same.
+            assert_eq!(without_counterbore(&solid, 0.0).segs.len(), 9);
+        }
+        // A recess with a sloped wall is no counterbore: it stays drawn.
+        let cone = closed(&[[0.0, 0.0], [8.0, 0.0], [8.0, 12.0], [6.0, 12.0], [5.0, 2.0], [0.0, 2.0]]);
+        assert!((without_counterbore(&cone, 0.0).area() - cone.area()).abs() < 1e-9);
     }
 
     #[test]

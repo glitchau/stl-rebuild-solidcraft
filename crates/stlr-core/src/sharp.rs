@@ -38,7 +38,8 @@ pub struct SharpModel {
     /// Rounds no blend explains (decision 190): out of the sharp model, and gaps in the tree.
     pub unsized_round: Vec<bool>,
     /// Slivers (decision 6-p9.1): faces narrower than the tolerance, which other exporters' meshes
-    /// leave along edges. Out of the loops, as corner patches are, so they never break one.
+    /// leave along edges. Out of the loops: the two faces along a sliver's long sides meet where it
+    /// was (decision 6-p9c.1), and a face at its end loses that run, as at a corner patch.
     pub sliver: Vec<bool>,
     /// Each face's loops with the blends taken out (empty for a blend).
     pub loops: Vec<Vec<SharpLoop>>,
@@ -79,7 +80,15 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         let chamfer_face = |f: u32| blends.blends.iter().find(|x| x.face == f && matches!(x.kind, BlendKind::Chamfer { .. }));
         if let BlendKind::Chamfer { d1, d2 } = b.kind {
             let joins_chamfer = b.supports.iter().any(|&s| chamfer_face(s).is_some() && area(s) <= area(b.face));
-            let wide = [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            let wide = |b: &crate::blends::Blend, d1: f64, d2: f64| [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            // One side of a rim whose other sides are chamfered as much, into wider faces, is a
+            // chamfer too (decision 9-p21.8).
+            let rim = |b: &crate::blends::Blend| blends.blends.iter().any(|x| {
+                let BlendKind::Chamfer { d1: a1, d2: a2 } = x.kind else { return false };
+                let near = |p: f64, q: f64| (p - q).abs() <= tol;
+                x.face != b.face && x.convex == b.convex && x.supports.iter().any(|s| b.supports.contains(s)) && (near(a1, d1) && near(a2, d2) || near(a1, d2) && near(a2, d1)) && !wide(x, a1, a2)
+            });
+            let wide = wide(b, d1, d2) && !rim(b);
             if joins_chamfer || wide {
                 continue;
             }
@@ -121,8 +130,19 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
             }
             let ok = model.loops.get(f).is_some_and(|ls| {
                 let edges: Vec<_> = ls.iter().flat_map(|l| l.edges.iter()).collect();
-                let touches_blend = edges.iter().any(|e| blend_of.get(e.other as usize).is_some_and(Option::is_some));
-                touches_blend
+                let is_blend = |o: u32| blend_of.get(o as usize).is_some_and(Option::is_some);
+                let touches_blend = edges.iter().any(|e| is_blend(e.other));
+                // Between three blends or more and one other face, it is the corner they leave,
+                // though a mesh of few facets bends where it meets that face (decision 9-p22.3).
+                let distinct = |blend: bool| {
+                    let mut o: Vec<u32> = edges.iter().map(|e| e.other).filter(|&o| is_blend(o) == blend).collect();
+                    o.sort_unstable();
+                    o.dedup();
+                    o.len()
+                };
+                let corner = distinct(true) >= 3 && distinct(false) <= 1;
+                corner
+                    || touches_blend
                     && edges.iter().all(|e| {
                         let o = e.other as usize;
                         blend_of.get(o).is_some_and(Option::is_some) || corner_patch.get(o).copied().unwrap_or(false) || e.kind == EdgeKind::Tangent
@@ -151,6 +171,7 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         })
         .collect();
     let aside: Vec<bool> = (0..n).map(|f| corner_patch[f] || unsized_round[f] || sliver[f]).collect();
+    let sides: Vec<Option<Sides>> = (0..n).map(|f| if sliver[f] { sides_of(model, f) } else { None }).collect();
     let mut loops = Vec::with_capacity(n);
     for f in 0..n {
         if blend_of[f].is_some() || aside[f] {
@@ -161,7 +182,8 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         for l in model.loops.get(f).map(Vec::as_slice).unwrap_or(&[]) {
             let mut edges: Vec<SharpEdge> = Vec::new();
             for e in &l.edges {
-                let resolved = resolve(f as u32, e.other, e.kind, &blend_of, &aside, blends, 0);
+                let (other, kind) = across_slivers(f as u32, (e.other, e.kind), &sides);
+                let resolved = resolve(f as u32, other, kind, &blend_of, &aside, blends, 0);
                 let Some((other, kind, restored)) = resolved else { continue };
                 // Runs that now have the same neighbour are one.
                 if let Some(last) = edges.last_mut()
@@ -191,6 +213,51 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         loops.push(out);
     }
     SharpModel { blend_of, corner_patch, unsized_round, sliver, loops }
+}
+
+/// The two faces along a sliver's long sides, each with the kind of the edge between them.
+type Sides = [(u32, EdgeKind); 2];
+
+/// The two faces that sliver `s` runs along the furthest.
+fn sides_of(model: &FaceModel, s: usize) -> Option<Sides> {
+    let mut along: Vec<(u32, f64, EdgeKind)> = Vec::new();
+    for e in model.loops.get(s)?.iter().flat_map(|l| &l.edges).filter(|e| e.other != u32::MAX) {
+        let long: f64 = e.points.windows(2).map(|w| crate::geom::norm(crate::geom::sub(w[1], w[0]))).sum();
+        match along.iter_mut().find(|a| a.0 == e.other) {
+            Some(a) => a.1 += long,
+            None => along.push((e.other, long, e.kind)),
+        }
+    }
+    along.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let [a, b, ..] = along.as_slice() else { return None };
+    Some([(a.0, a.2), (b.0, b.2)])
+}
+
+/// The face `f` meets where its run lies along `other`, and how: past a sliver, the face on the
+/// sliver's other long side (decision 6-p9c.1). Unchanged, so that the run goes, where `f` only
+/// touches the sliver's end, or where the sliver is a step between two faces that never meet.
+fn across_slivers(f: u32, (other, kind): (u32, EdgeKind), sides: &[Option<Sides>]) -> (u32, EdgeKind) {
+    let (mut from, mut at, mut bend) = (f, other, kind);
+    for _ in 0..4 {
+        let Some(Some([a, b])) = sides.get(at as usize) else { return (at, bend) };
+        let next = if a.0 == from {
+            b
+        } else if b.0 == from {
+            a
+        } else {
+            break;
+        };
+        bend = match (bend, next.1) {
+            (EdgeKind::Tangent, k) | (k, EdgeKind::Tangent) => k,
+            (k, l) if k == l => k,
+            _ => break,
+        };
+        (from, at) = (at, next.0);
+        if at == f {
+            break;
+        }
+    }
+    (other, kind)
 }
 
 /// What `f`'s run along `other` becomes with the blends out: the face across it, the kind and
@@ -286,7 +353,11 @@ mod tests {
     /// A block (x 0 to 20, y 0 to 10) whose top steps up 0.01 at x 10: z 10 to its right and
     /// 10.01 to its left, the riser between them a strip 0.01 tall.
     fn stepped() -> crate::mesh::Mesh {
-        let pts = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 10.01], [0.0, 10.01]];
+        prism(&[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 10.01], [0.0, 10.01]])
+    }
+
+    /// `pts` (x, z), counter-clockwise and star-shaped from the first, drawn from y 0 to 10.
+    fn prism(pts: &[[f64; 2]]) -> crate::mesh::Mesh {
         let mut soup = crate::stl::Soup::default();
         let mut push = |t: [V3; 3], out: V3| {
             let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
@@ -308,6 +379,99 @@ mod tests {
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
+    /// A slab 40 wide and 5 thick over a foot (x 0 to 20), 30 long, its two top edges chamfered by
+    /// 3: beside the left one a wall 17 high, beside the right one only 2.
+    #[test]
+    fn a_chamfer_into_a_low_wall_is_one_when_the_other_side_of_its_top_has_it_too() {
+        let quads = [
+            [[0.0, 0.0], [3.0, 0.0], [3.0, 15.0], [0.0, 15.0]],
+            [[3.0, 0.0], [20.0, 0.0], [20.0, 15.0], [3.0, 15.0]],
+            [[0.0, 15.0], [3.0, 15.0], [3.0, 20.0], [0.0, 17.0]],
+            [[3.0, 15.0], [20.0, 15.0], [20.0, 20.0], [3.0, 20.0]],
+            [[20.0, 15.0], [37.0, 15.0], [37.0, 20.0], [20.0, 20.0]],
+            [[37.0, 15.0], [40.0, 15.0], [40.0, 17.0], [37.0, 20.0]],
+        ];
+        let mesh = crate::recognise::tests::extruded(&quads, 30.0);
+        crate::recognise::tests::seen(&mesh, |part| {
+            let slanted: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| part.outward[f as usize][0].abs() > 0.1 && part.outward[f as usize][1] > 0.1).collect();
+            assert_eq!(slanted.len(), 2);
+            assert!(slanted.iter().all(|&f| !part.sharp.kept(f)), "{slanted:?}");
+        });
+    }
+
+    /// Decision 9-p22.3: the patch three fillets leave is a corner, though it bends where it meets
+    /// the top.
+    #[test]
+    fn a_patch_between_three_blends_that_bends_at_one_face_is_a_corner() {
+        use crate::blends::Blend;
+        use crate::faces::{BoundaryEdge, BoundaryLoop, EdgeCurve, Face};
+        // Face 0 is the patch, 1 to 3 the rounds, 4 to 6 the block's faces.
+        let corner = |meets: &[(u32, EdgeKind)]| {
+            let face = |area: f64| Face { surface: None, triangles: Vec::new(), area };
+            let mut model = FaceModel { faces: (0..7).map(|f| face(if f == 0 { 1.0 } else { 100.0 })).collect(), loops: vec![Vec::new(); 7], ..FaceModel::default() };
+            let edges = meets.iter().map(|&(other, kind)| BoundaryEdge { other, kind, points: vec![[0.0; 3], [1.0, 0.0, 0.0]], curve: EdgeCurve::Fitted }).collect();
+            model.loops[0] = vec![BoundaryLoop { edges, outer: true }];
+            let round = |face: u32, supports: [u32; 2]| Blend { face, kind: BlendKind::Fillet { r: 2.0 }, supports, sharp_edge: vec![[0.0; 3], [9.0, 0.0, 0.0]], convex: true };
+            let blends = Blends { blends: vec![round(1, [4, 5]), round(2, [5, 6]), round(3, [6, 4])], ..Blends::default() };
+            sharp(&model, &blends, 0.05).corner_patch[0]
+        };
+        let rounds = [(1, EdgeKind::Tangent), (2, EdgeKind::Tangent), (3, EdgeKind::Convex)];
+        assert!(corner(&[&rounds[..], &[(4, EdgeKind::Convex)]].concat()), "it bends at the top");
+        // A second face it bends at, or only two rounds, makes it a face of the shape.
+        assert!(!corner(&[&rounds[..], &[(4, EdgeKind::Convex), (5, EdgeKind::Convex)]].concat()));
+        assert!(!corner(&[&rounds[..2], &[(4, EdgeKind::Convex)]].concat()));
+    }
+
+    /// A plate 4.4 thick with a square pocket of rounded corners through it, whose walls flare by
+    /// 1 over their last 2.75: more than the straight wall they leave.
+    fn flared_pocket() -> crate::mesh::Mesh {
+        let ring = |half: f64, r: f64, z: f64| -> Vec<V3> {
+            (0..4)
+                .flat_map(|c| {
+                    let turn = f64::from(c) * std::f64::consts::FRAC_PI_2;
+                    let mid = [(half - r) * (turn.cos() - turn.sin()), (half - r) * (turn.cos() + turn.sin())];
+                    (0..=8).map(move |k| {
+                        let (s, c) = (turn + f64::from(k) * std::f64::consts::FRAC_PI_2 / 8.0).sin_cos();
+                        [mid[0] + r * c, mid[1] + r * s, z]
+                    })
+                })
+                .collect()
+        };
+        let rings = [ring(20.0, 2.0, 0.0), ring(20.0, 2.0, 4.4), ring(8.0, 2.0, 4.4), ring(8.0, 2.0, 2.75), ring(9.0, 3.0, 0.0)];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..rings.len() {
+            let (p, q) = (&rings[i], &rings[(i + 1) % rings.len()]);
+            for k in 0..p.len() {
+                let n = (k + 1) % p.len();
+                soup.triangles.push([p[k], p[n], q[n]]);
+                soup.triangles.push([p[k], q[n], q[k]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_wide_chamfer_goes_all_round_a_rounded_pocket() {
+        let mesh = flared_pocket();
+        assert!(mesh.stats().volume > 0.0);
+        let model = crate::faces::faces(&mesh);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = sharp(&model, &blends, 0.05);
+        let flares: Vec<bool> = (0..model.faces.len())
+            .filter(|&f| match &model.faces[f].surface {
+                Some(Surface::Plane { normal, .. }) => (0.1..0.9).contains(&normal[2].abs()),
+                Some(Surface::Cone { .. }) => true,
+                _ => false,
+            })
+            .map(|f| sharp.blend_of[f].is_some())
+            .collect();
+        assert_eq!(flares, [true; 8]);
+        // So the underside meets the pocket's own walls.
+        let under = (0..model.faces.len() as u32).find(|&f| plane_of(&model, f).is_some_and(|(p, n)| n[2].abs() > 0.99 && p[2].abs() < 1e-6));
+        let pocket = under.and_then(|f| sharp.loops[f as usize].iter().find(|l| !l.outer)).expect("the pocket's opening");
+        assert!(pocket.edges.len() == 4 && pocket.edges.iter().all(|e| sharp.kept(e.other)), "{:?}", pocket.edges.iter().map(|e| e.other).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_strip_narrower_than_the_tolerance_never_breaks_a_loop() {
         let mesh = stepped();
@@ -322,5 +486,22 @@ mod tests {
         let fine = sharp(&model, &blends, 0.005);
         assert!(!fine.sliver[riser as usize] && fine.kept(riser));
         assert!(fine.loops.iter().flatten().flat_map(|l| l.edges.iter()).any(|e| e.other == riser));
+    }
+
+    #[test]
+    fn two_faces_meet_across_the_sliver_between_them() {
+        // A block (x 0 to 20, y and z 0 to 10) whose edge between top and right side is cut off
+        // by a strip 0.01 wide.
+        let mesh = prism(&[[0.0, 0.0], [20.0, 0.0], [20.0, 9.99], [19.995, 10.0], [0.0, 10.0]]);
+        let model = crate::faces::faces(&mesh);
+        let blends = Blends::default();
+        let at = |k: usize, v: f64| model.faces.iter().position(|f| f.area > 1.0 && matches!(f.surface, Some(Surface::Plane { point, normal }) if normal[k].abs() > 0.9999 && (point[k] - v).abs() < 0.02)).expect("a face") as u32;
+        let (top, side, end) = (at(2, 10.0), at(0, 20.0), at(1, 0.0));
+        let coarse = sharp(&model, &blends, 0.05);
+        assert_eq!(coarse.sliver.iter().filter(|s| **s).count(), 1);
+        let with = |f: u32, g: u32| coarse.loops[f as usize].iter().flat_map(|l| &l.edges).filter(|e| e.other == g).map(|e| e.kind).collect::<Vec<_>>();
+        assert_eq!((with(top, side), with(side, top)), (vec![EdgeKind::Convex], vec![EdgeKind::Convex]));
+        // The end only touches the strip's end: that run goes.
+        assert_eq!((with(end, top).len(), with(end, side).len(), coarse.loops[end as usize][0].edges.len()), (1, 1, 4));
     }
 }

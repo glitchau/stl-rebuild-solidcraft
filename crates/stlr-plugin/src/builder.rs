@@ -21,7 +21,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::profile::{self, Loop, Seg};
 use stlr_core::program::{self, Axis, Curve, EdgeRef, ExtentDirection, Feature, Hole, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit};
 
-use crate::features::{Sketch, add_feature_checked, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
+use crate::features::{Sketch, add_feature_checked, classified, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
 use crate::rebuild::{round_len, round3};
 
 /// What one Program feature made in SolidCraft. Kept for the reply and the design (WP4.3), which
@@ -208,28 +208,48 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             tried(def, &name)?
         }
         Op::Revolve { sketch, axis, angle, symmetric, operation } => {
-            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some(axis))?;
-            let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name});
-            if let Some(a) = angle {
-                args["angle"] = sizes.get(params, a)?;
+            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some((axis, matches!(operation, Operation::New) && angle.is_none())))?;
+            let turn = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
+            if *operation == Operation::New {
+                // The first feature: made outright (a body is needed for anything after it).
+                let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name, "operation": "new", "body_name": params.1.program.body_name});
+                if let Some(a) = turn {
+                    args["angle"] = a;
+                }
+                if *symmetric {
+                    args["direction"] = json!("symmetric");
+                }
+                let made = step("solid.revolve", args)?;
+                Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
+            } else {
+                // Tried, as an extrude is: one that SolidCraft refuses is left out (decision 9-p16h.2).
+                let op = match operation {
+                    Operation::Join => "join",
+                    Operation::Cut => "cut",
+                    Operation::Intersect => "intersect",
+                    Operation::Trim | Operation::New => return Err(format!("{}: a revolve doesn't trim", feature.id)),
+                };
+                let line = match axis_value(axis) {
+                    Value::String(world) => json!({"type": "world", "axis": world}),
+                    mut line => {
+                        line["type"] = json!("line");
+                        line
+                    }
+                };
+                let mut def = json!({"type": "revolve", "name": name, "sketch": id, "axis": line, "operation": op, "targets": [body], "profiles": {"type": "all"},
+                    "convention": "sketch_normal", "join_profile_arcs": true, "join_profile_curves": true});
+                def["angle"] = turn.map_or(json!("360 deg"), extent_text);
+                if *symmetric {
+                    def["symmetric"] = json!(true);
+                }
+                match add_feature_checked(def)? {
+                    Ok(_) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }),
+                    Err(why) => {
+                        step("timeline.delete", json!({"feature": id}))?;
+                        Outcome::Refused(why)
+                    }
+                }
             }
-            if *symmetric {
-                args["direction"] = json!("symmetric");
-            }
-            match operation {
-                Operation::New => args["body_name"] = json!(params.1.program.body_name),
-                _ => args["targets"] = json!([body]),
-            }
-            args["operation"] = json!(match operation {
-                Operation::New => "new",
-                Operation::Join => "join",
-                Operation::Cut => "cut",
-                Operation::Intersect => "intersect",
-                Operation::Trim => return Err(format!("{}: a revolve doesn't trim", feature.id)),
-            });
-            // Made outright, as the turned route always has (a revolve it can't make ends it).
-            let made = step("solid.revolve", args)?;
-            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
         }
         Op::Loft(l) => {
             // Each section drawn on its plane, then the loft through them in order. Made outright,
@@ -301,10 +321,11 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                              "neutral": {"type": "custom", "plane": {"origin": round3(d.origin), "x_dir": x, "y_dir": y}}, "pull": d.normal});
             tried(def, &name)?
         }
+        Op::Thread(program::Threaded { groove: Some(g), .. }) => coil(params, body, &feature, g, &mut sizes)?,
         Op::Thread(t) => {
             // A modelled thread on the face's cylinder, from its end at `from`; SolidCraft sets
             // the face to the thread's size first (decision 9-p5b.1).
-            let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "designation": t.size, "modeled": true, "from": round3(t.from),
+            let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "target_bodies": [body], "designation": t.size, "modeled": true, "from": round3(t.from),
                                  "extent": "length", "length": format!("{}", (t.length * 1000.0).round() / 1000.0)});
             if t.left {
                 def["hand"] = json!("left");
@@ -539,8 +560,9 @@ fn created(made: &Value) -> Vec<String> {
 /// Draws `sk` (on its face when `on` is given, else its plane), with its named dimensions: the
 /// sketch, its degrees of freedom, its closed profiles, and whether the sketch's normal is the
 /// plane's (a face's sketch can face the other way).
-/// `axis`: a revolve's, whose sketch holds the lines drawn on it there (decision 237).
-fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>, axis: Option<&Axis>) -> Result<(Value, i64, u64, bool), String> {
+/// `axis`: a revolve's, whose sketch holds the lines drawn on it there (decision 237), and whether
+/// it is the base, whose foot is held too.
+fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>, axis: Option<(&Axis, bool)>) -> Result<(Value, i64, u64, bool), String> {
     let (origin, x, y) = frame(params, sizes, &sk.plane)?;
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
@@ -551,6 +573,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     };
     let sketch = Sketch::open(at, &name)?;
     let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
+    let before = if sk.group { crate::group::curves()? } else { Vec::new() };
     for c in &sk.loops {
         sketch.draw_mapped(&to_loop(c), &place)?;
     }
@@ -558,14 +581,52 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
+    if sk.group {
+        let (id, dof, profiles) = sketch.finish_grouped(&before, feature)?;
+        return Ok((id, dof, profiles, same_way));
+    }
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
-    if let Some(axis) = axis {
+    if let Some((axis, stands)) = axis {
         hold_on_axis(&sketch, axis)?;
+        if stands {
+            hold_foot(&sketch, axis)?;
+        }
     }
     let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.still)?;
     Ok((id, dof, profiles, same_way))
+}
+
+/// A turned base's sketch: the end the part stands on, a line across the axis through the sketch's
+/// origin, is held there (decision 131-p4f.1). What is drawn beside it stands on the same plane.
+/// Auto-constrain held the profile by another corner, so a size that moved that end along the axis
+/// left the ribs under it in the air. An end elsewhere, or a shoulder at the origin, is left alone.
+fn hold_foot(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
+    let o = sketch.at(axis.origin);
+    let e = sketch.at(geom::add(axis.origin, axis.dir));
+    let Some((k, name)) = [(1, "x"), (0, "y")].into_iter().find(|&(k, _)| (e[k] - o[k]).abs() > 1.0 - 1e-6) else { return Ok(()) };
+    let inspected = step("sketch.inspect", json!({}))?;
+    for point in foot(&inspected["curves"], k) {
+        step("sketch.constraint.coincident", json!({"a": point, "b": name, "if_redundant": "skip"}))?;
+    }
+    Ok(())
+}
+
+/// The ends of the drawn lines across the axis at 0 along it (the sketch's coordinate `k`), when
+/// that is an end of the whole profile.
+fn foot(curves: &Value, k: usize) -> Vec<String> {
+    const ON: f64 = 1e-4;
+    // The profile's own lines: an angle's dimension draws the axis itself too, 100 mm to both sides.
+    let drawn = curves.as_array().into_iter().flatten().filter(|c| c["construction"].as_bool() != Some(true));
+    let lines = drawn.filter_map(|c| {
+        let place = |v: &Value| v[k].as_f64();
+        Some((place(&c["start_at"])?, place(&c["end_at"])?, c))
+    });
+    let lines: Vec<_> = lines.collect();
+    let is_end = lines.iter().all(|l| l.0.min(l.1) >= -ON) || lines.iter().all(|l| l.0.max(l.1) <= ON);
+    let at_foot = lines.iter().filter(|l| is_end && l.2["type"].as_str() == Some("line") && l.0.abs() <= ON && l.1.abs() <= ON);
+    at_foot.flat_map(|l| [&l.2["start"], &l.2["end"]]).filter_map(|p| p.as_str().map(str::to_string)).collect()
 }
 
 /// A revolve's sketch: each line drawn on the revolve's axis is held on it, when the axis is one
@@ -936,11 +997,25 @@ fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
 
 /// Whether the body has a face at `p` (a point of the plane `x`, `y`): `p` and points a little
 /// to each side are on its surface (a point on an edge is on two faces, and SolidCraft refuses
-/// it as ambiguous).
-fn face_there(body: &str, p: V3, x: V3, y: V3) -> bool {
+/// it as ambiguous). The face as `sketch.create` takes it, by its body and its place among the
+/// body's faces: an earlier design in the same place has a face at the point too (decision
+/// 160-p4c.1).
+fn face_there(body: &str, p: V3, x: V3, y: V3) -> Option<Value> {
     let e = 0.05;
     let around = [p, geom::add(p, geom::scale(x, e)), geom::add(p, geom::scale(x, -e)), geom::add(p, geom::scale(y, e)), geom::add(p, geom::scale(y, -e))];
-    on_body(body, &around).is_ok_and(|on| on.iter().all(|x| *x))
+    let there = classified(body, &around).ok().filter(|on| on.iter().all(|c| c["class"] == "on"))?;
+    // Met from just outside it, along its normal.
+    let out: V3 = serde_json::from_value(there[0]["normal"].clone()).ok()?;
+    let ray = json!({"origin": geom::add(p, geom::scale(out, 0.01)), "dir": geom::scale(out, -1.0)});
+    let reply = step("view.pick", json!({"rays": [ray], "bodies": [body]})).ok()?;
+    face_pick(body, p, &reply["hits"][0])
+}
+
+/// The face a ray met at `p`, as `sketch.create` takes it; `None` where it met another place.
+fn face_pick(body: &str, p: V3, hit: &Value) -> Option<Value> {
+    let near = hit["depth"].as_f64().is_some_and(|d| (d - 0.01).abs() < 0.005);
+    let index = hit["face"].as_u64().filter(|_| near && hit["body"] == body)?;
+    Some(json!({"face": round3(p), "body": body, "index": index}))
 }
 
 pub fn to_loop(curves: &[Curve]) -> Loop {
@@ -1009,6 +1084,22 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
 }
 
+/// A thread whose groove is not its size's: the groove, wound round the axis as one cut (decision
+/// 9-p20.1).
+fn coil(params: &mut Params, body: &str, f: &Feature, g: &program::Groove, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let Op::Thread(t) = &f.op else { return Err(format!("{}: a groove is a thread's", f.id)) };
+    let name = f.name.clone().unwrap_or_else(|| f.id.clone());
+    let (origin, _, y) = frame(params, sizes, &g.sketch.plane)?;
+    let (id, dof, profiles, _) = draw(params, sizes, &g.sketch, &name, None, None)?;
+    if profiles == 0 {
+        step("timeline.delete", json!({"feature": id}))?;
+        return Ok(Outcome::NoProfile);
+    }
+    let args = json!({"sketch": id, "base": origin, "axis": y, "turns": g.turns, "pitch": t.pitch, "clockwise": t.left, "operation": "cut", "targets": [body], "name": name});
+    let made = step("solid.coil", args)?;
+    Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+}
+
 fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {
     let body = targets[0].as_str();
     // A join on several bodies merges them: made outright, with every region of its sketch.
@@ -1018,7 +1109,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     // Loose curves bound regions of their own: only whole loops say what one region should be.
     let drawn: Vec<Loop> = if sk.curves.is_empty() { sk.loops.iter().map(|l| to_loop(l)).collect() } else { Vec::new() };
-    let face = sk.face.filter(|p| face_there(body, *p, x, y));
+    let face = sk.face.and_then(|p| face_there(body, p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
     let mut picked: Option<Value> = None;
@@ -1030,7 +1121,7 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
         picked = material_loops(&inspected);
         (id, dof, profiles, curves) = (sketch, 0, u64::from(picked.is_some()), n);
     } else {
-        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face.map(|p| json!({"face": round3(p)})), None)?;
+        (id, dof, profiles, same_way) = draw(params, sizes, sk, &name, face, None)?;
         curves = sk.loops.iter().map(Vec::len).sum::<usize>() + sk.curves.len();
         if profiles > 0 && !sk.regions.is_empty() {
             picked = regions_at(&id, &points, if on_face { Some((&drawn, o, x, y)) } else { None })?;
@@ -1192,6 +1283,19 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
     out
 }
 
+/// How many points of a hole's axis are looked at for the body it is to be drilled into.
+const AHEAD: usize = 16;
+
+/// [`AHEAD`] points on the axis of each hole from `starts`, evenly over its `depth`.
+fn down_the_axis(starts: &[V3], into: V3, depth: f64) -> Vec<V3> {
+    starts.iter().flat_map(|p| (0..AHEAD).map(move |k| geom::add(*p, geom::scale(into, depth * (k as f64 + 0.5) / AHEAD as f64)))).collect()
+}
+
+/// Whether there is material on the axis of each hole, given the class of each of its [`AHEAD`] points.
+fn every_way_meets(ways: &[String]) -> bool {
+    ways.chunks(AHEAD).all(|way| way.iter().any(|c| c == "inside"))
+}
+
 fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Sizes) -> Result<Outcome, String> {
     let Some(&first) = h.at.first() else { return Err(format!("{}: a hole needs a point", f.id)) };
     let plane = h.plane.as_ref().map(|p| frame(params, sizes, p)).transpose()?;
@@ -1210,14 +1314,27 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     // SolidCraft drills only from inside a face).
     let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(into, 0.01))).collect();
     let inside = classify(body, &behind)?;
+    // A single or patterned blind hole can be drilled from a start in the air (below), where the
+    // body lies on its axis.
+    let depth = h.depth.as_ref().and_then(|d| sizes.value(params, d)).filter(|_| h.counterbore.is_none() && h.countersink.is_none() && (h.pattern.is_some() || h.at.len() == 1));
+    let meets = || match depth {
+        Some(depth) => classify(body, &down_the_axis(&starts, into, depth)).map(|ways| every_way_meets(&ways)),
+        None => Ok(false),
+    };
     if inside.iter().all(|c| c == "outside") {
         let r = 1.3 * 0.5 * sizes.value(params, &h.diameter).unwrap_or(0.0);
         let ring: Vec<V3> = behind.iter().flat_map(|p| [geom::scale(x, r), geom::scale(x, -r), geom::scale(y, r), geom::scale(y, -r)].map(|v| geom::add(*p, v))).collect();
-        if classify(body, &ring)?.iter().all(|c| c == "inside") {
+        // Air with material round it is the hole itself, unless there is material further down its
+        // axis: a narrow hole that goes on from a wider one's drill point starts in such air too.
+        if classify(body, &ring)?.iter().all(|c| c == "inside") && !meets()? {
             return Ok(Outcome::Drilled);
         }
     }
-    if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
+    // A start on no face: a mouth on a slope or in another hole's drill point has only air on its
+    // axis. SolidCraft drills from there all the same, with the depth measured from the point, where
+    // the drill meets the body (decision 9-p22.6).
+    let on_face = on_body(body, &starts)?.iter().all(|on| *on) && inside.iter().all(|c| c == "inside");
+    if !on_face && !meets()? {
         return Ok(Outcome::NoFace(starts[0]));
     }
     // A counterbore is drilled into material for its whole depth, wider than the hole and, for a
@@ -1269,17 +1386,18 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // On the body's face, as the starts above are: SolidCraft 0.56 refuses a position on no
         // face (the level can sit a hair off the face that was built: the user's perno stond and
         // Dyson mount).
-        let at = onto_surface(body, &[first], into, limit)?[0];
+        let at = if on_face { onto_surface(body, &[first], into, limit)?[0] } else { first };
         cmd["position"] = position(params, sizes, h.plane.as_ref(), at)?;
+        if !on_face {
+            cmd["direction"] = json!(into);
+            cmd["measure_from"] = json!("position");
+        }
         step("solid.hole", cmd)?
     } else {
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
         let (origin, px, py) = plane.unwrap_or((first, x, y));
         let on_plane = h.plane.as_ref().map_or_else(|| json!({"origin": round3(origin), "x_dir": px, "y_dir": py}), |p| plane_value(p, origin, px, py));
-        let on = match h.face.filter(|p| face_there(body, *p, px, py)) {
-            Some(p) => json!({"face": round3(p)}),
-            None => on_plane,
-        };
+        let on = h.face.and_then(|p| face_there(body, p, px, py)).unwrap_or(on_plane);
         let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
         for p in &h.at {
@@ -1354,6 +1472,17 @@ mod tests {
     }
 
     #[test]
+    fn a_face_is_picked_on_its_own_body() {
+        // Golden slotted-link built twice: at one point, a face of each design (issue #160).
+        let hit = |body: &str, depth: f64| json!({"body": body, "face": 3, "depth": depth});
+        let p = [35.8333333, -5.3333333, 6.0];
+        assert_eq!(face_pick("Link 2", p, &hit("Link 2", 0.01)), Some(json!({"face": round3(p), "body": "Link 2", "index": 3})));
+        assert_eq!(face_pick("Link 2", p, &hit("Link", 0.01)), None);
+        assert_eq!(face_pick("Link 2", p, &hit("Link 2", 4.0)), None);
+        assert_eq!(face_pick("Link 2", p, &Value::Null), None);
+    }
+
+    #[test]
     fn an_extent_goes_to_timeline_add_as_text() {
         // `timeline.add` refuses a number for an extent's distance, which ends the run (a
         // single-body bridge on the user's HYDRO_4; every slab join).
@@ -1379,6 +1508,22 @@ mod tests {
         // A spacing with no value to read: the seeds alone.
         let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
+    }
+
+    #[test]
+    fn a_hole_from_the_air_is_looked_for_down_its_own_axis() {
+        let along = down_the_axis(&[[0.0, 0.0, 5.0], [9.0, 0.0, 5.0]], [0.0, 0.0, -1.0], 8.0);
+        assert_eq!(along.len(), 2 * AHEAD);
+        assert!(along[..AHEAD].iter().all(|p| p[0] == 0.0 && p[2] < 5.0 && p[2] > -3.0), "{along:?}");
+        assert_eq!((along[AHEAD], along[2 * AHEAD - 1]), ([9.0, 0.0, 4.75], [9.0, 0.0, -2.75]));
+    }
+
+    #[test]
+    fn each_hole_needs_material_on_its_own_axis() {
+        let way = |inside: usize| (0..AHEAD).map(move |k| if k >= AHEAD - inside { "inside" } else { "outside" }.to_string());
+        let ways = |a: usize, b: usize| way(a).chain(way(b)).collect::<Vec<_>>();
+        assert!(every_way_meets(&ways(12, 1)));
+        assert!(!every_way_meets(&ways(12, 0)));
     }
 
     #[test]
@@ -1439,5 +1584,24 @@ mod tests {
         let up = Plane::World { world: WorldPlane::XY, offset: 2.5.into() };
         let (o, x, y) = frame(&params, &sizes, &up).expect("frame");
         assert_eq!(plane_value(&up, o, x, y), json!({"origin": [0.0, 0.0, 2.5], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}));
+    }
+
+    #[test]
+    fn a_turned_bases_foot_is_its_end_at_the_origin() {
+        let line = |id: &str, a: [f64; 2], b: [f64; 2]| json!({"type": "line", "start": format!("{id}.start"), "end": format!("{id}.end"), "start_at": a, "end_at": b});
+        // A cup's section about Y: its rim 40 up, its spigot's end and its tray's both at 0.
+        let cup = |by: f64| json!([line("l1", [30.0, 40.0 + by], [30.0, by]), line("l2", [30.0, by], [27.0, by]), line("l3", [27.0, by], [12.0, 5.0 + by]), line("l4", [12.0, 5.0 + by], [12.0, by]), line("l5", [12.0, by], [0.0, by])]);
+        assert_eq!(foot(&cup(0.0), 1), ["l2.start", "l2.end", "l5.start", "l5.end"]);
+        // The axis is drawn too, as a construction line, once a slope has an angle.
+        let mut angled = cup(0.0);
+        let mut across = line("l6", [0.0, -100.0], [0.0, 100.0]);
+        across["construction"] = json!(true);
+        angled.as_array_mut().expect("curves").push(across);
+        assert_eq!(foot(&angled, 1), foot(&cup(0.0), 1));
+        // Its end somewhere else, or a shoulder at the origin with the part on both sides of it.
+        assert!(foot(&cup(3.0), 1).is_empty());
+        assert!(foot(&cup(-5.0), 1).is_empty());
+        // The end at the top, with the part hanging below.
+        assert_eq!(foot(&cup(-40.0), 1), Vec::<String>::new(), "a corner, no line across");
     }
 }
