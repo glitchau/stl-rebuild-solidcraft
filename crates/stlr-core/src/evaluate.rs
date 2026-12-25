@@ -495,7 +495,7 @@ impl Tester {
     fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
         let k = edge.len() / 2;
         let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
-        let Some((inside, known)) = self.round(geom::scale(geom::add(*a, *b), 0.5), geom::sub(*b, *a), r, 72) else { return 4.0 * r };
+        let Some((inside, known)) = self.round(geom::scale(geom::add(*a, *b), 0.5), geom::sub(*b, *a), (0.5 * r).max(4.0 * self.band), 72) else { return 4.0 * r };
         if known < 36 {
             return 4.0 * r;
         }
@@ -504,11 +504,10 @@ impl Tester {
         (1.1 * r / (0.5 * alpha).to_radians().tan()).max(r)
     }
 
-    /// How many of `n` points on a small circle round `m`, square to `along`, the sharp body so far
-    /// holds, and how many of them it answers for. `r`: the size of the blend there.
-    fn round(&self, m: V3, along: V3, r: f64, n: usize) -> Option<(usize, usize)> {
+    /// How many of `n` points on a circle of radius `rho` round `m`, square to `along`, the sharp
+    /// body so far holds, and how many of them it answers for.
+    fn round(&self, m: V3, along: V3, rho: f64, n: usize) -> Option<(usize, usize)> {
         let (u, v) = geom::frame(geom::unit(along)?);
-        let rho = (0.5 * r).max(4.0 * self.band);
         let (mut inside, mut known) = (0, 0);
         for i in 0..n {
             let th = std::f64::consts::TAU * i as f64 / n as f64;
@@ -526,13 +525,15 @@ impl Tester {
     }
 
     /// Takes out of a blend of size `r` the stretches of its edges the body so far doesn't have:
-    /// nothing but space, or nothing but material, round them. SolidCraft makes no blend there, so
-    /// nothing is unknown there (decision 9-p21.14).
+    /// nothing but space, or nothing but material, round them, or a flat face with no edge on it.
+    /// SolidCraft makes no blend there, so nothing is unknown there (decision 9-p21.14).
     fn drop_edges_not_there(&self, step: &mut Step, r: f64) {
         let Tool::Bands { edges, reaches, .. } = &mut step.tool else { return };
         let there = |a: V3, b: V3| {
-            let m = geom::scale(geom::add(a, b), 0.5);
-            self.round(m, geom::sub(b, a), r, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known)
+            let (m, d) = (geom::scale(geom::add(a, b), 0.5), geom::sub(b, a));
+            let some = self.round(m, d, (0.5 * r).max(4.0 * self.band), 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
+            // On a flat face half of a small circle is inside, within ten degrees.
+            some && self.round(m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| known < 48 || (2 * inside).abs_diff(known) > 4)
         };
         let mut kept = (Vec::new(), Vec::new());
         for (edge, reach) in edges.drain(..).zip(reaches.drain(..)) {
@@ -1462,8 +1463,8 @@ mod tests {
     fn a_blend_on_an_edge_the_body_lacks_hides_nothing() {
         use crate::program::{Chamfer, Explains, Fillet};
         // The plate goes up to z 5. An edge up its corner is there; one up another goes on
-        // over it, and one is inside it.
-        let edges = [[[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]], [[-20.0, 10.0, 0.0], [-20.0, 10.0, 40.0]], [[0.0, 0.0, 1.0], [0.0, 0.0, 4.0]]];
+        // over it, one is inside it, and one lies on its flat side.
+        let edges = [[[5.0, 10.0, 0.5], [5.0, 10.0, 4.5]], [[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]], [[-20.0, 10.0, 0.0], [-20.0, 10.0, 40.0]], [[0.0, 0.0, 1.0], [0.0, 0.0, 4.0]]];
         for chamfer in [false, true] {
             let mut p = plate();
             let refs = edges.iter().map(|e| EdgeRef::SharpEdge(*e)).collect();
@@ -1476,6 +1477,8 @@ mod tests {
             assert_eq!(t.classify([-19.9, 9.9, 2.0]), Tri::Unknown);
             assert_eq!(t.classify([-19.9, 9.9, 25.0]), Tri::Out);
             assert_eq!(t.classify([0.0, 0.0, 2.5]), Tri::In);
+            assert_eq!(t.classify([5.0, 9.5, 2.5]), Tri::In);
+            assert_eq!(t.classify([5.0, 10.5, 2.5]), Tri::Out);
         }
     }
 
