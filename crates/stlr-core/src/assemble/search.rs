@@ -11,7 +11,7 @@
 //! `assemble`'s. The nearest tree found is cleaned up as `assemble`'s is.
 
 use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
-use crate::recognise::{Candidate, Part};
+use crate::recognise::{Candidate, Kind, Part};
 
 /// The trees kept from one step to the next.
 pub const WIDTH: usize = 3;
@@ -88,14 +88,16 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
                 break;
             }
             // Each tree grown by one of the proposals, or with one of its features after the base
-            // taken out (the clean-up's step: a reading can explain faces and still be wrong).
+            // taken out (the clean-up's step: a reading can explain faces and still be wrong), but
+            // not one that another stands on.
             let added = grown_by_one(&mut ctx, all, chosen, BRANCH).into_iter();
             let taken = (1..chosen.len()).map(|k| {
                 let mut less = chosen.clone();
                 less.remove(k);
                 less
             });
-            let moves: Vec<Vec<usize>> = added.chain(taken).collect();
+            let mut moves: Vec<Vec<usize>> = added.collect();
+            moves.extend(taken.filter(|less| !leaves_hanging(&mut ctx, all, chosen, less)));
             for grown in moves {
                 if spent() {
                     break;
@@ -159,6 +161,15 @@ fn grown_by_one(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize], most: usize)
     let mut options: Vec<(usize, f64)> = open.into_iter().map(|i| (i, gain(ctx, &cover, &all[i]))).filter(|(_, g)| *g > floor).collect();
     options.sort_by(|a, b| b.1.total_cmp(&a.1));
     options.into_iter().take(most).map(|(i, _)| chosen.iter().copied().chain([i]).collect()).collect()
+}
+
+/// Whether a boss of `less` stood on a face that `chosen` explained and `less` no longer does. Such
+/// a tree can look nearer: the tester doesn't know what a piece joined to nothing is, so the
+/// points it is off at no longer count (decision 9-p20.7).
+fn leaves_hanging(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize], less: &[usize]) -> bool {
+    let (before, after) = (cover_of(ctx, all, chosen), cover_of(ctx, all, less));
+    let bosses = less.iter().skip(1).filter(|&&i| all[i].kind == Kind::Boss);
+    bosses.flat_map(|&i| &all[i].needs).any(|&f| before.explained(ctx, f) && !after.explained(ctx, f))
 }
 
 /// The search's nearest tree once its work is spent, with each proposal that still brings it
@@ -265,6 +276,29 @@ mod tests {
         assert_eq!(search_tree(&mesh, 0.05, u64::MAX, 1, "Block").2, used, "counted, not timed");
         assert!(off <= FITS, "{off}");
         assert_eq!(tree.program.features.len(), 1);
+    }
+
+    #[test]
+    fn a_boss_another_stands_on_is_not_taken_out() {
+        // A plate, a block on it and a smaller block on that.
+        let across = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+        let inside = |i: i32, by: i32| (by..5 - by).contains(&i);
+        let mesh = crate::recognise::extrude::walled_tests::cells(&across, &across, &[0.0, 4.0, 10.0, 15.0], &|i, j, k| inside(i, k) && inside(j, k));
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, _) = super::super::tree_and_candidates(&mesh, 0.05, u64::MAX, "Steps");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = crate::recognise::candidates(&part, 6);
+        let wanted: Vec<bool> = (0..model.faces.len() as u32).map(|f| part.sharp.kept(f)).collect();
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total: 1.0, wanted, meets: Default::default() };
+        let top = (0..all.len()).find(|&i| all[i].kind == Kind::Boss && all[i].needs.iter().any(|&f| part.level(f, [0.0, 0.0, 1.0]) == 10.0)).expect("the top block");
+        let under = (0..all.len()).find(|&i| i != top && all[top].needs.iter().all(|f| all[i].faces.contains(f)) && all[i].kind == Kind::Boss).expect("the block under it");
+        let base = (0..all.len()).find(|&i| all[i].kind == Kind::Prism && all[under].needs.iter().all(|f| all[i].faces.contains(f))).expect("the plate");
+        assert!(leaves_hanging(&mut ctx, &all, &[base, under, top], &[base, top]));
+        assert!(!leaves_hanging(&mut ctx, &all, &[base, under, top], &[base, under]));
+        // One that stood on nothing before is no worse off.
+        assert!(!leaves_hanging(&mut ctx, &all, &[base, top], &[base, top]));
     }
 
     /// A plate 50 x 30 x 4 with two posts 10 x 10 on it, up to z 10 and z 15.

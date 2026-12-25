@@ -22,6 +22,7 @@ pub mod ring;
 pub mod room;
 pub mod shell;
 pub mod sweep;
+pub mod tower;
 pub mod trace;
 pub mod trough;
 
@@ -411,7 +412,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
-        out.extend(extrude::tapered(part, d));
+        let mut tapered = extrude::tapered(part, d);
+        out.extend(tower::towers(part, d, &mut tapered));
+        out.extend(tapered);
         out.extend(ring::ringed(part, d));
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
