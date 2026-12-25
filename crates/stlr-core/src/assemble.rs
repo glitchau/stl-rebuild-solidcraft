@@ -373,12 +373,12 @@ fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
 /// as a branch (decision 233).
 fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
     let c = &all[i];
-    if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
-        return false;
-    }
     // A swept arm that stands on a face joins once something explains that face (decision 235-p14.1).
     if c.kind == Kind::Sweep && !c.needs.is_empty() {
-        return c.needs.iter().all(|&f| cover.explained(ctx, f));
+        return !chosen.contains(&i) && c.needs.iter().all(|&f| cover.explained(ctx, f));
+    }
+    if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
+        return false;
     }
     // Another solid prism along the base's axis is a second body: bases only. On another axis it
     // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
