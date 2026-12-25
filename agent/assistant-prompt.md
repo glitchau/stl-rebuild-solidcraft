@@ -29,8 +29,9 @@ make that tree read well.
      two: building again loses what was added by hand.
    - Check that the gap is gone and that there is no new one. If not, undo it. After a build, read
      design: complete means that nothing is left to finish, even if the verdict says outside
-     tolerance; unfinished means that its gaps say what is left. After adding a feature by hand, run inspect.compare with the rebuilt body as
-     a, the STL's mesh body (reference in the reply) as b, and my tolerance, and read regions.
+     tolerance; unfinished means that its gaps say what is left. After adding a feature by hand, run
+     inspect.compare with the rebuilt body as a, the STL's mesh body (reference in the reply) as b, and
+     my tolerance, and read regions.
    - A note on the annotation plane "Missing features" marks each missing feature. Delete the note
      of one you added by hand.
 6. Improve the tree by editing the Program: give the features and parameters names that say what
