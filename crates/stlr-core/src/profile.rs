@@ -978,15 +978,17 @@ pub fn loop_values(lp: &Loop) -> Vec<f64> {
 }
 
 /// A line that runs along an axis: `(0, x)` for a vertical line at `x`, `(1, y)` for a
-/// horizontal one at `y`. Within 1e-5 of its length, as fitted lines are.
+/// horizontal one at `y`. Within 1e-5 of its length, as fitted lines are, or within 1e-4 of it
+/// where that is no more than 2 µm: a mesh places a wall no better (decision 9-p19.9).
 fn axis_line(a: P2, b: P2) -> Option<(usize, f64)> {
     let len = dist(a, b);
     if len < 1e-9 {
         return None;
     }
-    if (a[0] - b[0]).abs() <= 1e-5 * len {
+    let off = (1e-5 * len).max((1e-4 * len).min(2e-3));
+    if (a[0] - b[0]).abs() <= off {
         Some((0, 0.5 * (a[0] + b[0])))
-    } else if (a[1] - b[1]).abs() <= 1e-5 * len {
+    } else if (a[1] - b[1]).abs() <= off {
         Some((1, 0.5 * (a[1] + b[1])))
     } else {
         None
@@ -1354,6 +1356,22 @@ mod tests {
         // Its flats at y = ±8.6646 would go to 8.66 and leave the slanted sides where they are.
         let lp = hexagon(10.005);
         assert!(typed_loop(&lp, 0.01, 0.025).same(&lp, 1e-12));
+    }
+
+    #[test]
+    fn a_wall_the_mesh_tilts_by_a_hair_is_typed_square() {
+        // The U of a trough: its sides 0.0007 mm off square over 63 mm, its round tangent to them.
+        let u = |tilt: f64| {
+            let q = [[-3.7624723, 21.783579588], [-3.7624723 + tilt, 84.973162808], [24.563499896, 84.97284629], [24.563499896 - tilt, 21.783263069]];
+            let mut segs: Vec<Seg> = (0..3).map(|i| Seg::Line { a: q[i], b: q[i + 1] }).collect();
+            segs.push(Seg::Arc { c: [10.400160745, 21.783421329], r: 14.162633, a: q[3], b: q[0], ccw: false });
+            Loop { segs }
+        };
+        let out = typed_loop(&u(0.000706), 0.01, 0.025);
+        let across: Vec<f64> = out.segs.iter().take(3).step_by(2).filter_map(|s| if let Seg::Line { a, b } = s { Some([a[0], b[0]]) } else { None }).flatten().collect();
+        assert!(across.iter().zip([-3.76, -3.76, 24.56, 24.56]).all(|(x, y)| (x - y).abs() < 1e-6), "{out:?}");
+        // One that leans by a tenth of a degree is a slanted wall.
+        assert!(axis_line([0.0, 0.0], [0.1, 60.0]).is_none() && axis_line([0.0, 0.0], [0.003, 60.0]).is_none());
     }
 
     #[test]

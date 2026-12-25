@@ -226,6 +226,16 @@ struct Step {
     op: Operation,
 }
 
+/// An extrusion's place ([`Tester::prism`]).
+pub(crate) struct Prism {
+    pub o: V3,
+    pub x: V3,
+    pub y: V3,
+    pub n: V3,
+    pub lo: f64,
+    pub hi: f64,
+}
+
 /// A Program made ready to test points against.
 pub struct Tester {
     steps: Vec<Step>,
@@ -561,6 +571,19 @@ impl Tester {
     /// Whether the finished solid holds `p`.
     pub fn classify(&self, p: V3) -> Tri {
         self.at(p, self.steps.len())
+    }
+
+    /// The body before feature `k`, at `p`.
+    pub(crate) fn before(&self, k: usize, p: V3) -> Tri {
+        self.at(p, k)
+    }
+
+    /// Feature `k` as an extrusion: its sketch's frame, and between which heights along the normal.
+    pub(crate) fn prism(&self, k: usize) -> Option<Prism> {
+        match &self.steps.get(k)?.tool {
+            Tool::Extrude { frame, lo, hi, .. } => Some(Prism { o: frame.o, x: frame.x, y: frame.y, n: frame.n, lo: *lo, hi: *hi }),
+            _ => None,
+        }
     }
 
     /// The body after the first `upto` steps, at `p`.
@@ -960,6 +983,19 @@ pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume
     Ok((sample::compare(points, &held, stl_volume), unknown))
 }
 
+/// Past this share of the points unknown, the rest say nothing about a tree.
+const BLIND: f64 = 0.9;
+
+/// How far `program` is off the STL, for ranking trees: the larger of its surface and volume
+/// shares ([`score_with`]). A tree the tester can't make, or can't see (nearly all of the points
+/// unknown), is as far off as any: it is never kept for what is hidden (decision 9-p18.2).
+pub fn off(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64, prefixes: &mut Prefixes) -> f64 {
+    match score_with(program, points, stl_volume, tolerance, prefixes) {
+        Ok((c, unknown)) if unknown <= BLIND => c.surface_share.max(c.volume_share),
+        _ => f64::INFINITY,
+    }
+}
+
 /// What `program`'s solid should be at each of `points`, and the place of the feature that last
 /// changed the answer there (`None`: no feature reaches the point). Compared with the body
 /// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7).
@@ -976,6 +1012,24 @@ pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f
         now
     };
     Ok(points.iter().map(|p| at(p.p)).collect())
+}
+
+/// How `program`'s features change the answer at each of `points`: the place of each feature that
+/// does, and what it makes of the point. One that leaves it unknown is left out.
+pub fn changes(program: &Program, points: &[V3], tolerance: f64) -> Result<Vec<Vec<(usize, Tri)>>, String> {
+    let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
+    let at = |p: V3| {
+        let (mut now, mut out) = (Tri::Out, Vec::new());
+        for k in 0..tester.steps.len() {
+            let after = tester.apply(now, k, p);
+            if after != now && after != Tri::Unknown {
+                out.push((k, after));
+                now = after;
+            }
+        }
+        out
+    };
+    Ok(points.iter().map(|p| at(*p)).collect())
 }
 
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
@@ -1454,6 +1508,19 @@ mod tests {
             assert_eq!(t.classify(q), Tri::In, "boss at {q:?}");
         }
         assert_eq!(t.classify([10.6, 10.6, 5.0]), Tri::Out, "between bosses");
+    }
+
+    #[test]
+    fn a_tree_that_is_hidden_is_not_ranked() {
+        // A round far bigger than the plate leaves every point unknown; a small one doesn't.
+        let point = |x: f64, y: f64| crate::sample::Point { p: [x, y, 2.0], inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
+        let pts: Vec<_> = (0..20).flat_map(|i| (0..10).map(move |j| point(f64::from(i) * 1.7 - 16.0, f64::from(j) * 1.9 - 9.0))).collect();
+        let off = |r: f64| {
+            let mut q = plate();
+            q.features.push(feat("Round", Op::Fillet(crate::program::Fillet::new(vec![EdgeRef::SharpEdge([[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]])], r.into()))));
+            super::off(&q, &pts, 1000.0, 0.02, &mut Prefixes::default())
+        };
+        assert!(off(4.0).is_finite() && off(45.0).is_infinite());
     }
 
     #[test]
