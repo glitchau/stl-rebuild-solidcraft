@@ -3516,6 +3516,9 @@ pub struct Reading {
     sharp: crate::sharp::SharpModel,
     pub model: crate::faces::FaceModel,
     pub candidates: Vec<Candidate>,
+    /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
+    /// how many the STL has.
+    pieces: (Vec<u32>, usize),
 }
 
 impl Reading {
@@ -3524,7 +3527,8 @@ impl Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let threads = crate::thread::threads(mesh, tol);
-        let mesh = if threads.is_empty() { mesh.clone() } else { crate::thread::nominal(mesh, &threads, tol) };
+        let whole = mesh.triangles.len();
+        let (mesh, of) = if threads.is_empty() { (mesh.clone(), Vec::new()) } else { crate::thread::nominal(mesh, &threads, tol) };
         // A knurl too, to its root (decision 9-p12.1): it is a gap, not a feature.
         let knurl = crate::knurl::knurl(&mesh, tol);
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
@@ -3532,7 +3536,32 @@ impl Reading {
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
         let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates }
+        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates, pieces: (of, whole) }
+    }
+
+    /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
+    /// that a wide groove runs through); `None` where [`Reading::model`] has them already. A triangle
+    /// cut between two faces is in both, and `of` says the one with more of it.
+    pub fn model_on_stl(&self) -> Option<crate::faces::FaceModel> {
+        let (of, whole) = &self.pieces;
+        if of.is_empty() {
+            return None;
+        }
+        let mut model = self.model.clone();
+        for f in &mut model.faces {
+            f.triangles = f.triangles.iter().filter_map(|&t| of.get(t as usize).copied()).collect();
+            f.triangles.sort_unstable();
+            f.triangles.dedup();
+        }
+        let mut most = vec![(-1.0, u32::MAX); *whole];
+        for (k, (&t, &face)) in of.iter().zip(&self.model.of).enumerate() {
+            let area = self.mesh.normal_area(k).map_or(0.0, |n| n.1);
+            if let Some(m) = most.get_mut(t as usize).filter(|m| area > m.0) {
+                *m = (area, face);
+            }
+        }
+        model.of = most.into_iter().map(|m| m.1).collect();
+        Some(model)
     }
 
     /// The tree chosen from the candidates but those of `without` (their places in
@@ -3656,12 +3685,23 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
         let from = geom::add(th.origin, geom::scale(th.dir, th.start));
         let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
         let (x, _) = geom::frame(th.dir);
+        let groove = th.groove.map(|g| {
+            // A little past its mouth, so that no edge lies on the wall it is cut from: by less
+            // than half the crest between two turns.
+            let lean = 0.5 * (g.mouth_width - g.root_width) / (g.mouth - g.root);
+            let past = (0.1 * th.pitch).min(0.2 * (th.pitch - g.mouth_width) / lean.abs()) * (g.mouth - g.root).signum();
+            let (root, mouth) = (0.5 * g.root_width, 0.5 * g.mouth_width + past * lean);
+            let corners = [[g.root, -root], [g.mouth + past, -mouth], [g.mouth + past, mouth], [g.root, root]].map(|q| q.map(round6));
+            let outline = (0..4).map(|k| Curve::Line([corners[k], corners[(k + 1) % 4]])).collect();
+            let plane = Plane::Frame { origin: geom::add(th.origin, geom::scale(th.dir, g.first)).map(round6), x_dir: g.out, y_dir: th.dir };
+            program::Groove { sketch: program::Sketch::new(plane, vec![outline]), turns: round6((g.last - g.first) / th.pitch) }
+        });
         t.program.features.push(Feature {
             id: id.clone(),
             name: Some(id.clone()),
             after: Vec::new(),
             op: Op::Thread(program::Threaded {
-                face: geom::add(mid, geom::scale(x, 0.5 * th.diameter)).map(round6),
+                face: geom::add(mid, geom::scale(x, 0.5 * th.plain())).map(round6),
                 from: from.map(round6),
                 dir: th.dir,
                 length: round6(th.end - th.start),
@@ -3669,6 +3709,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
                 diameter: th.diameter,
                 pitch: th.pitch,
                 left: !th.right_hand,
+                groove,
             }),
             explains: None,
             confidence: 1.0,
@@ -3676,7 +3717,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
         t.kinds.push((id, "thread"));
         // The thread names its cylinder's size (decision 9-p5e.1): a diameter of the thread's own
         // is no parameter. The thread can't follow it, 10% larger, to no ISO size.
-        let names: Vec<String> = t.program.parameters.iter().filter(|p| p.name.contains("diameter") && (p.value - th.diameter).abs() <= 1e-6).map(|p| p.name.clone()).collect();
+        let names: Vec<String> = t.program.parameters.iter().filter(|p| p.name.contains("diameter") && (p.value - th.plain()).abs() <= 1e-6).map(|p| p.name.clone()).collect();
         for name in names {
             unname(&mut t.program, &name);
         }

@@ -301,6 +301,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                              "neutral": {"type": "custom", "plane": {"origin": round3(d.origin), "x_dir": x, "y_dir": y}}, "pull": d.normal});
             tried(def, &name)?
         }
+        Op::Thread(program::Threaded { groove: Some(g), .. }) => coil(params, body, &feature, g, &mut sizes)?,
         Op::Thread(t) => {
             // A modelled thread on the face's cylinder, from its end at `from`; SolidCraft sets
             // the face to the thread's size first (decision 9-p5b.1).
@@ -1021,6 +1022,22 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     });
     let made = step("solid.sweep", args)?;
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
+}
+
+/// A thread whose groove is not its size's: the groove, wound round the axis as one cut (decision
+/// 9-p20.1).
+fn coil(params: &mut Params, body: &str, f: &Feature, g: &program::Groove, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let Op::Thread(t) = &f.op else { return Err(format!("{}: a groove is a thread's", f.id)) };
+    let name = f.name.clone().unwrap_or_else(|| f.id.clone());
+    let (origin, _, y) = frame(params, sizes, &g.sketch.plane)?;
+    let (id, dof, profiles, _) = draw(params, sizes, &g.sketch, &name, None, None)?;
+    if profiles == 0 {
+        step("timeline.delete", json!({"feature": id}))?;
+        return Ok(Outcome::NoProfile);
+    }
+    let args = json!({"sketch": id, "base": origin, "axis": y, "turns": g.turns, "pitch": t.pitch, "clockwise": t.left, "operation": "cut", "targets": [body], "name": name});
+    let made = step("solid.coil", args)?;
+    Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
 
 fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {
