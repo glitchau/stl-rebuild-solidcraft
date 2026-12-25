@@ -562,7 +562,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
     notes.extend(read.reread.clone());
-    let model = &read.reading.model;
+    // By the STL's own triangles: the check, and where a gap is, go by those.
+    let on_stl = read.reading.model_on_stl();
+    let model = on_stl.as_ref().unwrap_or(&read.reading.model);
 
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();

@@ -52,6 +52,7 @@
       "sketch.line",
       "sketch.point",
       "solid.chamfer",
+      "solid.coil",
       "solid.extrude",
       "solid.fillet",
       "solid.hole",

@@ -180,6 +180,19 @@ pub struct Threaded {
     pub pitch: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub left: bool,
+    /// The thread's groove, where its size's doesn't fit: cut as drawn, wound round the axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groove: Option<Groove>,
+}
+
+/// A thread's groove (decision 9-p20.1): its section, wound round the thread's axis and up it, a
+/// pitch each turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Groove {
+    /// On a plane through the axis: its origin on the axis, x out from it and y along it.
+    pub sketch: Sketch,
+    pub turns: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -960,6 +973,12 @@ impl Program {
                     }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                    if let Some(g) = &t.groove {
+                        check_sketch(&g.sketch, &names, &at, &mut bad, &mut sizes);
+                        if g.turns <= 0.0 || !matches!(g.sketch.plane, Plane::Frame { .. }) {
+                            bad.push(format!("{at}: a thread's groove needs its turns and a plane of its own"));
+                        }
                     }
                 }
                 Op::Sweep(sw) => {
