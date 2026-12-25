@@ -245,6 +245,14 @@ fn on_surface(mesh: &Mesh, model: &stlr_core::faces::FaceModel, faces: &[u32]) -
     of.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Value::Null, |x| json!(round3(x.0)))
 }
 
+/// Where a gap of the tree is, for its note: on its faces, or on the knurl, which has none.
+fn place_of(reading: &assemble::Reading, mesh: &Mesh, gap: &Gap) -> Value {
+    match reading.knurl_at().filter(|_| gap.faces.is_empty()) {
+        Some(at) => json!(round3(at)),
+        None => on_surface(mesh, &reading.model, &gap.faces),
+    }
+}
+
 /// Marks what is missing, once for a run: a body of several is marked with the others.
 fn mark(reply: &mut Value, source: &Source) -> Result<(), PluginError> {
     if matches!(source, Source::Part(_)) { Ok(()) } else { crate::marks::set(reply) }
@@ -611,7 +619,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
     for (gap, g) in gaps.iter_mut().zip(&tree.gaps) {
-        gap["at"] = on_surface(&mesh, model, &g.faces);
+        gap["at"] = place_of(&read.reading, &mesh, g);
     }
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let (mut missing_area, mut idle_area) = (0.0, 0.0);
@@ -673,7 +681,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
-            gap["at"] = on_surface(&mesh, model, &g.faces);
+            gap["at"] = place_of(&read.reading, &mesh, g);
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {

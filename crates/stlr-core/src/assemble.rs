@@ -3757,6 +3757,11 @@ impl Reading {
         on
     }
 
+    /// A point on the knurl's root, where the model's surface is.
+    pub fn knurl_at(&self) -> Option<V3> {
+        self.knurl.as_ref()?.at(&self.mesh)
+    }
+
     /// The tree chosen from the candidates but those of `without` (their places in
     /// [`Reading::candidates`]): by the search within `work`, or `assemble`'s. With how far off the
     /// search's tree is, and the work it took.
