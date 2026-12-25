@@ -68,11 +68,19 @@ fn radius(f: &Face) -> Option<f64> {
 pub(super) fn rolling(ctx: &Ctx, model: &mut FaceModel) -> Vec<Round> {
     let mut out: Vec<Round> = Vec::new();
     for r in radii(model) {
-        for piece in components(ctx, model, r) {
-            for walls in pairs(ctx, model, &piece, r) {
-                if let Some(tris) = rolled(ctx, model, &piece, walls, r) {
-                    out.extend(join(ctx, model, tris, walls, r));
+        // A radius one round has is tried on every other group of small faces too, whatever radii its
+        // own pieces were fitted with (decision 9-p17.14).
+        for least in [PIECES, 0] {
+            let before = out.len();
+            for piece in components(ctx, model, r, least) {
+                for walls in pairs(ctx, model, &piece, r) {
+                    if let Some(tris) = rolled(ctx, model, &piece, walls, r) {
+                        out.extend(join(ctx, model, tris, walls, r));
+                    }
                 }
+            }
+            if out.len() == before {
+                break;
             }
         }
     }
@@ -121,8 +129,8 @@ fn radii(model: &FaceModel) -> Vec<f64> {
     out.into_iter().map(|x| x.0).collect()
 }
 
-/// The connected groups of small faces with enough pieces of radius `r`.
-fn components(ctx: &Ctx, model: &FaceModel, r: f64) -> Vec<Vec<u32>> {
+/// The connected groups of at least [`PIECES`] small faces, `least` of them of radius `r`.
+fn components(ctx: &Ctx, model: &FaceModel, r: f64, least: usize) -> Vec<Vec<u32>> {
     let small = |f: u32| model.faces.get(f as usize).is_some_and(|f| !f.triangles.is_empty() && f.area <= PIECE * r * r);
     let mut seen = vec![false; model.faces.len()];
     let mut out = Vec::new();
@@ -142,7 +150,7 @@ fn components(ctx: &Ctx, model: &FaceModel, r: f64) -> Vec<Vec<u32>> {
                 }
             }
         }
-        if group.iter().filter(|&&f| radius(&model.faces[f as usize]).is_some_and(|x| (x - r).abs() <= 0.02 * r)).count() >= PIECES {
+        if group.len() >= PIECES && group.iter().filter(|&&f| radius(&model.faces[f as usize]).is_some_and(|x| (x - r).abs() <= 0.02 * r)).count() >= least {
             out.push(group);
         }
     }
@@ -241,6 +249,11 @@ mod tests {
 
     /// A branch (radius 10, about X) leaving a tube (radius 20, about Z) with a round of 2.5.
     fn branch() -> Mesh {
+        Mesh::weld(&branch_at(0.0), 1e-9)
+    }
+
+    /// That branch `up` along the tube.
+    fn branch_at(up: f64) -> crate::stl::Soup {
         let n = 96;
         let mut soup = crate::stl::Soup::default();
         // Across the round at step i: along the tube's wall, over the round, out along the branch.
@@ -273,11 +286,12 @@ mod tests {
                 for t in [[p[k], q[k], q[k + 1]], [p[k], q[k + 1], p[k + 1]]] {
                     let [a, b, c] = t.map(|x| x.0);
                     let out = geom::dot(geom::cross(geom::sub(b, a), geom::sub(c, a)), t[0].1) >= 0.0;
-                    soup.triangles.push(if out { [a, b, c] } else { [a, c, b] });
+                    let t = if out { [a, b, c] } else { [a, c, b] };
+                    soup.triangles.push(t.map(|p| [p[0], p[1], p[2] + up]));
                 }
             }
         }
-        Mesh::weld(&soup, 1e-9)
+        soup
     }
 
     #[test]
@@ -292,5 +306,35 @@ mod tests {
         for p in &fillet.sharp_edge {
             assert!((p[0].hypot(p[1]) - 20.0).abs() < 0.01 && (p[1].hypot(p[2]) - 10.0).abs() < 0.01, "{p:?}");
         }
+    }
+    /// The rounds found on branches 60 apart on one tube, when the twelve pieces of each one's
+    /// round were fitted with the radii `fitted` gives.
+    fn rounds_of(fitted: &[fn(usize) -> f64]) -> Vec<f64> {
+        let mut soup = crate::stl::Soup::default();
+        for b in 0..fitted.len() {
+            soup.triangles.extend(branch_at(60.0 * b as f64).triangles);
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
+        for (b, radius) in fitted.iter().enumerate() {
+            let up = 60.0 * b as f64;
+            // Each of the 96 steps is 20 quads: 6 on the tube, 8 on the round, 6 on the branch.
+            let tris = |steps: std::ops::Range<usize>, quads: std::ops::Range<usize>| -> Vec<u32> { steps.flat_map(|i| quads.clone().flat_map(move |k| [0, 1].map(|t| (2 * (20 * (96 * b + i) + k) + t) as u32))).collect() };
+            push(&mut model, &ctx, Some(Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 20.0 }), tris(0..96, 0..6));
+            push(&mut model, &ctx, Some(Surface::Cylinder { origin: [0.0, 0.0, up], axis: [1.0, 0.0, 0.0], radius: 10.0 }), tris(0..96, 14..20));
+            for i in 0..12 {
+                push(&mut model, &ctx, Some(Surface::Torus { centre: [0.0, 0.0, up], axis: [1.0, 0.0, 0.0], major: 12.5, minor: radius(i) }), tris(8 * i..8 * i + 8, 6..14));
+            }
+        }
+        rolling(&ctx, &mut model).iter().map(|r| r.radius).collect()
+    }
+
+    #[test]
+    fn a_round_whose_pieces_have_other_radii_is_found_beside_one_like_it() {
+        let spread = |i: usize| 2.2 + 0.03 * i as f64;
+        assert_eq!(rounds_of(&[|_| 2.5, spread]), [2.5, 2.5]);
+        // By themselves such pieces name no radius to try.
+        assert!(rounds_of(&[spread]).is_empty());
     }
 }
