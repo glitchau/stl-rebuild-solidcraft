@@ -131,6 +131,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
     out.extend(branch_revolves(part, &bases));
     out.extend(standing_revolves(part, &bases));
     out.extend(bends(part));
+    out.extend(super::slanted::slanted(part));
     out
 }
 
