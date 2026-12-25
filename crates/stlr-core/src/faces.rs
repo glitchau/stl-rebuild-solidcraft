@@ -1428,8 +1428,8 @@ fn grow(ctx: &Ctx, seed: u32, surface: Surface, free: &[bool]) -> (Surface, Vec<
 }
 
 /// The free triangles coplanar with `seed` and joined to it (normals within 0.05°), as a plane
-/// face, when they are at least two and clearly wider (three times) than the free triangles
-/// bordering them, and every vertex lies on the plane.
+/// face, when they are clearly wider than the free triangles bordering them (three times, or twenty
+/// for one triangle), and every vertex lies on the plane.
 fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)> {
     let cos = 0.05f64.to_radians().cos();
     let normal = |t: u32| ctx.facets.get(t as usize).copied().flatten().map(|f| f.1);
@@ -1451,7 +1451,7 @@ fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)>
             }
         }
     }
-    if region.len() < 2 || border.is_empty() {
+    if border.is_empty() {
         return None;
     }
     let width = |tris: &[u32]| -> f64 {
@@ -1464,7 +1464,9 @@ fn flat_face(ctx: &Ctx, seed: u32, free: &[bool]) -> Option<(Surface, Vec<u32>)>
     let mut around: Vec<f64> = border.iter().map(|&t| width(&[t])).collect();
     around.sort_by(f64::total_cmp);
     let median = around[around.len() / 2];
-    if width(&region) < 3.0 * median {
+    // One triangle alone, as a pyramid's side is, must stand out more: it shows no edge across it
+    // that is flat (decision 9-p20.2).
+    if width(&region) < if region.len() < 2 { 20.0 } else { 3.0 } * median {
         return None;
     }
     let plane = fit3d::plane(&ctx.vertices(&region))?;
@@ -2216,6 +2218,33 @@ mod tests {
             soup.triangles.push([[0.0, 0.0, h], at(i, h), at(j, h)]);
         }
         soup
+    }
+
+    #[test]
+    fn a_rounded_pyramids_sides_are_flat_with_one_triangle_each() {
+        // 40 square at the bottom and 20 high, its corners round by 0.5 all the way up: each side is
+        // one triangle, smooth with the round at either end of it.
+        let (r, n) = (0.5, 6);
+        let mut soup = Soup::default();
+        for turn in 0..4 {
+            let at = |[x, y, z]: [f64; 3]| (0..turn).fold([x, y, z], |[x, y, z], _| [-y, x, z]);
+            let round = |k: i32, half: f64, z: f64| {
+                let a = std::f64::consts::FRAC_PI_2 * f64::from(k) / f64::from(n);
+                at([half + r * a.cos(), half + r * a.sin(), z])
+            };
+            let (foot, top) = (|k: i32| round(k, 19.5, 0.0), |k: i32| round(k, 0.0, 20.0));
+            soup.triangles.push([at([20.0, -19.5, 0.0]), foot(0), top(0)]);
+            soup.triangles.push([at([0.0; 3]), foot(0), at([20.0, -19.5, 0.0])]);
+            for k in 0..n {
+                soup.triangles.extend([[foot(k), foot(k + 1), top(k + 1)], [foot(k), top(k + 1), top(k)]]);
+                soup.triangles.extend([[at([0.0; 3]), foot(k + 1), foot(k)], [[0.0, 0.0, 20.0], top(k), top(k + 1)]]);
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let m = faces(&mesh);
+        let sides = m.faces.iter().filter(|f| f.kind() == "plane" && f.triangles.len() == 1).count();
+        assert_eq!(sides, 4, "{:?}", m.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>());
     }
 
     #[test]
