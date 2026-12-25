@@ -262,7 +262,7 @@ fn slopes(ceiling: &[(P2, f64, V3, f64)], frame: &Frame, mid: P2, u: P2, tol: f6
 fn ceiling(part: &Part, frame: &Frame, room: &mut Candidate, roof: u32) -> Vec<Candidate> {
     let e = frame.normal;
     let tol = part.tol.max(1e-3);
-    let Shape::Prism(Prism { outer, to: Some(foot), .. }) = room.shape.clone() else { return Vec::new() };
+    let Shape::Prism(Prism { outer, sketch: floor, to: Some(foot), .. }) = room.shape.clone() else { return Vec::new() };
     let c: Vec<P2> = outer.segs.iter().map(Seg::start).collect();
     let [a, b, _, d] = c[..] else { return Vec::new() };
     // The room's middle, its two directions and half its size along each.
@@ -286,28 +286,50 @@ fn ceiling(part: &Part, frame: &Frame, room: &mut Candidate, roof: u32) -> Vec<C
     let (across, along) = (slopes(&over, frame, mid, u, tol), slopes(&over, frame, mid, v, tol));
     let half = |s: &Slopes, h: f64, most: f64| ((s.top - h) * s.rate).min(most);
     let at = |x: f64, y: f64, h: f64| geom::add(frame.to3([mid[0] + x * u[0] + y * v[0], mid[1] + x * u[1] + y * v[1]], 0.0), geom::scale(e, h));
-    // The widest hip that is empty, of each pair of slopes across with one along. What fills its
-    // corners stays out, a gap (decision 9-p20.6).
+    // The widest hollow that is empty: a hip, of a pair of slopes across with one along; or a cross
+    // of two, where a second, narrower slope each way leaves ribs up its corners (decision 9-p20.8).
+    // What else fills its corners stays out, a gap (decision 9-p20.6).
     let tip = |s: &Slopes| s.top - 2.0 * tol / s.rate;
-    let mut best: Option<(f64, Slopes, Slopes)> = None;
+    let filled = |[x, y, nx, ny]: [&Slopes; 4], h: f64| {
+        let (p, q) = (0.5 * (half(nx, h, hu) + half(x, h, hu)), 0.5 * (half(ny, h, hv) + half(y, h, hv)));
+        [(p, q), (-p, q), (p, -q), (-p, -q)].iter().all(|&(p, q)| part.mesh.contains(at(p, q, h)))
+    };
+    let mut best: Option<(f64, [Slopes; 4])> = None;
     for (x, y) in across.iter().flat_map(|x| along.iter().map(move |y| (x, y))) {
         let end = tip(x).min(tip(y));
-        let empty = end > foot + 10.0 * tol && (1..10).all(|k| {
-            let h = foot + (end - foot) * f64::from(k) / 10.0;
-            let (p, q) = (0.93 * half(x, h, hu), 0.93 * half(y, h, hv));
-            [(p, 0.7 * q), (0.7 * p, q), (0.0, 0.0)].iter().all(|&(p, q)| [(p, q), (-p, q), (p, -q), (-p, -q)].iter().all(|&(p, q)| !part.mesh.contains(at(p, q, h))))
-        });
-        let h = 0.5 * (foot + end);
-        let size = half(x, h, hu) * half(y, h, hv);
-        if empty && best.is_none_or(|b| size > b.0) {
-            best = Some((size, *x, *y));
+        if end <= foot + 10.0 * tol {
+            continue;
+        }
+        let level = |k: i32| foot + (end - foot) * f64::from(k) / 10.0;
+        let narrower = |s: &Slopes, w: &Slopes, most: f64| (2..8).all(|k| half(s, level(k), most) < half(w, level(k), most) - 2.0 * tol);
+        let pairs = across.iter().filter(|s| narrower(s, x, hu)).flat_map(|s| along.iter().filter(|t| narrower(t, y, hv)).map(move |t| (s, t)));
+        let crosses = pairs.filter(|(s, t)| (2..8).all(|k| filled([x, y, s, t], level(k))));
+        for (nx, ny) in std::iter::once((x, y)).chain(crosses) {
+            let empty = (1..10).all(|k| {
+                let h = level(k);
+                [(0.93 * half(x, h, hu), 0.7 * half(ny, h, hv)), (0.7 * half(nx, h, hu), 0.93 * half(y, h, hv)), (0.0, 0.0)].iter().all(|&(p, q)| [(p, q), (-p, q), (p, -q), (-p, -q)].iter().all(|&(p, q)| !part.mesh.contains(at(p, q, h))))
+            });
+            let h = 0.5 * (foot + end);
+            let size = half(x, h, hu) * half(ny, h, hv) + half(nx, h, hu) * (half(y, h, hv) - half(ny, h, hv));
+            // A cross takes the place of the hip that would cut its ribs away.
+            let cross = nx.rate != x.rate;
+            if empty && best.as_ref().is_none_or(|(b, [bx, by, ..])| size > *b || cross && bx.rate == x.rate && by.rate == y.rate) {
+                best = Some((size, [*x, *y, *nx, *ny]));
+            }
         }
     }
     let mut out = Vec::new();
-    if let Some((_, x, y)) = best {
-        // Where each slope leaves the room's wall: up to the lower, the room itself.
+    if let Some((_, [x, y, nx, ny])) = best {
         let end = tip(&x).min(tip(&y));
+        let ribs = nx.rate != x.rate;
+        // Where each slope leaves the room's wall: up to the lowest, the room itself. A rib starts
+        // where it is wide enough to draw.
+        let wide = if ribs { 2.0 * tol } else { 0.0 };
+        let from = (nx.top - (hu - wide) / nx.rate).min(ny.top - (hv - wide) / ny.rate).max(floor);
+        // The ribs can start in the room's own corners, under the lowest place the ceiling shows.
+        let low = if ribs && (1..4).all(|k| filled([&x, &y, &nx, &ny], from + (foot - from) * f64::from(k) / 4.0)) { from.min(foot) } else { foot };
         let mut levels = [x.top - hu / x.rate, y.top - hv / y.rate].map(|h| h.clamp(foot, end)).to_vec();
+        levels.push(low);
         levels.push(end);
         levels.sort_by(f64::total_cmp);
         levels.dedup_by(|a, b| (*a - *b).abs() <= 2.0 * tol);
@@ -315,18 +337,26 @@ fn ceiling(part: &Part, frame: &Frame, room: &mut Candidate, roof: u32) -> Vec<C
             p.to = Some(levels[0]);
         }
         room.walls.iter_mut().for_each(|w| w.hi = levels[0]);
-        // How far a point over the room is from the hip's sides.
+        // How far a point over the room is from the hollow's sides.
         let off = |q: P2, h: f64| {
             let r = [q[0] - mid[0], q[1] - mid[1]];
             let (p, q) = ((r[0] * u[0] + r[1] * u[1]).abs(), (r[0] * v[0] + r[1] * v[1]).abs());
-            let (hx, hy) = (half(&x, h, hu), half(&y, h, hv));
-            if p > hx + tol || q > hy + tol { f64::INFINITY } else { (hx - p).abs().min((hy - q).abs()) }
+            let (hx, hy, rx, ry) = (half(&x, h, hu), half(&y, h, hv), half(&nx, h, hu), half(&ny, h, hv));
+            if p > hx + tol || q > hy + tol || (p > rx + tol && q > ry + tol) {
+                return f64::INFINITY;
+            }
+            let sides = [(q <= ry + tol, hx - p), (p <= rx + tol, hy - q), (q >= ry - tol, rx - p), (p >= rx - tol, ry - q)];
+            sides.iter().filter(|s| s.0).map(|s| s.1.abs()).fold(f64::INFINITY, f64::min)
         };
         for l in levels.windows(2) {
             let section = |h: f64| {
                 let (p, q) = (half(&x, h, hu), half(&y, h, hv));
                 let corner = |i: f64, j: f64| [mid[0] + i * p * u[0] + j * q * v[0], mid[1] + i * p * u[1] + j * q * v[1]];
-                polygon(&[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)])
+                if !ribs {
+                    return polygon(&[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]);
+                }
+                let (i, j) = (half(&nx, h, hu) / p, half(&ny, h, hv) / q);
+                polygon(&[(1.0, -j), (1.0, j), (i, j), (i, 1.0), (-i, 1.0), (-i, j), (-1.0, j), (-1.0, -j), (-i, -j), (-i, -1.0), (i, -1.0), (i, -j)].map(|(a, b)| corner(a, b)))
             };
             // The ceiling's faces that lie on it, for the most part.
             let faces: Vec<u32> = (0..part.model.faces.len() as u32)
@@ -463,8 +493,8 @@ mod tests {
     /// A block 28 square and 10 high; on it a storey 16 square to z 18, with a room 10 square and 6
     /// high in it and a doorway 4 wide and 3 high through each side; and a roof that widens to 20
     /// square at z 20 and comes in to a blunt point. With `hollow`, the room's ceiling comes in to a
-    /// point at z 23.5 in place of a flat one.
-    fn tower(hollow: bool) -> crate::mesh::Mesh {
+    /// point at z 23.5 in place of a flat one; with `ribs` too, it is a cross with arms 4 wide.
+    fn tower(hollow: bool, ribs: bool) -> crate::mesh::Mesh {
         let across = [-14.0, -8.0, -5.0, -2.0, 2.0, 5.0, 8.0, 14.0];
         let ring = |i: i32| (1..6).contains(&i);
         let room = |i: i32| (2..5).contains(&i);
@@ -477,7 +507,8 @@ mod tests {
         let mut soup = crate::stl::Soup::default();
         soup.triangles.extend((0..body.triangles.len()).filter_map(|t| body.corners(t)).filter(|c| c.iter().any(|p| p[2] != 18.0)));
         if hollow {
-            soup.triangles.retain(|c| c.iter().any(|p| p[2] != 16.0));
+            let corner = |c: &[[f64; 3]; 3]| (0..2).all(|k| (c[0][k] + c[1][k] + c[2][k]).abs() > 6.0);
+            soup.triangles.retain(|c| c.iter().any(|p| p[2] != 16.0) || ribs && corner(c));
         }
         for turn in 0..4 {
             let at = |p: [f64; 3]| (0..turn).fold(p, |[x, y, z], _| [-y, x, z]);
@@ -487,7 +518,11 @@ mod tests {
             face(&[[10.0, 10.0, 20.0], [8.0, -8.0, 18.0], [8.0, -5.0, 18.0], [8.0, -2.0, 18.0], [8.0, 2.0, 18.0], [8.0, 5.0, 18.0], [8.0, 8.0, 18.0]]);
             face(&[[10.0, -10.0, 20.0], [10.0, 10.0, 20.0], [1.0, 1.0, 29.0], [1.0, -1.0, 29.0]]);
             face(&[[1.0, -1.0, 29.0], [1.0, 1.0, 29.0], [0.0, 0.0, 29.2]]);
-            for w in [-5.0, -2.0, 2.0, 5.0].windows(2).filter(|_| hollow) {
+            if ribs {
+                face(&[[2.0, 2.0, 16.0], [5.0, 2.0, 16.0], [0.0, 0.0, 23.5]]);
+                face(&[[5.0, -2.0, 16.0], [2.0, -2.0, 16.0], [0.0, 0.0, 23.5]]);
+            }
+            for w in [-5.0, -2.0, 2.0, 5.0].windows(2).filter(|w| hollow && (!ribs || w[0] == -2.0)) {
                 face(&[[5.0, w[1], 16.0], [5.0, w[0], 16.0], [0.0, 0.0, 23.5]]);
             }
         }
@@ -496,7 +531,7 @@ mod tests {
 
     #[test]
     fn a_tower_is_its_storeys_with_a_room_and_its_doorways() {
-        let mesh = tower(false);
+        let mesh = tower(false, false);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Tower");
         let ids: Vec<&str> = t.program.features.iter().map(|f| f.id.as_str()).collect();
@@ -506,12 +541,22 @@ mod tests {
 
     #[test]
     fn a_room_goes_on_up_into_the_roof() {
-        let mesh = tower(true);
+        let mesh = tower(true, false);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Tower");
         let ids: Vec<&str> = t.program.features.iter().map(|f| f.id.as_str()).collect();
         let place = |id: &str| ids.iter().position(|i| *i == id);
         assert!(off < 0.02, "{off} {ids:?}");
         assert!(place("Loft 1").is_some() && place("Boss 3") < place("Loft 1"), "the hollow is cut from the roof: {ids:?}");
+    }
+
+    #[test]
+    fn ribs_up_a_hollows_corners_make_its_section_a_cross() {
+        let mesh = tower(true, true);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Tower");
+        let lofts: Vec<usize> = t.program.features.iter().filter_map(|f| if let crate::program::Op::Loft(l) = &f.op { Some(l.sections[0].loops[0].len()) } else { None }).collect();
+        assert_eq!(lofts, [12], "{:?}", t.kinds);
+        assert!(off < 0.02, "{off}");
     }
 }
