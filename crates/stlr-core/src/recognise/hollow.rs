@@ -195,8 +195,20 @@ pub fn hollowed(part: &Part, all: &[Candidate]) -> Vec<Candidate> {
             faces,
             ..base.clone()
         };
-        let (outside, inside) = base.faces.iter().copied().partition::<Vec<u32>, _>(|&f| part.verts[f as usize].iter().all(|p| on(&split.solid, *p)));
-        let inside = inside.into_iter().filter(|&f| part.verts[f as usize].iter().all(|p| on(&split.cavity, *p))).collect();
+        // Every face that lies on the outside or in the cavity, also one the turned base left out
+        // because grooves, holes or branches take much of its turn.
+        let lies = |segs: &[Seg], f: u32| {
+            let middle = |t: &u32| part.mesh.corners(*t as usize).map(|c| geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0));
+            part.verts[f as usize].iter().all(|p| on(segs, *p)) && part.model.faces[f as usize].triangles.iter().filter_map(middle).all(|p| on(segs, p))
+        };
+        let (mut outside, mut inside) = (Vec::new(), Vec::new());
+        for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)) {
+            if lies(&split.solid, f) {
+                outside.push(f);
+            } else if lies(&split.cavity, f) {
+                inside.push(f);
+            }
+        }
         return [made(split.solid, true, outside), made(split.cavity, false, inside)].into_iter().chain(bores).collect();
     }
     Vec::new()
