@@ -307,9 +307,17 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let why = unusable(&designer);
     let length = |r: &Value| r["features"].as_array().map_or(0, Vec::len);
     let long = length(&designer);
-    if why.is_none() && long > SHORT {
+    // The routes read the STL again: not when the plugin's time runs out and there is a design.
+    let late = !designer["body"].is_null() && host::is_late(stlr_core::time_up::Stage::Search);
+    if why.is_none() && long > SHORT || late {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
-        return Ok(with_route(designer, "designer", d, None));
+        let mut reply = with_route(designer, "designer", d, None);
+        if let (Some(cut), Some(notes)) = (host::cut_short().filter(|_| late).map(Value::from), reply["notes"].as_array_mut())
+            && !notes.contains(&cut)
+        {
+            notes.push(cut);
+        }
+        return Ok(reply);
     }
     let tree = crate::designer::checkpoint()?;
     crate::designer::go_back(&start, true)?;

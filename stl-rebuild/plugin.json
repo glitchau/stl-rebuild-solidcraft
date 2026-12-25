@@ -430,6 +430,7 @@
       }
     ],
     "permissions": {
+      "clock": true,
       "files": [
         {
           "name": "stl",

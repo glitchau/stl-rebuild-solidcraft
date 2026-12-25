@@ -50,8 +50,9 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
         crate::evaluate::score_with(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut()).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     };
-    // The budget is spent: no more trees are scored.
-    let spent = || prefixes.borrow().work() >= work;
+    // The budget is spent, or the caller's time is up: no more trees are scored.
+    let late = || crate::time_up::is_up(crate::time_up::Stage::Search);
+    let spent = || prefixes.borrow().work() >= work || late();
     // Trees met already, as sorted sets: one reached in two orders is grown once.
     let mut seen: Vec<Vec<usize>> = Vec::new();
     let mut key = |chosen: &[usize]| {
@@ -132,7 +133,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     }
     let last = work.saturating_add(work / FINISH);
     if spent() {
-        best = best.map(|b| finish(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last));
+        best = best.map(|b| finish(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last && !late()));
     }
     let used = prefixes.borrow().work();
     let found = best.map(|(chosen, off)| {
@@ -204,6 +205,27 @@ pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: u64, b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn when_time_is_up_there_is_still_a_tree() {
+        use crate::time_up::{Stage, ask_with};
+        let mesh = lever();
+        let whole = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        ask_with(Some(|s| s == Stage::Search));
+        let (tree, _, used) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        ask_with(None);
+        assert!(!tree.program.features.is_empty());
+        assert_eq!(used, 0, "no tree is scored for the search");
+        assert!(whole.2 > 0);
+
+        // A face model that ends early still has a face for every triangle.
+        ask_with(Some(|s| s == Stage::Faces));
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        ask_with(None);
+        assert!(!model.complete);
+        assert!(model.of.iter().all(|&f| (f as usize) < model.faces.len()));
+        assert!(crate::faces::faces_within(&mesh, u64::MAX).complete);
+    }
 
     #[test]
     fn a_block_is_searched_to_one_extrude_that_fits() {

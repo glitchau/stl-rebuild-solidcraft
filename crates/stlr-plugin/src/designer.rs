@@ -18,6 +18,7 @@ use stlr_core::profile::Seg;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
+use stlr_core::time_up::Stage;
 
 use crate::builder::{self, Outcome, Params};
 use crate::choices;
@@ -484,7 +485,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let mut tree = read.tree.clone();
     let mut notes: Vec<String> = Vec::new();
     if !read.reading.model.complete {
-        notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
+        notes.push("the face model stopped before its end: the curved regions it left unfitted are reported as gaps".to_string());
     }
     let is_given = given.is_some();
     let mut program = given.unwrap_or_else(|| tree.program.clone());
@@ -525,7 +526,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // Features refused, or one built differently: the tree read again without what the first was
     // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
     let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
-    if proposed && !read.settled && !wrong.is_empty() {
+    if proposed && !read.settled && !wrong.is_empty() && !host::is_late(Stage::Search) {
         host::progress(0.5, "Reading the features SolidCraft refused another way");
         let next = read.reading.again(&tree, &wrong, read.work, &settings.body_name, &mut Vec::new());
         if let Some((next, used)) = next.filter(|(next, _)| read.reading.off(next, &[]) < done.off) {
@@ -557,6 +558,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
     notes.extend(read.reread.clone());
+    notes.extend(host::cut_short());
     let model = &read.reading.model;
 
     // The gaps: the tree's, and the faces of features that were not made.
