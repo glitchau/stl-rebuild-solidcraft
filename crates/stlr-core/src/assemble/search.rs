@@ -186,6 +186,21 @@ fn finish(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: 
     best
 }
 
+/// Nearest first; within the tester's resolution, the tree that explains more of the part's faces
+/// (a reading that fits as well and explains its faces is the one a designer drew), then the tree
+/// of fewer features.
+fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
+    let bucket = 0.002 * ctx.total;
+    let explained: Vec<i64> = trees.iter().map(|(c, _)| (cover_of(ctx, all, c).area(ctx) / bucket).round() as i64).collect();
+    let mut order: Vec<usize> = (0..trees.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&trees[a], &trees[b]);
+        (x.1 / FITS).round().total_cmp(&(y.1 / FITS).round()).then(explained[b].cmp(&explained[a])).then(x.0.len().cmp(&y.0.len()))
+    });
+    let sorted: Vec<(Vec<usize>, f64)> = order.into_iter().map(|i| trees[i].clone()).collect();
+    trees.clone_from_slice(&sorted);
+}
+
 /// The search's nearest tree with the bodies that a blend hides from the tester. Its answers are
 /// unknown in the band round a blend, so a body there, such as the flat between two walls' round
 /// tops behind their corner's fillet, brings the tree no nearer. One that explains a face nothing
@@ -217,21 +232,6 @@ fn behind_blends(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), 
     best
 }
 
-/// Nearest first; within the tester's resolution, the tree that explains more of the part's faces
-/// (a reading that fits as well and explains its faces is the one a designer drew), then the tree
-/// of fewer features.
-fn rank(ctx: &mut Ctx, all: &[Candidate], trees: &mut [(Vec<usize>, f64)]) {
-    let bucket = 0.002 * ctx.total;
-    let explained: Vec<i64> = trees.iter().map(|(c, _)| (cover_of(ctx, all, c).area(ctx) / bucket).round() as i64).collect();
-    let mut order: Vec<usize> = (0..trees.len()).collect();
-    order.sort_by(|&a, &b| {
-        let (x, y) = (&trees[a], &trees[b]);
-        (x.1 / FITS).round().total_cmp(&(y.1 / FITS).round()).then(explained[b].cmp(&explained[a])).then(x.0.len().cmp(&y.0.len()))
-    });
-    let sorted: Vec<(Vec<usize>, f64)> = order.into_iter().map(|i| trees[i].clone()).collect();
-    trees.clone_from_slice(&sorted);
-}
-
 /// [`search`] on `mesh`, from the face model up, through [`super::chosen_tree`] (threads pressed
 /// first and added after): `budget` for the face model, `work` for the search.
 pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: u64, body_name: &str) -> (Tree, f64, u64) {
@@ -251,6 +251,15 @@ mod tests {
         assert!(off <= FITS, "{off}");
         assert_eq!(tree.program.features.len(), 1, "{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty());
+    }
+
+    #[test]
+    fn a_flat_behind_a_fillet_is_in_the_tree() {
+        // Two walls with round tops that meet in a corner of 15: the flat between the tops lies in
+        // the corner fillet's band, where the tester can't tell.
+        let (tree, off, _) = search_tree(&crate::recognise::level::tests::corner(25.0), 0.05, u64::MAX, WORK, "Walls");
+        let ops: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert!(tree.gaps.is_empty() && off <= FITS, "{ops:?} {off} {:?}", tree.gaps);
     }
 
     #[test]
@@ -332,14 +341,5 @@ mod tests {
         assert_eq!(finish(&mut ctx, &all, (plate.clone(), off), &score, &|| false), (plate.clone(), off), "no work left");
         let (tree, off) = finish(&mut ctx, &all, (plate, off), &score, &|| true);
         assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
-    }
-
-    #[test]
-    fn a_flat_behind_a_fillet_is_in_the_tree() {
-        // Two walls with round tops that meet in a corner of 15: the flat between the tops lies in
-        // the corner fillet's band, where the tester can't tell.
-        let (tree, off, _) = search_tree(&crate::recognise::level::tests::corner(25.0), 0.05, u64::MAX, WORK, "Walls");
-        let ops: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
-        assert!(tree.gaps.is_empty() && off <= FITS, "{ops:?} {off} {:?}", tree.gaps);
     }
 }
