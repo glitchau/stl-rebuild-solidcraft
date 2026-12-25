@@ -20,6 +20,7 @@ pub mod level;
 pub mod loft;
 pub mod notch;
 pub mod obround;
+pub mod pin;
 pub mod rail;
 pub mod region;
 pub mod revolve;
@@ -479,6 +480,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(slots);
     let webs = web::webs(part, &out);
     out.extend(webs);
+    let pins = pin::pins(part, &out);
+    out.extend(pins);
     let slots = region::ridge_slots(part, &out);
     let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
     for c in &mut out {
