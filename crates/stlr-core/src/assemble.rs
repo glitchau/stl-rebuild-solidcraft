@@ -2223,6 +2223,21 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let cut = |i: usize| matches!(all[i].kind, Kind::Pocket | Kind::Step | Kind::Through) && all[i].walls.iter().any(|w| beside.contains(&w.face) && !own(w.face));
         order[at + 1..].iter().any(|&i| cut(i)).then_some(room)
     };
+    // A round in the base's upright corner, whose walls end in full rounds: the cuts along the
+    // rounds take the walls' tops away, and it was made before them (decision 9-p22.7).
+    let base_way = order.first().and_then(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.frame.normal) } else { None });
+    let under_a_crest = |m: &[usize]| {
+        let Some(up) = base_way else { return false };
+        let crest = |s: u32| {
+            let n = part.outward.get(s as usize).copied();
+            part.sharp.neighbours(s).iter().any(|(g, _)| n.is_some_and(|n| crate::recognise::full_round::full_round(part, *g, n).is_some()) && order.iter().skip(1).any(|&j| all[j].kind == Kind::Step && all[j].walls.iter().any(|w| w.face == *g)))
+        };
+        m.iter().all(|&b| {
+            let e = &blends[b].sharp_edge;
+            let upright = e.first().zip(e.last()).and_then(|(a, z)| geom::unit(geom::sub(*z, *a))).is_some_and(|d| geom::dot(d, up).abs() >= crate::recognise::CAP_COS);
+            !blends[b].convex && upright && blends[b].supports.iter().all(|&s| of_base(s) && crest(s))
+        })
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -2230,7 +2245,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
         if !shell_outer.is_empty() {
             None
-        } else if built_on(m) {
+        } else if built_on(m) || under_a_crest(m) {
             order.first().copied()
         } else if split() {
             whole()
