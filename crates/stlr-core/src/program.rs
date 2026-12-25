@@ -627,6 +627,10 @@ pub struct Explains {
     /// round them; decision 223). The builder picks edges by `edges`, not by these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sharp_edges: Vec<Vec<P3>>,
+    /// For each of `sharp_edges`, whether it is in a hollow corner, where the blend adds material.
+    /// Empty: not known. For the tester only, and not in the JSON.
+    #[serde(skip)]
+    pub hollow: Vec<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
