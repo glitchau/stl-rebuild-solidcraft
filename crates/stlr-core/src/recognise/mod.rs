@@ -9,6 +9,7 @@
 pub mod block;
 pub mod extrude;
 pub mod flat;
+mod arm;
 pub mod full_round;
 pub mod hole;
 pub mod loft;
@@ -462,6 +463,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(rims);
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
