@@ -1819,7 +1819,7 @@ mod tests {
         let members: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
         let mut grown = FaceModel { of: vec![u32::MAX; members.len()], ..FaceModel::default() };
         grow_patch(&ctx, &members, &mut grown, &|| false);
-        println!("grown from facets: {} faces", grown.faces.len());
+        assert!(grown.faces.len() > 1, "grown from facets it is scraps");
         let s = one_surface(&ctx, &members);
         assert!(matches!(s, Some(Surface::Cone { half_angle, .. }) if (half_angle - 45f64.to_radians()).abs() < 1e-3), "{s:?}");
         // A few of its facets alone aren't: many surfaces go through them.
