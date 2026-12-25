@@ -7,10 +7,21 @@ use serde_json::{json, Value};
 const MOST: f64 = 0.9;
 
 /// Keeps in `gap`, as `beyond`, what the check found off in it: `parts` are the check's entries, of
-/// the whole gap or of each of its faces, `[missing mm², extra mm², the most in mm]`.
+/// the whole gap or of each of its faces, `[missing mm², extra mm², the most in mm, a point that is off]`.
+/// The gap's `at`, where its note goes, is then such a point, of the entry with the most off.
 pub fn put<'a>(gap: &mut Value, parts: impl IntoIterator<Item = &'a Value>) {
     let one = |p: &Value, i: usize| p[i].as_f64().unwrap_or(0.0);
+    let mut place = (0.0, &Value::Null);
+    let parts = parts.into_iter().inspect(|p| {
+        let area = one(p, 0) + one(p, 1);
+        if area > place.0 && p[3].is_array() {
+            place = (area, &p[3]);
+        }
+    });
     let (missing, extra, most) = parts.into_iter().fold((0.0, 0.0, 0.0_f64), |(m, e, d), p| (m + one(p, 0), e + one(p, 1), d.max(one(p, 2))));
+    if place.1.is_array() {
+        gap["at"] = place.1.clone();
+    }
     if missing + extra > 0.0 {
         gap["beyond"] = json!({"off": way(missing, extra), "missing_mm2": crate::rebuild::round_len(missing), "extra_mm2": crate::rebuild::round_len(extra), "max_mm": crate::rebuild::round_len(most)});
     }
@@ -69,9 +80,10 @@ mod tests {
             json!({"kind": "unknown", "text": "c", "part_of": 4}),
         ];
         put(&mut gaps[0], &[json!([0.0, 30.0, 1.5])]);
-        put(&mut gaps[1], &[json!([0.0, 5.0, 2.25]), json!([1.0, 9.0, 0.5])]);
+        put(&mut gaps[1], &[json!([0.0, 5.0, 2.25, [1, 2, 3]]), json!([1.0, 9.0, 0.5, [4, 5, 6]])]);
         put(&mut gaps[2], &[json!([0.0, 5.0, 2.0])]);
         put(&mut gaps[4], &[json!([0.0, 0.0, 0.0])]);
+        assert_eq!((gaps[1]["at"].clone(), gaps[0]["at"].is_null()), (json!([4, 5, 6]), true));
         tell(&mut gaps);
         let texts: Vec<&str> = gaps.iter().filter_map(|g| g["text"].as_str()).collect();
         let far = "a; the model has too much material here, by up to 2.25 mm";
