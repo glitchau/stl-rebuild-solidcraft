@@ -133,6 +133,7 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
     out.extend(branch_revolves(part, &bases));
     out.extend(standing_revolves(part, &bases));
     out.extend(bends(part));
+    out.extend(super::slanted::slanted(part));
     out
 }
 
@@ -524,7 +525,7 @@ fn groove_cut(part: &Part, o: V3, d: V3, &[r, wall, h0, h1]: &[f64; 4]) -> Optio
 /// The revolve of `half` (a half profile in (radius, height) about the axis through `o` along
 /// `d`), with its corner rounds and square chamfers left to Fillet and Chamfer features, and the
 /// faces it makes. `None` for a plain disc or tube, or where it makes no face.
-fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
+pub(super) fn revolve_of(part: &Part, o: V3, d: V3, half: &[Loop]) -> Option<Candidate> {
     revolve_shape(part, o, d, half, false)
 }
 
