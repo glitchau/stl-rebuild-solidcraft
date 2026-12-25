@@ -52,7 +52,7 @@ better than it is.
    - `features`: each SolidCraft feature made, its `kind` and how many faces it explains;
    - `parameters`: the named sizes. When one of them, made 10% larger, breaks a feature (a cut that no
      longer reaches the part, say), its result in `flex_test` is not `ok` and lists it in `broke`;
-   - `design` (from `rebuild` and `rebuild-mesh`): `complete`, `unfinished` (kept with its gaps),
+   - `design` (from `rebuild`, `rebuild-mesh` and `build`): `complete`, `unfinished` (kept with its gaps),
      `routes` (a solid of an older method; `gaps` says where it is off) or `not usable`;
    - `gaps`: each place where something is missing or wrong, with `area_mm2`, `at` (a point on the
      surface there) and `why`, and most with `bbox`, their box in mm. See "Finishing a design from
@@ -83,8 +83,8 @@ better than it is.
 
 ## Finishing a design from its gaps
 
-An unfinished design is an ordinary SolidCraft model with something missing. Take one gap, the
-largest first, add the one feature that belongs there, check that the gap is gone, and only then
+An unfinished design is an ordinary SolidCraft model with something missing or wrong. Take one gap,
+the largest first, make the one change that belongs there, check that the gap is gone, and only then
 take the next.
 
 **1. Read the gap.** `text` says what is missing where the plugin can tell, such as "a round hole,
@@ -94,36 +94,53 @@ missing feature. Where `text` says "something the plugin can't name", go by the 
 
 | The gap has | What it means |
 |---|---|
-| `off` | The check found a place where the model and the STL differ. `extra`: the model has material that the STL lacks, so a cut, pocket or hole is probably missing. `missing`: the STL has material that the model lacks, so a boss, rib or other added feature is. `mixed`: the surface is off both ways, so a feature there probably has a wrong size or place. `sheet`: a face of no thickness is left over, and the feature named in `why` is probably wrong. |
+| `off` | The check found a place where the model and the STL differ. `extra`: the model has material that the STL lacks. A cut, pocket or hole is missing, or a later feature filled one. `missing`: the STL has material that the model lacks. A boss, rib or other added feature is missing, or a later cut took it away. `mixed`: the surface is off both ways, so a feature there probably has a wrong size or place. `sheet`: a face of no thickness is left over, and the feature named in `why` is probably wrong. |
 | `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
-**2. Work out the feature.** `bbox` gives its size and place, and `at` a point on its surface.
-`stl-rebuild.analyse` changes nothing, and its `candidates` give the exact shapes the plugin read,
-some of which may be the missing one. To measure or look at the place, show the STL's mesh body: it is hidden in
-the design under the name in `reference`. If you still can't name the feature, leave the gap.
+**2. See whether the design already has it.** The gap doesn't say so, and then the order of the
+features is wrong, not their number. Look in the `program` for features that reach into the gap's `bbox`:
 
-**3. Add the feature, in one of two ways.** Stay with one of them for a design: undoing a build, or
+- `missing`, and an earlier feature adds that very shape: a later cut takes it away. Move the cut
+  before it, or remove the cut if the STL doesn't show it.
+- `extra` inside an earlier bore, pocket or hole: a later boss or branch fills it. Cut the bore again
+  after that feature, with the bore's own sizes.
+
+**3. Otherwise work out the feature.** `bbox` gives its size and place, and `at` a point on its surface.
+Where `text` names two features, they are two: add them one after the other.
+`stl-rebuild.analyse` changes nothing, and its `candidates` list the shapes the plugin read,
+some of which may be the missing one. An extrude or a hole comes with its levels or diameter; a turned
+shape (`axis_direction`) with its `diameters_mm`, its place `along_axis_mm` from `axis_origin`, its
+`angle_deg` if it goes part of the way round, and its outline in `profile_mm`. For any other size,
+measure the STL's mesh body: it is hidden in the design under the name in `reference`. If you still
+can't name the feature, leave the gap.
+
+**4. Make the change, in one of two ways.** Stay with one of them for a design: undoing a build, or
 building again, loses what was added in SolidCraft. So after adding features by hand, also rename and
 refine in SolidCraft, not through the Program.
 
 - **Through `build`**, when a Program can hold the feature, so that the plugin checks it:
-  1. Take the `program` of the last reply. Add the feature to `features`, after those it needs and
-     before the fillets and chamfers, and add its sizes to `parameters`.
+  1. Take the `program` of the last reply. Add the feature to `features`, after those it needs, after
+     any cut that would take it away, and before the fillets and chamfers. Add its sizes to
+     `parameters`. Copy the form from a feature of the same kind in the `program`. Equal features
+     around an axis are one feature and a `pattern`.
   2. Undo the last run (`edit.undo`), then run `stl-rebuild.build` with that Program and the same
      `file`, `units` and `tolerance`.
 - **In SolidCraft**, for a feature a Program can't hold, or when the user has changed the design
   since the rebuild: draw it with SolidCraft's own commands on the rebuilt body (`body` in the
   reply), with a fully defined sketch and named parameters like the others.
 
-**4. Check that the gap is gone** and that there is no new one. If not, undo and look again.
+**5. Check that the gap is gone** and that there is no new one. If not, undo and look again.
 
-- **After a `build`,** read `gaps`: it lists only what the design it built still lacks.
+- **After a `build`,** read `gaps`: it lists only what the design it built still lacks. The design is
+  complete when `verdict` is `within tolerance`, or when `check.confirmed` is `true`. In the second case
+  `verdict` can still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and
+  SolidCraft found nothing off at the places in doubt. Report both.
 - **After adding a feature in SolidCraft,** run SolidCraft's `inspect.compare` with `a` the reply's
   `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.
 
-**5. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
+**6. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
 "Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it. A `build` that finds nothing to mark leaves none, and any other makes them anew.
 After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`).
 
@@ -174,5 +191,10 @@ with its `id`, `features` and `kinds`), the id `built`, and `person_needed`.
   goes up to), `distance2` or `through_all2` (two sides).
 - A sketch's `face` (a point) puts it on the body's face there when the body has one; `regions`
   (points) pick which regions of the sketch the feature uses.
+- A `revolve` has a `sketch`, an `axis` (`origin` and `dir`) and an `operation`. For part of a turn, such
+  as a lug, it also has an `angle` in degrees, and `symmetric: true` puts half of it on either side of the
+  sketch's plane.
+- A `pattern` feature copies earlier ones: `"features": ["Lug 1"], "pattern": {"type": "circular", "axis":
+  {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "count": 3}`. Give it the base's own axis.
 - Edges are named by a point on them; faces by the face model's ids in `explains`.
-- `stl-rebuild.help` has the full list.
+- `stl-rebuild.help` describes the entries and names the feature kinds.
