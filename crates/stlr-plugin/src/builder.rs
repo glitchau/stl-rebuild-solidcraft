@@ -551,12 +551,17 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     };
     let sketch = Sketch::open(at, &name)?;
     let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
+    let before = if sk.group { crate::group::curves()? } else { Vec::new() };
     for c in &sk.loops {
         sketch.draw_mapped(&to_loop(c), &place)?;
     }
     // Loose curves one by one, as they are.
     for c in &sk.curves {
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
+    }
+    if sk.group {
+        let (id, dof, profiles) = sketch.finish_grouped(&before, feature)?;
+        return Ok((id, dof, profiles, same_way));
     }
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;

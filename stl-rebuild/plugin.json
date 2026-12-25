@@ -48,6 +48,7 @@
       "sketch.dimension",
       "sketch.finish",
       "sketch.fit_curves_to_section",
+      "sketch.group.make",
       "sketch.inspect",
       "sketch.line",
       "sketch.point",

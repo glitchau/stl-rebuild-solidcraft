@@ -349,6 +349,10 @@ pub struct Sketch {
     /// partial build's slab).
     #[serde(default, skip_serializing_if = "is_false")]
     pub section: bool,
+    /// Its loops keep their shape as one SolidCraft group, placed by two dimensions: an outline read
+    /// off the STL, such as lettering, has no sizes of its own (decision 9-p22.14).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub group: bool,
     /// The regions the feature uses, by a point inside each (in the plane's coordinates); none:
     /// every region of material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -357,7 +361,7 @@ pub struct Sketch {
 
 impl Sketch {
     pub fn new(plane: Plane, loops: Vec<Vec<Curve>>) -> Sketch {
-        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
     }
 }
 
@@ -1109,6 +1113,9 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     if s.section && !(s.loops.is_empty() && s.curves.is_empty()) {
         bad.push(format!("{at}: a section's curves come from the STL: it has no loops or curves of its own"));
     }
+    if s.group && (s.section || !s.dimensions.is_empty() || !s.constraints.is_empty()) {
+        bad.push(format!("{at}: a group keeps its shape: its sketch has no dimensions, constraints or section"));
+    }
     if !s.section && s.loops.is_empty() && s.curves.is_empty() {
         bad.push(format!("{at}: the sketch has no loops or curves"));
     }
@@ -1258,14 +1265,14 @@ mod tests {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
                 symmetric: false,
                 operation: Operation::New,
             }),
             feat("lug", Op::Revolve {
-                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("lug_angle".into()),
                 symmetric: true,
@@ -1283,7 +1290,7 @@ mod tests {
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
@@ -1301,7 +1308,7 @@ mod tests {
                     dimensions: Vec::new(),
                     constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
                     curves: Vec::new(),
-                    section: false,
+                    section: false, group: false,
                     regions: Vec::new(),
                 },
                 extent: Extent { distance: None, direction: ExtentDirection::Negative, ..Default::default() },
@@ -1421,6 +1428,20 @@ mod tests {
         let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
         l.sections.truncate(1);
         assert!(p.check().expect_err("bad").iter().any(|b| b.contains("2 to 50 sections")));
+    }
+
+    #[test]
+    fn a_grouped_sketch_round_trips_and_has_no_sizes_of_its_own() {
+        let mut p = Program::from_json(LOFT).expect("parses");
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        l.sections[0].group = true;
+        assert_eq!(p.check(), Ok(()));
+        assert_eq!(Program::from_json(&p.to_json()).expect("its own JSON parses"), p);
+        let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
+        assert!(schema["$defs"]["sketch"]["properties"].get("group").is_some());
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        l.sections[0].constraints.push(Constraint::Collinear([0, 1]));
+        assert!(p.check().expect_err("bad").iter().any(|b| b.contains("a group keeps its shape")));
     }
 
     #[test]
