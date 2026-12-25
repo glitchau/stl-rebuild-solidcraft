@@ -1179,6 +1179,7 @@ mod walled_tests {
     #[test]
     fn a_channel_is_cut_where_it_is_whichever_way_it_runs() {
         // Blocks with a channel 10 wide in one side, off the middle, along each axis in turn.
+        // One end leans: with two square ends the end face shows the channel, and `channels` leaves it.
         let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
         for turn in 0..3 {
             for flip in [false, true] {
@@ -1186,7 +1187,7 @@ mod walled_tests {
                     let p = if flip { [p[0], -p[2], p[1]] } else { p };
                     [p[(3 - turn) % 3], p[(4 - turn) % 3], p[(5 - turn) % 3]]
                 };
-                let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 4.0, 14.0, 30.0], &[0.0, 12.0, 20.0]], &solid, &place);
+                let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 4.0, 14.0, 30.0], &[0.0, 12.0, 20.0]], &solid, &|p| place([if p[0] > 0.0 { 40.0 - 0.3 * p[2] } else { 0.0 }, p[1], p[2]]));
                 assert!(mesh.stats().closed(), "{:?}", mesh.stats());
                 let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
                 let blends = crate::blends::blends(&mesh, &model);
