@@ -12,7 +12,7 @@ use super::{Candidate, Frame, Kind, Part, Prism, Shape};
 
 /// How far a cut's sketch goes past a body of this radius: a quarter of it, in whole millimetres,
 /// so a body made 10% larger is still cut right across (decision 9-p3d.2).
-fn past(radius: f64) -> f64 {
+pub(super) fn past(radius: f64) -> f64 {
     if radius >= 4.0 { (0.25 * radius).ceil() } else { 0.25 * radius }
 }
 
