@@ -485,13 +485,80 @@ impl Tester {
     fn round_reach(&self, edge: &[V3], r: f64) -> f64 {
         let k = edge.len() / 2;
         let (Some(a), Some(b)) = (edge.get(k.saturating_sub(1)), edge.get(k.max(1).min(edge.len().saturating_sub(1)))) else { return 4.0 * r };
-        let Some((inside, known)) = self.round(geom::scale(geom::add(*a, *b), 0.5), geom::sub(*b, *a), (0.5 * r).max(4.0 * self.band), 72) else { return 4.0 * r };
+        let Some(t) = geom::unit(geom::sub(*b, *a)) else { return 4.0 * r };
+        let m = geom::scale(geom::add(*a, *b), 0.5);
+        let (u, v) = geom::frame(t);
+        let rho = (0.5 * r).max(4.0 * self.band);
+        let (mut inside, mut known) = (0, 0);
+        for i in 0..72 {
+            let th = (i as f64 * 5.0).to_radians();
+            let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
+            match self.at_with(q, self.steps.len(), true) {
+                Tri::In => {
+                    inside += 1;
+                    known += 1;
+                }
+                Tri::Out => known += 1,
+                Tri::Unknown => {}
+            }
+        }
         if known < 36 {
             return 4.0 * r;
         }
         let phi = 360.0 * inside as f64 / known as f64;
         let alpha = phi.min(360.0 - phi).clamp(20.0, 180.0);
         (1.1 * r / (0.5 * alpha).to_radians().tan()).max(r)
+    }
+
+    /// The outward normal of the body so far at `q`, a point on one of its faces: the mean of the
+    /// directions that step out of the body there, and back in on the other side.
+    fn normal_at(&self, q: V3) -> V3 {
+        let e = (2.0 * self.band).max(1e-3);
+        let mut sum = [0.0; 3];
+        for d in directions(1) {
+            if self.at(geom::add(q, geom::scale(d, e)), self.steps.len()) == Tri::Out && self.at(geom::sub(q, geom::scale(d, e)), self.steps.len()) == Tri::In {
+                sum = geom::add(sum, d);
+            }
+        }
+        geom::unit(sum).unwrap_or([0.0, 0.0, 1.0])
+    }
+
+    /// The normal of the plane face through `q`, from where the body's surface crosses three
+    /// lines near it; `normal_at`'s 26 directions place a slanted face's normal only to about
+    /// 20°, which a draft's foot on the plane can't take (decision 6-p8b.1).
+    fn plane_normal_at(&self, q: V3) -> V3 {
+        let n = self.normal_at(q);
+        // Lines `u` apart on the face, searched `s` either side: within the face's reach, and
+        // across it even where `n` is 20° out.
+        let u = (2.0 * self.band).max(1e-3);
+        let s = 2.0 * u;
+        let (t1, t2) = geom::frame(n);
+        // Where the line through `p` along `n` leaves what is surely the body, within `s` of
+        // `p`: the band inside the face, as deep on every line (they are parallel), so the
+        // plane through three such points lies along the face.
+        let cross = |p: V3| -> Option<V3> {
+            let at = |t: f64| self.at(geom::add(p, geom::scale(n, t)), self.steps.len());
+            let (mut lo, mut hi) = (-s, s);
+            if at(lo) != Tri::In || at(hi) != Tri::Out {
+                return None;
+            }
+            for _ in 0..40 {
+                let m = 0.5 * (lo + hi);
+                if at(m) == Tri::In {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            Some(geom::add(p, geom::scale(n, 0.5 * (lo + hi))))
+        };
+        let pts = [q, geom::add(q, geom::scale(t1, u)), geom::add(q, geom::scale(t2, u))].map(cross);
+        let [Some(a), Some(b), Some(c)] = pts else { return n };
+        match geom::unit(geom::cross(geom::sub(b, a), geom::sub(c, a))) {
+            Some(m) if geom::dot(m, n) < 0.0 => geom::scale(m, -1.0),
+            Some(m) => m,
+            None => n,
+        }
     }
 
     /// How many of `n` points on a circle of radius `rho` round `m`, square to `along`, the sharp
@@ -565,57 +632,6 @@ impl Tester {
             }
         }
         (*edges, *reaches) = kept;
-    }
-
-    /// The outward normal of the body so far at `q`, a point on one of its faces: the mean of the
-    /// directions that step out of the body there, and back in on the other side.
-    fn normal_at(&self, q: V3) -> V3 {
-        let e = (2.0 * self.band).max(1e-3);
-        let mut sum = [0.0; 3];
-        for d in directions(1) {
-            if self.at(geom::add(q, geom::scale(d, e)), self.steps.len()) == Tri::Out && self.at(geom::sub(q, geom::scale(d, e)), self.steps.len()) == Tri::In {
-                sum = geom::add(sum, d);
-            }
-        }
-        geom::unit(sum).unwrap_or([0.0, 0.0, 1.0])
-    }
-
-    /// The normal of the plane face through `q`, from where the body's surface crosses three
-    /// lines near it; `normal_at`'s 26 directions place a slanted face's normal only to about
-    /// 20°, which a draft's foot on the plane can't take (decision 6-p8b.1).
-    fn plane_normal_at(&self, q: V3) -> V3 {
-        let n = self.normal_at(q);
-        // Lines `u` apart on the face, searched `s` either side: within the face's reach, and
-        // across it even where `n` is 20° out.
-        let u = (2.0 * self.band).max(1e-3);
-        let s = 2.0 * u;
-        let (t1, t2) = geom::frame(n);
-        // Where the line through `p` along `n` leaves what is surely the body, within `s` of
-        // `p`: the band inside the face, as deep on every line (they are parallel), so the
-        // plane through three such points lies along the face.
-        let cross = |p: V3| -> Option<V3> {
-            let at = |t: f64| self.at(geom::add(p, geom::scale(n, t)), self.steps.len());
-            let (mut lo, mut hi) = (-s, s);
-            if at(lo) != Tri::In || at(hi) != Tri::Out {
-                return None;
-            }
-            for _ in 0..40 {
-                let m = 0.5 * (lo + hi);
-                if at(m) == Tri::In {
-                    lo = m;
-                } else {
-                    hi = m;
-                }
-            }
-            Some(geom::add(p, geom::scale(n, 0.5 * (lo + hi))))
-        };
-        let pts = [q, geom::add(q, geom::scale(t1, u)), geom::add(q, geom::scale(t2, u))].map(cross);
-        let [Some(a), Some(b), Some(c)] = pts else { return n };
-        match geom::unit(geom::cross(geom::sub(b, a), geom::sub(c, a))) {
-            Some(m) if geom::dot(m, n) < 0.0 => geom::scale(m, -1.0),
-            Some(m) => m,
-            None => n,
-        }
     }
 
     /// Whether the finished solid holds `p`.
