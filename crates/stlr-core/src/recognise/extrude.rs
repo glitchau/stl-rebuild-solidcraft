@@ -663,10 +663,26 @@ fn wide_enough(part: &Part, frame: &Frame, outer: &SharpLoop, (h, hm): (f64, f64
     let wide = if beside.iter().any(|q| !three.contains(*q)) { 4.0 } else if beside.iter().any(|q| !two.contains(*q)) { 3.0 } else { 2.0 };
     let wider = drawn(wide * gap, false)?;
     let ((a, b), drawn_past, within) = (bounds(&wider), wider.outline(), profile.outline());
-    let empty = (0..=40).all(|i| {
-        (0..=40).all(|j| {
-            let q = [a[0] + (b[0] - a[0]) * f64::from(i) / 40.0, a[1] + (b[1] - a[1]) * f64::from(j) / 40.0];
-            !drawn_past.contains(q) || within.contains(q) || [0.02, 0.35, 0.65, 0.98].iter().all(|w| !part.mesh.contains(frame.to3(q, h + w * (hm - h))))
+    // The facets over the drawn box, in the sketch's axes: one line up a column finds all it crosses,
+    // and going round every facet for every point took a minute on a large mesh.
+    let stats = part.mesh.stats();
+    if stats.open_edges != 0 || stats.nonmanifold_edges != 0 {
+        return None;
+    }
+    let facets: Vec<[V3; 3]> = (0..part.mesh.triangles.len())
+        .filter_map(|t| part.mesh.corners(t))
+        .map(|t| t.map(|p| { let q = frame.to2(p); [q[0], q[1], frame.level(p)] }))
+        .filter(|t| (0..2).all(|k| t.iter().any(|p| p[k] >= a[k]) && t.iter().any(|p| p[k] <= b[k])))
+        .collect();
+    let empty = (0..40).all(|i| {
+        (0..40).all(|j| {
+            // Off the middle of its cell, where an edge of the mesh may well run.
+            let q = [a[0] + (b[0] - a[0]) * (f64::from(i) + 0.437) / 40.0, a[1] + (b[1] - a[1]) * (f64::from(j) + 0.561) / 40.0];
+            if !drawn_past.contains(q) || within.contains(q) {
+                return true;
+            }
+            let crossed = crate::sample::column_crossings(&facets, q[0], q[1]);
+            [0.02, 0.35, 0.65, 0.98].iter().all(|w| crossed.iter().filter(|c| c.0 > h + w * (hm - h)).map(|c| c.1).sum::<i32>() == 0)
         })
     });
     empty.then_some(wider)
