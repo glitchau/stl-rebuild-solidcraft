@@ -1007,7 +1007,7 @@ fn sides_on_walls(sketch: &mut program::Sketch, axis: &Axis, walls: &[Vec<Wall>]
 /// side on a named wall by that wall, and its other corners by how far they are from that side, so
 /// that the whole outline goes with the wall. A corner between two arcs is held by its place along
 /// the axis instead: both arcs run nearly along it there, so a rounded distance from the wall would
-/// move it far. None where no side of it lies on one.
+/// move it far. Each line across the axis is held at its height too. None where no side of it lies on one.
 fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<Dimension> {
     let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
     let Some((side, w)) = curves.iter().enumerate().find_map(|(i, c)| if let Curve::Line(ends) = c { Some((i, wall_under(&sketch.plane, axis, *ends, walls)?)) } else { None }) else {
@@ -1015,6 +1015,7 @@ fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) ->
     };
     let across = |q: [f64; 2]| world_of(&sketch.plane, [0.0; 2]).zip(world_of(&sketch.plane, q)).is_some_and(|(o, q)| geom::dot(geom::sub(q, o), axis.dir).abs() < 1e-6);
     let (along, up) = if across([1.0, 0.0]) { (program::SketchAxis::XAxis, 1) } else { (program::SketchAxis::YAxis, 0) };
+    let other = if up == 1 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis };
     let next = |i: usize| curves.iter().position(|n| n.start() == curves[i].end());
     let off = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(0.0, |p| off_axis(p, (axis.origin, axis.dir)));
     let mut out = vec![Dimension { name: w.by.clone(), kind: DimensionKind::Distance, curve: side, to: None, along: None }];
@@ -1022,9 +1023,14 @@ fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) ->
         if let Curve::Arc { radius, .. } = c {
             out.push(Dimension { name: text(*radius), kind: DimensionKind::Radius, curve: i, to: None, along: None });
         }
-        if matches!(c, Curve::Arc { .. }) && next(i).is_some_and(|n| matches!(curves[n], Curve::Arc { .. })) {
-            let other = if up == 1 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis };
+        // A line across the axis is held at its height: nothing else is left for auto-constrain to
+        // place, which held an arc's centre by its distance from the axis (decision 131-p4g.1).
+        let level = matches!(c, Curve::Line(_)) && (c.start()[up] - c.end()[up]).abs() <= 1e-6 && c.end()[up].abs() > SAME;
+        let between_arcs = matches!(c, Curve::Arc { .. }) && next(i).is_some_and(|n| matches!(curves[n], Curve::Arc { .. }));
+        if level || between_arcs {
             out.push(Dimension { name: text(c.end()[up].abs()), kind: DimensionKind::Distance, curve: i, to: None, along: Some(other) });
+        }
+        if between_arcs {
             continue;
         }
         // A corner on the wall is there already, and a line along the axis carries its start's distance on.
@@ -1173,12 +1179,12 @@ mod tests {
                       {{"arc": {{"center": [26, 12.5], "radius": 0.5, "start": [26, 13], "end": [25.5, 12.5], "ccw": true}}}}, {{"line": [[25.5, 12.5], [25.5, 10]]}}]]}}}}"#
             )
         };
-        assert_eq!(followed(on_tube("", &hook(27.5)), 1).0, ["d / 2 - wall", "1.5", "0.5", "2"]);
+        assert_eq!(followed(on_tube("", &hook(27.5)), 1).0, ["d / 2 - wall", "10", "13", "1.5", "0.5", "2"]);
         assert!(followed(on_tube("", &hook(27.0)), 1).0.is_empty(), "off the wall");
         // Two arcs that meet do so at a place along the axis: here 12.5 up.
         let two = hook(27.5)
             .replace(r#"{"line": [[25.5, 12.5], [25.5, 10]]}"#, r#"{"arc": {"center": [35.468627, 11.25], "radius": 10.046708, "start": [25.5, 12.5], "end": [25.5, 10], "ccw": true}}"#);
-        assert_eq!(followed(on_tube("", &two), 1).0, ["d / 2 - wall", "1.5", "0.5", "12.5", "10.046708", "2"]);
+        assert_eq!(followed(on_tube("", &two), 1).0, ["d / 2 - wall", "10", "13", "1.5", "0.5", "12.5", "10.046708", "2"]);
     }
 
     #[test]
