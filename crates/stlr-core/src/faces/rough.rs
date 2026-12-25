@@ -82,7 +82,7 @@ impl Round {
 
     /// Whether a triangle is a piece of the round: its corners on it, and facing its way.
     fn holds(&self, ctx: &Ctx, t: u32) -> bool {
-        let faces_out = ctx.facets.get(t as usize).copied().flatten().is_none_or(|(c, n, _)| self.out(c).is_some_and(|(dir, _)| geom::dot(dir, n).abs() > 0.9));
+        let faces_out = ctx.facets.get(t as usize).copied().flatten().is_none_or(|(c, n, _)| self.out(c).is_some_and(|(dir, _)| geom::dot(dir, n).abs() > 0.5));
         faces_out && ctx.mesh.corners(t as usize).is_some_and(|c| c.iter().all(|p| self.angle(*p).is_some()))
     }
 }
