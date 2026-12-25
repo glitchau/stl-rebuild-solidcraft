@@ -609,7 +609,7 @@ mod tests {
             name: None,
             after: Vec::new(),
             op: Op::Extrude { sketch: Sketch::new(Plane::Frame { origin: [0.0; 3], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 1.0, 0.0] }, Vec::new()), extent: Extent::default(), operation: Operation::New },
-            explains: Some(Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
+            explains: Some(Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new(), hollow: Vec::new() }),
             confidence: 1.0,
         });
         p
