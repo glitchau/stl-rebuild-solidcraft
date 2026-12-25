@@ -4,6 +4,7 @@
 //! from seeds while every vertex stays within ε of a fitted surface, the simplest that fits.
 
 pub mod rounds;
+mod rough;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -395,6 +396,10 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     }
     model.rounds = rounds::rolling(&ctx, &mut model);
     edges_and_corners(&ctx, &mut model);
+    if rough::join(&ctx, &mut model) {
+        model.edges.clear();
+        edges_and_corners(&ctx, &mut model);
+    }
     boundary_loops(&ctx, &mut model);
     model
 }
