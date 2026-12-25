@@ -446,6 +446,16 @@ fn lengthwise(frame: &Frame, lp: &Loop, i: usize, lean: f64, (foot, top): (f64, 
     Some(Prism { frame: g, outer, islands: Vec::new(), sketch, to: Some(end), towards: 1.0, adds: true, face_point: None, taper: 0.0, draft: None })
 }
 
+/// The full rounds that wall `w` ends in on its side `s` along `e`: where each leaves the wall, and
+/// its crest.
+fn crests(part: &Part, w: u32, e: V3, s: f64) -> Vec<(f64, f64)> {
+    if !matches!(part.surface(w), Some(crate::surface::Surface::Plane { .. })) {
+        return Vec::new();
+    }
+    let rounds = part.sharp.neighbours(w).into_iter().filter(|x| x.1 == EdgeKind::Tangent).filter_map(|(g, _)| full_round(part, g, part.outward[w as usize]));
+    rounds.filter(|r| s * geom::dot(r.out, e) > super::CAP_COS).map(|r| (geom::dot(r.origin, e), geom::dot(r.origin, e) + s * r.radius)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
@@ -488,7 +498,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     }
     let same = part.same_level();
     let ended: Vec<(Vec<u32>, f64)> = walls.iter().map(|&w| carried_on(part, w, e, s, capped_end(part, w, e, s > 0.0).unwrap_or_else(|| far_end(part, w, e, s, true)))).collect();
-    let fars: Vec<f64> = ended.iter().map(|x| x.1).collect();
+    // A wall that ends in a full round is as high as the round's crest (decision 9-p22.2).
+    let crests: Vec<(f64, f64)> = walls.iter().flat_map(|&w| crests(part, w, e, -s)).collect();
+    let crest = |f: f64| crests.iter().find(|(from, to)| (f - from) * (f - to) <= 0.0 || (f - from).abs() <= tol).map_or(f, |c| c.1);
+    let fars: Vec<f64> = ended.iter().map(|x| crest(x.1)).collect();
     // Nearest and farthest ends, into the material (−s).
     let deeper = |a: f64, b: f64| if s > 0.0 { a < b } else { a > b };
     let nearest = fars.iter().copied().fold(f64::NAN, |m, x| if m.is_nan() || deeper(m, x) { x } else { m });
