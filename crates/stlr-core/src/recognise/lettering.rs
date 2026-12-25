@@ -2,7 +2,8 @@
 //!
 //! A letter's sides stand square to its floor, but they follow a font's curves: no plane and no
 //! cylinder runs along them, so no outline can be traced from its walls' surfaces. Here the outline
-//! is drawn along the floor's own edge, in the fewest lines and arcs that stay on it.
+//! is drawn along the floor's own edge, in the fewest lines and arcs that stay on it. The letters
+//! on one flat are one cut, made last (decision 9-p16c.2).
 
 use crate::faces::EdgeKind;
 use crate::geom;
@@ -10,7 +11,7 @@ use crate::profile::{Loop, P2, Seg};
 
 use super::extrude::inside_point;
 use super::trace::valid;
-use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
+use super::{Candidate, Frame, Part, Prism};
 
 /// How near the drawn outline keeps to the mesh's points, as a share of the tolerance.
 const NEAR: f64 = 0.25;
@@ -103,13 +104,61 @@ fn square(part: &Part, f: u32, e: geom::V3) -> bool {
     part.model.faces[f as usize].triangles.iter().filter_map(|&t| part.mesh.normal_area(t as usize)).all(|(n, _)| geom::dot(n, e).abs() <= LEAN)
 }
 
-/// The pockets no other cut in `found` explains the floor of, whose sides follow curves.
-pub fn letters(part: &Part, found: &[Candidate]) -> Vec<Candidate> {
-    let faces = 0..part.model.faces.len() as u32;
-    faces.filter(|&f| part.sharp.kept(f) && !found.iter().any(|c| !c.adds() && c.faces.contains(&f))).filter_map(|f| letter(part, f)).collect()
+/// One flat's lettering: a cut for each letter, all from the flat down to one depth.
+#[derive(Debug, Clone)]
+pub struct Lettering {
+    pub letters: Vec<Prism>,
+    /// The letters' floors and sides.
+    pub faces: Vec<u32>,
 }
 
-fn letter(part: &Part, f: u32) -> Option<Candidate> {
+impl Lettering {
+    /// Whether all that `c` explains is this lettering's.
+    fn holds(&self, c: &Candidate) -> bool {
+        let mut own = c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).peekable();
+        !c.adds() && own.peek().is_some() && own.all(|f| self.faces.contains(&f))
+    }
+}
+
+/// The part's lettering, with the straight letters beside the curved ones; the cuts in `found` that
+/// draw letters are taken out. A flat has lettering where one letter on it follows curves and no
+/// cut found explains its floor.
+pub fn lettering(part: &Part, found: &mut Vec<Candidate>) -> Vec<Lettering> {
+    let same = part.same_level();
+    let mut on: Vec<(Vec<Letter>, bool)> = Vec::new();
+    for l in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)).filter_map(|f| letter(part, f)) {
+        let alone = l.curved && !found.iter().any(|c| !c.adds() && c.faces.contains(&l.floor));
+        let level = |q: &Prism| [Some(q.sketch), q.to];
+        let near = |a: &Prism, b: &Prism| level(a).iter().zip(level(b)).all(|(x, y)| x.zip(y).is_some_and(|(x, y)| (x - y).abs() <= same));
+        match on.iter_mut().find(|g| g.0[0].flat == l.flat && near(&g.0[0].cut, &l.cut)) {
+            Some(g) => {
+                g.1 |= alone;
+                g.0.push(l);
+            }
+            None => on.push((vec![l], alone)),
+        }
+    }
+    let out: Vec<Lettering> = on.into_iter().filter(|g| g.1).map(|(g, _)| {
+        let mut faces: Vec<u32> = g.iter().flat_map(|l| l.sides.iter().copied().chain([l.floor])).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        Lettering { letters: g.into_iter().map(|l| l.cut).collect(), faces }
+    }).collect();
+    found.retain(|c| !out.iter().any(|l| l.holds(c)));
+    out
+}
+
+struct Letter {
+    floor: u32,
+    sides: Vec<u32>,
+    /// The flat it is cut into.
+    flat: u32,
+    /// Whether a side of it is no plane and no cylinder.
+    curved: bool,
+    cut: Prism,
+}
+
+fn letter(part: &Part, f: u32) -> Option<Letter> {
     let crate::surface::Surface::Plane { normal, .. } = part.surface(f)? else { return None };
     let frame = Frame::along(*normal);
     let e = frame.normal;
@@ -121,14 +170,14 @@ fn letter(part: &Part, f: u32) -> Option<Candidate> {
     let loops = part.model.loops.get(f as usize)?;
     // The mouth is one level over the floor, and every side of the floor stands up to it.
     let mut mouth: Option<f64> = None;
-    let mut spans: Vec<WallSpan> = Vec::new();
+    let mut sides: Vec<u32> = Vec::new();
     let mut curved = false;
     for edge in loops.iter().flat_map(|l| &l.edges) {
         let w = edge.other;
         if edge.kind != EdgeKind::Concave || w == u32::MAX || !square(part, w, e) {
             return None;
         }
-        if spans.iter().any(|x| x.face == w) {
+        if sides.contains(&w) {
             continue;
         }
         let (lo, hi) = part.span(w, e);
@@ -138,32 +187,24 @@ fn letter(part: &Part, f: u32) -> Option<Candidate> {
             return None;
         }
         curved |= !part.is_wall(w, e);
-        spans.push(WallSpan { face: w, dir: e, lo, hi });
+        sides.push(w);
     }
-    let hm = mouth.filter(|_| curved)?;
-    let walls: Vec<u32> = spans.iter().map(|w| w.face).collect();
-    // The flat it is cut into.
+    let hm = mouth?;
     let flat = (0..part.model.faces.len() as u32)
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
-        .find(|&g| part.model.loops[g as usize].iter().flat_map(|l| &l.edges).any(|x| walls.contains(&x.other)))?;
+        .find(|&g| part.model.loops[g as usize].iter().flat_map(|l| &l.edges).any(|x| sides.contains(&x.other)))?;
     let outline = |l: &crate::faces::BoundaryLoop| drawn(&l.edges.iter().flat_map(|x| x.points.iter().map(|p| frame.to2(*p))).collect::<Vec<_>>(), part.tol.max(1e-3));
     let outer = outline(loops.iter().find(|l| l.outer)?)?;
     let islands = loops.iter().filter(|l| !l.outer).map(outline).collect::<Option<Vec<Loop>>>()?;
-    Some(Candidate {
-        kind: Kind::Pocket,
-        shape: Shape::Prism(Prism { frame, outer, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: inside_point(part, flat), taper: 0.0, draft: None }),
-        faces: vec![f],
-        walls: spans,
-        needs: Vec::new(),
-        short: Vec::new(),
-        confidence: 0.9,
-    })
+    let cut = Prism { frame, outer, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: inside_point(part, flat), taper: 0.0, draft: None };
+    Some(Letter { floor: f, sides, flat, curved, cut })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mesh::Mesh;
+    use crate::program;
     use crate::stl::Soup;
 
     const POINTS: usize = 64;
@@ -197,31 +238,34 @@ mod tests {
         Mesh::weld(&soup, 1e-9)
     }
 
-    fn found(mesh: &Mesh) -> (Vec<Candidate>, crate::assemble::Tree) {
+    /// The sketches of the lettering in `mesh`'s tree, and the tree.
+    fn found(mesh: &Mesh) -> (Vec<program::Sketch>, crate::assemble::Tree) {
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
-        let (tree, _, all) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
-        (all, tree)
-    }
-
-    fn ringed(all: &[Candidate]) -> Vec<&Prism> {
-        all.iter().filter(|c| c.kind == Kind::Pocket).filter_map(|c| if let Shape::Prism(p) = &c.shape { (p.islands.len() == 1).then_some(p) } else { None }).collect()
+        let (tree, _, _) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        let text = |f: &program::Feature| match &f.op {
+            program::Op::Extrude { sketch, .. } if f.id.starts_with("Lettering") => Some(sketch.clone()),
+            _ => None,
+        };
+        (tree.program.features.iter().filter_map(text).collect(), tree)
     }
 
     #[test]
-    fn an_oval_groove_round_an_island_is_one_pocket() {
-        let mesh = zero(0.0);
-        let (all, tree) = found(&mesh);
-        let pockets = ringed(&all);
-        let [p] = pockets[..] else { panic!("{} pockets", pockets.len()) };
-        assert!((p.sketch - 6.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 4.0).abs() < 1e-6), "{} to {:?}", p.sketch, p.to);
-        assert!(p.outer.segs.len() <= 16 && p.islands[0].segs.len() <= 16, "{} and {}", p.outer.segs.len(), p.islands[0].segs.len());
-        assert!((p.outer.area() - std::f64::consts::PI * 70.0).abs() < 0.5, "{}", p.outer.area());
-        assert!(tree.kinds.iter().any(|k| k.0.starts_with("Pocket")), "{:?}", tree.kinds);
+    fn an_oval_groove_round_an_island_is_lettering() {
+        let (sketches, tree) = found(&zero(0.0));
+        let [sk] = &sketches[..] else { panic!("{} sketches", sketches.len()) };
+        assert_eq!(sk.regions.len(), 1);
+        let [outer, island] = &sk.loops[..] else { panic!("{} loops", sk.loops.len()) };
+        assert!(outer.len() <= 16 && island.len() <= 16, "{} and {}", outer.len(), island.len());
+        // One cut, the last, 2 deep; nothing left over.
+        assert_eq!(tree.program.features.last().map(|f| f.id.as_str()), Some("Lettering"));
+        assert!(tree.program.parameters.iter().any(|p| p.name == "lettering_depth" && (p.value - 2.0).abs() < 1e-6), "{:?}", tree.program.parameters);
+        assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{:?} {}", tree.gaps, tree.explained);
+        assert!(tree.program.leftovers.is_empty());
     }
 
     #[test]
     fn a_groove_with_leaning_sides_is_no_lettering() {
-        assert!(ringed(&found(&zero(0.5)).0).is_empty());
+        assert!(found(&zero(0.5)).0.is_empty());
     }
 
     #[test]

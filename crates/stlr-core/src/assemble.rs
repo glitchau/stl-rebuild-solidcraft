@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 mod follow;
+mod letters;
 pub mod search;
 pub(crate) mod setback;
 mod ties;
@@ -1664,6 +1665,11 @@ fn leave_out(program: &Program, ids: &[String]) -> (Program, Vec<String>) {
     (without, drop)
 }
 
+/// `gaps` as a Program lists them.
+fn leftovers(gaps: &[Gap]) -> Vec<Leftover> {
+    gaps.iter().enumerate().map(|(k, g)| Leftover { region: k as u32, kind: g.kinds.join(", "), area_mm2: (g.area * 100.0).round() / 100.0, faces: g.faces.clone(), centre: Some(g.centre.map(round6)) }).collect()
+}
+
 /// The clean-up (DESIGN.md §4.8, decision 225): a feature whose removal brings the tree nearer
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
@@ -2506,7 +2512,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         unexplained = (0..n as u32).collect();
     }
     let gaps = regions(part, &unexplained);
-    prog.leftovers = gaps.iter().enumerate().map(|(k, g)| Leftover { region: k as u32, kind: g.kinds.join(", "), area_mm2: (g.area * 100.0).round() / 100.0, faces: g.faces.clone(), centre: Some(g.centre.map(round6)) }).collect();
+    prog.leftovers = leftovers(&gaps);
     let all_area: f64 = part.model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let gap_area: f64 = gaps.iter().map(|g| g.area).sum();
     // Faces explained but only in part are part of a gap too: counted by share.
@@ -3250,6 +3256,7 @@ pub struct Reading {
     tol: f64,
     blends: crate::blends::Blends,
     sharp: crate::sharp::SharpModel,
+    lettering: Vec<crate::recognise::lettering::Lettering>,
     pub model: crate::faces::FaceModel,
     pub candidates: Vec<Candidate>,
 }
@@ -3267,8 +3274,11 @@ impl Reading {
         let model = crate::faces::faces_within(&mesh, budget);
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
-        let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates }
+        let part = Part::new(&mesh, &model, &sharp, &blends, tol);
+        let mut candidates = crate::recognise::candidates(&part, 6);
+        // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
+        let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
+        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates }
     }
 
     /// The tree chosen from the candidates but those of `without` (their places in
@@ -3299,7 +3309,7 @@ impl Reading {
     }
 
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
-    /// that follow other features' sizes, and the threads.
+    /// that follow other features' sizes, the lettering and the threads.
     fn finish(&self, t: &mut Tree) {
         // Each branch from the base's axis, each groove past its lug's end, and each join on into the
         // part, where the tree is no further off the STL for it.
@@ -3315,6 +3325,7 @@ impl Reading {
                 }
             }
         }
+        letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
