@@ -145,6 +145,13 @@ impl Cover {
     }
 }
 
+/// The faces a tree is to explain: those of the sharp model, and a round that was put aside for want
+/// of a size where a rising top's candidate makes it (decision 9-p16b.1).
+fn wanted(part: &Part, all: &[Candidate]) -> Vec<bool> {
+    let risen: Vec<u32> = all.iter().filter(|c| crate::recognise::crest::is_crest(c)).flat_map(|c| c.faces.iter().copied()).collect();
+    (0..part.model.faces.len() as u32).map(|f| part.sharp.kept(f) || risen.contains(&f)).collect()
+}
+
 /// The area `c` would newly explain over `cover`.
 fn gain(ctx: &mut Ctx, cover: &Cover, c: &Candidate) -> f64 {
     let mut touched: Vec<u32> = c.faces.clone();
@@ -1565,7 +1572,7 @@ fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
 /// between ribs (golden ribbed-tray's base drawn from an end rib's outline): the test sees it.
 pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
-    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let wanted = wanted(part, all);
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
@@ -1724,7 +1731,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
 /// same candidates.
 fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>, typed: &mut Typed) -> Tree {
     let n = part.model.faces.len();
-    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let wanted = wanted(part, all);
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
