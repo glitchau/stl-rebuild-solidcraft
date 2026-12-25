@@ -24,7 +24,7 @@ Entries:\n\
 The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
 For a file over 1 MB, also pick that folder in the STL folder field. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
-The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude, hole, fillet, chamfer, pattern, mirror, shell or draft, \
+The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude, revolve, sweep, loft, hole, fillet, chamfer, pattern, mirror, shell or draft, \
 its sketch, extent (a distance, through all, up to a face, two sides, a taper) and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
 Sizes are numbers or expressions over the parameters. Edges and faces are named by points on them, never by SolidCraft's ids.\n\
 \n\
@@ -37,7 +37,7 @@ turn equal features into a pattern; drop a low-confidence feature (its faces bec
 Never add geometry just to close a gap, and never raise the tolerance.\n\
 4. Each run is one undo step: undo the last one before building again, or the design gets a second body.\n\
 5. Report the verdict, the gaps, the volume difference, the largest deviation, the flex test and the notes as they are.\n\
-rebuild and rebuild-mesh build the designer tree. The reply's `design` says what came of it: `complete` (within tolerance), `unfinished` (most of the part is there: finish it from its `gaps`, one at a time: one with `off` was found by the check, `missing` or `extra` material at `at`, and `why` names the feature that may be wrong), `routes` (no usable tree was found, so an older pipeline of turned profiles, extrusions, sides and sections built the solid: its `gaps` say where that is off, but its features are not a design to finish) or `not usable`. legacy_routes: true runs the routes alone.\n\
+rebuild and rebuild-mesh build the designer tree. The reply's `design` says what came of it: `complete` (within tolerance), `unfinished` (most of the part is there: finish it from its `gaps`, one at a time: one with `off` was found by the check, `missing` or `extra` material at `at`, and `why` names the feature that may be wrong. Look first whether the Program already has that shape: a later cut may take it away, or a later boss may fill a bore), `routes` (no usable tree was found, so an older pipeline of turned profiles, extrusions, sides and sections built the solid: its `gaps` say where that is off, but its features are not a design to finish) or `not usable`. legacy_routes: true runs the routes alone.\n\
 In the SolidCraft Assistant, each plugin run asks the user first.";
 
 pub fn help() -> Value {
