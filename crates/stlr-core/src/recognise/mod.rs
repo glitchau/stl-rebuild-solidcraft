@@ -18,6 +18,7 @@ pub mod revolve;
 pub mod hollow;
 pub mod shell;
 pub mod slope;
+pub mod slope_round;
 pub mod sweep;
 pub mod trace;
 

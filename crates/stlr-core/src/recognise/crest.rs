@@ -151,6 +151,10 @@ pub fn crests(part: &Part, all: &mut [Candidate]) -> Vec<Candidate> {
     let holes: Vec<HoleShape> = all.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some(h.clone()) } else { None }).collect();
     let mut out = Vec::new();
     for (f, level_top, rise) in rises(part) {
+        // A post drawn with its slope has the rise already, and cuts that round it (decision 9-p22.13).
+        if all.iter().any(|c| super::slope_round::rounded(c).any(|g| g == f)) {
+            continue;
+        }
         // Under the arc, down to the level the wall's sides end at and in to the post: that corner is
         // the farthest from the axis. A little further where the part has room, so that it overlaps.
         let corner = rise.major.hypot((rise.major - rise.minor) * rise.turn.sin());
