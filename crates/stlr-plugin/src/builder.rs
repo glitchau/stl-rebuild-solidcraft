@@ -21,6 +21,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::profile::{self, Loop, Seg};
 use stlr_core::program::{self, Axis, Curve, EdgeRef, ExtentDirection, Feature, Hole, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit};
 
+use crate::dimensions::Points;
 use crate::features::{Sketch, add_feature_checked, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
 use crate::rebuild::{round_len, round3};
 
@@ -61,6 +62,15 @@ pub struct Log {
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
         Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, still: true, names: Vec::new() }
+    }
+
+    /// How far the next sketch's points may move.
+    fn points(&self) -> Points {
+        match (self.still, self.one_program) {
+            (false, _) => Points::Free,
+            (true, true) => Points::Placed,
+            (true, false) => Points::Still,
+        }
     }
 }
 
@@ -386,7 +396,7 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
     // It meets faces that are there already: 0.01 mm off them, SolidCraft refuses the feature.
-    sketch.finish_counted(params.1.tolerance, true)
+    sketch.finish_counted(params.1.tolerance, Points::Still)
 }
 
 /// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
@@ -564,7 +574,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if let Some(axis) = axis {
         hold_on_axis(&sketch, axis)?;
     }
-    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.still)?;
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.points())?;
     Ok((id, dof, profiles, same_way))
 }
 
@@ -972,7 +982,7 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     path.draw_mapped(&to_loop(&sw.path.curves), &place)?;
     // Each Program curve's ends in the sketch, to find its id among the drawn curves.
     let ends: Vec<([f64; 2], [f64; 2])> = sw.path.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
-    let (path_id, _, _) = path.finish_counted(params.1.tolerance, true)?;
+    let (path_id, _, _) = path.finish_counted(params.1.tolerance, Points::Still)?;
     let inspected = step("sketch.inspect", json!({"sketch": path_id}))?;
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
@@ -1286,7 +1296,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
-        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
+        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, if params.1.one_program { Points::Free } else { Points::Still })?;
         cmd["sketch"] = sketch_id;
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?
