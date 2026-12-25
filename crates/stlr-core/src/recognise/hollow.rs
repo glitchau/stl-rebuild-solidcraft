@@ -90,6 +90,10 @@ fn floored(c: &mut Vec<Seg>, solid: &dyn Fn([f64; 2]) -> bool) {
     let Some((i, [r, h])) = c.iter().enumerate().rev().find_map(|(i, s)| Some((i, step(s)?))) else { return };
     if (1..24).any(|k| solid([r * f64::from(k) / 24.0, h + 0.1 * (end - h)])) {
         c.truncate(i + 1);
+        // To the axis in one line.
+        if let Seg::Line { b, .. } = &mut c[i] {
+            b[0] = 0.0;
+        }
     }
 }
 
