@@ -249,7 +249,10 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                             // (decision 235-p13.1).
                             let (lo, hi) = part.span(cb, a);
                             let level = if outward > 0.0 { hi.max(t.level) } else { lo.min(t.level) };
-                            return Kind2::Mouth { face: t.others.first().map(|x| x.0), level, sink: None, bore: Some((2.0 * rb, (level - end.level).abs(), cb, g, end.level)) };
+                            // Of the faces round it, the one the drill starts on: a slit's floor is lower.
+                            let on = |g: u32| part.surface(g).is_some_and(|s| matches!(s, Surface::Plane { .. }) && coaxial(s, o, a, eps)) && (part.level(g, a) - level).abs() <= part.same_level();
+                            let face = t.others.iter().map(|x| x.0).find(|&g| on(g)).or(t.others.first().map(|x| x.0));
+                            return Kind2::Mouth { face, level, sink: None, bore: Some((2.0 * rb, (level - end.level).abs(), cb, g, end.level)) };
                         }
                         return Kind2::Unknown;
                     }
