@@ -108,9 +108,9 @@ fn on_both(a: &Surface, b: &Surface, p: V3) -> Option<V3> {
 
 /// Whether most of an edge (80% of its length: where the faces' boundary bends near a corner a
 /// little strays) falls on one point of a flat view along a line or circle, measured from its
-/// median. By length, not by points: a straight edge can have its two ends alone, with a few
+/// median, within `near`. By length, not by points: a straight edge can have its two ends alone, with a few
 /// stray points at the corners beside them (decision 129-p8.1).
-fn mostly_one_point(flat: &[[f64; 2]], weights: &[f64]) -> bool {
+fn mostly_one_point(flat: &[[f64; 2]], weights: &[f64], near: f64) -> bool {
     let total: f64 = weights.iter().sum();
     let median = |k: usize| -> f64 {
         let mut v: Vec<(f64, f64)> = flat.iter().map(|q| q[k]).zip(weights.iter().copied()).collect();
@@ -124,7 +124,7 @@ fn mostly_one_point(flat: &[[f64; 2]], weights: &[f64]) -> bool {
             .map_or(0.0, |x| x.0)
     };
     let mid = [median(0), median(1)];
-    let on: f64 = flat.iter().zip(weights).filter(|(q, _)| (q[0] - mid[0]).hypot(q[1] - mid[1]) <= 1e-3).map(|(_, w)| w).sum();
+    let on: f64 = flat.iter().zip(weights).filter(|(q, _)| (q[0] - mid[0]).hypot(q[1] - mid[1]) <= near).map(|(_, w)| w).sum();
     total > 0.0 && on >= 0.8 * total
 }
 
@@ -171,7 +171,8 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
             .collect()
     };
     // The smallest chamfer believed: 0.05 mm, or twenty times the face model's ε on a big part.
-    let smallest = (20.0 * crate::faces::eps(mesh)).max(0.05);
+    let eps = crate::faces::eps(mesh);
+    let smallest = (20.0 * eps).max(0.05);
     let mut out = Blends::default();
     let mut blend_of: HashMap<u32, usize> = HashMap::new();
     // Cones last: whether one is a variable fillet depends on its neighbours being blends or not.
@@ -258,7 +259,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                             .collect(),
                         _ => return !t.points.is_empty(),
                     };
-                    mostly_one_point(&flat, &t.weights)
+                    mostly_one_point(&flat, &t.weights, 1e-3f64.max(eps))
                 };
                 let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(_, t)| t.tangent && along(t)).collect();
                 if tangent.len() < 2 {
@@ -628,10 +629,27 @@ mod tests {
     #[test]
     fn an_edge_is_judged_by_its_length_not_its_points() {
         let edge = [[0.0, 0.0], [0.0, 0.0], [0.01, 0.0], [0.04, 0.01], [0.09, 0.02]];
-        assert!(mostly_one_point(&edge, &[10.0, 10.0, 0.1, 0.1, 0.1]));
-        assert!(!mostly_one_point(&edge, &[1.0; 5]));
-        assert!(!mostly_one_point(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]], &[1.0; 4]));
-        assert!(!mostly_one_point(&[], &[]));
+        assert!(mostly_one_point(&edge, &[10.0, 10.0, 0.1, 0.1, 0.1], 1e-3));
+        assert!(!mostly_one_point(&edge, &[1.0; 5], 1e-3));
+        assert!(!mostly_one_point(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]], &[1.0; 4], 1e-3));
+        assert!(!mostly_one_point(&[], &[], 1e-3));
+    }
+
+    #[test]
+    fn a_long_edge_a_hair_askew_still_runs_along_its_round() {
+        // The round's lower edge, 200 mm long, ends 2 um higher than it starts, as in an export
+        // whose last row of facets ends at the vertex beside the corner. That is within the face
+        // model's own 4 um for a block this long, and it is still a fillet.
+        let mut soup = block("round");
+        for p in soup.triangles.iter_mut().flatten() {
+            p[0] *= 10.0;
+            if p[0] > 100.0 && p[1] == 0.0 && p[2] == 8.0 {
+                p[2] += 2e-3;
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let found = blends(&mesh, &faces::faces(&mesh));
+        assert!(found.blends.iter().any(|b| matches!(b.kind, BlendKind::Fillet { r } if (r - 2.0).abs() < 0.01)), "{:?}", found.blends);
     }
 
     /// A flat chamfer's edge stays at one distance from the sharp edge; a turned cut's does not.
