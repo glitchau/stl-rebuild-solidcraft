@@ -389,6 +389,19 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     model
 }
 
+/// The model of a mesh whose faces are known: for tests of what is read from the faces.
+#[cfg(test)]
+pub(crate) fn known_faces(mesh: &Mesh, faces: Vec<(Surface, Vec<u32>)>) -> FaceModel {
+    let ctx = Ctx::new(mesh);
+    let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
+    for (surface, triangles) in faces {
+        push(&mut model, &ctx, Some(surface), triangles);
+    }
+    edges_and_corners(&ctx, &mut model);
+    boundary_loops(&ctx, &mut model);
+    model
+}
+
 /// The angle between two faces' own surfaces along the mesh edge from `p` to `q`: at its middle, or
 /// the mean of its two ends', whichever is less. A point off a face's surface reads as a bend where
 /// there is none: the middle lies inside a curve the edge is a chord of, by more the coarser the
