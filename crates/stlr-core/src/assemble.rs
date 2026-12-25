@@ -2239,6 +2239,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     };
     // One feature per kind and size at each level, convex and concave together, as a designer
     // picks every edge of one radius at once.
+    // Two sizes a hair apart can round to two values (decision 9-p19.13).
+    let same = |a: i64, b: i64| (a - b).abs() as f64 <= 1e4 * snap_tol + 1.0;
     let mut groups: Vec<(BlendKey, Vec<usize>)> = Vec::new();
     for &b in &usable {
         let (k, x, y) = size_key(&blends[b].kind);
@@ -2247,7 +2249,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         // over a vertical round) is the same pick (the group goes at its members' last level).
         // One that runs into a round the other way (an S) goes one fillet later.
         let key = (level_of(b) + usize::from(s_curve(part.blends, b)), k, x, if k == 1 { b as i64 } else { y });
-        match groups.iter_mut().find(|(g, v)| (g.1, g.2, g.3) == (key.1, key.2, key.3) && s_curve(part.blends, v[0]) == s_curve(part.blends, b)) {
+        match groups.iter_mut().find(|(g, v)| g.1 == k && same(g.2, key.2) && (if k == 1 { g.3 == key.3 } else { same(g.3, key.3) }) && s_curve(part.blends, v[0]) == s_curve(part.blends, b)) {
             Some((g, v)) => {
                 g.0 = g.0.max(key.0);
                 v.push(b);
