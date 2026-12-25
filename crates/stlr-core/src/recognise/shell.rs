@@ -17,6 +17,7 @@ use crate::geom::{self, V3};
 use crate::surface::Surface;
 
 use super::extrude::inside_point;
+use super::hole::concave;
 use super::{Candidate, Kind, Part, Shape};
 
 /// A shell found: its thickness, the openings, and the faces on each side of the wall.
@@ -65,14 +66,9 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
             if off > tol {
                 return None;
             }
-            // The outer convex (facing away from the axis), the inner concave (facing it).
-            let away = |f: u32, o: V3, d: V3| {
-                let q = inside_point(part, f).unwrap_or(o);
-                let w = geom::sub(q, o);
-                let radial = geom::sub(w, geom::scale(d, geom::dot(w, d)));
-                geom::dot(radial, part.outward[f as usize]) > 0.0
-            };
-            (away(a, *oa, *da) && !away(b, *ob, *db)).then_some(ra - rb)
+            // The outer convex (facing away from the axis), the inner concave (facing it): by the
+            // facets, each where it is. Round a whole turn a face's mean normal is only noise.
+            (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb)
         }
         _ => None,
     }
@@ -210,4 +206,49 @@ pub fn shell(part: &Part) -> Option<Candidate> {
         short: Vec::new(),
         confidence: 0.9,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{blends, faces, mesh::Mesh, sharp, stl::Soup};
+
+    /// A cup of radius 10 and 8, 40 high with a floor of 2, its walls one row of long strips.
+    fn cup() -> Mesh {
+        let at = |k: usize, r: f64, z: f64| {
+            let t = std::f64::consts::TAU * (k % 48) as f64 / 48.0;
+            [r * t.cos(), r * t.sin(), z]
+        };
+        let profile = [(0.0, 0.0), (10.0, 0.0), (10.0, 40.0), (8.0, 40.0), (8.0, 2.0), (0.0, 2.0)];
+        let mut soup = Soup::default();
+        for k in 0..48 {
+            for w in profile.windows(2) {
+                let [(r, z), (s, y)] = [w[0], w[1]];
+                let (a, b, c, d) = (at(k, r, z), at(k + 1, r, z), at(k + 1, s, y), at(k, s, y));
+                soup.triangles.extend([[a, b, c], [a, c, d]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_whole_turns_mean_normal_does_not_say_which_side_is_out() {
+        let mesh = cup();
+        let model = faces::faces(&mesh);
+        let blends = blends::blends(&mesh, &model);
+        let sharp = sharp::sharp(&model, &blends, 0.05);
+        let mut part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // Rounding alone leaves it one way or the other: goldens tower-segment-ports and
+        // three-way-hub lost their shell to it on strip meshes.
+        for x in [1.0, -1.0] {
+            for f in 0..model.faces.len() {
+                if matches!(model.faces[f].surface, Some(Surface::Cylinder { .. })) {
+                    part.outward[f] = [x, 0.0, 0.0];
+                }
+            }
+            let found = shell(&part).expect("a shell");
+            let Shape::Shell(s) = found.shape else { panic!() };
+            assert!((s.thickness - 2.0).abs() < 1e-6 && s.rims.len() == 1, "{s:?}");
+        }
+    }
 }
