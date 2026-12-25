@@ -11,11 +11,11 @@ use crate::surface::Surface;
 use super::{Candidate, HoleShape, Kind, Part, Shape};
 
 /// How much of a full turn a hole's cylinder must cover (a slot's round end covers half).
-const MIN_TURN_DEG: f64 = 330.0;
+pub(super) const MIN_TURN_DEG: f64 = 330.0;
 
 /// How much of a turn face `f` covers round the axis through `o` along `a`: the largest gap
 /// between its vertices' angles, taken from a full turn.
-fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
+pub(super) fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
     let (u, v) = geom::frame(a);
     let mut angles: Vec<f64> = part.verts.get(f as usize).map(|vs| vs.iter().map(|p| {
         let w = geom::sub(*p, o);
@@ -141,7 +141,7 @@ pub(crate) fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> 
 
 /// A blind hole's depth, from `from` to somewhere in the empty run `gap` long beyond it: the
 /// roundest number in the run's middle half, nearest its middle (decision 9-p3a.1).
-fn round_depth(from: f64, gap: f64) -> f64 {
+pub(super) fn round_depth(from: f64, gap: f64) -> f64 {
     let (lo, hi, mid) = (from + 0.25 * gap, from + 0.75 * gap, from + 0.5 * gap);
     for step in [1.0, 0.5, 0.1, 0.01] {
         let d = (mid / step).round() * step;
@@ -152,7 +152,7 @@ fn round_depth(from: f64, gap: f64) -> f64 {
     mid
 }
 
-fn coaxial(s: &Surface, o: V3, a: V3, eps: f64) -> bool {
+pub(super) fn coaxial(s: &Surface, o: V3, a: V3, eps: f64) -> bool {
     let on_axis = |p: V3| {
         let w = geom::sub(p, o);
         geom::norm(geom::sub(w, geom::scale(a, geom::dot(w, a)))) <= eps
@@ -227,6 +227,11 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                             let dia = 2.0 * (r + (level - end.level).abs() * half_angle.tan());
                             Kind2::Mouth { face: t.others.first().map(|x| x.0), level, sink: Some((dia, 2.0 * half_angle.to_degrees(), g)), bore: None }
                         }
+                        // The bottom of a wider hole, its drill point: this one goes on from there
+                        // (decision 9-p22.5).
+                        Some(t) if t.others.iter().any(|(h, k)| *k == EdgeKind::Concave && matches!(part.surface(*h), Some(c @ Surface::Cylinder { radius, .. }) if *radius > r + eps && coaxial(c, o, a, eps)) && concave(part, *h, o, a)) => {
+                            Kind2::Mouth { face: None, level: end.level, sink: None, bore: None }
+                        }
                         _ => Kind2::Unknown,
                     }
                 }
@@ -245,7 +250,14 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                         if let Some(t) = ce.iter().max_by(|x, y| (outward * x.level).total_cmp(&(outward * y.level)))
                             && t.others.iter().all(|(_, k)| *k == EdgeKind::Convex)
                         {
-                            return Kind2::Mouth { face: t.others.first().map(|x| x.0), level: t.level, sink: None, bore: Some((2.0 * rb, (t.level - end.level).abs(), cb, g, end.level)) };
+                            // Slits down from the rim lower the rim's mean level: the wall's own top counts
+                            // (decision 235-p13.1).
+                            let (lo, hi) = part.span(cb, a);
+                            let level = if outward > 0.0 { hi.max(t.level) } else { lo.min(t.level) };
+                            // Of the faces round it, the one the drill starts on: a slit's floor is lower.
+                            let on = |g: u32| part.surface(g).is_some_and(|s| matches!(s, Surface::Plane { .. }) && coaxial(s, o, a, eps)) && (part.level(g, a) - level).abs() <= part.same_level();
+                            let face = t.others.iter().map(|x| x.0).find(|&g| on(g)).or(t.others.first().map(|x| x.0));
+                            return Kind2::Mouth { face, level, sink: None, bore: Some((2.0 * rb, (level - end.level).abs(), cb, g, end.level)) };
                         }
                         return Kind2::Unknown;
                     }
@@ -362,10 +374,9 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bore_closed_by_a_dome_is_a_hole_as_deep_as_its_straight_wall() {
-        // A 40 x 40 x 30 block with a bore of 14, 15 deep from below, closed by a cap of a sphere of
-        // radius 8.
+    /// A 40 x 40 x 30 block with a bore up from its bottom, of the profile `bore`: (radius, height)
+    /// from the bottom to the axis.
+    fn bored(bore: &[(f64, f64)]) -> crate::mesh::Mesh {
         const N: usize = 96;
         let turn = |j: usize| std::f64::consts::TAU * (j % N) as f64 / N as f64;
         let at = |j: usize, (r, z): (f64, f64)| [r * turn(j).cos(), r * turn(j).sin(), z];
@@ -374,9 +385,6 @@ mod tests {
             let k = 20.0 / c.abs().max(s.abs());
             [k * c, k * s, z]
         };
-        let edge = (7.0f64 / 8.0).asin();
-        let mut bore = vec![(7.0, 0.0), (7.0, 15.0)];
-        bore.extend((0..8).rev().map(|k| edge * f64::from(k) / 8.0).map(|a| (8.0 * a.sin(), 15.0 + 8.0 * (a.cos() - edge.cos()))));
         let mut soup = crate::stl::Soup::default();
         for j in 0..N {
             for w in bore.windows(2) {
@@ -396,8 +404,33 @@ mod tests {
         }
         let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        mesh
+    }
+
+    #[test]
+    fn a_bore_closed_by_a_dome_is_a_hole_as_deep_as_its_straight_wall() {
+        // A bore of 14, 15 deep from below, closed by a cap of a sphere of radius 8.
+        let edge = (7.0f64 / 8.0).asin();
+        let mut bore = vec![(7.0, 0.0), (7.0, 15.0)];
+        bore.extend((0..8).rev().map(|k| edge * f64::from(k) / 8.0).map(|a| (8.0 * a.sin(), 15.0 + 8.0 * (a.cos() - edge.cos()))));
+        let mesh = bored(&bore);
         let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
         let holes: Vec<Option<f64>> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some(h.depth) } else { None }).collect();
         assert!(holes.len() == 1 && holes[0].is_some_and(|d| (d - 15.0).abs() < 0.05), "{holes:?}");
+    }
+
+    #[test]
+    fn a_hole_that_goes_on_from_a_wider_ones_drill_point_is_a_hole_of_its_own() {
+        // A bore of 7, 4 deep with a drill point of 90 degrees, and a hole of 3 from there to 28.
+        let mesh = bored(&[(3.5, 0.0), (3.5, 4.0), (1.5, 6.0), (1.5, 28.0), (0.0, 28.0)]);
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let mut holes: Vec<(f64, f64, f64)> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some((h.diameter, h.at[2], h.depth.unwrap_or(f64::INFINITY))) } else { None }).collect();
+        holes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let near = |(a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)| (a - x).abs() < 0.02 && (b - y).abs() < 0.02 && (c - z).abs() < 0.02;
+        assert!(holes.len() == 2 && near(holes[0], (3.0, 6.0, 22.0)) && near(holes[1], (7.0, 0.0, 4.0)), "{holes:?}");
+        // The wide one is drilled first, though the narrow one explains more.
+        let t = read.tree(None, "Block", &[]).0;
+        let wide = t.program.parameters.iter().find(|p| p.name == "hole_1_diameter").map(|p| p.value);
+        assert!(wide.is_some_and(|d| (d - 7.0).abs() < 0.02), "{:?}", t.program.parameters);
     }
 }

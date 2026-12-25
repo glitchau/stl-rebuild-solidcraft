@@ -446,6 +446,11 @@
           "default": false,
           "description": "Its curves are SolidCraft's fit of the STL's section on the plane (no loops or curves given)."
         },
+        "group": {
+          "type": "boolean",
+          "default": false,
+          "description": "Its loops keep their shape as one group, placed by two dimensions: for lettering read off an STL (no dimensions or constraints given)."
+        },
         "regions": {
           "type": "array",
           "items": {
