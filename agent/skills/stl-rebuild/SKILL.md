@@ -93,7 +93,8 @@ take the next.
 **1. Read the gap.** `text` says what is missing where the plugin can tell, such as "a round hole,
 22 mm across and 30 mm long, in Base": its `kind`, its size and the feature it sits `on`. The size is
 read from the faces to 0.1 mm, so measure before you draw. Gaps with the same `part_of` are one
-missing feature. Where `text` says "something the plugin can't name", go by the sort of gap:
+missing feature. Those with the same `alike` are equal in kind and size, such as the copies of a
+pattern, and `text` says where the others are: add the feature once and pattern it. Where `text` says "something the plugin can't name", go by the sort of gap:
 
 | The gap has | What it means |
 |---|---|
@@ -146,7 +147,7 @@ refine in SolidCraft, not through the Program.
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.
 
 **6. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
-"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it. A `build` that finds nothing to mark leaves none, and any other makes them anew.
+"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it, and where there are too many, so do those with the same `alike`. A `build` that finds nothing to mark leaves none, and any other makes them anew.
 After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`).
 
 An STL of several bodies has a reply for each in `trees`. `build` checks a Program against the
