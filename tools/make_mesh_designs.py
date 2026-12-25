@@ -1,5 +1,5 @@
-"""Write the designs the rebuild_mesh test cases start from: STLs opened or inserted in SolidCraft,
-saved as .sc files in stl-rebuild/tests/designs.
+"""Write the designs that test cases start from: STLs opened or inserted in SolidCraft, and an earlier
+design of an STL, saved as .sc files in stl-rebuild/tests/designs.
 
     python -I tools/make_mesh_designs.py [path to solidcraft-cli]
 """
@@ -67,6 +67,17 @@ def main():
     make('mesh-and-box.sc', [
         {"command": "file.insert_mesh", "params": {"path": stl('rounded-plate.stl')}},
         {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10, "name": "Block"}},
+    ])
+    # An earlier design of block-pocket.stl in the same place, with the names build.json's Program uses.
+    make('block-pocket-built.sc', [
+        {"command": "parameters.add", "params": {"name": "base_length", "expression": "60 mm"}},
+        {"command": "solid.box", "params": {"length": "base_length", "width": 40, "height": 20, "corner": [0, 0, 0],
+                                            "operation": "new", "body_name": "block-pocket", "name": "Block"}},
+        {"command": "sketch.create", "params": {"plane": {"face": [5, 32, 20]}, "name": "Pocket 1 sketch"}},
+        {"command": "sketch.line", "params": {"points": [[15, 10], [45, 10], [45, 30], [15, 30]], "closed": True}},
+        {"command": "sketch.finish", "params": {}},
+        {"command": "solid.extrude", "params": {"sketch": "Pocket 1 sketch", "distance": 8, "direction": "negative", "operation": "cut",
+                                                "targets": ["block-pocket"], "name": "Pocket 1"}},
     ])
     with tempfile.TemporaryDirectory() as tmp:
         big = os.path.join(tmp, 'fine-sphere.stl')
