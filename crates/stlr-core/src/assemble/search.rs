@@ -164,10 +164,42 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     // (decision 234) are not among the search's moves.
     let greedy = super::assemble(part, all, body_name);
     let greedy_off = crate::evaluate::off(&greedy.program, &pts, volume, part.tol, &mut prefixes.borrow_mut());
-    match found {
-        Some((tree, off)) if off < greedy_off - FITS => (tree, off, used),
-        _ => (greedy, greedy_off, used),
+    let (tree, off) = match found {
+        Some((tree, off)) if off < greedy_off - FITS => (tree, off),
+        _ => (greedy, greedy_off),
+    };
+    let (tree, off) = if off <= FITS { leaner(&mut ctx, all, tree, off, &mut |chosen| {
+        let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
+        let off = crate::evaluate::off(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut());
+        (tree, off)
+    }) } else { (tree, off) };
+    (tree, off, used)
+}
+
+/// `tree`, which fits, without the bodies that lie wholly in the others: it has fewer features
+/// without them, explains as much, and is no further off (decision 235-p8.3). The base goes too
+/// where a later prism holds all of it; that prism is then the base.
+fn leaner(ctx: &mut Ctx, all: &[Candidate], mut tree: Tree, mut off: f64, build: &mut dyn FnMut(Vec<usize>) -> (Tree, f64)) -> (Tree, f64) {
+    for k in (0..tree.chosen.len()).rev() {
+        if !all[tree.chosen[k]].adds() || tree.chosen.iter().filter(|&&i| all[i].adds()).count() < 2 {
+            continue;
+        }
+        let mut less = tree.chosen.clone();
+        less.remove(k);
+        if k == 0 {
+            let Some(at) = less.iter().position(|&i| all[i].kind == Kind::Prism && all[i].adds()) else { continue };
+            let base = less.remove(at);
+            less.insert(0, base);
+        }
+        if !valid(ctx, all, &less) {
+            continue;
+        }
+        let (t, o) = build(less);
+        if o <= off + 1e-9 && t.explained >= tree.explained - 1e-9 && t.gaps.len() <= tree.gaps.len() && t.program.features.len() < tree.program.features.len() {
+            (tree, off) = (t, o);
+        }
     }
+    (tree, off)
 }
 
 /// The trees `chosen` grown by one proposal, `most` of them: those that explain the most of what it leaves first.
@@ -425,5 +457,46 @@ mod tests {
         assert_eq!(without_idle(&mut ctx, &all, (tree.clone(), off), &score, &|| false), (tree.clone(), off), "no work left");
         let (tree, off) = without_idle(&mut ctx, &all, (tree, off), &score, &|| true);
         assert!(tree == [base, trough, notch] && off <= FITS, "{tree:?} {off}");
+    }
+
+    #[test]
+    fn a_body_that_lies_in_another_is_left_out() {
+        // An L along x, and the same L's foot and a slice of the L as bodies of their own.
+        let ring = [[0.0, 0.0], [30.0, 0.0], [30.0, 4.0], [5.0, 4.0], [5.0, 25.0], [0.0, 25.0]];
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..6 {
+            let at = |x: f64, k: usize| [x, ring[k % 6][0], ring[k % 6][1]];
+            soup.triangles.extend([[at(0.0, k), at(0.0, k + 1), at(40.0, k + 1)], [at(0.0, k), at(40.0, k + 1), at(40.0, k)]]);
+            // The ends, as fans round the inner corner.
+            if k != 2 && k != 3 {
+                soup.triangles.extend([[at(0.0, 3), at(0.0, k + 1), at(0.0, k)], [at(40.0, 3), at(40.0, k), at(40.0, k + 1)]]);
+            }
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = crate::recognise::candidates(&part, 6);
+        let wanted = vec![true; model.faces.len()];
+        let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
+        let mut build = |chosen: Vec<usize>| {
+            let tree = build_with(&part, &all, "Block", chosen, &mut super::super::Typed::default());
+            let off = crate::evaluate::score(&tree.program, &mesh, 0.05).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+            (tree, off)
+        };
+        let prism = |along: usize| (0..all.len()).filter(|&i| all[i].kind == Kind::Prism && all[i].adds() && matches!(&all[i].shape, crate::recognise::Shape::Prism(p) if p.frame.normal[along].abs() > 0.9)).collect::<Vec<_>>();
+        let (whole, foot) = (prism(0)[0], prism(2)[0]);
+        let (tree, off) = build(vec![foot, whole]);
+        assert!(off <= FITS && tree.program.features.len() == 2, "{off} {:?}", tree.program.features);
+        let (tree, off) = leaner(&mut ctx, &all, tree, off, &mut build);
+        assert!(off <= FITS && tree.chosen == [whole] && tree.program.features.len() == 1, "{off} {:?}", tree.chosen);
+        // The foot and the wall each hold something of their own: both stay.
+        let wall = prism(1).into_iter().find(|&i| matches!(&all[i].shape, crate::recognise::Shape::Prism(p) if p.outer.area() > 900.0)).expect("the wall");
+        let (tree, off) = build(vec![foot, wall]);
+        assert!(off <= FITS, "{off}");
+        assert_eq!(leaner(&mut ctx, &all, tree, off, &mut build).0.chosen, [foot, wall]);
     }
 }
