@@ -163,7 +163,7 @@ impl Cover {
 /// The faces a tree is to explain: those of the sharp model, and a round that was put aside for want
 /// of a size where a rising top's candidate makes it (decision 9-p16b.1).
 fn wanted(part: &Part, all: &[Candidate]) -> Vec<bool> {
-    let risen: Vec<u32> = all.iter().filter(|c| crate::recognise::crest::is_crest(c)).flat_map(|c| c.faces.iter().copied()).collect();
+    let risen: Vec<u32> = all.iter().filter(|c| crate::recognise::crest::is_crest(c)).flat_map(|c| c.faces.iter().copied()).chain(all.iter().flat_map(crate::recognise::slope_round::rounded)).collect();
     (0..part.model.faces.len() as u32).map(|f| part.sharp.kept(f) || risen.contains(&f)).collect()
 }
 

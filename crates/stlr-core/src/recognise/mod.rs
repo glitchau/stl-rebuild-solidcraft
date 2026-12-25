@@ -33,6 +33,7 @@ pub mod slit;
 pub mod shell;
 pub mod slanted;
 pub mod slope;
+pub mod slope_round;
 pub mod sweep;
 pub mod tower;
 pub mod trace;
