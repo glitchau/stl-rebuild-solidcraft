@@ -177,6 +177,14 @@ impl Outline {
         }
     }
 
+    /// The corners of the box round it.
+    pub fn bounds(&self) -> (P2, P2) {
+        match self {
+            Outline::Circle(c, r) => ([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]),
+            Outline::Polygons { coarse, fine } => coarse.iter().chain(fine).fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])),
+        }
+    }
+
     /// The corners a test at one point goes round: a work count.
     pub fn corners(&self) -> usize {
         match self {

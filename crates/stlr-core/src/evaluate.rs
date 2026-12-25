@@ -81,6 +81,9 @@ struct Region {
     loops: Vec<Loop>,
     /// The loops' polygons, drawn once for every point tested (decision 7-p2b.1).
     outlines: Vec<crate::profile::Outline>,
+    /// The box round each outline: a point further from it than matters is outside, without going
+    /// round the polygons (decision 9-p21.19).
+    boxes: Vec<(P2, P2)>,
     /// Each chosen region by which loops hold it; empty: every region of material.
     picks: Vec<Vec<bool>>,
     /// Loose curves or a section: not known here.
@@ -95,21 +98,33 @@ impl std::fmt::Debug for Region {
 }
 
 impl Region {
-    /// The work of testing one point: the corners of its loops' polygons.
-    fn work(&self) -> u64 {
-        self.outlines.iter().map(|o| o.corners() as u64).sum()
+    fn new(loops: Vec<Loop>, picks: Vec<Vec<bool>>, unknown: bool) -> Region {
+        let outlines: Vec<_> = loops.iter().map(Loop::outline).collect();
+        let boxes = outlines.iter().map(crate::profile::Outline::bounds).collect();
+        Region { loops, outlines, boxes, picks, unknown }
     }
-    fn holds(&self, q: P2) -> bool {
-        let inside: Vec<bool> = self.outlines.iter().map(|l| l.contains(q)).collect();
-        if self.picks.is_empty() {
-            inside.iter().filter(|b| **b).count() % 2 == 1
-        } else {
-            self.picks.contains(&inside)
-        }
-    }
-    /// How far `q` is from the region's edge.
-    fn edge(&self, q: P2) -> f64 {
-        self.outlines.iter().map(|l| l.boundary_distance(q)).fold(f64::INFINITY, f64::min)
+
+    /// Whether the region holds `q`, how far `q` is from its edge (infinite where that is further
+    /// than `limit`), and the work it took: the corners gone round, one for an outline too far off.
+    fn test(&self, q: P2, limit: f64) -> (bool, f64, u64) {
+        let (mut edge, mut work) = (f64::INFINITY, 0);
+        let inside: Vec<bool> = self
+            .outlines
+            .iter()
+            .zip(&self.boxes)
+            .map(|(l, (lo, hi))| {
+                let off = |k: usize| (lo[k] - q[k]).max(q[k] - hi[k]).max(0.0);
+                if off(0).hypot(off(1)) > limit {
+                    work += 1;
+                    return false;
+                }
+                work += l.corners() as u64;
+                edge = edge.min(l.boundary_distance(q));
+                l.contains(q)
+            })
+            .collect();
+        let holds = if self.picks.is_empty() { inside.iter().filter(|b| **b).count() % 2 == 1 } else { self.picks.contains(&inside) };
+        (holds, edge, work)
     }
 }
 
@@ -241,9 +256,10 @@ pub struct Tester {
     steps: Vec<Step>,
     /// The tolerance band: points this near a boundary the tester can't place exactly are Unknown.
     band: f64,
-    /// The work done so far: for each step applied at a point, one, and one more for each
-    /// corner of a sketch's polygons, each hole and each point of a band's edges it tests there
-    /// (each copy's too). A caller's budget, since the plugin has no clock (decision 7-p2b.1).
+    /// The work done so far: for each step applied at a point, one, and one more for each corner of
+    /// a sketch's polygons, each hole and each point of a band's edges it tests there (each copy's
+    /// too). What the state before the step or a box settles counts as one. A caller's budget,
+    /// since the plugin has no clock (decisions 7-p2b.1, 9-p21.19).
     work: std::cell::Cell<u64>,
     /// Whether a shell's thicker wall at an inner corner is looked for ([`Tester::with_corners`]).
     corners: bool,
@@ -315,8 +331,7 @@ impl Tester {
         let loops: Vec<Loop> = sk.loops.iter().map(|c| to_loop(c)).collect();
         let unknown = sk.section || !sk.curves.is_empty();
         let picks = sk.regions.iter().map(|q| loops.iter().map(|l| l.contains(*q)).collect()).collect();
-        let outlines = loops.iter().map(Loop::outline).collect();
-        Region { loops, outlines, picks, unknown }
+        Region::new(loops, picks, unknown)
     }
 
     fn step(&self, f: &Feature, size: &dyn Fn(&Size) -> Result<f64, String>, index: &HashMap<&str, usize>) -> Result<Step, String> {
@@ -687,19 +702,25 @@ impl Tester {
 
     fn apply(&self, state: Tri, k: usize, p: V3) -> Tri {
         let step = &self.steps[k];
-        let work = match &step.tool {
-            Tool::Copies { seeds, maps } => 1 + maps.len() as u64 * seeds.iter().map(|&i| self.tool_work(i)).sum::<u64>(),
-            Tool::Bands { edges, balls, .. } => 1 + edges.iter().map(|e| e.len() as u64).sum::<u64>() + balls.len() as u64,
-            Tool::Draft { faces, .. } => 1 + faces.len() as u64,
-            _ => self.tool_work(k),
-        };
-        self.work.set(self.work.get() + work);
+        self.spend(1);
+        // What the step can't change needs no test of it.
+        if match &step.tool {
+            Tool::Copies { .. } | Tool::Shell { .. } => false,
+            Tool::Bands { .. } | Tool::Thread(_) | Tool::Draft { .. } => state == Tri::Unknown,
+            _ => settled(state, step.op),
+        } {
+            return state;
+        }
         match &step.tool {
             Tool::Copies { seeds, maps } => {
                 let mut s = state;
                 for m in maps {
                     let q = m.back(p);
                     for &i in seeds {
+                        self.spend(1);
+                        if settled(s, self.steps[i].op) {
+                            continue;
+                        }
                         s = combine(s, self.tool(i, q), self.steps[i].op, self.trim_outside(i, q));
                     }
                 }
@@ -712,13 +733,22 @@ impl Tester {
                 self.shell(p, k, *thickness, open)
             }
             Tool::Bands { edges, reaches, balls, reach } => {
-                let near = edges.iter().zip(reaches).any(|(e, r)| polyline_distance(p, e) <= *r) || balls.iter().any(|b| geom::norm(geom::sub(p, *b)) <= *reach);
+                let near = edges.iter().zip(reaches).any(|(e, r)| {
+                    self.spend(1);
+                    // Far from the edge's box is far from the edge.
+                    if e.len() > 2 && !in_box(p, e, *r) {
+                        return false;
+                    }
+                    self.spend(e.len() as u64);
+                    polyline_distance(p, e) <= *r
+                }) || balls.iter().any(|b| geom::norm(geom::sub(p, *b)) <= *reach);
                 if near { Tri::Unknown } else { state }
             }
             Tool::Thread(t) => {
                 if t.holds(p, self.band) { Tri::Unknown } else { state }
             }
             Tool::Draft { faces, origin, pull, tan } => {
+                self.spend(faces.len() as u64);
                 let h = geom::dot(geom::sub(p, *origin), *pull).abs();
                 // In a face's wedge where that face is: its foot on the face's plane has the body on
                 // one side and none on the other. Elsewhere along the plane the draft moves nothing,
@@ -739,14 +769,16 @@ impl Tester {
         }
     }
 
-    /// The work of testing step `k`'s own solid at one point: one, and the corners of its
-    /// sketch's polygons or its holes.
-    fn tool_work(&self, k: usize) -> u64 {
-        1 + match &self.steps[k].tool {
-            Tool::Extrude { region, .. } | Tool::Revolve { region, .. } => region.work(),
-            Tool::Holes { starts, .. } => starts.len() as u64,
-            _ => 0,
-        }
+    /// Counts `n` more of the tester's work.
+    fn spend(&self, n: u64) {
+        self.work.set(self.work.get() + n);
+    }
+
+    /// [`Region::test`], its work counted.
+    fn region_at(&self, region: &Region, q: P2, limit: f64) -> (bool, f64) {
+        let (holds, edge, work) = region.test(q, limit);
+        self.spend(work);
+        (holds, edge)
     }
 
     /// For a trim: whether `p` is within the feature's extent and outside its regions.
@@ -758,7 +790,7 @@ impl Tester {
         match &step.tool {
             Tool::Extrude { frame, region, lo, hi, .. } => {
                 let (q, w) = frame.local(p);
-                if w < *lo || w > *hi { Tri::Out } else if region.unknown { Tri::Unknown } else { Tri::of(!region.holds(q)) }
+                if w < *lo || w > *hi { Tri::Out } else if region.unknown { Tri::Unknown } else { Tri::of(!self.region_at(region, q, 0.0).0) }
             }
             _ => Tri::Unknown,
         }
@@ -778,11 +810,13 @@ impl Tester {
                 }
                 // How far the wall has moved out at this height (from the sketch plane).
                 let grow = w.abs() * taper;
-                let inside = region.holds(q);
-                let edge = region.edge(q);
+                if (w - lo).abs() <= band || (w - hi).abs() <= band {
+                    return Tri::Unknown;
+                }
+                let (inside, edge) = self.region_at(region, q, band + grow.abs());
                 let signed = if inside { edge } else { -edge };
                 let held = signed + grow;
-                if held.abs() <= band || (w - lo).abs() <= band || (w - hi).abs() <= band {
+                if held.abs() <= band {
                     return Tri::Unknown;
                 }
                 Tri::of(held > 0.0)
@@ -807,12 +841,11 @@ impl Tester {
                     return Tri::Unknown;
                 }
                 let q = [a0[0] + h * ad[0] + rho * pd[0], a0[1] + h * ad[1] + rho * pd[1]];
-                if region.edge(q) <= band {
-                    return Tri::Unknown;
-                }
-                Tri::of(region.holds(q))
+                let (holds, edge) = self.region_at(region, q, band);
+                if edge <= band { Tri::Unknown } else { Tri::of(holds) }
             }
             Tool::Holes { starts, r, depth, tip, bore, sink } => {
+                self.spend(starts.len() as u64);
                 let mut out = Tri::Out;
                 for (s, d) in starts {
                     let v = geom::sub(p, *s);
@@ -865,7 +898,8 @@ impl Tester {
                     let v = geom::sub(p, on);
                     let back = geom::add(*p0, geom::add(geom::scale(*b, geom::dot(v, *b)), geom::scale(*n0, geom::dot(v, geom::cross(*b, t)))));
                     let (q, _) = frame.local(back);
-                    let here = if region.edge(q) <= band { Tri::Unknown } else { Tri::of(region.holds(q)) };
+                    let (holds, edge) = self.region_at(region, q, band);
+                    let here = if edge <= band { Tri::Unknown } else { Tri::of(holds) };
                     // The path's own ends are caps; between pieces the next piece takes over.
                     let at_end = (k == 0 && s.abs() <= band) || (k == last && (s - len).abs() <= band);
                     out = out.or(if at_end && here != Tri::Out {
@@ -1208,6 +1242,17 @@ fn combine(state: Tri, tool: Tri, op: Operation, trim: Tri) -> Tri {
         Operation::Intersect => state.and(tool),
         Operation::Trim => state.and(trim.not()),
     }
+}
+
+/// Whether a body where `state` is known stays so whatever a feature with `op` is at that point: a
+/// join can't take from what is in, nor any other operation add to what is out.
+fn settled(state: Tri, op: Operation) -> bool {
+    state == if matches!(op, Operation::New | Operation::Join) { Tri::In } else { Tri::Out }
+}
+
+/// Whether `p` is within `reach` of the box round `line`.
+fn in_box(p: V3, line: &[V3], reach: f64) -> bool {
+    (0..3).all(|k| line.iter().any(|q| q[k] <= p[k] + reach) && line.iter().any(|q| q[k] >= p[k] - reach))
 }
 
 fn blend_step(f: &Feature, edges: &[EdgeRef], reach: f64, band: f64) -> Step {
