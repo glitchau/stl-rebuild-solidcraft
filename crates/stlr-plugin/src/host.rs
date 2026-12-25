@@ -16,11 +16,12 @@ pub fn invalid(field: &str, reason: impl ToString) -> PluginError {
 
 /// How long SolidCraft lets a job's own code run, in seconds. Its commands' time doesn't count.
 const JOB_S: u64 = 600;
-/// The plugin's own time after which the face model ends, and after which no more trees are
-/// looked for, in seconds (decision 315-p2.1). The rest is for building and checking.
-const FACES_S: u64 = 240;
-const SEARCH_S: u64 = 360;
-const _: () = assert!(FACES_S < SEARCH_S && SEARCH_S < JOB_S);
+/// The plugin's own time after which the face model ends, after which no more trees are looked
+/// for, and after which the nearest is no longer added to, in seconds (decision 315-p2.1). The
+/// rest is for building and checking. A test build with a small `JOB_S` acts like a slow computer.
+const FACES_S: u64 = JOB_S * 2 / 5;
+const SEARCH_S: u64 = JOB_S * 3 / 5;
+const FINISH_S: u64 = JOB_S * 7 / 10;
 
 /// The plugin's own time, by SolidCraft's clock.
 #[derive(Clone, Copy)]
@@ -31,11 +32,13 @@ struct Own {
     since: u64,
     /// Whether a stage was ended early.
     cut: bool,
+    /// When the body being read began, and how many are still to read, it among them.
+    body: (u64, u64),
 }
 
 impl Own {
     const fn new(now: u64) -> Own {
-        Own { spent: 0, since: now, cut: false }
+        Own { spent: 0, since: now, cut: false, body: (0, 1) }
     }
     fn at(self, now: u64) -> u64 {
         self.spent + now.saturating_sub(self.since)
@@ -46,12 +49,23 @@ impl Own {
     }
 }
 
-/// Whether a stage must end when the plugin's own code has run for `own` seconds.
-fn over(stage: Stage, own: u64) -> bool {
-    own >= match stage {
+/// Whether a stage must end when the plugin's own code has run for `own` seconds. Of several
+/// bodies, each has an equal share of the time left when it begins.
+fn over(stage: Stage, own: u64, (from, left): (u64, u64)) -> bool {
+    let limit = match stage {
         Stage::Faces => FACES_S,
         Stage::Search => SEARCH_S,
-    }
+        Stage::Finish => FINISH_S,
+    };
+    own >= from.min(limit) + limit.saturating_sub(from) / left.max(1)
+}
+
+/// The next of several bodies begins, with `left` still to read, it among them.
+pub fn next_body(left: usize) {
+    OWN.with(|o| {
+        let own = o.get();
+        o.set(Own { body: (own.at(clock::now()), left as u64), ..own });
+    });
 }
 
 thread_local! {
@@ -69,7 +83,7 @@ pub fn start_job() {
 pub fn is_late(stage: Stage) -> bool {
     OWN.with(|o| {
         let own = o.get();
-        let late = over(stage, own.at(clock::now()));
+        let late = over(stage, own.at(clock::now()), own.body);
         o.set(Own { cut: own.cut || late, ..own });
         late
     })
@@ -78,7 +92,7 @@ pub fn is_late(stage: Stage) -> bool {
 /// Why the design may be less than it could be, once a stage was ended early.
 pub fn cut_short() -> Option<String> {
     OWN.with(std::cell::Cell::get).cut.then(|| {
-        format!("reading the STL was cut short: SolidCraft stops a plugin after {JOB_S} s of its own work, and this computer needed more than {FACES_S} s. This is the best design found by then, and its gaps say what is missing")
+        format!("reading the STL was cut short: SolidCraft stops a plugin after {JOB_S} s of its own work, and this STL needs more than that on this computer. This is the best design found in time, and its gaps say what is missing")
     })
 }
 
@@ -156,7 +170,16 @@ mod tests {
 
     #[test]
     fn the_face_model_ends_before_the_search() {
-        let late = |s| (over(Stage::Faces, s), over(Stage::Search, s));
-        assert_eq!([late(0), late(FACES_S), late(SEARCH_S)], [(false, false), (true, false), (true, true)]);
+        let late = |s| [Stage::Faces, Stage::Search, Stage::Finish].map(|stage| over(stage, s, (0, 1)));
+        assert_eq!([late(0), late(FACES_S), late(SEARCH_S), late(FINISH_S)], [[false; 3], [true, false, false], [true, true, false], [true; 3]]);
+    }
+
+    #[test]
+    fn each_body_has_its_share_of_the_time() {
+        // Two bodies: the first may take half, the second what is left.
+        assert!(!over(Stage::Search, SEARCH_S / 2 - 1, (0, 2)) && over(Stage::Search, SEARCH_S / 2, (0, 2)));
+        assert!(!over(Stage::Search, SEARCH_S - 1, (SEARCH_S / 2, 1)) && over(Stage::Search, SEARCH_S, (SEARCH_S / 2, 1)));
+        // One that begins past a stage's time has none for it.
+        assert!(over(Stage::Faces, FACES_S + 10, (FACES_S + 10, 1)));
     }
 }

@@ -8,8 +8,10 @@
 pub enum Stage {
     /// Fitting the face model.
     Faces,
-    /// Choosing the tree.
+    /// Looking for the nearest tree.
     Search,
+    /// Adding to the nearest tree found, and cleaning it up.
+    Finish,
 }
 
 /// Answers whether a stage must end now.
