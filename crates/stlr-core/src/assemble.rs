@@ -376,6 +376,10 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
+    // A swept arm that stands on a face joins once something explains that face (decision 235-p14.1).
+    if c.kind == Kind::Sweep && !c.needs.is_empty() {
+        return c.needs.iter().all(|&f| cover.explained(ctx, f));
+    }
     // Another solid prism along the base's axis is a second body: bases only. On another axis it
     // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
     // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
@@ -503,7 +507,7 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
         // A loft that adds can be the base too (decision 9-p7c.1).
-        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep {
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep && c.needs.is_empty() {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
