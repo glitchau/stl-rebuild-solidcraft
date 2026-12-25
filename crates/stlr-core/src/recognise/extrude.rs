@@ -772,6 +772,64 @@ fn clear_of_lips(part: &Part, frame: &Frame, f: u32, (s, h, hm): (f64, f64, f64)
     out
 }
 
+/// The outline `profile` of a cut with its floor on `outer`, from level `h` up to `hm`, drawn
+/// further past the part where it is open, or `None` where [`past`] is enough. What stands beside
+/// the cut may reach further out than that: a snap hook's barb over the lip it grows from. The
+/// piece is often one solid through the cut, so a cut that stopped short left a sliver of it.
+/// Only through empty space.
+fn wide_enough(part: &Part, frame: &Frame, outer: &SharpLoop, (h, hm): (f64, f64), profile: &Loop, tol: f64) -> Option<Loop> {
+    let gap = past(part);
+    let same = part.same_level();
+    let (lo, hi) = (h.min(hm) + same, h.max(hm) - same);
+    let drawn = |wide: f64, all: bool| {
+        let (rs, ..) = runs(part, frame, outer, &|_| true, &|k| if k == EdgeKind::Concave && !all { 0.0 } else { wide }, h, h)?;
+        trace_loop(&rs, tol, reach(part))
+    };
+    let bounds = |lp: &Loop| {
+        let corners = lp.segs.iter().flat_map(|s| match s {
+            Seg::Line { a, b } => [*a, *b],
+            Seg::Arc { c, r, .. } | Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+        });
+        corners.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]))
+    };
+    // Something beside the cut that ends between one width and the next: the mesh's points past the
+    // first width and within the last, few of a large mesh's.
+    let (first, last) = (drawn(gap, true)?.outline(), drawn(4.0 * gap, true)?);
+    let ((a, b), last) = (bounds(&last), last.outline());
+    let beside: Vec<[f64; 2]> = part.mesh.vertices.iter().filter(|v| (lo..=hi).contains(&frame.level(**v))).map(|v| frame.to2(*v))
+        .filter(|q| (0..2).all(|k| (a[k]..=b[k]).contains(&q[k])) && last.contains(*q) && !first.contains(*q)).collect();
+    if beside.is_empty() {
+        return None;
+    }
+    let (two, three) = (drawn(2.0 * gap, true)?.outline(), drawn(3.0 * gap, true)?.outline());
+    let wide = if beside.iter().any(|q| !three.contains(*q)) { 4.0 } else if beside.iter().any(|q| !two.contains(*q)) { 3.0 } else { 2.0 };
+    let wider = drawn(wide * gap, false)?;
+    let ((a, b), drawn_past, within) = (bounds(&wider), wider.outline(), profile.outline());
+    // The facets over the drawn box, in the sketch's axes: one line up a column finds all it crosses,
+    // and going round every facet for every point took a minute on a large mesh.
+    let stats = part.mesh.stats();
+    if stats.open_edges != 0 || stats.nonmanifold_edges != 0 {
+        return None;
+    }
+    let facets: Vec<[V3; 3]> = (0..part.mesh.triangles.len())
+        .filter_map(|t| part.mesh.corners(t))
+        .map(|t| t.map(|p| { let q = frame.to2(p); [q[0], q[1], frame.level(p)] }))
+        .filter(|t| (0..2).all(|k| t.iter().any(|p| p[k] >= a[k]) && t.iter().any(|p| p[k] <= b[k])))
+        .collect();
+    let empty = (0..40).all(|i| {
+        (0..40).all(|j| {
+            // Off the middle of its cell, where an edge of the mesh may well run.
+            let q = [a[0] + (b[0] - a[0]) * (f64::from(i) + 0.437) / 40.0, a[1] + (b[1] - a[1]) * (f64::from(j) + 0.561) / 40.0];
+            if !drawn_past.contains(q) || within.contains(q) {
+                return true;
+            }
+            let crossed = crate::sample::column_crossings(&facets, q[0], q[1]);
+            [0.02, 0.35, 0.65, 0.98].iter().all(|w| crossed.iter().filter(|c| c.0 > h + w * (hm - h)).map(|c| c.1).sum::<i32>() == 0)
+        })
+    });
+    empty.then_some(wider)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLoop, loops: &[SharpLoop], tol: f64) -> Option<Candidate> {
     let e = frame.normal;
@@ -808,6 +866,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     };
     let mut spans: Vec<WallSpan> = concave.iter().map(|&w| span(w)).filter(|x| x.hi > x.lo).collect();
     let _ = walls;
+    let profile = if lean > 0.0 { profile } else { wide_enough(part, frame, outer, (h, hm), &profile, tol).unwrap_or(profile) };
     let profile = if lean > 0.0 { profile } else { clear_of_lips(part, frame, f, (s, h, hm), profile, outer, &mut spans, tol) };
     // Islands rising to the mouth stay; lower ones are bosses of their own.
     let mut islands = Vec::new();
@@ -1743,6 +1802,26 @@ pub(crate) mod walled_tests {
             // Where its slanted sides meet, past its short end.
             assert!(!mostly_within(part, &frame, top, &outline(&[[6.0, 5.0], [14.0, 5.0], [10.0, 8.33]])));
         });
+    }
+
+    /// How far out in y the cut of a ledge at z 3 is drawn, beside a snap hook from x 20 to 40
+    /// whose barb, up at z 8 to 10, stands `barb` out over the ledge's front at y 4.
+    fn cut_beside_a_barb(barb: f64) -> f64 {
+        let mesh = cells(&[0.0, 20.0, 40.0, 60.0], &[0.0, 4.0, 4.0 + barb], &[0.0, 3.0, 8.0, 10.0], &|i, j, k| if j == 0 { k == 0 || i == 1 } else { i == 1 && k == 2 });
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hook");
+        let ys = cands.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Step && !p.adds && p.frame.normal[2].abs() > 0.9 && (p.sketch.abs() - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t.abs() - 3.0).abs() < 1e-6) => Some(p),
+            _ => None,
+        });
+        ys.flat_map(|p| p.outer.segs.iter().map(|s| p.frame.to3(s.start(), 10.0)[1])).fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn a_steps_cut_goes_past_the_barb_beside_it() {
+        // A millimetre past the ledge clears a barb of 0.8, and one of 1.2 takes two.
+        assert!((cut_beside_a_barb(0.8) - 5.0).abs() < 1e-6, "{}", cut_beside_a_barb(0.8));
+        assert!((cut_beside_a_barb(1.2) - 6.0).abs() < 1e-6, "{}", cut_beside_a_barb(1.2));
     }
 
     #[test]
