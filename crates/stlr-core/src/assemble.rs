@@ -1550,6 +1550,10 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             is_round.then_some(if a.1 < b.1 { (a, b) } else { (b, a) })
         };
         let Some(((ra, ta), (rb, tb))) = at(i) else { return false };
+        // A shoulder, less than a fifth of its radius high, has its own rules (131-p4.1, 131-p4h.1).
+        if (rb - ra).abs() < 0.2 * ra.max(rb) {
+            return false;
+        }
         let s = (rb - ra) / (tb - ta);
         (0..n).filter(|&j| j != i).any(|j| {
             let Some(((rc, tc), (rd, td))) = at(j) else { return false };
