@@ -165,6 +165,6 @@ mod tests {
         wide.faces = (0..model.faces.len() as u32).collect();
         wide.walls.clear();
         assert!(blocks(&part, up, &[wide]).iter().any(|c| c.faces == nose.faces));
-        assert!(blocks(&part, up, &[nose.clone()]).iter().all(|c| c.faces != nose.faces));
+        assert!(blocks(&part, up, std::slice::from_ref(&nose)).iter().all(|c| c.faces != nose.faces));
     }
 }
