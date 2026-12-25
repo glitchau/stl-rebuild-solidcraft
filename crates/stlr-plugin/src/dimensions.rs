@@ -31,27 +31,39 @@ struct Constrained {
 /// how many closed profiles it has. `tol` is the STL's tolerance. `still`: no point may move, so a
 /// dimension that stays long keeps its value.
 ///
-/// Auto-constrain's own choice stands when it leaves nothing long, or when dimensioning what is
-/// round first leaves no less.
+/// Auto-constrain's own choice stands when it leaves nothing long. Else what is round is dimensioned
+/// first, then that with the sketch's relations: each is kept only if it leaves fewer long ones.
 pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), String> {
     let checkpoint = || -> Result<Value, String> { Ok(step("edit.checkpoint", json!({}))?["checkpoint"].clone()) };
     let restore = |c: &Value, forget: bool| step("edit.restore_checkpoint", if forget { json!({"checkpoint": c, "forget": true}) } else { json!({"checkpoint": c}) });
-    let start = checkpoint()?;
+    let drawn = places(&step("sketch.inspect", json!({}))?);
+    let mut start = checkpoint()?;
     let mut kept = constrained(sketch, tol, None)?;
-    if kept.long == 0 {
-        restore(&start, true)?;
-        return Ok((kept.dof, kept.profiles));
-    }
-    restore(&start, false)?;
-    let start = checkpoint()?;
-    let round = constrained(sketch, tol, Some(!still))?;
-    if round.long < kept.long && round.dof == kept.dof && round.profiles == kept.profiles {
-        restore(&start, true)?;
-        kept = round;
-    } else {
-        // Auto-constrain's choice, made again (it is the same each time).
+    // The choice kept, and the one the sketch has now.
+    let (mut best, mut made) = (None, None);
+    let tries: &[bool] = if still { &[false] } else { &[false, true] };
+    for &related in tries {
+        if kept.long == 0 {
+            break;
+        }
         restore(&start, false)?;
-        kept = constrained(sketch, tol, None)?;
+        start = checkpoint()?;
+        made = Some(related);
+        let round = constrained(sketch, tol, made)?;
+        let mut better = round.long < kept.long && round.dof == kept.dof && round.profiles == kept.profiles;
+        if better && related {
+            better = keeps_places(&drawn, &places(&step("sketch.inspect", json!({"sketch": sketch}))?));
+        }
+        if better {
+            (kept, best) = (round, made);
+        }
+    }
+    if best == made {
+        restore(&start, true)?;
+    } else {
+        // The choice kept, made again (it is the same each time).
+        restore(&start, false)?;
+        kept = constrained(sketch, tol, best)?;
     }
     // A point may move 0.2 of the tolerance: less than typing the outline may, as the faces it
     // meets are drawn already.
@@ -80,28 +92,46 @@ fn round_first(related: bool) -> Result<(), String> {
     let mut dof = step("sketch.auto_constrain_from_datum", json!({"dimensions": false}))?["dof"].as_i64().unwrap_or(0);
     if related {
         for (kind, between) in relations(&step("sketch.inspect", json!({}))?) {
-            let mut args = between;
-            args["if_redundant"] = json!("skip");
-            let made = step(&format!("sketch.constraint.{kind}"), args)?;
-            dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
+            dof = relate(kind, between)?.unwrap_or(dof);
         }
     }
     for size in round_sizes(&step("sketch.inspect", json!({}))?, related) {
         if dof <= 0 {
             break;
         }
-        let mut args = json!({"entities": size.between, "type": size.kind, "if_redundant": "driven", "scale_sketch": false});
-        if let Some(v) = size.value.filter(|_| related) {
-            args["value"] = json!(v);
-        }
+        // Made as measured: where others fix it a few millionths off its round value, SolidCraft
+        // refuses that value, and a refused command ends the run.
+        let args = json!({"entities": size.between, "type": size.kind, "if_redundant": "driven", "scale_sketch": false});
         let made = step("sketch.dimension", args)?;
         if made["driven"].as_bool() == Some(true) {
             step("sketch.delete", json!({"entities": made["created"]["dimensions"]}))?;
-        } else {
-            dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
+            continue;
+        }
+        dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
+        if let (Some(v), Some(name)) = (size.value.filter(|_| related), made["param"].as_str())
+            && made["measured"].as_f64().is_none_or(|m| (m - v).abs() > 1e-9)
+        {
+            let changes = serde_json::Map::from_iter([(name.to_string(), json!(v))]);
+            step("parameters.change", json!({"changes": changes}))?;
         }
     }
     Ok(())
+}
+
+/// Gives the open sketch a relation, or takes it out again where others fix it already (decision
+/// 255-p1.2): the degrees of freedom left. (SolidCraft can refuse such a one itself, but a refused
+/// command ends the run.)
+fn relate(kind: &str, between: Value) -> Result<Option<i64>, String> {
+    let made = step(&format!("sketch.constraint.{kind}"), between)?;
+    if let Some(ids) = unneeded(&made) {
+        step("sketch.delete", json!({"entities": ids}))?;
+    }
+    Ok(made["sketch"]["dof"].as_i64())
+}
+
+/// The constraints a command made that only say what others fix already.
+fn unneeded(made: &Value) -> Option<Value> {
+    (made["redundant"].as_bool() == Some(true)).then(|| made["created"]["constraints"].clone())
 }
 
 /// How far a drawn point can be from its place: it is drawn to 1e-6 mm, and the solver moves it by
@@ -270,16 +300,29 @@ fn taken(sketch: &Value, group: &[Long], drawn: &[P2], limit: f64) -> Result<boo
     Ok(near)
 }
 
-fn is_typed(v: f64) -> bool {
-    (v / profile::TYPED - (v / profile::TYPED).round()).abs() * profile::TYPED <= 1e-6
+fn is_typed(v: f64, near: f64) -> bool {
+    (v / profile::TYPED - (v / profile::TYPED).round()).abs() * profile::TYPED <= near
 }
 
 /// Whether the points `now` still are the drawing: none more than `limit` from where it was drawn,
 /// and no coordinate that was typed moved off its number. A gusset's slanted edge at 42.43 for
-/// 42.4264 put its corner at 40.005 for 40, and a dome's centre off the axis it turns about.
+/// 42.4264 put its corner at 40.005 for 40, and a dome's centre off the axis it turns about. One that
+/// only follows from others can be 0.00001 off its number, and counts as typed too: net-cup's floor
+/// at 1.599995 went to 1.605.
 fn holds(drawn: &[P2], now: &[P2], limit: f64) -> bool {
     now.len() == drawn.len()
-        && now.iter().zip(drawn).all(|(n, d)| (n[0] - d[0]).hypot(n[1] - d[1]) <= limit && (0..2).all(|k| !is_typed(d[k]) || is_typed(n[k])))
+        && now.iter().zip(drawn).all(|(n, d)| (n[0] - d[0]).hypot(n[1] - d[1]) <= limit && (0..2).all(|k| [1e-6, 1e-5].iter().all(|&near| !is_typed(d[k], near) || is_typed(n[k], near))))
+}
+
+/// The points of an inspected sketch by their ids.
+fn places(inspected: &Value) -> Vec<(String, P2)> {
+    inspected["points"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p2(&p["at"])?))).collect()
+}
+
+/// Whether every coordinate `drawn` on a typed number is still on it, to the noise of drawing it
+/// (decision 255-p1.4).
+fn keeps_places(drawn: &[(String, P2)], now: &[(String, P2)]) -> bool {
+    drawn.iter().all(|(id, at)| now.iter().any(|(other, p)| other == id && (0..2).all(|k| !is_typed(at[k], 1e-6) || (p[k] - at[k]).abs() <= DRAWN)))
 }
 
 fn points(inspected: &Value) -> Vec<P2> {
@@ -315,6 +358,27 @@ mod tests {
         assert!(!holds(&drawn, &[[5.0, 35.005], [35.0, 5.0], [5.77, 2.0]], 0.01));
         assert!(!holds(&drawn, &[[5.0, 35.0], [35.0, 5.0], [5.75, 2.0]], 0.01), "too far");
         assert!(!holds(&drawn, &drawn[..2], 0.01), "a point gone");
+        // A place that follows from others is a few millionths off its number.
+        assert!(!holds(&[[20.605541, 1.599995]], &[[20.605541, 1.605172]], 0.01));
+        assert!(holds(&[[20.605541, 1.599995]], &[[20.61, 1.599995]], 0.01));
+    }
+
+    #[test]
+    fn a_relation_that_others_fix_is_taken_out() {
+        let made = |redundant: bool| json!({"constraint": "k5", "created": {"constraints": ["k5"], "curves": [], "dimensions": []}, "redundant": redundant});
+        assert_eq!(unneeded(&made(true)), Some(json!(["k5"])));
+        assert_eq!(unneeded(&made(false)), None);
+        assert_eq!(unneeded(&json!({"constraint": "k5", "created": {"constraints": ["k5"]}})), None);
+    }
+
+    #[test]
+    fn a_floor_that_would_only_follow_from_other_sizes_keeps_its_own() {
+        let at = |y: f64| vec![("l5.end".to_string(), [4.0, y])];
+        assert!(!keeps_places(&at(1.6), &at(1.599995)));
+        assert!(keeps_places(&at(1.6), &at(1.600001)));
+        // Not a typed place: it may be off by more.
+        assert!(keeps_places(&at(1.605172), &at(1.60519)));
+        assert!(!keeps_places(&at(1.6), &[]), "a point gone");
     }
 
     #[test]
