@@ -1,12 +1,13 @@
 //! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
 //! with the faces it explains. Extrusions ([`extrude`]), holes ([`hole`]) and shells
-//! ([`shell`]), revolves ([`revolve`]) and lofts ([`loft`]).
+//! ([`shell`]), revolves ([`revolve`]), lofts ([`loft`]) and round tops that rise ([`crest`]).
 //!
 //! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
 pub mod block;
+pub mod crest;
 pub mod extrude;
 pub mod flat;
 mod arm;
@@ -465,6 +466,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     out.extend(sweep::sweeps(part));
+    let crests = crest::crests(part, &mut out);
+    out.extend(crests);
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
     let slots = obround::slots(part, &out);

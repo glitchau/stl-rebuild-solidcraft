@@ -56,7 +56,7 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
 /// [`search`] once: with `crossing`, solid prisms that run into each other along the base's axis join.
 fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, crossing: bool) -> (Tree, f64, u64) {
     let n = part.model.faces.len();
-    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let wanted = super::wanted(part, all);
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
     let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted, meets: super::Meets { joining: crossing, ..Default::default() } };
     let (pts, volume) = (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs());
