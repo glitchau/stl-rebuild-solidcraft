@@ -438,56 +438,14 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let mut chains: Vec<BlendChain> = groups.into_values().map(|blends| BlendChain { blends }).collect();
     chains.sort_by_key(|c| c.blends[0]);
     out.chains = chains;
-    out.setbacks = setbacks(&out.blends, model, crate::faces::eps(mesh));
+    out.setbacks = setbacks(&out.blends, crate::faces::eps(mesh));
     out
 }
 
-/// How far from their corner `v` the fillets `at` of radius `r` end where a rolling ball rounds it:
-/// at the foot of the ball that touches every face there, along each sharp edge (their median).
-/// That is `r` at a square corner, and further at a sharper one. `r` too where the faces aren't
-/// flat or no one ball touches them all.
-fn ball_ends(at: &[&Blend], model: &FaceModel, v: V3, r: f64) -> f64 {
-    // Each fillet's direction, from the corner along its edge.
-    let along: Vec<V3> = at.iter().filter_map(|b| geom::unit(geom::sub(geom::scale(geom::add(*b.sharp_edge.first()?, *b.sharp_edge.last()?), 0.5), v))).collect();
-    // The faces' normals, away from the side the edges run on, where the ball lies.
-    let mut faces: Vec<u32> = at.iter().flat_map(|b| b.supports).collect();
-    faces.sort_unstable();
-    faces.dedup();
-    let normals: Option<Vec<V3>> = faces
-        .iter()
-        .map(|&f| match model.faces.get(f as usize)?.surface {
-            Some(Surface::Plane { normal, .. }) => Some(if along.iter().map(|u| geom::dot(*u, normal)).sum::<f64>() > 0.0 { geom::scale(normal, -1.0) } else { normal }),
-            _ => None,
-        })
-        .collect();
-    let Some(normals) = normals else { return r };
-    // The ball's centre `c`, from `v`: n . c = -r for every face. Three of them give it, the
-    // three that stand most apart, and the others must agree.
-    let mut best: Option<(f64, V3)> = None;
-    for (i, a) in normals.iter().enumerate() {
-        for (j, b) in normals.iter().enumerate().skip(i + 1) {
-            for c in &normals[j + 1..] {
-                let (ab, bc, ca) = (geom::cross(*a, *b), geom::cross(*b, *c), geom::cross(*c, *a));
-                let det = geom::dot(*a, bc);
-                if det.abs() > best.map_or(1e-3, |x| x.0) {
-                    best = Some((det.abs(), geom::scale(geom::add(geom::add(ab, bc), ca), -r / det)));
-                }
-            }
-        }
-    }
-    let Some((_, centre)) = best else { return r };
-    if normals.iter().any(|n| (geom::dot(*n, centre) + r).abs() > 0.02 * r) {
-        return r;
-    }
-    let mut ends: Vec<f64> = along.iter().map(|u| geom::dot(centre, *u)).collect();
-    ends.sort_by(f64::total_cmp);
-    ends[ends.len() / 2]
-}
-
 /// Setback corners: vertices where the straight sharp edges of three or more fillets of one
-/// radius meet (each line within `reach` of it), beyond the fillets' ends by more than 1.2 times
-/// what a rolling ball leaves there ([`ball_ends`]).
-fn setbacks(blends: &[Blend], model: &FaceModel, eps: f64) -> Vec<Setback> {
+/// radius meet (each line within `reach` of it), beyond each fillet's end by more than 1.2 r (a
+/// rolling ball's sphere starts r from a square corner's vertex).
+fn setbacks(blends: &[Blend], eps: f64) -> Vec<Setback> {
     let reach = (50.0 * eps).max(1e-3);
     // The straight fillets: (index, radius, first, last, direction).
     let lines: Vec<(usize, f64, V3, V3, V3)> = blends
@@ -553,8 +511,9 @@ fn setbacks(blends: &[Blend], model: &FaceModel, eps: f64) -> Vec<Setback> {
             let mut ds: Vec<f64> = at.iter().map(|x| x.1).collect();
             ds.sort_by(f64::total_cmp);
             let distance = ds[ds.len() / 2];
-            let meeting: Vec<&Blend> = at.iter().map(|x| &blends[x.0]).collect();
-            if distance <= 1.2 * ball_ends(&meeting, model, v, x.1) {
+            // At a sharper corner than a square one the ball itself ends further away.
+            let along: Vec<V3> = at.iter().filter_map(|l| geom::unit(geom::sub(geom::add(blends[l.0].sharp_edge[0], *blends[l.0].sharp_edge.last()?), geom::scale(v, 2.0)))).collect();
+            if distance <= 1.2 * x.1 * ball_ends(&along) {
                 continue;
             }
             out.push(Setback { vertex: v, distance, blends: at.iter().map(|x| x.0).collect() });
@@ -610,6 +569,43 @@ fn sharp_edge(a: &Surface, b: &Surface, along: &[V3]) -> Vec<V3> {
         }
     }
     out
+}
+
+/// How far along the edges `along` (unit directions out of one corner) a ball that touches every
+/// face between them has its feet, in its own radii (their median): 1 at a square corner, more at
+/// a sharper one. 1 too where no one ball touches every face.
+fn ball_ends(along: &[V3]) -> f64 {
+    let Some(axis) = geom::unit(along.iter().fold([0.0; 3], |s, u| geom::add(s, *u))) else { return 1.0 };
+    // The edges in order round the corner: each two neighbours span a face.
+    let (x, y) = geom::frame(axis);
+    let mut round = along.to_vec();
+    round.sort_by(|a, b| geom::dot(*a, y).atan2(geom::dot(*a, x)).total_cmp(&geom::dot(*b, y).atan2(geom::dot(*b, x))));
+    // The faces' normals, away from the axis, on whose side the ball lies.
+    let normals: Option<Vec<V3>> = (0..round.len())
+        .map(|i| geom::unit(geom::cross(round[i], round[(i + 1) % round.len()])).map(|n| if geom::dot(n, axis) > 0.0 { geom::scale(n, -1.0) } else { n }))
+        .collect();
+    let Some(normals) = normals else { return 1.0 };
+    // The ball's centre from the corner: n . c = -1 for every face. The three that stand most
+    // apart give it, and the others must agree.
+    let mut best: Option<(f64, V3)> = None;
+    for (i, a) in normals.iter().enumerate() {
+        for (j, b) in normals.iter().enumerate().skip(i + 1) {
+            for c in &normals[j + 1..] {
+                let (ab, bc, ca) = (geom::cross(*a, *b), geom::cross(*b, *c), geom::cross(*c, *a));
+                let det = geom::dot(*a, bc);
+                if det.abs() > best.map_or(1e-3, |x| x.0) {
+                    best = Some((det.abs(), geom::scale(geom::add(geom::add(ab, bc), ca), -1.0 / det)));
+                }
+            }
+        }
+    }
+    let Some((_, centre)) = best else { return 1.0 };
+    if normals.iter().any(|n| (geom::dot(*n, centre) + 1.0).abs() > 0.02) {
+        return 1.0;
+    }
+    let mut ends: Vec<f64> = along.iter().map(|u| geom::dot(centre, *u)).collect();
+    ends.sort_by(f64::total_cmp);
+    ends[ends.len() / 2]
 }
 
 #[cfg(test)]
@@ -738,32 +734,19 @@ mod tests {
         assert!(b.blends.is_empty(), "{b:?}");
     }
 
-    /// Fillets of R1 along the edges from a corner at the origin, whose flat faces have `normals`,
-    /// ending `ends` from it: whether the corner is set back.
-    fn set_back(normals: &[V3], ends: f64) -> bool {
-        let n = normals.len();
-        let model = FaceModel { faces: normals.iter().map(|n| faces::Face { surface: Some(Surface::Plane { point: [0.0; 3], normal: *n }), triangles: Vec::new(), area: 1.0 }).collect(), ..FaceModel::default() };
-        let blends: Vec<Blend> = (0..n)
-            .map(|i| {
-                let j = (i + 1) % n;
-                let u = geom::unit(geom::cross(normals[i], normals[j])).unwrap();
-                // Away from the outside of the other faces.
-                let u = if normals.iter().map(|n| geom::dot(*n, u)).sum::<f64>() > 0.0 { geom::scale(u, -1.0) } else { u };
-                Blend { face: 0, kind: BlendKind::Fillet { r: 1.0 }, supports: [i as u32, j as u32], sharp_edge: vec![geom::scale(u, ends), geom::scale(u, 9.0)], convex: true }
-            })
-            .collect();
-        !setbacks(&blends, &model, 1e-6).is_empty()
-    }
-
-    /// The tip of the user's Nut3: a pyramid's four edges, whose ball ends 1.24 r from it.
+    /// The tip of the user's Nut3: the four edges of a pyramid, where a ball ends 1.24 r away.
     #[test]
-    fn a_sharp_tip_rounded_by_a_ball_is_not_set_back() {
-        let square = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        assert!(!set_back(&square, 1.0));
-        assert!(set_back(&square, 1.3));
-        let side = |x: f64, y: f64| geom::unit([x, y, 0.7]).unwrap();
-        let tip = [side(1.0, 0.0), side(0.0, 1.0), side(-1.0, 0.0), side(0.0, -1.0)];
-        assert!(!set_back(&tip, 1.24));
-        assert!(set_back(&tip, 2.0), "further than its ball, it is");
+    fn a_ball_ends_further_from_a_sharper_corner() {
+        assert!((ball_ends(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) - 1.0).abs() < 1e-9);
+        let edge = |x: f64, y: f64| geom::unit([0.7 * x, 0.7 * y, -1.0]).unwrap();
+        let tip = [edge(1.0, 1.0), edge(-1.0, -1.0), edge(-1.0, 1.0), edge(1.0, -1.0)];
+        assert!((ball_ends(&tip) - 1.239).abs() < 1e-3, "{}", ball_ends(&tip));
+        // Its rounds, of R1 and ending `d` from the tip: set back only beyond what the ball does.
+        let rounds = |d: f64| tip.map(|u| Blend { face: 0, kind: BlendKind::Fillet { r: 1.0 }, supports: [0, 1], sharp_edge: vec![geom::scale(u, d), geom::scale(u, 9.0)], convex: true });
+        let set_back = |b: &[Blend]| setbacks(b, 1e-6);
+        assert!(set_back(&rounds(1.24)).is_empty());
+        assert_eq!(set_back(&rounds(2.0)).len(), 1);
+        // No one ball touches the faces of a corner whose edges aren't even.
+        assert_eq!(ball_ends(&[edge(1.0, 1.0), edge(-1.0, 0.2), edge(-0.3, 1.5), edge(1.0, -1.0)]), 1.0);
     }
 }
