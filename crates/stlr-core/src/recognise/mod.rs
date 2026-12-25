@@ -6,19 +6,25 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+pub mod block;
 pub mod extrude;
 pub mod flat;
 pub mod full_round;
 pub mod hole;
 pub mod loft;
+pub mod notch;
 pub mod obround;
 pub mod rail;
 pub mod region;
 pub mod revolve;
 pub mod hollow;
+pub mod rim;
+pub mod ring;
+pub mod room;
 pub mod shell;
 pub mod sweep;
 pub mod trace;
+pub mod trough;
 pub mod web;
 
 use crate::blends::Blends;
@@ -408,6 +414,13 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
         out.extend(extrude::tapered(part, d));
+        out.extend(ring::ringed(part, d));
+        let blocks = block::blocks(part, d, &out);
+        out.extend(blocks);
+    }
+    for d in directions(part).into_iter().take(max_dirs) {
+        let rooms = room::rooms(part, d, &out);
+        out.extend(rooms);
     }
     // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
     let mut channels = extrude::channels(part);
@@ -415,6 +428,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(channels);
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
+    let troughs = trough::troughs(part, &out);
+    out.extend(troughs);
+    out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
     out.extend(rounds);
     let rails = rail::rails(part);
@@ -424,6 +440,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(rails);
     out.extend(hole::holes(part));
+    let rims = rim::rim_holes(part, &out);
+    out.extend(rims);
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
