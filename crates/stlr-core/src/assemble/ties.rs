@@ -76,7 +76,7 @@ impl Reading {
         let n = part.model.faces.len();
         let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
         let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
-        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default(), crossing: false };
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
         let mut typed = Typed::default();
         // Without its threads and what follows the candidates, as the others are built.
         let own = build_with(&part, all, body_name, tree.chosen.clone(), &mut typed);

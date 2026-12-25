@@ -6,9 +6,9 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
-mod arm;
 pub mod extrude;
 pub mod flat;
+mod arm;
 pub mod full_round;
 pub mod hole;
 pub mod loft;

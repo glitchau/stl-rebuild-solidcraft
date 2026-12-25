@@ -69,11 +69,18 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
+    /// Which prisms share space, and whether that joins them.
+    meets: Meets,
+}
+
+/// Which prisms share space.
+#[derive(Default)]
+struct Meets {
     /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]); for two
     /// prisms that add, whether the first is one body with the second and no boss on it ([`crosses`]).
-    meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    known: std::cell::RefCell<HashMap<(usize, usize), bool>>,
     /// Whether a solid prism that runs into the tree's along the base's axis joins it ([`crosses`]).
-    crossing: bool,
+    joining: bool,
 }
 
 impl Ctx<'_> {
@@ -349,7 +356,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
         }
     }
     // Asked again for every tree tried, and the same each time.
-    !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
+    !adders.into_iter().any(|(k, p)| *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
 }
 
 /// Whether the solid prism `i` along the base's axis is one body with the tree `chosen` and no boss
@@ -363,7 +370,7 @@ fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
             b.adds
                 && b.to.is_some()
                 && geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6
-                && *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| reaches_past(a, b) && meets(a, b))
+                && *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| reaches_past(a, b) && meets(a, b))
         })
 }
 
@@ -429,7 +436,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     };
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
     // 9-p2c.1), and so does a solid prism that runs into the tree's.
-    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && ctx.crossing && branch_from.is_some() && crosses(ctx, all, chosen, i);
+    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && ctx.meets.joining && branch_from.is_some() && crosses(ctx, all, chosen, i);
     let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Hollow | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
@@ -1610,7 +1617,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), crossing: false };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
@@ -1769,7 +1776,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), crossing: false };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);

@@ -58,7 +58,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
-    let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted, meets: Default::default(), crossing };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted, meets: super::Meets { joining: crossing, ..Default::default() } };
     let (pts, volume) = (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs());
     // The tester's answers after the steps the trees share (the same scores, sooner).
     let prefixes = std::cell::RefCell::new(crate::evaluate::Prefixes::default());
@@ -223,6 +223,30 @@ pub fn search_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: u64, b
 mod tests {
     use super::*;
 
+    /// A lever: a hub, a cross 24 over all, from z 0 to 20, and an end, a cross 18 over all, from
+    /// z 3 to 17, joined by an arm 10 wide from z 6 to 14.
+    fn lever() -> crate::mesh::Mesh {
+        let zs = [0.0, 3.0, 6.0, 14.0, 17.0, 20.0];
+        let xs = [-12.0, -7.0, 7.0, 12.0, 60.0, 64.0, 74.0, 78.0];
+        let ys = [-12.0, -9.0, -7.0, -5.0, 5.0, 7.0, 9.0, 12.0];
+        crate::recognise::extrude::walled_tests::cells(&xs, &ys, &zs, &|i, j, k| {
+            let mid = |v: &[f64], n: i32| 0.5 * (v[n as usize] + v[n as usize + 1]);
+            let (x, y, z) = (mid(&xs, i), mid(&ys, j).abs(), mid(&zs, k));
+            let cross = |x: f64, half: f64, wide: f64| x.abs() < half && y < wide || x.abs() < wide && y < half;
+            cross(x, 12.0, 7.0) || cross(x - 69.0, 9.0, 5.0) && (3.0..17.0).contains(&z) || (0.0..69.0).contains(&x) && y < 5.0 && (6.0..14.0).contains(&z)
+        })
+    }
+
+    #[test]
+    fn a_levers_hub_and_end_join_its_arm() {
+        // The hub and the end stand out past the arm above and below.
+        let mesh = lever();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+        assert!(off <= FITS && tree.gaps.is_empty() && made.len() == 3, "{off}, {made:?}");
+    }
+
     #[test]
     fn a_block_is_searched_to_one_extrude_that_fits() {
         let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
@@ -298,7 +322,7 @@ mod tests {
         let all = crate::recognise::candidates(&part, 6);
         let wanted = vec![true; model.faces.len()];
         let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
-        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default(), crossing: false };
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
         let typed = std::cell::RefCell::new(super::super::Typed::default());
         let score = |chosen: &[usize]| {
             let tree = build_with(&part, &all, "Posts", chosen.to_vec(), &mut typed.borrow_mut());
@@ -311,29 +335,5 @@ mod tests {
         assert_eq!(finish(&mut ctx, &all, (plate.clone(), off), &score, &|| false), (plate.clone(), off), "no work left");
         let (tree, off) = finish(&mut ctx, &all, (plate, off), &score, &|| true);
         assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
-    }
-
-    /// A lever: a hub, a cross 24 over all, from z 0 to 20, and an end, a cross 18 over all, from
-    /// z 3 to 17, joined by an arm 10 wide from z 6 to 14.
-    fn lever() -> crate::mesh::Mesh {
-        let zs = [0.0, 3.0, 6.0, 14.0, 17.0, 20.0];
-        let xs = [-12.0, -7.0, 7.0, 12.0, 60.0, 64.0, 74.0, 78.0];
-        let ys = [-12.0, -9.0, -7.0, -5.0, 5.0, 7.0, 9.0, 12.0];
-        crate::recognise::extrude::walled_tests::cells(&xs, &ys, &zs, &|i, j, k| {
-            let mid = |v: &[f64], n: i32| 0.5 * (v[n as usize] + v[n as usize + 1]);
-            let (x, y, z) = (mid(&xs, i), mid(&ys, j).abs(), mid(&zs, k));
-            let cross = |x: f64, half: f64, wide: f64| x.abs() < half && y < wide || x.abs() < wide && y < half;
-            cross(x, 12.0, 7.0) || cross(x - 69.0, 9.0, 5.0) && (3.0..17.0).contains(&z) || (0.0..69.0).contains(&x) && y < 5.0 && (6.0..14.0).contains(&z)
-        })
-    }
-
-    #[test]
-    fn a_levers_hub_and_end_join_its_arm() {
-        // The hub and the end stand out past the arm above and below.
-        let mesh = lever();
-        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
-        let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
-        let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
-        assert!(off <= FITS && tree.gaps.is_empty() && made.len() == 3, "{off}, {made:?}");
     }
 }
