@@ -226,6 +226,16 @@ struct Step {
     op: Operation,
 }
 
+/// An extrusion's place ([`Tester::prism`]).
+pub(crate) struct Prism {
+    pub o: V3,
+    pub x: V3,
+    pub y: V3,
+    pub n: V3,
+    pub lo: f64,
+    pub hi: f64,
+}
+
 /// A Program made ready to test points against.
 pub struct Tester {
     steps: Vec<Step>,
@@ -574,6 +584,19 @@ impl Tester {
     /// Whether the finished solid holds `p`.
     pub fn classify(&self, p: V3) -> Tri {
         self.at(p, self.steps.len())
+    }
+
+    /// The body before feature `k`, at `p`.
+    pub(crate) fn before(&self, k: usize, p: V3) -> Tri {
+        self.at(p, k)
+    }
+
+    /// Feature `k` as an extrusion: its sketch's frame, and between which heights along the normal.
+    pub(crate) fn prism(&self, k: usize) -> Option<Prism> {
+        match &self.steps.get(k)?.tool {
+            Tool::Extrude { frame, lo, hi, .. } => Some(Prism { o: frame.o, x: frame.x, y: frame.y, n: frame.n, lo: *lo, hi: *hi }),
+            _ => None,
+        }
     }
 
     /// The body after the first `upto` steps, at `p`.
@@ -1002,6 +1025,24 @@ pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f
         now
     };
     Ok(points.iter().map(|p| at(p.p)).collect())
+}
+
+/// How `program`'s features change the answer at each of `points`: the place of each feature that
+/// does, and what it makes of the point. One that leaves it unknown is left out.
+pub fn changes(program: &Program, points: &[V3], tolerance: f64) -> Result<Vec<Vec<(usize, Tri)>>, String> {
+    let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
+    let at = |p: V3| {
+        let (mut now, mut out) = (Tri::Out, Vec::new());
+        for k in 0..tester.steps.len() {
+            let after = tester.apply(now, k, p);
+            if after != now && after != Tri::Unknown {
+                out.push((k, after));
+                now = after;
+            }
+        }
+        out
+    };
+    Ok(points.iter().map(|p| at(*p)).collect())
 }
 
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
