@@ -4827,17 +4827,17 @@ mod tests {
 
     #[test]
     fn a_rooms_corners_are_finished_before_the_doorway_beside_them() {
-        // A 20 mm block with a room 10 square, two of its corners cut off by 1 mm, and a doorway as
-        // wide as the room through its +x wall that takes the lower part of one of them.
+        // A 20 mm block with a room 10 square, two of its corners cut off by 1 mm, and a doorway 9 mm
+        // wide through its +x wall that takes the middle of one of them.
         let across = [-10.0, -5.0, -4.0, 4.0, 5.0, 10.0];
-        let mut mesh = crate::recognise::extrude::walled_tests::cells(&across, &across, &[0.0, 4.0, 10.0, 16.0], &|i, j, k| {
+        let mut mesh = crate::recognise::extrude::walled_tests::cells(&across, &across, &[0.0, 4.0, 5.0, 10.0, 16.0], &|i, j, k| {
             let ring = |i: i32| (0..5).contains(&i);
             let room = (1..4).contains(&i) && (1..4).contains(&j) && !matches!((i, j), (1, 1) | (3, 3));
-            let doorway = i >= 3 && (1..4).contains(&j) && k == 1;
-            ring(i) && ring(j) && (0..3).contains(&k) && (k == 0 || !room && !doorway)
+            let doorway = i >= 3 && (2..4).contains(&j) && k == 2;
+            ring(i) && ring(j) && (0..4).contains(&k) && (k == 0 || !room && !doorway)
         });
         for v in &mut mesh.vertices {
-            if v[0] == v[1] && v[0].abs() == 4.0 && v[2] >= if v[0] > 0.0 { 10.0 } else { 4.0 } {
+            if v[0] == v[1] && v[0].abs() == 4.0 && v[2] >= 4.0 {
                 *v = [v[0] * 1.125, v[1] * 1.125, v[2]];
             }
         }
