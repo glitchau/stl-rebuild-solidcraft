@@ -365,7 +365,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
         return true;
     }
     // The grid reads prisms only: with a revolve in the tree, what is left is not known.
-    if chosen.iter().any(|&k| all[k].adds() && !matches!(all[k].shape, Shape::Prism(_))) {
+    if chosen.iter().any(|&k| matches!(&all[k].shape, Shape::Revolve(r) if r.adds)) {
         return false;
     }
     // Only what the tree's other cuts take away already: the space inside a U under its frames,
