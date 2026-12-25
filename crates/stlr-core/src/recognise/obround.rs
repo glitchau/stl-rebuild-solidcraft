@@ -79,8 +79,10 @@ fn slot(part: &Part, (a, pa, na): (u32, V3, V3), b: u32, gap: f64, hollow: &[(u3
         return None;
     }
     // A flat that runs into a round where it is furthest out is the slot's too, where the slot goes
-    // on past what else made it (a recess as wide as two slots).
-    let mut beside: Vec<u32> = ends.iter().flat_map(|(c, fs)| fs.iter().flat_map(|&f| part.sharp.neighbours(f)).map(move |(g, _)| (*c, g))).filter(|(c, g)| {
+    // on past what else made it (a recess as wide as two slots). The round's edges are the mesh's:
+    // the sharp model has none for one that is a fillet of the recess (decision 9-p21.24).
+    let near = |f: u32| part.model.loops.get(f as usize).into_iter().flatten().flat_map(|l| l.edges.iter().map(|x| x.other)).filter(|&g| g != u32::MAX);
+    let mut beside: Vec<u32> = ends.iter().flat_map(|(c, fs)| fs.iter().flat_map(|&f| near(f)).map(move |g| (*c, g))).filter(|(c, g)| {
         !walls.contains(g) && part.sharp.kept(*g) && part.is_wall(*g, e) && matches!(part.surface(*g), Some(Surface::Plane { point, .. }) if {
             let n = part.outward[*g as usize];
             (geom::dot(geom::sub(*point, frame.to3(*c, frame.level(*point))), n).abs() - r).abs() <= part.tol
@@ -164,6 +166,40 @@ mod tests {
             let mut all = vec![step, more];
             drop_steps(&mut all, &found);
             assert!(all.len() == 1 && all[0].faces == [u32::MAX]);
+        });
+    }
+
+    /// [`slotted`] with a room beside the slot's far end: x 15 to 25, y 30 to 40. Half of that end's
+    /// round is left, between the slot's side and the room's far wall.
+    fn slotted_beside_a_room() -> crate::mesh::Mesh {
+        let turn = |k: usize| std::f64::consts::PI * k as f64 / 32.0;
+        let mut half: Vec<[f64; 3]> = (0..=16).map(|k| [10.0 + 5.0 * (1.0 - turn(k).sin()), 15.0 + 5.0 * turn(k).sin(), 15.0 - 5.0 * turn(k).cos()]).collect();
+        half.push([10.0, 20.0, 30.0]);
+        half.extend((16..=32).map(|k| [10.0 + 5.0 * (1.0 - turn(k).sin()), 25.0, 35.0 - 5.0 * turn(k).cos()]));
+        let mut quads: Vec<[P2; 4]> = Vec::new();
+        for w in half.windows(2) {
+            let ([a, right, y0], [b, next, y1]) = (w[0], w[1]);
+            quads.push([[0.0, y0], [a, y0], [b, y1], [0.0, y1]]);
+            quads.push([[25.0, y0], [30.0, y0], [30.0, y1], [25.0, y1]]);
+            if y0 < 30.0 {
+                quads.push([[right, y0], [25.0, y0], [25.0, y1], [next, y1]]);
+            }
+        }
+        for (y0, y1) in [(0.0, 10.0), (40.0, 50.0)] {
+            for (x0, x1) in [(0.0, 15.0), (15.0, 25.0), (25.0, 30.0)] {
+                quads.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+            }
+        }
+        extruded(&quads, 6.0)
+    }
+
+    #[test]
+    fn a_flat_beside_a_slots_end_is_the_slots_where_that_end_is_a_fillet() {
+        seen(&slotted_beside_a_room(), |part| {
+            let far = (0..part.model.faces.len() as u32).find(|&f| matches!(part.surface(f), Some(Surface::Plane { point, .. }) if (point[1] - 40.0).abs() < 1e-6 && part.outward[f as usize][1] < -0.99)).expect("the room's far wall");
+            assert!(part.model.loops[far as usize].iter().flat_map(|l| &l.edges).any(|x| x.other != u32::MAX && part.sharp.blend_of[x.other as usize].is_some()), "the end's round is a fillet");
+            let found = slots(part, &[]);
+            assert!(found.iter().any(|c| c.walls.iter().any(|w| w.face == far)), "{found:?}");
         });
     }
 }
