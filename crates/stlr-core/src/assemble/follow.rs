@@ -94,6 +94,13 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
             steps.push((r, s, &d.name));
         }
     }
+    // The length of a line across the axis: the floor between a tube's bore and its spigot.
+    for d in sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Length && !program::words(&d.name).is_empty()) {
+        let (Some(c @ Curve::Line(_)), Some(v)) = (curves.get(d.curve), value(&d.name)) else { continue };
+        if let Some((r, s)) = radius(c.start()).zip(radius(c.end())).filter(|(r, s)| ((r - s).abs() - v).abs() <= 1e-6) {
+            steps.push((r, s, &d.name));
+        }
+    }
     loop {
         let known = |r: f64| own.iter().find(|w| (w.2 - r).abs() <= 1e-6).map(|w| w.3.clone());
         let next = steps.iter().flat_map(|(r, s, n)| [(*r, *s, *n), (*s, *r, *n)]).find_map(|(r, from, n)| known(from).filter(|_| known(r).is_none()).map(|by| stepped(&by, r > from, n)).map(|by| (value(&by).unwrap_or(r), by)));
@@ -119,6 +126,23 @@ pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
             let (a, b) = (world_of(&sw.path.plane, *a)?, world_of(&sw.path.plane, *b)?);
             let d = geom::sub(b, a);
             Some((a, geom::scale(d, 1.0 / geom::norm(d).max(1e-12))))
+        })
+        .collect()
+}
+
+/// The round walls of an extruded circle that a size gives: a cap or a disc is as round as a turned
+/// one (decision 235-p10.1). By the circles' diameters: axis, radius and `base_diameter / 2`.
+pub(super) fn round_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> Vec<Radius> {
+    let Op::Extrude { sketch, operation: Operation::New | Operation::Join, .. } = &f.op else { return Vec::new() };
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let sized = sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Diameter && !program::words(&d.name).is_empty());
+    sized
+        .filter_map(|d| {
+            let Curve::Circle { center, radius } = curves.get(d.curve)? else { return None };
+            let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&sketch.plane, q));
+            let (o, x, y) = (o?, x?, y?);
+            let (at, r) = (world_of(&sketch.plane, *center)?, 0.5 * value(&d.name)?);
+            ((r - radius).abs() <= SAME).then(|| (at, geom::cross(geom::sub(x, o), geom::sub(y, o)), r, format!("{} / 2", d.name)))
         })
         .collect()
 }
@@ -219,8 +243,10 @@ pub(super) fn from_walls(program: &mut Program) {
                     .collect();
                 let (lo, hi) = own.iter().fold((f64::INFINITY, 0.0_f64), |(l, h), o| (l.min(o.1), h.max(o.1)));
                 let shallow = |w: &Wall| (w.r - lo).max(hi - w.r) <= 0.2 * w.r;
+                // As far as its outline goes: a lug's only diameter may be its outside, clear of the wall.
+                let (near, far) = points.iter().fold((lo, hi), |(l, h), r| (l.min(*r), h.max(*r)));
                 let stands_on = match operation {
-                    Operation::Join | Operation::Cut if angle.is_some() => wall_of(&walls, axis, lo, hi),
+                    Operation::Join | Operation::Cut if angle.is_some() => wall_of(&walls, axis, lo, hi).or_else(|| wall_of(&walls, axis, near, far).filter(|_| !own.is_empty())),
                     Operation::Cut => wall_of(&walls, axis, lo, hi).filter(shallow),
                     // A spigot that a slope joins to the wall: a corner of it on the wall, which
                     // none of its diameters is.
@@ -238,6 +264,12 @@ pub(super) fn from_walls(program: &mut Program) {
                         gone.push((k, parameter, sketch.dimensions[i].name.clone()));
                     }
                 }
+                if angle.is_some() {
+                    gone.extend(sides_on_walls(sketch, axis, &walls).into_iter().map(|(n, by)| (k, n, by)));
+                    if sketch.dimensions.is_empty() {
+                        sketch.dimensions = held_from_wall(sketch, axis, &walls);
+                    }
+                }
             }
             Op::Extrude { sketch, operation: Operation::Join, .. } => {
                 let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
@@ -247,7 +279,14 @@ pub(super) fn from_walls(program: &mut Program) {
                     (center[0].hypot(center[1]) <= 1e-6).then(|| Wall { origin: [0.0; 3], dir: [0.0; 3], r: *radius, by: d.name.clone(), ends: None })
                 });
                 let Some(w) = wall else { walls.push(Vec::new()); continue };
-                let mut sides = Vec::new();
+                let mut sides: Vec<Dimension> = Vec::new();
+                // A rib between two walls: its ends keep their distance from the axis too.
+                let between = sketch.dimensions.iter().filter(|d| {
+                    d.kind == DimensionKind::Radius && !program::words(&d.name).is_empty() && matches!(curves.get(d.curve), Some(Curve::Arc { center, .. }) if center[0].hypot(center[1]) <= 1e-6)
+                });
+                if between.count() > 1 {
+                    sides = curves.iter().enumerate().filter_map(|(i, c)| held(i, c)).filter(|s| !sketch.dimensions.iter().any(|d| d.curve == s.curve)).collect();
+                }
                 // The other side of a thin rib, held at its number by `ends_follow`, goes with the
                 // wall; its ends then keep their distance from the axis, as a cut's do.
                 for d in sketch.dimensions.iter_mut().filter(|d| d.kind == DimensionKind::Radius && program::words(&d.name).is_empty()) {
@@ -264,6 +303,14 @@ pub(super) fn from_walls(program: &mut Program) {
                     {
                         sides.push(Dimension { name: depths.from(&w, r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
                     }
+                }
+                // A rib at a slant, one straight side facing the axis: its other sides keep their
+                // distance from the axis. Auto-constrain gave them their lengths, and a rib drawn
+                // from a wider wall then conflicted.
+                let slants = |c: &Curve| matches!(c, Curve::Line([a, b]) if (a[0] - b[0]).abs() > SAME && (a[1] - b[1]).abs() > SAME);
+                if curves.iter().any(|c| facing(c).is_some_and(|r| (r - w.r).abs() > SAME)) {
+                    let held_too: Vec<Dimension> = curves.iter().enumerate().filter(|(_, c)| slants(c) && facing(c).is_none()).filter_map(|(i, c)| held(i, c)).filter(|s| !sketch.dimensions.iter().chain(&sides).any(|d| d.curve == s.curve)).collect();
+                    sides.extend(held_too);
                 }
                 sketch.dimensions.extend(sides);
             }
@@ -588,8 +635,12 @@ pub(super) fn feet_follow(program: &mut Program) {
 ///   end is on the origin;
 /// - a plane at the end of a feature moved so is at that end, and a hole in the end of any feature
 ///   is placed on it ([`program::Hole::plane`]);
+/// - a cut on no face that goes into the solid from the end of a feature starts at that end (decision
+///   9-p19.14): one drawn past the edge of a boss's top is at `boss_1_height`;
 /// - a sketch on a face whose outline 10% more on a diameter would take across what is drawn goes on
 ///   the plane at that end, or on its own plane where a size places that (decision 131-p4b.1).
+///   A sketch that stays on its face has that plane too, for when the builder has to leave the face
+///   (decision 235-p7.1).
 pub(super) fn planes_follow(program: &mut Program) {
     let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
     let value = |e: &str| crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok();
@@ -610,7 +661,7 @@ pub(super) fn planes_follow(program: &mut Program) {
                     let mut by = beside(sketch, extent, *operation, &walls, &value);
                     if matches!(sketch.plane, program::Plane::World { .. }) {
                         by = by.or_else(|| before.first().and_then(|f| far_side(f, n, v, &value)))
-                            .or_else(|| ends.iter().rev().find(|e| e.moved && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
+                            .or_else(|| ends.iter().rev().find(|e| (e.moved || cuts_into(sketch, extent, *operation, e)) && e.at(n, v) && e.holds(&sketch.plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])).map(|e| e.by.clone()));
                     }
                     if let Some(by) = by {
                         let offset = Size::Expr(by);
@@ -623,18 +674,21 @@ pub(super) fn planes_follow(program: &mut Program) {
                         moved = true;
                     }
                 }
-                if sketch.face.is_some() && outgrows(sketch, &program.parameters, &rims) {
+                // The builder leaves the face too where its outline cuts what is drawn: the plane it
+                // then draws on is the one at that end (decision 235-p7.1).
+                if sketch.face.is_some() {
+                    let outgrown = outgrows(sketch, &program.parameters, &rims);
                     if let (program::Plane::World { world, offset: Size::Number(v) }, Some((lo, hi))) = (&sketch.plane, span(&sketch.loops)) {
                         let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
                         if let Some(e) = ends.iter().rev().find(|e| e.at(world.axes().0, *v) && e.holds(&sketch.plane, mid)) {
                             sketch.plane = program::Plane::World { world: *world, offset: Size::Expr(e.by.clone()) };
                         }
                     }
-                    if matches!(sketch.plane, program::Plane::World { offset: Size::Expr(_), .. }) {
+                    if outgrown && matches!(sketch.plane, program::Plane::World { offset: Size::Expr(_), .. }) {
                         sketch.face = None;
                     }
                 }
-                ends.extend(ends_of(sketch, extent, moved, &program.parameters, &value));
+                ends.extend(ends_of(sketch, extent, *operation, moved, &program.parameters, &value));
             }
             Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
                 let Some(d) = h.direction else { walls.push(own); continue };
@@ -759,6 +813,9 @@ struct End {
     by: String,
     /// Its plane follows a wall.
     moved: bool,
+    /// Which way along the normal the solid lies from it: back into a body from its end, on past a
+    /// cut's floor.
+    into: f64,
     x: V3,
     y: V3,
     lo: [f64; 2],
@@ -777,6 +834,17 @@ impl End {
     fn holds(&self, plane: &program::Plane, q: [f64; 2]) -> bool {
         world_of(plane, q).is_some_and(|p| self.over(p))
     }
+}
+
+/// Whether a sketch on no face is a cut into the solid at `e` (decision 9-p19.14). One on a face
+/// follows the face.
+fn cuts_into(sketch: &program::Sketch, extent: &program::Extent, operation: Operation, e: &End) -> bool {
+    let way = match extent.direction {
+        program::ExtentDirection::Positive => 1.0,
+        program::ExtentDirection::Negative => -1.0,
+        program::ExtentDirection::Symmetric => return false,
+    };
+    operation == Operation::Cut && sketch.face.is_none() && extent.distance2.is_none() && way == e.into
 }
 
 /// A plane's normal, and how far along it the plane is.
@@ -846,7 +914,7 @@ fn reach(extent: &program::Extent, value: &dyn Fn(&str) -> Option<f64>) -> Optio
 }
 
 /// The ends of an extrude that a size places ([`End`]).
-fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, parameters: &[Parameter], value: &dyn Fn(&str) -> Option<f64>) -> Vec<End> {
+fn ends_of(sketch: &program::Sketch, extent: &program::Extent, operation: Operation, moved: bool, parameters: &[Parameter], value: &dyn Fn(&str) -> Option<f64>) -> Vec<End> {
     let (program::Plane::World { world, offset }, Some((lo, hi))) = (&sketch.plane, span(&sketch.loops)) else { return Vec::new() };
     let program::Plane::World { offset: Size::Number(v), .. } = super::numbered(parameters, &sketch.plane) else { return Vec::new() };
     let (normal, x, y) = world.axes();
@@ -854,7 +922,9 @@ fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, para
         Size::Number(v) => text(*v),
         Size::Expr(e) => e.clone(),
     };
-    let mut out = vec![(v, start.clone())];
+    // The solid lies the way a body goes from its start and a cut from its mouth.
+    let way = if extent.direction == program::ExtentDirection::Negative { -1.0 } else { 1.0 };
+    let mut out = vec![(v, start.clone(), way)];
     if let (Some(d), None) = (&extent.distance, &extent.distance2)
         && extent.direction != program::ExtentDirection::Symmetric
         && let Some((a, b)) = reach(extent, value)
@@ -865,9 +935,9 @@ fn ends_of(sketch: &program::Sketch, extent: &program::Extent, moved: bool, para
             Size::Expr(e) if program::words(e).len() == 1 && value(e).is_some() => e.clone(),
             Size::Expr(e) => format!("({e})"),
         };
-        out.push((v + far, if v == 0.0 && sign == "+" { d } else { format!("{start} {sign} {d}") }));
+        out.push((v + far, if v == 0.0 && sign == "+" { d } else { format!("{start} {sign} {d}") }, if operation == Operation::Cut { way } else { -way }));
     }
-    out.into_iter().filter(|e| !program::words(&e.1).is_empty()).map(|(v, by)| End { world: *world, normal, v, by, moved, x, y, lo, hi }).collect()
+    out.into_iter().filter(|e| !program::words(&e.1).is_empty()).map(|(v, by, into)| End { world: *world, normal, v, by, moved, into, x, y, lo, hi }).collect()
 }
 
 /// The round sides of an extruded circle a size names, as walls about its axis.
@@ -949,6 +1019,75 @@ fn wall_of(walls: &[Vec<Wall>], axis: &Axis, lo: f64, hi: f64) -> Option<Wall> {
     let first = |f: &dyn Fn(&Wall) -> bool| about.iter().filter(|w| f(w)).min_by_key(|w| !named(w)).map(|w| (*w).clone());
     let at = |w: &Wall, r: f64| (w.r - r).abs() <= SAME;
     first(&|w| at(w, lo) || at(w, hi)).or_else(|| first(&|w| w.r > lo && w.r < hi))
+}
+
+/// The named wall that the line from `a` to `b` of a sketch on `plane`, along `axis`, lies on, beside
+/// it along the axis.
+fn wall_under(plane: &program::Plane, axis: &Axis, [a, b]: [[f64; 2]; 2], walls: &[Vec<Wall>]) -> Option<Wall> {
+    let (p, q) = (world_of(plane, a)?, world_of(plane, b)?);
+    let (r, s) = (off_axis(p, (axis.origin, axis.dir)), off_axis(q, (axis.origin, axis.dir)));
+    let along = |e: [V3; 2]| {
+        let t = e.map(|v| geom::dot(v, axis.dir));
+        (t[0].min(t[1]), t[0].max(t[1]))
+    };
+    let (lo, hi) = along([p, q]);
+    let beside = |w: &Wall| w.ends.is_none_or(|e| along(e).1.min(hi) - along(e).0.max(lo) > 1e-3);
+    ((r - s).abs() <= 1e-6 && hi - lo > 1e-3).then_some(())?;
+    walls.iter().flatten().find(|w| named(w) && same_axis(w.origin, w.dir, axis.origin, axis.dir) && (w.r - r).abs() <= SAME && beside(w)).cloned()
+}
+
+/// A lug's or slot's side that lies on a wall is on that wall, not a thickness from its other side
+/// (decision 131-p4e.1): both sides of a lug in a groove go with the groove. The sizes given up,
+/// each with what took its place.
+fn sides_on_walls(sketch: &mut program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<(String, String)> {
+    let curves: Vec<Curve> = sketch.loops.iter().flatten().cloned().collect();
+    let mut gone = Vec::new();
+    for d in sketch.dimensions.iter_mut().filter(|d| d.kind == DimensionKind::Distance && d.to.is_some() && !program::words(&d.name).is_empty()) {
+        let Some(Curve::Line(ends)) = curves.get(d.curve) else { continue };
+        let Some(w) = wall_under(&sketch.plane, axis, *ends, walls) else { continue };
+        gone.push((std::mem::replace(&mut d.name, w.by.clone()), w.by));
+        (d.to, d.along) = (None, None);
+    }
+    gone
+}
+
+/// The dimensions of a lug or slot whose outline no size names (one with arcs, a snap's hook): its
+/// side on a named wall by that wall, and its other corners by how far they are from that side, so
+/// that the whole outline goes with the wall. A corner between two arcs is held by its place along
+/// the axis instead: both arcs run nearly along it there, so a rounded distance from the wall would
+/// move it far. Each line across the axis is held at its height too. None where no side of it lies on one.
+fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<Dimension> {
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let Some((side, w)) = curves.iter().enumerate().find_map(|(i, c)| if let Curve::Line(ends) = c { Some((i, wall_under(&sketch.plane, axis, *ends, walls)?)) } else { None }) else {
+        return Vec::new();
+    };
+    let across = |q: [f64; 2]| world_of(&sketch.plane, [0.0; 2]).zip(world_of(&sketch.plane, q)).is_some_and(|(o, q)| geom::dot(geom::sub(q, o), axis.dir).abs() < 1e-6);
+    let (along, up) = if across([1.0, 0.0]) { (program::SketchAxis::XAxis, 1) } else { (program::SketchAxis::YAxis, 0) };
+    let other = if up == 1 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis };
+    let next = |i: usize| curves.iter().position(|n| n.start() == curves[i].end());
+    let off = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(0.0, |p| off_axis(p, (axis.origin, axis.dir)));
+    let mut out = vec![Dimension { name: w.by.clone(), kind: DimensionKind::Distance, curve: side, to: None, along: None }];
+    for (i, c) in curves.iter().enumerate() {
+        if let Curve::Arc { radius, .. } = c {
+            out.push(Dimension { name: text(*radius), kind: DimensionKind::Radius, curve: i, to: None, along: None });
+        }
+        // A line across the axis is held at its height: nothing else is left for auto-constrain to
+        // place, which held an arc's centre by its distance from the axis (decision 131-p4g.1).
+        let level = matches!(c, Curve::Line(_)) && (c.start()[up] - c.end()[up]).abs() <= 1e-6 && c.end()[up].abs() > SAME;
+        let between_arcs = matches!(c, Curve::Arc { .. }) && next(i).is_some_and(|n| matches!(curves[n], Curve::Arc { .. }));
+        if level || between_arcs {
+            out.push(Dimension { name: text(c.end()[up].abs()), kind: DimensionKind::Distance, curve: i, to: None, along: Some(other) });
+        }
+        if between_arcs {
+            continue;
+        }
+        // A corner on the wall is there already, and a line along the axis carries its start's distance on.
+        let (from, r) = (off(c.start()), off(c.end()));
+        if (r - w.r).abs() > SAME && !(matches!(c, Curve::Line(_)) && (from - r).abs() <= 1e-6) {
+            out.push(Dimension { name: text((r - w.r).abs()), kind: DimensionKind::Distance, curve: i, to: Some(side), along: Some(along) });
+        }
+    }
+    out
 }
 
 /// How far the whole line that `c` is a piece of is from the sketch's origin.
@@ -1055,6 +1194,57 @@ mod tests {
         assert_eq!(followed(on_tube(r#", {"name": "a", "value": 40}, {"name": "b", "value": 44}"#, &clear), 1).0, ["b / 2", "a / 2"]);
     }
 
+    /// [`ring`] from 27.5 to 30, its outside by `d / 2` and its inside by `t` from it.
+    fn thick(id: &str, operation: &str, (lo, hi): (f64, f64), by: &str) -> String {
+        ring(id, operation, PART, (lo, hi), ("a", "b"))
+            .replace(r#"{"name": "b / 2", "type": "distance", "curve": 1}"#, &format!(r#"{{"name": "{by}", "type": "distance", "curve": 1}}"#))
+            .replace(r#"{"name": "a / 2", "type": "distance", "curve": 3}"#, r#"{"name": "t", "type": "distance", "curve": 3, "to": 1, "along": "x_axis"}"#)
+    }
+
+    #[test]
+    fn a_lugs_side_on_a_wall_is_on_it_and_not_a_thickness_from_the_other() {
+        // Both sides on walls: the thickness goes.
+        let (dims, params) = followed(on_tube(r#", {"name": "t", "value": 2.5}"#, &thick("Lug 1", "join", (27.5, 30.0), "d / 2")), 1);
+        assert_eq!(dims, ["d / 2", "d / 2 - wall"]);
+        assert_eq!(params.len(), 2);
+        // A lug on the outside, whose only diameter is its own outside.
+        let (dims, params) = followed(on_tube(r#", {"name": "t", "value": 2}, {"name": "b", "value": 64}"#, &thick("Lug 1", "join", (30.0, 32.0), "b / 2")), 1);
+        assert_eq!(dims, ["d / 2 + lug_1_depth", "d / 2"]);
+        assert_eq!(params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["d", "wall", "lug_1_depth"]);
+        // Past the wall's end along the axis it is on no wall.
+        let past = thick("Lug 1", "join", (27.5, 30.0), "d / 2").replace(", 40]", ", 60]").replace(", 44]", ", 64]");
+        assert_eq!(followed(on_tube(r#", {"name": "t", "value": 2.5}"#, &past), 1).0, ["d / 2", "t"]);
+    }
+
+    #[test]
+    fn a_hook_with_arcs_goes_with_the_wall_it_stands_on() {
+        // A hook on the tube's inside at 27.5, its nose round, with no size of its own.
+        let hook = |wall: f64| {
+            format!(
+                r#", {{"id": "Lug 1", "kind": "revolve", "operation": "join", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}}, "angle": 20,
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                    "loops": [[{{"line": [[25.5, 10], [{wall}, 10]]}}, {{"line": [[{wall}, 10], [{wall}, 13]]}}, {{"line": [[{wall}, 13], [26, 13]]}},
+                      {{"arc": {{"center": [26, 12.5], "radius": 0.5, "start": [26, 13], "end": [25.5, 12.5], "ccw": true}}}}, {{"line": [[25.5, 12.5], [25.5, 10]]}}]]}}}}"#
+            )
+        };
+        assert_eq!(followed(on_tube("", &hook(27.5)), 1).0, ["d / 2 - wall", "10", "13", "1.5", "0.5", "2"]);
+        assert!(followed(on_tube("", &hook(27.0)), 1).0.is_empty(), "off the wall");
+        // Two arcs that meet do so at a place along the axis: here 12.5 up.
+        let two = hook(27.5)
+            .replace(r#"{"line": [[25.5, 12.5], [25.5, 10]]}"#, r#"{"arc": {"center": [35.468627, 11.25], "radius": 10.046708, "start": [25.5, 12.5], "end": [25.5, 10], "ccw": true}}"#);
+        assert_eq!(followed(on_tube("", &two), 1).0, ["d / 2 - wall", "10", "13", "1.5", "0.5", "12.5", "10.046708", "2"]);
+    }
+
+    #[test]
+    fn a_floors_length_gives_the_bore_inside_its_wall() {
+        // The tube's wall as the length of its end, in place of a distance between its sides.
+        let mut p = on_tube("", &ring("Lug 1", "join", PART, (26.0, 27.5), ("a", "b")));
+        p.parameters.extend([("a", 52.0), ("b", 55.0)].map(|(n, value)| Parameter { name: n.to_string(), value, role: String::new(), comment: String::new(), unit: Unit::Mm }));
+        let Op::Revolve { sketch, .. } = &mut p.features[0].op else { panic!() };
+        sketch.dimensions[1] = Dimension { name: "wall".to_string(), kind: DimensionKind::Length, curve: 1, to: None, along: None };
+        assert_eq!(followed(p, 1).0, ["d / 2 - wall", "d / 2 - wall - lug_1_depth"]);
+    }
+
     #[test]
     fn a_shallow_groove_is_measured_from_the_wall_it_crosses() {
         // Drawn as far out of the wall as it goes in: one depth.
@@ -1106,6 +1296,36 @@ mod tests {
     }
 
     #[test]
+    fn a_grip_rib_goes_with_the_round_cap_it_stands_on() {
+        // A cap 60 across, extruded, and a rib 2 wide on its side, turned from x towards y.
+        let side = 899f64.sqrt();
+        let rib = |turn: f64, center: f64| {
+            let (s, c) = turn.to_radians().sin_cos();
+            let at = |x: f64, y: f64| format!("[{}, {}]", x * c - y * s + center, x * s + y * c);
+            let (a, b, d, e) = (at(side, -1.0), at(31.5, -1.0), at(31.5, 1.0), at(side, 1.0));
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cap", "parameters": [{{"name": "d", "value": 60}}], "features": [
+                {{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 18, "direction": "positive"}},
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "dimensions": [{{"name": "d", "type": "diameter", "curve": 0}}],
+                    "loops": [[{{"circle": {{"center": [{center}, 0], "radius": 30}}}}]]}}}},
+                {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"distance": 14, "direction": "positive"}},
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                    "loops": [[{{"line": [{a}, {b}]}}, {{"line": [{b}, {d}]}}, {{"line": [{d}, {e}]}}, {{"arc": {{"center": [{center}, 0], "radius": 30, "start": {e}, "end": {a}, "ccw": false}}}}]]}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            super::super::ends_follow(&mut p);
+            followed(p, 1)
+        };
+        let (dims, params) = rib(0.0, 0.0);
+        assert_eq!(dims, ["d / 2", "d / 2 + boss_1_depth"]);
+        assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 1.5)));
+        // At a slant its two sides are held as well.
+        assert_eq!(rib(75.0, 0.0).0, ["d / 2", "d / 2 + boss_1_depth", "1", "1"]);
+        // About a point that isn't the sketch's origin nothing would hold the rest of it.
+        assert!(rib(0.0, 5.0).0.is_empty());
+    }
+
+    #[test]
     fn a_ribs_other_arc_goes_with_the_wall() {
         let [(a, b), (c, d)] = [30f64, 32.0].map(|r| (r * 0.8, r * 0.6));
         let rib = |inner: &str| {
@@ -1122,10 +1342,10 @@ mod tests {
         let (to_axis, other) = (side([b, a], [d, c]), side([c, 12.0], [a, 10.0]));
         assert_eq!((to_axis.kind, to_axis.name.as_str(), to_axis.along), (DimensionKind::Angle, "36.869898", Some(program::SketchAxis::YAxis)));
         assert_eq!(other.kind, DimensionKind::Distance);
-        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name, other.name]);
+        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name.clone(), other.name.clone()]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 2.0)));
-        // One a size gives already stays with it.
-        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2", "d / 2 + wall"]);
+        // One a size gives already stays with it, and the rib's ends are held between the two walls.
+        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2".to_string(), "d / 2 + wall".to_string(), to_axis.name, other.name]);
     }
 
     /// A slot 8 to each side, cut 9 up from the end about Y: its floor `floor` from the axis, its
@@ -1392,6 +1612,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_from_a_boss_top_starts_at_the_boss_height() {
+        let cut = |id: &str, at: f64, (lo, hi): ([f64; 2], [f64; 2]), extent: &str| block(id, "cut", ("XY", at), (lo, hi), extent);
+        let base = block("Base", "new", ("XY", 0.0), ([0.0, 10.0], [20.0, 20.0]), r#"{"distance": 80, "direction": "positive"}"#);
+        let boss = block("Boss 1", "join", ("XY", 0.0), ([0.0, 0.0], [20.0, 10.0]), r#"{"distance": "h", "direction": "positive"}"#);
+        let down = r#"{"distance": "deep", "direction": "negative"}"#;
+        let json = |rest: &str| format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "b", "parameters": [{{"name": "h", "value": 27}}, {{"name": "deep", "value": 9}}], "features": [{}{boss}{rest}]}}"#, base.trim_start_matches(", "));
+        let of = |rest: String| planes(Program::from_json(&json(&rest)).unwrap());
+        // One past the boss's edge, and one on from its floor.
+        let corner = ([-1.0, -1.0], [6.0, 5.0]);
+        assert_eq!(of(cut("Step 1", 27.0, corner, down) + &cut("Step 2", 18.0, corner, down)), ["0", "h", "h - deep"]);
+        // Not one up from the top, at another height, or beside the boss.
+        assert_eq!(of(cut("Step 1", 27.0, corner, r#"{"distance": "deep", "direction": "positive"}"#)), ["0", "27"]);
+        assert_eq!(of(cut("Step 1", 26.0, corner, down)), ["0", "26"]);
+        assert_eq!(of(cut("Step 1", 27.0, ([0.0, 12.0], [5.0, 18.0]), down)), ["0", "27"]);
+    }
+
+    #[test]
     fn a_boss_on_a_plates_far_side_takes_its_hole_along() {
         let plate = |x: f64| {
             let l = x + 50.0;
@@ -1439,14 +1676,31 @@ mod tests {
             )
         };
         assert_eq!(of(&boss(16.5)), (false, true));
-        // 10% more stays on the plate.
-        assert_eq!(of(&boss(16.0)), (true, false));
+        // 10% more stays on the plate: on the face still, and its plane is the plate's end too.
+        assert_eq!(of(&boss(16.0)), (true, true));
         // A vane that starts just outside the hub, which grows onto it, and one further out.
         let vane = |x: f64| {
             let b = block("Boss 2", "join", ("XZ", 12.0), ([x, -1.0], [15.0, 1.0]), r#"{"distance": 3, "direction": "positive"}"#);
             boss(8.0) + &b.replace(r#""loops""#, r#""face": [17, 12, 17], "loops""#)
         };
         assert_eq!(of(&vane(8.1)), (false, true));
-        assert_eq!(of(&vane(9.5)), (true, false));
+        assert_eq!(of(&vane(9.5)), (true, true));
+    }
+
+    #[test]
+    fn a_pocket_in_the_end_of_a_raised_body_is_drawn_at_that_end() {
+        // A knob from z 8 to 24, a pocket 6 deep in its top, and a hole in the pocket's floor.
+        let base = block("Base", "new", ("XY", 8.0), ([-20.0, -20.0], [20.0, 20.0]), r#"{"distance": "h", "direction": "positive"}"#);
+        let pocket = block("Pocket 1", "cut", ("XY", 24.0), ([-5.0, -5.0], [5.0, 5.0]), r#"{"distance": "deep", "direction": "negative"}"#).replace(r#""loops""#, r#""face": [15, 15, 24], "loops""#);
+        let hole = r#"{"id": "Hole 1", "kind": "hole", "at": [[0, 0, 18]], "direction": [0, 0, -1], "face": [4, 4, 18], "diameter": 6}"#;
+        let json = format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "knob", "parameters": [{{"name": "h", "value": 16}}, {{"name": "deep", "value": 6}}], "features": [{}{pocket}, {hole}]}}"#, base.trim_start_matches(','));
+        let mut p = Program::from_json(&json).unwrap();
+        planes_follow(&mut p);
+        assert_eq!(p.check(), Ok(()));
+        let by = |plane: &program::Plane| if let program::Plane::World { offset: Size::Expr(e), .. } = plane { e.clone() } else { String::new() };
+        let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!() };
+        assert!(sketch.face.is_some() && by(&sketch.plane) == "8 + h", "{:?}", sketch.plane);
+        let Op::Hole(h) = &p.features[2].op else { panic!() };
+        assert_eq!(h.plane.as_ref().map(by).as_deref(), Some("8 + h - deep"));
     }
 }

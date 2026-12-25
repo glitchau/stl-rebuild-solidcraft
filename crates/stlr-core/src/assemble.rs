@@ -12,12 +12,15 @@
 
 use std::collections::HashMap;
 
+mod bores;
 mod follow;
+mod letters;
 pub mod search;
 pub(crate) mod setback;
 mod ties;
 mod open_ends;
 mod reach;
+mod turned;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -69,8 +72,20 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
-    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
-    meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    /// Which prisms share space, and whether that joins them.
+    meets: Meets,
+}
+
+/// Which prisms share space.
+#[derive(Default)]
+struct Meets {
+    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]); for two
+    /// prisms that add, whether the first is one body with the second and no boss on it ([`crosses`]).
+    known: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    /// For a cut and a prism, which points of the cut's grid lie in the prism ([`cuts_nothing`]).
+    within: std::cell::RefCell<HashMap<(usize, usize), [u64; GRID_WORDS]>>,
+    /// Whether a solid prism that runs into the tree's along the base's axis joins it ([`crosses`]).
+    joining: bool,
 }
 
 impl Ctx<'_> {
@@ -145,6 +160,13 @@ impl Cover {
     }
 }
 
+/// The faces a tree is to explain: those of the sharp model, and a round that was put aside for want
+/// of a size where a rising top's candidate makes it (decision 9-p16b.1).
+fn wanted(part: &Part, all: &[Candidate]) -> Vec<bool> {
+    let risen: Vec<u32> = all.iter().filter(|c| crate::recognise::crest::is_crest(c)).flat_map(|c| c.faces.iter().copied()).chain(all.iter().flat_map(crate::recognise::slope_round::rounded)).collect();
+    (0..part.model.faces.len() as u32).map(|f| part.sharp.kept(f) || risen.contains(&f)).collect()
+}
+
 /// The area `c` would newly explain over `cover`.
 fn gain(ctx: &mut Ctx, cover: &Cover, c: &Candidate) -> f64 {
     let mut touched: Vec<u32> = c.faces.clone();
@@ -156,6 +178,33 @@ fn gain(ctx: &mut Ctx, cover: &Cover, c: &Candidate) -> f64 {
     next.add(ctx, c);
     let after: f64 = touched.iter().filter(|&&f| ctx.wanted[f as usize]).map(|&f| ctx.part.area(f) * next.share(ctx, f)).sum();
     after - before
+}
+
+/// What `c` must explain more to be a feature of its own: a ten-thousandth of the part's surface.
+/// Equal holes in one plane are one feature, so each needs only its part of that (decision
+/// 9-p17.3).
+fn least(ctx: &Ctx, all: &[Candidate], c: &Candidate) -> f64 {
+    let equal = match &c.shape {
+        Shape::Hole(h) => all.iter().filter(|o| matches!(&o.shape, Shape::Hole(k) if like(h, k, ctx.part.tol))).count(),
+        _ => 1,
+    };
+    1e-4 * ctx.total / equal.max(1) as f64
+}
+
+/// Whether two holes are one feature's: the same size and depth, drilled the same way from one plane.
+fn like(a: &crate::recognise::HoleShape, b: &crate::recognise::HoleShape, tol: f64) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= tol;
+    let depth = match (a.depth, b.depth) {
+        (Some(x), Some(y)) => near(x, y),
+        (None, None) => true,
+        _ => false,
+    };
+    depth
+        && near(a.diameter, b.diameter)
+        && geom::dot(a.into, b.into) >= crate::recognise::CAP_COS
+        && geom::dot(geom::sub(a.at, b.at), a.into).abs() <= tol
+        && a.counterbore.is_some() == b.counterbore.is_some()
+        && a.countersink.is_some() == b.countersink.is_some()
 }
 
 /// The cover of `chosen`.
@@ -329,8 +378,9 @@ fn axis_of(c: &Candidate) -> Option<V3> {
 
 /// Whether the cut `i` would meet no material of the tree `chosen`: the space between posts that
 /// are not there yet, or above a channel's sides (golden arch-rack). It explains the faces beside
-/// it all the same, and so would be taken before the posts themselves. Judged only where
-/// everything the tree adds is a plain prism.
+/// it all the same, and so would be taken before the posts themselves; or a tube's own bore, drawn
+/// round the lugs in it, which hides the lugs (decision 160-p4i.2). Judged only where everything the
+/// tree adds is a prism or a revolve.
 fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
     let Shape::Prism(cut) = &all[i].shape else { return false };
     if cut.adds || cut.to.is_none() {
@@ -339,32 +389,168 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     let mut adders = Vec::new();
     for &k in chosen {
         match &all[k].shape {
-            Shape::Prism(p) if p.adds && p.to.is_some() && p.taper == 0.0 && p.draft.is_none() => adders.push((k, p)),
+            Shape::Prism(p) if p.adds && p.to.is_some() => adders.push(k),
+            Shape::Revolve(r) if r.adds => adders.push(k),
+            Shape::Revolve(_) => {}
             Shape::Prism(p) if !p.adds => {}
             Shape::Hole(_) => {}
             _ => return false,
         }
     }
     // Asked again for every tree tried, and the same each time.
-    !adders.into_iter().any(|(k, p)| *ctx.meets.borrow_mut().entry((i, k)).or_insert_with(|| meets(cut, p)))
+    if !adders.into_iter().any(|k| {
+        *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| match &all[k].shape {
+            // A sloped side reaches past its sketch, or stops short of it: everything between the
+            // two ends counts (decision 129-p15.1).
+            Shape::Prism(p) if p.taper != 0.0 || p.draft.is_some() => meets(cut, &|q| between_ends(p, q)),
+            Shape::Prism(p) => meets(cut, &|q| inside_prism(p, q)),
+            Shape::Revolve(r) => {
+                let holds = |q: V3| inside_revolve(r, q, 0.5 * ctx.part.tol);
+                meets(cut, &holds) || in_front(ctx.part, &all[i], ctx.part.tol).into_iter().any(|q| inside_prism(cut, q) && holds(q))
+            }
+            _ => true,
+        })
+    }) {
+        return true;
+    }
+    // The grid reads upright prisms only: with another solid in the tree, what is left is not known.
+    if chosen.iter().any(|&k| matches!(&all[k].shape, Shape::Revolve(r) if r.adds) || matches!(&all[k].shape, Shape::Prism(p) if p.adds && (p.taper != 0.0 || p.draft.is_some()))) {
+        return false;
+    }
+    // Only what the tree's other cuts take away already: the space inside a U under its frames,
+    // once their windows are cut (decision 9-p21.5).
+    let mut within = ctx.meets.within.borrow_mut();
+    let mut at = |k: usize, p: &crate::recognise::Prism| *within.entry((i, k)).or_insert_with(|| grid_within(cut, p));
+    let mut left = [0u64; GRID_WORDS];
+    for &k in chosen {
+        if let Shape::Prism(p) = &all[k].shape
+            && p.adds
+        {
+            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l |= m);
+        }
+    }
+    for &k in chosen {
+        if let Shape::Prism(p) = &all[k].shape
+            && !p.adds && p.taper == 0.0
+        {
+            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l &= !m);
+        }
+    }
+    left.iter().all(|w| *w == 0)
 }
 
-/// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
-/// sides and ends too: one may reach only a little way into the other.
-fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+/// Whether the solid prism `i` along the base's axis is one body with the tree `chosen` and no boss
+/// on it: it shares space with a solid prism of the tree, and reaches out past that one, by its
+/// outline or by an end. A boss on a face of the tree's shares no space with it.
+fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let Shape::Prism(a) = &all[i].shape else { return false };
+    a.to.is_some()
+        && chosen.iter().any(|&k| {
+            let Shape::Prism(b) = &all[k].shape else { return false };
+            b.adds
+                && b.to.is_some()
+                && geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6
+                && *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| reaches_past(a, b) && meets(a, &|q| inside_prism(b, q)))
+        })
+}
+
+/// Whether any two of `all`'s solid prisms run into each other along one axis, neither inside the other.
+fn any_cross(all: &[Candidate]) -> bool {
+    let solids: Vec<&crate::recognise::Prism> = all.iter().filter_map(|c| match &c.shape {
+        Shape::Prism(p) if c.kind == Kind::Prism && p.adds && p.to.is_some() => Some(p),
+        _ => None,
+    }).collect();
+    solids.iter().enumerate().any(|(i, a)| solids[i + 1..].iter().any(|b| geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6 && reaches_past(a, b) && reaches_past(b, a) && meets(a, &|q| inside_prism(b, q))))
+}
+
+/// Whether some of prism `a` lies outside `b`, a prism along the same line: past one of its ends,
+/// or past its outline.
+fn reaches_past(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    let ends = |p: &crate::recognise::Prism| {
+        let (x, y) = (geom::dot(p.frame.to3([0.0; 2], p.sketch), b.frame.normal), geom::dot(p.frame.to3([0.0; 2], p.to.unwrap_or(p.sketch)), b.frame.normal));
+        (x.min(y), x.max(y))
+    };
+    let ((a0, a1), (b0, b1)) = (ends(a), ends(b));
+    a0 < b0 - 1e-2 || a1 > b1 + 1e-2 || outline_grid(&a.outer).into_iter().any(|q| !b.outer.contains(b.frame.to2(a.frame.to3(q, a.sketch))))
+}
+
+/// Points `off` in front of the faces the cut `c` explains: where it took material away, that was
+/// there. A cut that takes only a corner of a lug is found so, where a grid over the cut misses it.
+fn in_front(part: &Part, c: &Candidate, off: f64) -> Vec<V3> {
+    let mut out = Vec::new();
+    for f in c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)) {
+        let triangles = &part.model.faces[f as usize].triangles;
+        for &t in triangles.iter().step_by(1 + triangles.len() / 64) {
+            let [a, b, d] = part.mesh.triangles[t as usize].map(|v| part.mesh.vertices[v as usize]);
+            let Some(n) = geom::unit(geom::cross(geom::sub(b, a), geom::sub(d, a))) else { continue };
+            const AT: [[f64; 3]; 4] = [[1.0 / 3.0; 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]];
+            out.extend(AT.map(|[u, v, w]| geom::add(geom::add(geom::scale(a, u), geom::scale(b, v)), geom::add(geom::scale(d, w), geom::scale(n, off)))));
+        }
+    }
+    out
+}
+
+/// Where [`grid`] puts its points across a prism, as shares of its size.
+const GRID: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
+const GRID_WORDS: usize = (GRID.len() * GRID.len() * GRID.len()).div_ceil(64);
+
+/// A grid of points over prism `a`, close to its sides and ends too, each with its place in the grid.
+fn grid(a: &crate::recognise::Prism) -> impl Iterator<Item = (usize, V3)> + '_ {
     let to = a.to.unwrap_or(a.sketch);
-    let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
+    // Round the outline itself: a box round an arc's whole circle is so wide that a narrow slit falls
+    // between the points (decision 235-p13.3).
+    let corners = a.outer.polygon();
+    let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
+    let n = GRID.len();
+    (0..n * n).filter_map(move |uv| {
+        let q = [lo[0] + GRID[uv / n] * (hi[0] - lo[0]), lo[1] + GRID[uv % n] * (hi[1] - lo[1])];
+        a.outer.contains(q).then_some((uv, q))
+    }).flat_map(move |(uv, q)| GRID.iter().enumerate().map(move |(w, s)| (uv * n + w, a.frame.to3(q, a.sketch + s * (to - a.sketch)))))
+}
+
+/// Which points of `a`'s grid lie in prism `b`, a bit each.
+fn grid_within(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> [u64; GRID_WORDS] {
+    let mut out = [0u64; GRID_WORDS];
+    for (k, q) in grid(a) {
+        if inside_prism(b, q) {
+            out[k / 64] |= 1 << (k % 64);
+        }
+    }
+    out
+}
+
+/// Whether the prism `a` shares some space with a solid that `holds` its points, by a grid of
+/// points over `a`, close to its sides and ends too: one may reach only a little way into the other.
+fn meets(a: &crate::recognise::Prism, holds: &dyn Fn(V3) -> bool) -> bool {
+    grid(a).any(|(_, q)| holds(q))
+}
+
+/// Whether the solid prism `i` runs along the tree's base and goes on past it out of the space they
+/// share: a post or a frame that stands in the base's wall down to its foot, not a second body
+/// (decision 9-p21.3).
+fn rises_from(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let (Shape::Prism(p), Some(Shape::Prism(b))) = (&all[i].shape, chosen.first().map(|&k| &all[k].shape)) else { return false };
+    let plain = |x: &crate::recognise::Prism| x.adds && x.taper == 0.0 && x.draft.is_none();
+    let (Some(pt), Some(bt)) = (p.to, b.to) else { return false };
+    if !plain(p) || !plain(b) || geom::dot(p.frame.normal, b.frame.normal).abs() < crate::recognise::CAP_COS {
+        return false;
+    }
+    let same = ctx.part.same_level();
+    let ((lo, hi), (blo, bhi)) = ((p.sketch.min(pt), p.sketch.max(pt)), (b.sketch.min(bt), b.sketch.max(bt)));
+    // From one end of the base, past its other.
+    let past = (lo - blo).abs() <= same && hi > bhi + same || (hi - bhi).abs() <= same && lo < blo - same;
+    past && *ctx.meets.known.borrow_mut().entry((i, chosen[0])).or_insert_with(|| meets(p, &|q| inside_prism(b, q)))
+}
+
+/// [`GRID`]'s points inside the outline `lp`.
+fn outline_grid(lp: &Loop) -> Vec<[f64; 2]> {
+    let corners: Vec<[f64; 2]> = lp.segs.iter().flat_map(|s| match s {
         crate::profile::Seg::Line { a, b } => [*a, *b],
         crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
     }).collect();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
-    const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
-    AT.iter().any(|u| {
-        AT.iter().any(|v| {
-            let q = [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
-            a.outer.contains(q) && AT.iter().any(|w| inside_prism(b, a.frame.to3(q, a.sketch + w * (to - a.sketch))))
-        })
-    })
+    let at = |u: f64, v: f64| [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
+    GRID.iter().flat_map(|&u| GRID.iter().map(move |&v| at(u, v))).filter(|q| lp.contains(*q)).collect()
 }
 
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
@@ -373,21 +559,27 @@ fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
 /// as a branch (decision 233).
 fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
     let c = &all[i];
+    // A swept arm that stands on a face joins once something explains that face (decision 235-p14.1).
+    if c.kind == Kind::Sweep && !c.needs.is_empty() {
+        return !chosen.contains(&i) && c.needs.iter().all(|&f| cover.explained(ctx, f));
+    }
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
-    // Another solid prism along the base's axis is a second body: bases only. On another axis it
-    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
-    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    // A solid prism on another axis than the base's is a branch, joined (the tester and the
+    // clean-up judge it). One along the base's axis is a second body, unless it shares space with
+    // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into
+    // (decision 235-p1.1), tried where the tree without it doesn't fit. A shell is tried from the start or not at all. A revolve proposed as a
+    // branch, closed at its root, joins too (decision 236).
     let joins = match &c.shape {
         Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
         Shape::Revolve(r) => r.branch,
         _ => false,
     };
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
-    // 9-p2c.1).
-    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
-    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
+    // 9-p2c.1), and so does a solid prism that runs into the tree's.
+    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && ctx.meets.joining && branch_from.is_some() && crosses(ctx, all, chosen, i);
+    let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS)) || joins && branch_from.is_some() && rises_from(ctx, all, chosen, i);
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Hollow | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
     }
@@ -404,7 +596,6 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     // part (decision 233), not a second body.
     let base_dir = start.first().and_then(|&b| axis_of(&all[b]));
     let mut cover = cover_of(ctx, all, &chosen);
-    let floor = 1e-4 * ctx.total;
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
@@ -412,7 +603,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 continue;
             }
             let g = gain(ctx, &cover, c);
-            if g <= floor {
+            if g <= least(ctx, all, c) {
                 continue;
             }
             let better = match best {
@@ -420,12 +611,15 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 Some((j, bg)) => {
                     if (g - bg).abs() <= 0.01 * bg.max(g) {
                         // A tie: cutting from the block wins (decision 172), then a hole.
-                        let rank = |k: Kind| match k {
+                        // A keyway is a pocket from its open side before a groove along itself
+                        // (decision 9-p21.1).
+                        let rank = |c: &Candidate| match c.kind {
+                            Kind::Step if c.faces.len() > 1 => 1,
                             Kind::Pocket | Kind::Step | Kind::Through => 0,
-                            Kind::Hole => 1,
-                            _ => 2,
+                            Kind::Hole => 2,
+                            _ => 3,
                         };
-                        rank(c.kind) < rank(all[j].kind)
+                        rank(c) < rank(&all[j])
                     } else {
                         g > bg
                     }
@@ -446,10 +640,9 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
         k -= 1;
         let mut without = chosen.clone();
         let gone = without.remove(k);
-        let _ = gone;
         let area = cover_of(ctx, all, &without).area(ctx);
         let needs_ok = without.iter().all(|&i| all[i].needs.iter().all(|&f| without.iter().any(|&j| j != i && (all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))));
-        if area >= full - floor && needs_ok {
+        if area >= full - least(ctx, all, &all[gone]) && needs_ok {
             chosen = without;
         }
     }
@@ -466,6 +659,27 @@ fn inside_prism(p: &crate::recognise::Prism, q: V3) -> bool {
     };
     let q2 = p.frame.to2(q);
     h > lo + 1e-6 && h < hi - 1e-6 && p.outer.contains(q2) && !p.islands.iter().any(|i| i.contains(q2))
+}
+
+/// Whether world point `q` lies between the two ends of prism `p`, whatever its outline.
+fn between_ends(p: &crate::recognise::Prism, q: V3) -> bool {
+    let (h, to) = (p.frame.level(q), p.to.unwrap_or(p.sketch));
+    h > p.sketch.min(to) + 1e-6 && h < p.sketch.max(to) - 1e-6
+}
+
+/// Whether world point `q` lies inside the solid of revolve `r`, at least `by` from its sides: a cut
+/// drawn along them can be a hair off.
+fn inside_revolve(r: &crate::recognise::revolve::RevolveShape, q: V3, by: f64) -> bool {
+    if let Some(angle) = r.angle {
+        let w = geom::sub(q, r.origin);
+        let out = geom::sub(w, geom::scale(r.dir, geom::dot(w, r.dir)));
+        let turn = geom::dot(geom::cross(r.radial, out), r.dir).atan2(geom::dot(r.radial, out));
+        if (0.5 * angle.to_radians() - turn.abs()) * geom::norm(out) <= by {
+            return false;
+        }
+    }
+    let at = turned_onto(r, q);
+    r.loops.iter().filter(|l| l.contains(at)).count() % 2 == 1 && !r.loops.iter().flat_map(|l| &l.segs).any(|s| crate::recognise::revolve::seg_distance(s, at) <= by)
 }
 
 /// The area of the faces no feature explains that lie inside material the tree adds and no cut
@@ -503,7 +717,7 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
         // A loft that adds can be the base too (decision 9-p7c.1).
-        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep {
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep && c.needs.is_empty() {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
@@ -588,21 +802,7 @@ fn solid_base(tree: &Tree) -> Option<Tree> {
     let base = out.program.features.first_mut()?;
     let Op::Revolve { sketch, axis, angle: None, .. } = &mut base.op else { return None };
     let [lp] = sketch.loops.as_slice() else { return None };
-    // The sketch's frame: the axis must be its y axis (x is the radius, y the height).
-    let (o, x, y) = match &sketch.plane {
-        Plane::World { world, offset: Size::Number(off) } => {
-            let (n, x, y) = world.axes();
-            (geom::scale(n, *off), x, y)
-        }
-        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
-        _ => return None,
-    };
-    let to2 = |p: V3| [geom::dot(geom::sub(p, o), x), geom::dot(geom::sub(p, o), y)];
-    let a0 = to2(axis.origin);
-    let ad = [geom::dot(axis.dir, x), geom::dot(axis.dir, y)];
-    if a0[0].abs() > 1e-6 || ad[0].abs() > 1e-6 || ad[1].abs() < 1.0 - 1e-6 {
-        return None;
-    }
+    let (o, x, y) = turned_frame(&sketch.plane, axis)?;
     let pts: Vec<[f64; 2]> = lp.iter().map(Curve::start).collect();
     let eps = 1e-6;
     if pts.iter().any(|p| p[0] <= eps) || lp.iter().any(|c| !matches!(c, Curve::Line(_) | Curve::Arc { .. })) {
@@ -643,6 +843,21 @@ fn solid_base(tree: &Tree) -> Option<Tree> {
     let Op::Shell(sh) = &mut out.program.features[shell_at].op else { return None };
     sh.faces.extend([to3(mb), to3(mt)].map(|p| p.map(round6)));
     Some(out)
+}
+
+/// The frame (origin, x, y) of a turned profile's sketch whose y axis is the turning axis: x is the
+/// radius, y the height. `None` where the axis lies elsewhere in the sketch.
+fn turned_frame(plane: &Plane, axis: &program::Axis) -> Option<(V3, V3, V3)> {
+    let (o, x, y) = match plane {
+        Plane::World { world, offset: Size::Number(off) } => {
+            let (n, x, y) = world.axes();
+            (geom::scale(n, *off), x, y)
+        }
+        Plane::Frame { origin, x_dir, y_dir } => (*origin, *x_dir, *y_dir),
+        _ => return None,
+    };
+    let across = geom::dot(geom::sub(axis.origin, o), x);
+    (across.abs() <= 1e-6 && geom::dot(axis.dir, x).abs() <= 1e-6 && geom::dot(axis.dir, y).abs() >= 1.0 - 1e-6).then_some((o, x, y))
 }
 
 /// A curve run the other way.
@@ -688,6 +903,8 @@ struct Typed {
     prisms: HashMap<usize, crate::recognise::Prism>,
     /// By candidate, and whether its islands are left out.
     regions: HashMap<(usize, bool), Option<profile::P2>>,
+    /// Whether the STL has material at the points of the bores ([`bores::cut_again`]).
+    asked: bores::Asked,
 }
 
 impl Typed {
@@ -778,6 +995,12 @@ fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, 
     }
     params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
     unique
+}
+
+/// Whether a rectangle whose sides lean in by `taper` degrees closes, to a point or a ridge, `far`
+/// from where it is drawn (decision 9-p20.12).
+fn tapers_shut(outer: &Loop, taper: f64, far: f64, tol: f64) -> bool {
+    taper < -1e-6 && rectangle(outer).is_some_and(|(w, h)| (0.5 * w.min(h) / taper.to_radians().tan().abs() - far).abs() <= tol)
 }
 
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
@@ -1048,7 +1271,8 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
 /// - the other round lengths along the axis, shortest first;
 /// - a point's diameter where no line gives it (a cone's mouth), largest first, and a line across
 ///   the axis from it (the wall at the mouth);
-/// - a slope's run along the axis where nothing else sets it (a funnel's cone).
+/// - a slope's run along the axis where nothing else sets it (a funnel's cone), or at 45° its step
+///   across the axis (a spigot's shoulder).
 ///
 /// A round size is a whole number of hundredths: what follows from the others is left to
 /// auto-constrain. `None` for a full circle or an arc whose centre is off the axis, a loop whose
@@ -1396,9 +1620,14 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         }) else {
             break;
         };
-        tie(&mut uf, n + i, n + next(i));
         let name = named(&out, "length");
-        out.push((name, DimensionKind::Distance, i, run(&pts, i), false, (Some((i + n - 1) % n), Some(along_axis))));
+        // At 45° its step across the axis is as long. Measured there, a changed angle leaves both
+        // radii, and what stands on them, in place (decision 131-p4h.1).
+        let step = (across(&pts, i) - run(&pts, i)).abs() <= 1e-6 && tie(&mut uf, i, next(i));
+        if !step {
+            tie(&mut uf, n + i, n + next(i));
+        }
+        out.push((name, DimensionKind::Distance, i, run(&pts, i), false, (Some((i + n - 1) % n), Some(if step { across_axis } else { along_axis }))));
         settle(&mut uf, &mut pts, &mut out);
     }
     // A point whose radius nothing names is held where it is, by its distance from the axis (no
@@ -1549,6 +1778,57 @@ pub fn name_turned(sk: &mut program::Sketch, lp: &Loop, (at, dir): ([f64; 2], [f
     true
 }
 
+/// Names the sizes of a turned base's outline `l`, after its first: a tray that ribs hold inside a
+/// tube, revolved with it (decision 131-p4e.2). Its largest diameter is not named where the tube's
+/// wall is less than a tenth of that wall's diameter away: the gap to the wall is, so a wider tube
+/// takes the tray along. `sk` is left as it was where the outline can't be named that way.
+#[allow(clippy::too_many_arguments)]
+fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2], [f64; 2]), snap_tol: f64, params: &mut Vec<Parameter>, diameters: &mut Vec<(V3, V3, f64, String)>, axis: (V3, V3)) {
+    let mut own = program::Sketch::new(sk.plane.clone(), vec![sk.loops[l].clone()]);
+    let known = diameters.len();
+    if !name_turned(&mut own, lp, (at, dir), &format!("base_{}", l + 1), snap_tol, params, diameters, axis) {
+        return;
+    }
+    let before: usize = sk.loops[..l].iter().map(Vec::len).sum();
+    let radius = |q: [f64; 2]| ((q[0] - at[0]) * dir[1] - (q[1] - at[1]) * dir[0]).abs();
+    let place = |q: [f64; 2]| (q[0] - at[0]) * dir[0] + (q[1] - at[1]) * dir[1];
+    // A line along the axis: its radius, and where it runs.
+    let along = |c: &Curve| match c {
+        Curve::Line([a, b]) if (radius(*a) - radius(*b)).abs() <= 1e-6 => Some((radius(*a), place(*a).min(place(*b)), place(*a).max(place(*b)))),
+        _ => None,
+    };
+    // The nearest wall of the first outline round the largest diameter this one named.
+    let largest = diameters.get(known).cloned();
+    let gap = largest.as_ref().and_then(|(.., v, n)| {
+        let half = format!("{n} / 2");
+        let (_, lo, hi) = own.dimensions.iter().filter(|d| d.name == half && d.to.is_none()).find_map(|d| along(&own.loops[0][d.curve]))?;
+        let round = sk.loops[0].iter().enumerate().filter_map(|(j, c)| Some((j, along(c)?))).filter(|(_, w)| w.0 > v / 2.0 + 1e-6 && w.0 - v / 2.0 < 0.2 * w.0 && w.1.max(lo) < w.2.min(hi) - 1e-6);
+        let (j, w) = round.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        Some((n.clone(), half, j, w.0 - v / 2.0))
+    });
+    if let Some((n, half, j, width)) = gap {
+        params.retain(|p| p.name != n);
+        diameters.remove(known);
+        let name = add_param(params, format!("base_{}_gap", l + 1), profile::typed(width, snap_tol), "profile.size", Unit::Mm);
+        let across = if dir[0].abs() < 1e-9 { SketchAxis::XAxis } else { SketchAxis::YAxis };
+        for d in own.dimensions.iter_mut().filter(|d| d.name == half) {
+            // `to` is the first outline's curve: taken back by `before`, which is added below.
+            *d = Dimension { name: name.clone(), to: Some(j.wrapping_sub(before)), along: Some(across), ..d.clone() };
+        }
+    }
+    let moved = |i: usize| i.wrapping_add(before);
+    sk.dimensions.extend(own.dimensions.into_iter().map(|d| Dimension { curve: moved(d.curve), to: d.to.map(moved), ..d }));
+    sk.constraints.extend(own.constraints.into_iter().map(|c| match c {
+        Constraint::Symmetric { curves, about } => Constraint::Symmetric { curves: curves.map(moved), about },
+        Constraint::Horizontal(i) => Constraint::Horizontal(moved(i)),
+        Constraint::Vertical(i) => Constraint::Vertical(moved(i)),
+        Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
+        Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
+        Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
+    }));
+    sk.loops[l] = own.loops.remove(0);
+}
+
 /// Whether the axis through `o` along `d` is the one through `p` along `e` (either way round).
 fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
     // A slanted direction written to six places is not quite one long.
@@ -1565,7 +1845,7 @@ fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
 /// between ribs (golden ribbed-tray's base drawn from an end rib's outline): the test sees it.
 pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
-    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let wanted = wanted(part, all);
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
@@ -1606,7 +1886,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             continue;
         }
         let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
-        let off = crate::evaluate::score_with(&tree.program, pts, *volume, part.tol, &mut prefixes).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share));
+        let off = crate::evaluate::off(&tree.program, pts, *volume, part.tol, &mut prefixes);
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
@@ -1664,6 +1944,11 @@ fn leave_out(program: &Program, ids: &[String]) -> (Program, Vec<String>) {
     (without, drop)
 }
 
+/// `gaps` as a Program lists them.
+fn leftovers(gaps: &[Gap]) -> Vec<Leftover> {
+    gaps.iter().enumerate().map(|(k, g)| Leftover { region: k as u32, kind: g.kinds.join(", "), area_mm2: (g.area * 100.0).round() / 100.0, faces: g.faces.clone(), centre: Some(g.centre.map(round6)) }).collect()
+}
+
 /// The clean-up (DESIGN.md §4.8, decision 225): a feature whose removal brings the tree nearer
 /// the STL both ways is taken out, with the patterns and mirrors that copy it, and the faces it
 /// claimed become a gap. A reading can explain faces and still be wrong (golden end-cap-drain's
@@ -1690,6 +1975,11 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
             tries += 1;
             let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
             let o = c.surface_share.max(c.volume_share);
+            // Nor may the tree be one the tester can't see: with every point hidden it fits
+            // perfectly (decision 9-p22.4).
+            if u > crate::evaluate::BLIND {
+                continue;
+            }
             if o < off - FITS && c.surface_share <= surface + FITS && u <= unknown + 0.01 {
                 surface = c.surface_share;
                 unknown = u;
@@ -1697,6 +1987,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 let mut faces = faces;
                 faces.sort_unstable();
                 faces.dedup();
+                unexplained(&without, &mut faces);
                 let area: f64 = faces.iter().map(|&f| part.area(f)).sum();
                 tree.explained = (tree.explained - area / total).max(0.0);
                 tree.gaps.extend(regions(part, &faces));
@@ -1715,6 +2006,12 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
     (tree, off)
 }
 
+/// Keeps of `faces` those no feature of `program` explains: what a feature that stays explains too
+/// is no gap (decision 9-p21.2).
+fn unexplained(program: &Program, faces: &mut Vec<u32>) {
+    faces.retain(|f| !program.features.iter().any(|x| x.explains.iter().any(|e| e.faces.contains(f))));
+}
+
 /// The tree of the candidates `chosen` (the base first): ordered, named and sized.
 fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) -> Tree {
     build_with(part, all, body_name, chosen, &mut Typed::default())
@@ -1724,7 +2021,7 @@ fn build(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>) ->
 /// same candidates.
 fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize>, typed: &mut Typed) -> Tree {
     let n = part.model.faces.len();
-    let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+    let wanted = wanted(part, all);
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
     let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
     let mut cover = cover_of(&mut ctx, all, &chosen);
@@ -1748,11 +2045,31 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         rest.sort_by_key(|&i| rank(all[i].kind));
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
+        // A hole that goes on from a wider one's drill point goes after it: SolidCraft would clear
+        // the narrow one's way in from outside, and leave the wide one nothing on its axis to start in
+        // (decision 9-p22.5).
         let mut pending = rest;
+        // A tower's storey goes after the cuts it stands between, or they would cut it too, and
+        // after the storey below, which has no cap to need. The other cuts wait for its storeys
+        // (decision 9-p20.4).
+        let storey = |i: usize| all[i].kind == Kind::Boss && all[i].faces.is_empty();
+        let cuts = |j: usize| matches!(all[j].kind, Kind::Pocket | Kind::Step | Kind::Through);
+        // A cut with a wall that turns from the storey's is a doorway through it.
+        let meets = |i: usize, j: usize, kind: EdgeKind| all[i].walls.iter().any(|w| part.sharp.neighbours(w.face).iter().any(|&(g, k)| k == kind && !all[i].needs.contains(&g) && all[j].walls.iter().any(|x| x.face == g)));
+        let between = |i: usize, j: usize| storey(i) && cuts(j) && meets(i, j, EdgeKind::Concave) && !meets(i, j, EdgeKind::Convex);
+        let above = |i: usize, j: usize| (storey(i) || matches!(&all[i].shape, Shape::Loft(l) if !l.adds)) && all[j].kind == Kind::Boss && all[j].walls.iter().any(|w| all[i].needs.contains(&w.face));
+        let waits = |i: usize, pending: &[usize]| cuts(i) && pending.iter().any(|&j| storey(j)) && !pending.iter().any(|&j| between(j, i));
+        // The hollow of a room's ceiling after the room it goes on up from, whose corners are
+        // rounded first (decision 9-p20.9).
+        let over = |i: usize, j: usize| matches!(&all[i].shape, Shape::Loft(l) if !l.adds) && all[j].kind == Kind::Pocket && all[j].walls.iter().any(|w| all[i].faces.contains(&w.face) || all[i].walls.iter().any(|x| x.face == w.face));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
+                let deeper = |&j: &usize| matches!((&all[i].shape, &all[j].shape), (Shape::Hole(h), Shape::Hole(wide)) if h.goes_on_from(wide, part.tol));
+                if pending.iter().any(deeper) || waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j) || over(i, j))) {
+                    return false;
+                }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))
                     || !pending.iter().any(|&j| j != i && all[i].needs.iter().any(|&f| all[j].faces.contains(&f)))
             });
@@ -1790,7 +2107,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     turn_between(p, q, o, d, eps).or_else(|| turn_between(p, &flipped(q), o, d, eps)).or_else(|| turn_between(p, &from_behind(q), o, d, eps))
                 };
                 // Three or more: two cuts are drawn in one sketch where they can be (decision 189).
-                if let Some((members, mut axis)) = ring_of(i, p.frame.normal, &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
+                if let Some((members, mut axis)) = ring_of(i, Some(p.frame.normal), &ids, &lines, &turn).filter(|(m, _)| m.len() >= 3) {
                     // Where a designer put it: a fitted axis a hair off the centre turns the copies
                     // as far off the edges they should meet (decision 9-p14.1).
                     axis.origin = axis.origin.map(|v| snap(v, snap_tol));
@@ -1907,7 +2224,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let drawn: Vec<(u32, usize)> =
         blends.iter().filter_map(|b| Some((b.face, chosen.iter().copied().find(|&i| part.verts.get(b.face as usize).is_some_and(|v| draws(&all[i].shape, v, part.same_level())))?))).collect();
     taken.extend(drawn.iter().map(|d| d.0));
-    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some))).collect();
+    let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some) || part.blends.deep.iter().any(|d| d.face == s))).collect();
     let level_of = |b: usize| -> usize {
         let mut l = 0;
         let mut at = b;
@@ -1932,14 +2249,17 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     };
     // One feature per kind and size at each level, convex and concave together, as a designer
     // picks every edge of one radius at once.
+    // Two sizes a hair apart can round to two values (decision 9-p19.13).
+    let same = |a: i64, b: i64| (a - b).abs() as f64 <= 1e4 * snap_tol + 1.0;
     let mut groups: Vec<(BlendKey, Vec<usize>)> = Vec::new();
     for &b in &usable {
         let (k, x, y) = size_key(&blends[b].kind);
         // A variable round is a feature of its own.
         // Of every level: a round running on round another one of its size (a top outline round
         // over a vertical round) is the same pick (the group goes at its members' last level).
-        let key = (level_of(b), k, x, if k == 1 { b as i64 } else { y });
-        match groups.iter_mut().find(|(g, _)| (g.1, g.2, g.3) == (key.1, key.2, key.3)) {
+        // One that runs into a round the other way (an S) goes one fillet later.
+        let key = (level_of(b) + usize::from(s_curve(part.blends, b)), k, x, if k == 1 { b as i64 } else { y });
+        match groups.iter_mut().find(|(g, v)| g.1 == k && same(g.2, key.2) && (if k == 1 { g.3 == key.3 } else { same(g.3, key.3) }) && s_curve(part.blends, v[0]) == s_curve(part.blends, b)) {
             Some((g, v)) => {
                 g.0 = g.0.max(key.0);
                 v.push(b);
@@ -1953,10 +2273,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let before_shell = |m: &[usize]| !shell_outer.is_empty() && m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|s| shell_outer.contains(s) || part.sharp.blend_of.get(*s as usize).is_some_and(Option::is_some)));
     // Blends of a turned base's own rims, one of which later cuts split, go straight after the base,
     // as its designer rounds the whole rim before cutting through it (decision 9-p1.6). So do a
-    // boss's, straight after the boss (decision 9-p5f.3). The feature they follow, by its place.
+    // boss's, straight after the boss (decision 9-p5f.3), and those of a round base that is
+    // extruded (decision 235-p8.1). The feature they follow, by its place.
     let rims = |i: usize, s: u32| match &all[i].shape {
         Shape::Revolve(r) => order.first() == Some(&i) && r.angle.is_none() && all[i].faces.contains(&s),
-        Shape::Prism(p) => all[i].kind == Kind::Boss && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
+        Shape::Prism(p) => (all[i].kind == Kind::Boss || order.first() == Some(&i) && p.outer.circle().is_some()) && p.adds && (all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s)),
         _ => false,
     };
     // And blends wholly on the base's own faces that a piece added later touches: the base was
@@ -1967,11 +2288,60 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         Shape::Loft(l) => l.adds,
         _ => all[i].kind == Kind::Sweep,
     };
+    // So was a tapered block before channels were cut down its sides: they leave too little of the
+    // faces beside its edges for the blend (decision 9-p20.3).
+    let leans = order.first().is_some_and(|&i| matches!(&all[i].shape, Shape::Prism(p) if p.taper != 0.0));
     let of_base = |s: u32| order.first().is_some_and(|&i| all[i].faces.contains(&s) || all[i].walls.iter().any(|w| w.face == s));
     let built_on = |m: &[usize]| {
         let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
         let touches = |i: usize| all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| beside.contains(&f) && !of_base(f));
-        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| added(i) && touches(i))
+        // The floor of a channel down a tapered base's side can be the longer of the faces beside
+        // the chamfer: the side itself is there on either hand of it.
+        let floor = |b: usize, s: u32| {
+            let sides = part.model.loops.get(blends[b].face as usize).into_iter().flatten().flat_map(|l| &l.edges).filter(|e| of_base(e.other) && !blends[b].supports.contains(&e.other)).count();
+            leans && sides >= 2 && order.iter().skip(1).any(|&i| !added(i) && all[i].faces.contains(&s))
+        };
+        m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s) || floor(b, s))) && order.iter().skip(1).any(|&i| (added(i) || leans) && touches(i))
+    };
+    // And the rounds up a room's corners that a later cut runs out through: beside its doorway too
+    // little of the wall is left for them (decision 9-p20.9). The room they follow.
+    let room_of = |m: &[usize]| -> Option<usize> {
+        let (at, room) = order.iter().copied().enumerate().find(|&(_, i)| {
+            let wall = |s: &u32| all[i].walls.iter().any(|w| w.face == *s);
+            all[i].kind == Kind::Pocket && matches!(&all[i].shape, Shape::Prism(_)) && m.iter().all(|&b| !blends[b].convex && blends[b].supports.iter().all(wall))
+        })?;
+        let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).collect();
+        let own = |f: u32| all[room].faces.contains(&f) || all[room].walls.iter().any(|w| w.face == f);
+        let cut = |i: usize| matches!(all[i].kind, Kind::Pocket | Kind::Step | Kind::Through) && all[i].walls.iter().any(|w| beside.contains(&w.face) && !own(w.face));
+        order[at + 1..].iter().any(|&i| cut(i)).then_some(room)
+    };
+    // A round in the base's upright corner, whose walls end in full rounds: the cuts along the
+    // rounds take the walls' tops away, and it was made before them (decision 9-p22.7).
+    let base_way = order.first().and_then(|&i| if let Shape::Prism(p) = &all[i].shape { Some(p.frame.normal) } else { None });
+    let under_a_crest = |m: &[usize]| {
+        let Some(up) = base_way else { return false };
+        let crest = |s: u32| {
+            let n = part.outward.get(s as usize).copied();
+            part.sharp.neighbours(s).iter().any(|(g, _)| n.is_some_and(|n| crate::recognise::full_round::full_round(part, *g, n).is_some()) && order.iter().skip(1).any(|&j| all[j].kind == Kind::Step && all[j].walls.iter().any(|w| w.face == *g)))
+        };
+        m.iter().all(|&b| {
+            let e = &blends[b].sharp_edge;
+            let upright = e.first().zip(e.last()).and_then(|(a, z)| geom::unit(geom::sub(*z, *a))).is_some_and(|d| geom::dot(d, up).abs() >= crate::recognise::CAP_COS);
+            !blends[b].convex && upright && blends[b].supports.iter().all(|&s| of_base(s) && crest(s))
+        })
+    };
+    // And the rounds of the base's own corners, over its whole height, where a boss stands on the
+    // face they run into: a boss made larger reaches the rounds, and can't be in their way when it
+    // comes after them (decision 235-p8.2).
+    let corners_under = |m: &[usize]| {
+        let Some((base, Shape::Prism(p))) = order.first().map(|&i| (i, &all[i].shape)) else { return false };
+        let (Some(to), n) = (p.to, p.frame.normal) else { return false };
+        let ends: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).filter(|&f| all[base].faces.contains(&f) && part.cap_side(f, n).is_some()).collect();
+        let corner = |b: usize| {
+            let (lo, hi) = part.verts[blends[b].face as usize].iter().map(|q| geom::dot(*q, n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+            blends[b].convex && (lo - p.sketch.min(to)).abs() <= part.tol && (hi - p.sketch.max(to)).abs() <= part.tol && blends[b].supports.iter().all(|&s| of_base(s) && part.is_wall(s, n))
+        };
+        p.adds && m.iter().all(|&b| corner(b)) && order.iter().skip(1).any(|&i| added(i) && all[i].needs.iter().any(|f| ends.contains(f)))
     };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
@@ -1980,12 +2350,12 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
         if !shell_outer.is_empty() {
             None
-        } else if built_on(m) {
+        } else if built_on(m) || under_a_crest(m) || corners_under(m) {
             order.first().copied()
         } else if split() {
             whole()
         } else {
-            None
+            room_of(m)
         }
     };
     let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else { split_rim(m).map_or(Stage::Last, Stage::After) };
@@ -2027,10 +2397,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     }
 
     // Equal revolved branches turned about an axis: the first and a circular pattern of it
-    // (decision 238), as for branch prisms.
+    // (decision 238), as for branch prisms. Bores turned about their own axes alike, also along
+    // the line they stand round (decision 9-p17.7).
     let rev_branch = |j: usize| -> Option<&crate::recognise::revolve::RevolveShape> {
         match &all[j].shape {
-            Shape::Revolve(r) if r.branch => Some(r),
+            Shape::Revolve(r) if r.branch || bores(r) => Some(r),
             _ => None,
         }
     };
@@ -2042,7 +2413,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             let Some(a) = rev_branch(i).filter(|_| !rev_patterns.iter().any(|(_, m, _)| m.contains(&i))) else { continue };
             let others: Vec<usize> = order.iter().copied().filter(|&j| j != i && rev_branch(j).is_some() && !rev_patterns.iter().any(|(_, m, _)| m.contains(&j))).collect();
             let turn = |j: usize, o: V3, d: V3| rev_branch(j).and_then(|b| revolve_turn(a, b, o, d, eps));
-            if let Some((members, axis)) = ring_of(i, a.dir, &others, &lines, &turn) {
+            if let Some((members, axis)) = ring_of(i, (!bores(a)).then_some(a.dir), &others, &lines, &turn) {
                 let count = members.len() as u32;
                 rev_patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
             }
@@ -2114,8 +2485,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         match &c.shape {
             Shape::Prism(_) => {
                 let Some(p) = &typed.prism(all, i, snap_tol, move_tol) else { continue };
+                // A solid prism along the base's axis stands on the base's two sides: a boss.
+                let along = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, p.frame.normal).abs() >= BRANCH_COS);
                 let role = match c.kind {
-                    Kind::Prism if !prog.features.is_empty() => "branch",
+                    Kind::Prism if !prog.features.is_empty() => if along { "boss" } else { "branch" },
                     Kind::Prism => "base",
                     Kind::Boss => "boss",
                     Kind::Pocket => "pocket",
@@ -2154,7 +2527,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
                 name_sizes(&mut sk, &p.outer, &key, up, &mut params, snap_tol);
+                // A rectangle that tapers to its point or ridge has no height of its own.
+                let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
                 let mut extent = match p.to {
+                    Some(t) if to_tip => Extent { distance: None, direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
                         let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
@@ -2167,6 +2543,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if p.taper.abs() > 1e-6 {
                     let a = profile::snap_steps(p.taper.abs(), 0.05, &[1.0, 0.5, 0.25]);
                     let name = add_param(&mut params, format!("{key}_draft_angle"), a, "extent.taper", Unit::Deg);
+                    if to_tip && let [.., l, w] = &sk.dimensions[..] {
+                        extent.distance = Some(Size::Expr(format!("min({}, {}) / 2 / tan({name})", l.name, w.name)));
+                    }
                     extent.taper = Some(Size::Expr(if p.taper > 0.0 { name } else { format!("-{name}") }));
                 }
                 let operation = if first {
@@ -2229,23 +2608,26 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Steep sides: one Draft of the sides of this feature and its copies (decision 6-p8b.1).
                 if let Some(d) = &p.draft {
-                    let mut faces = d.faces.clone();
+                    // Sides that lean from another plane (a mirrored groove's end) have a Draft of their own.
+                    let mut drafts = vec![(d.origin, d.pull, d.faces.clone())];
                     let copies: Vec<usize> = patterns.iter().find(|(seed, _, _)| *seed == i).map(|(_, m, _)| m.clone()).into_iter().flatten().chain(pair).collect();
-                    {
-                        for &j in copies.iter().filter(|&&j| j != i) {
-                            if let Shape::Prism(q) = &all[j].shape
-                                && let Some(e) = &q.draft
-                            {
-                                faces.extend(e.faces.iter().copied());
-                            }
+                    for &j in copies.iter().filter(|&&j| j != i) {
+                        let Shape::Prism(q) = &all[j].shape else { continue };
+                        let Some(e) = &q.draft else { continue };
+                        let one = |(o, n, _): &&mut (V3, V3, Vec<V3>)| geom::dot(*n, e.pull) > 1.0 - 1e-9 && geom::dot(geom::sub(e.origin, *o), *n).abs() <= part.tol;
+                        match drafts.iter_mut().find(one) {
+                            Some(x) => x.2.extend(e.faces.iter().copied()),
+                            None => drafts.push((e.origin, e.pull, e.faces.clone())),
                         }
                     }
                     let a = profile::snap_steps(d.angle, 0.05, &[1.0, 0.5, 0.25]);
                     let name = add_param(&mut params, format!("{key}_draft_angle"), a, "draft.angle", Unit::Deg);
-                    let dlabel = format!("{label} draft");
-                    let draft = program::Drafted { faces, angle: Size::Expr(name), origin: d.origin, normal: d.pull };
-                    prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
-                    kinds.push((dlabel, "draft"));
+                    for (n, (origin, normal, faces)) in drafts.into_iter().enumerate() {
+                        let dlabel = if n == 0 { format!("{label} draft") } else { format!("{label} draft {}", n + 1) };
+                        let draft = program::Drafted { faces, angle: Size::Expr(name.clone()), origin, normal };
+                        prog.features.push(Feature { id: dlabel.clone(), name: Some(dlabel.clone()), after: Vec::new(), op: Op::Draft(draft), explains: None, confidence: c.confidence });
+                        kinds.push((dlabel, "draft"));
+                    }
                 }
             }
             Shape::Revolve(rv) => {
@@ -2253,12 +2635,16 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if rev_patterns.iter().any(|(seed, m, _)| *seed != i && m.contains(&i)) {
                     continue;
                 }
+                // Its axis typed, unless it is a turned base's or a pattern goes round with it (decision 9-p16h.1).
+                let own_axis = !order.first().is_some_and(|&b| matches!(all[b].shape, Shape::Revolve(_))) && !rev_patterns.iter().any(|(_, m, _)| m.contains(&i));
+                let rv = &if own_axis { turned::typed(rv, snap_tol) } else { rv.clone() };
                 let first = prog.features.is_empty();
                 // A full revolve on another axis than the base's is a branch.
                 let off_base = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, rv.dir).abs() < BRANCH_COS);
                 let role = match (rv.angle.is_some(), rv.adds) {
                     (false, true) if !first && off_base => "branch",
                     (false, false) if c.kind == Kind::Hollow => "cavity",
+                    (false, false) if c.kind == Kind::Hole => "bore",
                     (false, _) => "revolve",
                     (true, true) => "lug",
                     (true, false) => "slot",
@@ -2292,6 +2678,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
                         let n = add_param(&mut params, format!("{key}_{name}"), profile::typed(value, snap_tol), "profile.size", Unit::Mm);
                         sk.dimensions.push(Dimension { name: n, kind, curve, to, along: None });
+                    }
+                }
+                if first {
+                    for (l, inner) in loops.iter().enumerate().skip(1) {
+                        name_inner(&mut sk, l, inner, (at, dir), snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir));
                     }
                 }
                 prog.features.push(Feature {
@@ -2480,10 +2871,25 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         }
     }
 
+    // Rounds as deep as their steps come first: the others run into them (decision 9-p21.9).
+    let mut deep: Vec<Vec<&crate::blends::Blend>> = Vec::new();
+    for b in part.blends.deep.iter().filter(|b| b.sharp_edge.len() >= 2 && !taken.contains(&b.face) && b.supports.iter().all(|&s| explained_face(s))) {
+        match deep.iter_mut().find(|g| g[0].convex == b.convex && size_key(&g[0].kind) == size_key(&b.kind)) {
+            Some(g) => g.push(b),
+            None => deep.push(vec![b]),
+        }
+    }
+    deep.sort_by_key(|g| g[0].convex);
+    for members in &deep {
+        deep_fillet(part, snap_tol, members, &mut prog, &mut params, &mut kinds, &mut blend_k.0);
+    }
     for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::Last) {
         blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
+    // A bore that a shell can read is hollow by the shell, which opens its branches too.
+    let shelled: Vec<u32> = all.iter().filter(|c| c.kind == Kind::Shell).flat_map(|c| c.faces.iter().copied()).collect();
+    bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, &shelled, snap_tol);
     // A blend a revolve draws is a face that revolve explains.
     for (f, i) in drawn {
         let own = |e: &&mut Explains| all[i].faces.first().is_some_and(|x| e.faces.contains(x));
@@ -2506,7 +2912,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         unexplained = (0..n as u32).collect();
     }
     let gaps = regions(part, &unexplained);
-    prog.leftovers = gaps.iter().enumerate().map(|(k, g)| Leftover { region: k as u32, kind: g.kinds.join(", "), area_mm2: (g.area * 100.0).round() / 100.0, faces: g.faces.clone(), centre: Some(g.centre.map(round6)) }).collect();
+    prog.leftovers = leftovers(&gaps);
     let all_area: f64 = part.model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let gap_area: f64 = gaps.iter().map(|g| g.area).sum();
     // Faces explained but only in part are part of a gap too: counted by share.
@@ -2628,12 +3034,65 @@ fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
 }
 
 /// [`same_rim`], or between the pieces of one cylinder that a cut right across it left: two flats
-/// leave a round head as two faces (decision 9-p3d.2).
+/// leave a round head as two faces (decision 9-p3d.2). Slits across a tube's end leave its flat end
+/// in pieces too (decision 235-p8.1).
 fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
     let round = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Cylinder { .. }));
-    let same = |f: u32, g: u32| f == g || round(f) && part.one_surface(f, g);
+    let flat = |f: u32| matches!(part.surface(f), Some(crate::surface::Surface::Plane { .. }));
+    let same = |f: u32, g: u32| f == g || (round(f) || flat(f)) && part.one_surface(f, g);
+    // Two flat faces cut in pieces are no one rim: a box's edge, cut through, is as often two.
+    if [a, b].iter().any(|x| x.supports.iter().all(|&f| flat(f))) {
+        return same_rim(a, b);
+    }
     let ([a0, a1], [b0, b1]) = (a.supports, b.supports);
     same_rim(a, b) || same(a0, b0) && same(a1, b1) || same(a0, b1) && same(a1, b0)
+}
+
+/// Whether the fillet `b` runs into a round of its size the other way, an S: that round is made
+/// first, in a feature of its own (decision 9-p21.12). One of another size is in another anyway.
+fn s_curve(blends: &crate::blends::Blends, b: usize) -> bool {
+    let b = &blends.blends[b];
+    let BlendKind::Fillet { r } = b.kind else { return false };
+    let other = |x: &crate::blends::Blend| b.supports.contains(&x.face) && x.convex != b.convex && matches!(x.kind, BlendKind::Fillet { r: q } if (q - r).abs() <= 0.02 * r);
+    blends.blends.iter().chain(&blends.deep).any(other)
+}
+
+/// The middle of a polyline, by length.
+fn middle(pts: &[V3]) -> V3 {
+    let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let l = geom::norm(geom::sub(w[1], w[0]));
+        if acc + l >= 0.5 * total && l > 0.0 {
+            let t = (0.5 * total - acc) / l;
+            return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
+        }
+        acc += l;
+    }
+    pts.first().copied().unwrap_or([0.0; 3])
+}
+
+/// The Fillet feature for rounds of one size that are as deep as their steps, with the balls where
+/// they meet.
+fn deep_fillet(part: &Part, snap_tol: f64, members: &[&crate::blends::Blend], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut usize) {
+    let Some(BlendKind::Fillet { r }) = members.first().map(|b| b.kind.clone()) else { return };
+    let mut faces: Vec<u32> = members.iter().map(|b| b.face).collect();
+    let balls = (0..part.model.faces.len() as u32).filter(|&f| {
+        matches!(part.surface(f), Some(crate::surface::Surface::Sphere { radius, .. }) if (radius - r).abs() <= part.tol)
+            && part.model.loops.get(f as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).filter(|e| members.iter().any(|b| b.face == e.other)).count() >= 2)
+    });
+    faces.extend(balls.collect::<Vec<_>>());
+    let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
+    *k += 1;
+    let label = format!("Fillet {k}");
+    let name = add_param(params, format!("fillet_{k}_radius"), snap(r, snap_tol), "fillet.radius", Unit::Mm);
+    let ends = |b: &crate::blends::Blend| [b.sharp_edge.first(), b.sharp_edge.last()].into_iter().flatten().map(|p| p.map(round6)).collect();
+    let mut fl = Fillet::new(members.iter().map(|b| EdgeRef::Point(middle(&b.sharp_edge).map(round6))).collect(), Size::Expr(name));
+    fl.tangent_chain = false;
+    fl.hollow = members.iter().map(|b| !b.convex).collect();
+    let explains = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: members.iter().map(|b| ends(b)).collect() });
+    prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains, confidence: 1.0 });
+    kinds.push((label, "fillet"));
 }
 
 /// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
@@ -2642,19 +3101,6 @@ fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> b
 fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
     let blends = &part.blends.blends;
     let kind = &kind;
-    let mid = |pts: &[V3]| -> V3 {
-        let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
-        let mut acc = 0.0;
-        for w in pts.windows(2) {
-            let l = geom::norm(geom::sub(w[1], w[0]));
-            if acc + l >= 0.5 * total && l > 0.0 {
-                let t = (0.5 * total - acc) / l;
-                return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
-            }
-            acc += l;
-        }
-        pts.first().copied().unwrap_or([0.0; 3])
-    };
         // Blends that make whole tangent chains are picked as a designer does: one edge of each
         // chain, the chain followed (a box's bottom round all round from one edge). Picks of
         // every piece go astray when the sizes change.
@@ -2669,7 +3115,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         } else {
             members.to_vec()
         };
-        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(mid(&blends[b].sharp_edge).map(round6))).collect();
+        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(middle(&blends[b].sharp_edge).map(round6))).collect();
         let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
         // Corner patches beside these blends go with them.
         for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
@@ -2710,6 +3156,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 let mut fl = Fillet::new(edges, Size::Expr(name));
                 setback::set_back(&mut fl, &set_back, fillet_k, params);
                 fl.tangent_chain = chained;
+                fl.hollow = members.iter().map(|&b| !blends[b].convex).collect();
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 1.0 });
                 kinds.push((label, "fillet"));
             }
@@ -2723,6 +3170,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 fl.radius2 = Some(Size::Expr(n2));
                 fl.start = first.sharp_edge.first().map(|p| p.map(round6));
                 fl.tangent_chain = chained;
+                fl.hollow = members.iter().map(|&b| !blends[b].convex).collect();
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 0.9 });
                 kinds.push((label, "fillet"));
             }
@@ -2870,7 +3318,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
 fn branch_ring(seed: (usize, &crate::recognise::Prism), others: &[(usize, &crate::recognise::Prism)], lines: &[(V3, V3)], eps: f64) -> Option<(Vec<usize>, program::Axis)> {
     let ids: Vec<usize> = others.iter().map(|&(j, _)| j).collect();
     let prism = |j: usize| others.iter().find(|(k, _)| *k == j).map(|&(_, q)| q);
-    ring_of(seed.0, seed.1.frame.normal, &ids, lines, &|j, o, d| {
+    ring_of(seed.0, Some(seed.1.frame.normal), &ids, lines, &|j, o, d| {
         // One opposite another may be drawn on the same plane's other side, going the other way.
         let q = prism(j)?;
         // And one may be drawn from its other end, inwards where the seed goes outwards: the same
@@ -2921,10 +3369,10 @@ fn from_behind(p: &crate::recognise::Prism) -> crate::recognise::Prism {
 
 /// [`branch_ring`] for any kind of branch: `turn(j, o, d)` is the turn about the line through
 /// `o` along `d` that makes the seed (its direction `dir`) into `others`' `j`, where one does.
-fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
+fn ring_of(seed: usize, dir: Option<V3>, others: &[usize], lines: &[(V3, V3)], turn: &dyn Fn(usize, V3, V3) -> Option<f64>) -> Option<(Vec<usize>, program::Axis)> {
     for &(o, d) in lines {
         // A branch along the line is no branch round it.
-        if geom::dot(dir, d).abs() > BRANCH_COS {
+        if dir.is_some_and(|x| geom::dot(x, d).abs() > BRANCH_COS) {
             continue;
         }
         let mut ring: Vec<(f64, usize)> = vec![(0.0, seed)];
@@ -2941,16 +3389,25 @@ fn ring_of(seed: usize, dir: V3, others: &[usize], lines: &[(V3, V3)], turn: &dy
     None
 }
 
+/// Whether `r` is a cut turned all the way about an axis of its own.
+fn bores(r: &crate::recognise::revolve::RevolveShape) -> bool {
+    !r.adds && !r.branch && r.angle.is_none()
+}
+
 /// The turn about the line through `o` along unit `d` that makes revolved branch `a` into `b`
 /// (decision 238): the same profile about an axis turned onto `b`'s, compared through the world,
 /// as each branch's sketch has its own origin and its own radial direction.
 fn revolve_turn(a: &crate::recognise::revolve::RevolveShape, b: &crate::recognise::revolve::RevolveShape, o: V3, d: V3, eps: f64) -> Option<f64> {
-    if !(a.branch && b.branch) || a.angle.is_some() || b.angle.is_some() || a.adds != b.adds || a.loops.len() != b.loops.len() {
+    if !(a.branch && b.branch || bores(a) && bores(b)) || a.angle.is_some() || b.angle.is_some() || a.adds != b.adds || a.loops.len() != b.loops.len() {
         return None;
     }
     let (Plane::Frame { origin: oa, x_dir: xa, y_dir: ya }, Plane::Frame { origin: ob, .. }) = (&a.plane, &b.plane) else { return None };
     let across = |n: V3| geom::sub(n, geom::scale(d, geom::dot(n, d)));
-    let (u, v) = (across(a.dir), across(b.dir));
+    let (mut u, mut v) = (across(a.dir), across(b.dir));
+    if bores(a) && geom::norm(u) < 1e-3 {
+        // Along the line: turned by where they stand round it.
+        (u, v) = (across(geom::sub(a.origin, o)), across(geom::sub(b.origin, o)));
+    }
     if geom::norm(u) < 0.1 || (geom::dot(a.dir, d) - geom::dot(b.dir, d)).abs() > 1e-6 {
         return None;
     }
@@ -3244,12 +3701,13 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
 /// those SolidCraft refused (decision 7-p3a.1).
 pub struct Reading {
     /// The mesh the tree is read from: the STL's, its threads and knurl pressed to plain cylinders.
-    mesh: crate::mesh::Mesh,
+    pub mesh: crate::mesh::Mesh,
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
     tol: f64,
     blends: crate::blends::Blends,
     sharp: crate::sharp::SharpModel,
+    lettering: Vec<crate::recognise::lettering::Lettering>,
     pub model: crate::faces::FaceModel,
     pub candidates: Vec<Candidate>,
     /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
@@ -3287,8 +3745,11 @@ impl Reading {
         let model = crate::faces::faces_within(&mesh, budget);
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
-        let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates, pieces: (of, whole) }
+        let part = Part::new(&mesh, &model, &sharp, &blends, tol);
+        let mut candidates = crate::recognise::candidates(&part, 6);
+        // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
+        let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
+        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole) }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -3331,6 +3792,11 @@ impl Reading {
         on
     }
 
+    /// A point on the knurl's root, where the model's surface is.
+    pub fn knurl_at(&self) -> Option<V3> {
+        self.knurl.as_ref()?.at(&self.mesh)
+    }
+
     /// The tree chosen from the candidates but those of `without` (their places in
     /// [`Reading::candidates`]): by the search within `work`, or `assemble`'s. With how far off the
     /// search's tree is, and the work it took.
@@ -3359,11 +3825,12 @@ impl Reading {
     }
 
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
-    /// that follow other features' sizes, and the threads.
+    /// that follow other features' sizes, the lettering and the threads.
     fn finish(&self, t: &mut Tree) {
         // Each branch from the base's axis, each groove past its lug's end, and each join on into the
-        // part, where the tree is no further off the STL for it.
-        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| (c.surface_share, c.volume_share));
+        // part, where the tree is no further off the STL for it. By the area and volume it gets wrong,
+        // not their shares of what the tester can judge: that changes with the tree (decision 129-p19.2).
+        let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| c.wrong());
         let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
         let reach = |p: &mut Program| reach::joins_reach(p, &self.mesh, self.tol);
         for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends, &reach] {
@@ -3375,6 +3842,7 @@ impl Reading {
                 }
             }
         }
+        letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
@@ -3635,7 +4103,8 @@ pub(crate) fn cut_from(program: &mut Program) {
 /// as a branch read as a revolve does (decisions 236 and 9-p2f.1). Its walls end on a curve where
 /// it leaves the base, so the STL doesn't show where it starts. An end just inside the base's
 /// surface is no wall there, but the base's shell offsets it like one, and leaves material behind.
-/// Whether any branch was moved.
+/// One drawn from its outer end inwards is turned round to start there too: which way a branch is
+/// drawn depends on the mesh (decision 129-p19.1). Whether any branch was moved.
 fn from_the_axis(program: &mut Program) -> bool {
     let Some(Feature { op: Op::Revolve { axis, angle: None, .. }, .. }) = program.features.first() else { return false };
     let axis = axis.clone();
@@ -3653,8 +4122,8 @@ fn from_the_axis(program: &mut Program) -> bool {
     let mut moved = false;
     for f in &mut program.features[1..] {
         let Op::Extrude { sketch, extent, operation: Operation::Join } = &mut f.op else { continue };
-        let [lp] = sketch.loops.as_slice() else { continue };
-        let [Curve::Circle { center, .. }] = lp.as_slice() else { continue };
+        let [lp] = sketch.loops.as_mut_slice() else { continue };
+        let [Curve::Circle { center, .. }] = lp.as_mut_slice() else { continue };
         let program::Plane::Frame { origin, x_dir, y_dir } = &mut sketch.plane else { continue };
         if sketch.face.is_some() || extent.direction != ExtentDirection::Positive || extent.distance2.is_some() || extent.through_all2 || extent.taper.is_some() {
             continue;
@@ -3670,7 +4139,7 @@ fn from_the_axis(program: &mut Program) -> bool {
         let root = (geom::dot(w, out) - geom::dot(w, axis.dir) * along) / (1.0 - along * along);
         let at = geom::sub(geom::add(from, geom::scale(out, root)), axis.origin);
         let apart = geom::norm(geom::sub(at, geom::scale(axis.dir, geom::dot(at, axis.dir))));
-        if root >= -1e-3 || apart > 0.01 {
+        if apart > 0.01 {
             continue;
         }
         let length = match &mut extent.distance {
@@ -3681,10 +4150,21 @@ fn from_the_axis(program: &mut Program) -> bool {
             },
             _ => continue,
         };
-        // Its end stays where it is.
-        let whole = profile::snap(*length - root, 0.01);
-        *origin = geom::add(*origin, geom::scale(out, *length - whole)).map(round6);
-        *length = whole;
+        // Its outer end stays where it is.
+        if root < -1e-3 {
+            let whole = profile::snap(*length - root, 0.01);
+            *origin = geom::add(*origin, geom::scale(out, *length - whole)).map(round6);
+            *length = whole;
+        } else if root > *length + 1e-3 {
+            // Drawn from that end, and short of the axis.
+            let whole = profile::snap(root, 0.01);
+            *origin = geom::add(*origin, geom::scale(out, whole)).map(round6);
+            *y_dir = geom::scale(*y_dir, -1.0);
+            center[1] = -center[1];
+            *length = whole;
+        } else {
+            continue;
+        }
         moved = true;
     }
     moved
@@ -3701,6 +4181,8 @@ fn ends_follow(program: &mut Program) {
     let value = |e: &str| crate::evaluate::expression(e, &values).ok();
     // Each radius a revolve's dimensions give: its axis, value and expression.
     let walls: Vec<Vec<(V3, V3, f64, String)>> = program.features.iter().map(|f| follow::turned_walls(f, &value)).collect();
+    // And those of an extruded circle, for what is drawn about the origin of its own sketch.
+    let round: Vec<Vec<(V3, V3, f64, String)>> = program.features.iter().map(|f| follow::round_walls(f, &value)).collect();
     // Joins out to the middle of a wall: their length's parameter, and what it is instead.
     let mut lengths: Vec<(usize, String, String)> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
@@ -3732,15 +4214,15 @@ fn ends_follow(program: &mut Program) {
     for (k, f) in program.features.iter_mut().enumerate() {
         let Op::Extrude { sketch, operation: Operation::Join, .. } = &mut f.op else { continue };
         // Its arcs about each axis: the curve, its radius and the size that gives it.
-        let arcs: Vec<(usize, f64, V3)> = sketch
+        let arcs: Vec<(usize, f64, V3, bool)> = sketch
             .loops
             .iter()
             .flatten()
             .enumerate()
-            .filter_map(|(i, c)| if let Curve::Arc { center, radius, .. } = c { Some((i, *radius, world_of(&sketch.plane, *center)?)) } else { None })
+            .filter_map(|(i, c)| if let Curve::Arc { center, radius, .. } = c { Some((i, *radius, world_of(&sketch.plane, *center)?, center[0].hypot(center[1]) <= 1e-6)) } else { None })
             .filter(|a| !sketch.dimensions.iter().any(|d| d.curve == a.0))
             .collect();
-        let sized = |a: &(usize, f64, V3)| walls[..k].iter().flatten().find(|w| same_axis(w.0, w.1, a.2, w.1) && (w.2 - a.1).abs() <= 1e-4).map(|w| w.3.clone());
+        let sized = |a: &(usize, f64, V3, bool)| walls[..k].iter().flatten().chain(round[..k].iter().flatten().filter(|_| a.3)).find(|w| same_axis(w.0, w.1, a.2, w.1) && (w.2 - a.1).abs() <= 1e-4).map(|w| w.3.clone());
         let named: Vec<Option<String>> = arcs.iter().map(sized).collect();
         if named.iter().all(Option::is_none) {
             continue;
@@ -3802,6 +4284,29 @@ fn swept_from(sw: &program::Swept, later: &[Feature]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clean_up_never_takes_a_tree_the_tester_cannot_see() {
+        // A plate, a block it lacks, and a round far larger than the plate: every point is hidden,
+        // with the block or without it (decision 9-p22.4).
+        use crate::program::{Curve, Extent, Fillet, Sketch, WorldPlane};
+        let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 5.0]), 1e-9);
+        let read = Reading::new(&mesh, 0.05, u64::MAX);
+        let mut tree = read.tree(None, "Plate", &[]).0;
+        assert_eq!(tree.program.features.len(), 1);
+        let c = [[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]];
+        let sketch = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 5.0.into() }, vec![(0..4).map(|k| Curve::Line([c[k], c[(k + 1) % 4]])).collect()]);
+        let add = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
+        tree.program.features.push(add("Block", Op::Extrude { sketch, extent: Extent { distance: Some(9.0.into()), ..Default::default() }, operation: Operation::Join }));
+        tree.program.features.push(add("Round", Op::Fillet(Fillet::new(vec![EdgeRef::SharpEdge([[40.0, 20.0, 0.0], [40.0, 20.0, 5.0]])], 90.0.into()))));
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let pts = crate::sample::points(&mesh, 0.05, 300, 300, 1.5e8);
+        let (tree, off) = clean_up(&part, tree, f64::INFINITY, &pts, 4000.0, 2200.0, &mut crate::evaluate::Prefixes::default());
+        assert!(off.is_infinite() && tree.program.features.len() == 3, "{off} {:?}", tree.kinds);
+    }
 
     /// Decision 8-p1.1: a cube is as good an extrude along any axis, and is drawn on the ground,
     /// whichever of its faces the STL lists first.
@@ -4124,6 +4629,97 @@ mod tests {
         assert!(!flat_at(&ring, [1.0, 0.0, 0.0], [13.0, 10.0, 0.0], 1e-3));
     }
 
+    /// A box from `x` to `y` to `z`, extruded along z: added, or cut out.
+    fn block(x: [f64; 2], y: [f64; 2], z: [f64; 2], adds: bool) -> Candidate {
+        let frame = crate::recognise::Frame::along([0.0, 0.0, 1.0]);
+        let q = [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]].map(|p| frame.to2([p[0], p[1], 0.0]));
+        let outer = Loop { segs: (0..4).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % 4] }).collect() };
+        Candidate {
+            kind: if adds { Kind::Prism } else { Kind::Pocket },
+            shape: Shape::Prism(crate::recognise::Prism { frame, outer, islands: Vec::new(), sketch: z[0], to: Some(z[1]), towards: 1.0, adds, face_point: None, taper: 0.0, draft: None }),
+            faces: Vec::new(),
+            walls: Vec::new(),
+            needs: Vec::new(),
+            short: Vec::new(),
+            confidence: 1.0,
+        }
+    }
+
+    /// `f` in a tree about any part: these rules look at the candidates alone.
+    fn with_ctx(f: impl FnOnce(&Ctx)) {
+        crate::recognise::tests::seen(&crate::recognise::tests::extruded(&[[[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]], 20.0), |part| {
+            f(&Ctx { part, dirs: Vec::new(), total: 1.0, wanted: Vec::new(), meets: Default::default() });
+        });
+    }
+
+    #[test]
+    fn a_cut_of_what_the_other_cuts_took_does_nothing() {
+        let all = [
+            block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
+            block([10.0, 30.0], [-1.0, 41.0], [5.0, 21.0], false),
+            // Inside that channel and over the block; the same, and down into its floor.
+            block([12.0, 28.0], [10.0, 20.0], [5.0, 30.0], false),
+            block([12.0, 28.0], [10.0, 20.0], [3.0, 30.0], false),
+        ];
+        with_ctx(|ctx| {
+            assert!(cuts_nothing(ctx, &all, &[0, 1], 2));
+            assert!(!cuts_nothing(ctx, &all, &[0, 1], 3));
+            // Without the channel it does cut.
+            assert!(!cuts_nothing(ctx, &all, &[0], 2));
+        });
+    }
+
+    #[test]
+    fn what_a_feature_that_stays_explains_is_no_gap() {
+        let mut program = Program::new("Block");
+        for faces in [vec![1, 2], vec![2, 5]] {
+            program.features.push(Feature {
+                id: format!("Step {}", faces[0]),
+                name: None,
+                after: Vec::new(),
+                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None } }),
+                explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
+                confidence: 1.0,
+            });
+        }
+        let mut faces = vec![0, 2, 4, 5];
+        unexplained(&program, &mut faces);
+        assert_eq!(faces, [0, 4]);
+    }
+
+    #[test]
+    fn a_post_that_rises_from_the_bases_foot_joins_it() {
+        let all = [
+            block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
+            block([-3.0, 4.0], [10.0, 20.0], [0.0, 50.0], true),
+            // From above its foot, no higher than it, and beside it.
+            block([-3.0, 4.0], [10.0, 20.0], [5.0, 50.0], true),
+            block([-3.0, 4.0], [10.0, 20.0], [0.0, 20.0], true),
+            block([50.0, 60.0], [10.0, 20.0], [0.0, 50.0], true),
+        ];
+        with_ctx(|ctx| {
+            let joins: Vec<bool> = (1..5).map(|i| rises_from(ctx, &all, &[0], i)).collect();
+            assert_eq!(joins, [true, false, false, false]);
+        });
+    }
+
+    #[test]
+    fn a_round_that_runs_into_one_the_other_way_is_an_s() {
+        let round = |face: u32, supports: [u32; 2], convex: bool| crate::blends::Blend { face, kind: BlendKind::Fillet { r: 3.0 }, supports, sharp_edge: Vec::new(), convex };
+        // Faces 2 and 3 are hollow rounds, 2 as deep as its step. 4 runs into 2, 5 into 3, 6 into
+        // neither, and 7 into 4, which goes its own way.
+        let blends = crate::blends::Blends {
+            blends: vec![round(3, [0, 1], false), round(4, [0, 2], true), round(5, [1, 3], true), round(6, [0, 1], true), round(7, [1, 4], true)],
+            deep: vec![round(2, [0, 1], false)],
+            ..Default::default()
+        };
+        assert_eq!((0..5).map(|b| s_curve(&blends, b)).collect::<Vec<_>>(), [false, true, true, false, false]);
+        // Into a hollow round of another size, which has its own fillet.
+        let mut other = blends.clone();
+        other.blends[2].kind = BlendKind::Fillet { r: 1.0 };
+        assert!(!s_curve(&other, 2));
+    }
+
     /// A turned socket about Z: a tube (radii 10 and 12, height 10) on a flange (radius 14, height
     /// 3), its mouth a 45° cone out to the tube's edge, and three lugs 30° wide in the bore (in to
     /// radius 8, from height 4) whose tops carry the cone on.
@@ -4158,6 +4754,73 @@ mod tests {
         let (c, _) = crate::evaluate::score(&tree.program, &mesh, 0.05).expect("a score");
         assert!(c.surface_share.max(c.volume_share) <= 1e-3, "{c:?} {:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained, gaps {:?}", tree.explained, tree.gaps);
+    }
+
+    /// A tube about Z (radii 20 and 23, height 30) with a shoulder in its bore (in to 17, from 10 to
+    /// 13), and three lugs 20° wide on the shoulder and the wall (in to 17.5, up to 15).
+    fn lugs_on_a_shoulder() -> crate::mesh::Mesh {
+        const N: usize = 180;
+        let at = |i: usize, q: [f64; 2]| {
+            let t = std::f64::consts::TAU * (i % N) as f64 / N as f64;
+            [q[0] * t.cos(), q[0] * t.sin(), q[1]]
+        };
+        let plain: &[[f64; 2]] = &[[20.0, 0.0], [23.0, 0.0], [23.0, 30.0], [20.0, 30.0], [20.0, 15.0], [20.0, 13.0], [17.5, 13.0], [17.0, 13.0], [17.0, 10.0], [20.0, 10.0], [20.0, 0.0]];
+        let lug: &[[f64; 2]] = &[[20.0, 0.0], [23.0, 0.0], [23.0, 30.0], [20.0, 30.0], [20.0, 15.0], [17.5, 15.0], [17.5, 13.0], [17.0, 13.0], [17.0, 10.0], [20.0, 10.0], [20.0, 0.0]];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..N {
+            for w in (if i % 60 < 10 { lug } else { plain }).windows(2) {
+                let (p, q, r, s) = (at(i, w[0]), at(i + 1, w[0]), at(i + 1, w[1]), at(i, w[1]));
+                soup.triangles.extend([[p, q, r], [p, r, s]]);
+            }
+        }
+        for i in [0, 60, 120] {
+            let side = |k: usize| [[17.5, 13.0], [20.0, 13.0], [20.0, 15.0], [17.5, 15.0]].map(|q| at(k, q));
+            let ([a, b, c, d], [e, f, g, h]) = (side(i), side(i + 10));
+            soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn lugs_on_a_shoulder_are_lugs_and_not_what_a_cut_of_the_bore_leaves() {
+        let mesh = lugs_on_a_shoulder();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, cands) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Socket");
+        // No boss in the empty sector between the axis and a lug.
+        let wedge = |c: &Candidate| matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && inside_prism(p, [5.0 * 10f64.to_radians().cos(), 5.0 * 10f64.to_radians().sin(), 14.0]));
+        assert!(!cands.iter().any(wedge));
+        assert_eq!(tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["Base", "Lug 1", "Lug 1 pattern"]);
+        assert!(tree.gaps.is_empty(), "{:?}", tree.gaps);
+    }
+
+    #[test]
+    fn a_cut_inside_a_tubes_bore_meets_only_the_lug_in_it() {
+        use crate::recognise::revolve::RevolveShape;
+        let z = [0.0, 0.0, 1.0];
+        let boxed = |r: [f64; 2], h: [f64; 2]| {
+            let c = [[r[0], h[0]], [r[1], h[0]], [r[1], h[1]], [r[0], h[1]]];
+            Loop { segs: (0..4).map(|k| Seg::Line { a: c[k], b: c[(k + 1) % 4] }).collect() }
+        };
+        let turn = |x: V3, angle: Option<f64>, lp: Loop| RevolveShape { plane: Plane::Frame { origin: [0.0; 3], x_dir: x, y_dir: z }, x, y: z, loops: vec![lp], origin: [0.0; 3], dir: z, up: true, angle, adds: true, radial: x, branch: false, opening: None };
+        let tube = turn([1.0, 0.0, 0.0], None, boxed([10.0, 12.0], [0.0, 20.0]));
+        // A lug 30° wide about Y.
+        let lug = turn([0.0, 1.0, 0.0], Some(30.0), boxed([8.0, 10.0], [5.0, 8.0]));
+        assert!(inside_revolve(&tube, [0.0, 11.0, 10.0], 0.02) && !inside_revolve(&tube, [0.0, 9.0, 6.0], 0.02));
+        assert!(inside_revolve(&lug, [0.0, 9.0, 6.0], 0.02) && !inside_revolve(&lug, [9.0, 0.0, 6.0], 0.02) && !inside_revolve(&lug, [0.0, -9.0, 6.0], 0.02));
+        let mut disc = port(0.0, 10.0);
+        disc.frame = crate::recognise::Frame { normal: z, x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0] };
+        (disc.sketch, disc.to, disc.adds) = (0.0, Some(20.0), false);
+        disc.outer = Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 10.01 }] };
+        assert!(!meets(&disc, &|q| inside_revolve(&tube, q, 0.02)));
+        assert!(meets(&disc, &|q| inside_revolve(&lug, q, 0.02)));
+        // A drafted boss counts between its two ends, however wide its sketch: a cut beside it
+        // may meet its sloped side, one that ends where it starts doesn't.
+        let mut boss = port(0.0, 1.0);
+        boss.frame = disc.frame;
+        (boss.sketch, boss.to) = (20.0, Some(25.0));
+        assert!(!meets(&disc, &|q| between_ends(&boss, q)));
+        disc.to = Some(21.0);
+        assert!(meets(&disc, &|q| between_ends(&boss, q)));
     }
 
     #[test]
@@ -4306,8 +4969,24 @@ mod tests {
         let c = revolved(240.0, 25.0);
         let all = [&a, &b, &c];
         let turn = |j: usize, o: V3, d: V3| revolve_turn(&a, all[j], o, d, 1e-3);
-        let (members, _) = ring_of(0, a.dir, &[1, 2], &Y_AXIS, &turn).expect("a ring");
+        let (members, _) = ring_of(0, Some(a.dir), &[1, 2], &Y_AXIS, &turn).expect("a ring");
         assert_eq!(members, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn equal_turned_bores_round_a_line_are_one_ring() {
+        // Bores of 5 along Y, 30 from it.
+        let bore = |deg: f64, r: f64| {
+            let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+            let origin = crate::evaluate::rotate([30.0, 0.0, 0.0], [0.0; 3], y, f64::to_radians(deg));
+            let q = [[0.0, 0.0], [r, 0.0], [r, 9.0], [0.0, 9.0]];
+            let loops = vec![Loop { segs: (0..4).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % 4] }).collect() }];
+            crate::recognise::revolve::RevolveShape { plane: Plane::Frame { origin, x_dir: x, y_dir: y }, x, y, loops, origin, dir: y, up: true, angle: None, adds: false, radial: x, branch: false, opening: None }
+        };
+        let all = [bore(0.0, 2.5), bore(120.0, 2.5), bore(240.0, 2.5), bore(240.0, 3.0)];
+        let turn = |j: usize, o: V3, d: V3| revolve_turn(&all[0], &all[j], o, d, 1e-3);
+        assert_eq!(ring_of(0, None, &[1, 2], &Y_AXIS, &turn).expect("a ring").0, vec![0, 1, 2]);
+        assert!(ring_of(0, None, &[1, 3], &Y_AXIS, &turn).is_none(), "one is wider");
     }
 
     /// A slot cut 2 mm either side of a radial plane turned `deg` about Y: a 42 by 7 rectangle
@@ -4646,9 +5325,18 @@ mod tests {
         assert!(sizes.iter().any(|s| s.4 && (s.3 - 66.0).abs() < 1e-9), "{:?}", sized(&sizes));
         assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 62.0).abs() < 1e-9)), "{:?}", sized(&sizes));
         assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 6 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
-        assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::YAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::XAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
         // Nothing is held: every point's radius is named or follows.
         assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_shoulder_at_45_degrees_is_measured_by_its_step() {
+        // A 75 mm tube on a 64.5 mm spigot. By its height, 10% more angle gave the spigot another
+        // radius, and the lugs on it came loose (decision 131-p4h.1).
+        let tube = poly(&[[29.75, 0.0], [32.25, 0.0], [32.25, 9.0], [37.5, 14.25], [37.5, 40.0], [35.0, 40.0], [35.0, 14.25], [29.75, 9.0]]);
+        let sizes = turned_sizes(&tube, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().any(|s| s.2 == 2 && (s.3 - 5.25).abs() < 1e-9 && s.5.1 == Some(SketchAxis::XAxis)), "{:?}", sized(&sizes));
     }
 
     #[test]
@@ -4758,6 +5446,12 @@ mod tests {
         assert_eq!(p.parameters[0].value, 40.0);
         let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!("an extrude") };
         assert_eq!(world_of(&sketch.plane, [40.0, 0.0]), Some([0.0, 40.0, 0.0]));
+        // The same branch drawn from its outer end, at x = 40, inwards to x = 15.
+        let inwards = json.replace("\"origin\": [15, 0, 0]", "\"origin\": [40, 0, 0]").replace("\"y_dir\": [0, 0, 1]}, \"loops\"", "\"y_dir\": [0, 0, -1]}, \"loops\"");
+        let mut turned = Program::from_json(&inwards).unwrap();
+        assert!(inwards != json && from_the_axis(&mut turned));
+        let Op::Extrude { sketch: t, .. } = &turned.features[1].op else { panic!("an extrude") };
+        assert_eq!((turned.parameters[0].value, &t.plane, &t.loops), (40.0, &sketch.plane, &sketch.loops));
         // It starts there already; it passes the axis by; its length is another feature's too.
         assert!(!from_the_axis(&mut p));
         let aside = json.replace("[40, 0], \"radius\"", "[40, 5], \"radius\"");
@@ -4792,6 +5486,31 @@ mod tests {
         let mut at = Program::from_json(&json.replace(r#"{"world": "XZ", "offset": 0}"#, r#"{"world": "XZ", "offset": "z"}"#).replace(r#"{"name": "e", "value": 10}"#, r#"{"name": "e", "value": 10}, {"name": "z", "value": 0}"#)).unwrap();
         cut_from(&mut at);
         assert_eq!(at.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e", "z"]);
+    }
+
+    #[test]
+    fn a_tray_inside_a_tube_is_named_by_its_gap_to_the_tube() {
+        // A tube 60 across with a 2.5 wall, and a tray (an L) from radius 8 to `r` inside it.
+        let named = |r: f64| {
+            let tube = poly(&[[27.5, 0.0], [30.0, 0.0], [30.0, 40.0], [27.5, 40.0]]);
+            let tray = poly(&[[8.0, 0.0], [r, 0.0], [r, 20.0], [r - 2.0, 20.0], [r - 2.0, 4.0], [8.0, 4.0]]);
+            let mut sk = program::Sketch::new(program::Plane::World { world: program::WorldPlane::XY, offset: Size::Number(0.0) }, vec![curves(&tube), curves(&tray)]);
+            let (mut params, mut diameters, axis) = (Vec::new(), Vec::new(), ([0.0; 3], [0.0, 1.0, 0.0]));
+            let on = ([0.0, 0.0], [0.0, 1.0]);
+            assert!(name_turned(&mut sk, &tube, on, "base", 0.01, &mut params, &mut diameters, axis));
+            name_inner(&mut sk, 1, &tray, on, 0.01, &mut params, &mut diameters, axis);
+            let of_tray: Vec<(String, usize, Option<usize>)> = sk.dimensions.iter().filter(|d| d.curve >= 4).map(|d| (d.name.clone(), d.curve, d.to)).collect();
+            (of_tray, params.into_iter().map(|p| (p.name, p.value)).collect::<Vec<_>>())
+        };
+        // 2 mm inside the tube's bore (its curve 3): the gap, on the tray's outside (its curve 1).
+        let (dims, params) = named(25.5);
+        assert!(dims.contains(&("base_2_gap".to_string(), 5, Some(3))), "{dims:?}");
+        assert!(params.contains(&("base_2_gap".to_string(), 2.0)), "{params:?}");
+        assert!(!params.iter().any(|p| (p.1 - 51.0).abs() < 1e-6), "{params:?}");
+        // Far inside it: a diameter of its own.
+        let (dims, params) = named(18.0);
+        assert!(dims.contains(&("base_2_diameter / 2".to_string(), 5, None)), "{dims:?}");
+        assert!(params.contains(&("base_2_diameter".to_string(), 36.0)), "{params:?}");
     }
 
     #[test]
@@ -4888,6 +5607,99 @@ mod tests {
         assert_eq!(ids.iter().filter(|i| i.starts_with("Chamfer")).count(), 1, "{ids:?}");
         let Op::Chamfer(ch) = &tree.program.features[2].op else { panic!("a chamfer") };
         assert_eq!(ch.edges.len(), 1);
+    }
+
+    /// A tube 20 across, 15 high and 5 thick with its outer top edge chamfered, and two opposite slits
+    /// 40 degrees wide right through its wall, from the top down to z 8.
+    fn slit_tube() -> crate::mesh::Mesh {
+        let full: &[[f64; 2]] = &[[5.0, 0.0], [10.0, 0.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [5.0, 15.0], [5.0, 8.0], [5.0, 0.0]];
+        let cut: &[[f64; 2]] = &[[5.0, 0.0], [10.0, 0.0], [10.0, 8.0], [5.0, 8.0], [5.0, 0.0]];
+        let at = |j: usize, q: [f64; 2]| {
+            let a = std::f64::consts::TAU * (j % 72) as f64 / 72.0;
+            [q[0] * a.cos(), q[0] * a.sin(), q[1]]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..72 {
+            for w in (if j % 36 < 8 { cut } else { full }).windows(2) {
+                soup.triangles.extend([[at(j, w[0]), at(j + 1, w[0]), at(j + 1, w[1])], [at(j, w[0]), at(j + 1, w[1]), at(j, w[1])]]);
+            }
+        }
+        let side = [[5.0, 8.0], [10.0, 8.0], [10.0, 14.0], [9.0, 15.0], [5.0, 15.0]];
+        for (j, k) in [0, 36].into_iter().flat_map(|j| (1..4).map(move |k| (j, k))) {
+            soup.triangles.push([at(j + 8, side[0]), at(j + 8, side[k]), at(j + 8, side[k + 1])]);
+            soup.triangles.push([at(j, side[0]), at(j, side[k + 1]), at(j, side[k])]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_tubes_rim_is_chamfered_before_slits_cut_its_end_in_pieces() {
+        // The slits leave the tube's end as two faces, and its outside as one.
+        let mesh = slit_tube();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Adapter");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids[..2], ["Base", "Chamfer 1"], "{ids:?}");
+        let Op::Chamfer(ch) = &tree.program.features[1].op else { panic!("a chamfer") };
+        assert!(ch.edges.len() == 1 && !ids.contains(&"Chamfer 2"), "{ids:?}");
+    }
+
+    /// A plate 60 x 40 x 4 with 5 mm rounds at its corners, and with `boss` a block 3 high on it, 4 mm
+    /// inside its edges.
+    fn rounded_plate(boss: bool) -> crate::mesh::Mesh {
+        // Each corner's round, as points (x, y), and the block's corner beside it.
+        let ring: Vec<([f64; 2], [f64; 2])> = [(1.0, 1.0, 0.0), (-1.0, 1.0, 0.25), (-1.0, -1.0, 0.5), (1.0, -1.0, 0.75)].iter().flat_map(|&(x, y, turn)| {
+            (0..=12).map(move |k| {
+                let a = std::f64::consts::TAU * (turn + k as f64 / 48.0);
+                ([x * 25.0 + 5.0 * a.cos(), y * 15.0 + 5.0 * a.sin()], [x * 26.0, y * 16.0])
+            })
+        }).collect();
+        let at = |q: [f64; 2], z: f64| [q[0], q[1], z];
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+        for j in 0..ring.len() {
+            let ((a, c), (b, d)) = (ring[j], ring[(j + 1) % ring.len()]);
+            quad(at(a, 0.0), at(b, 0.0), at(b, 4.0), at(a, 4.0));
+            quad([0.0; 3], at(b, 0.0), at(a, 0.0), [0.0; 3]);
+            let top = if boss { 7.0 } else { 4.0 };
+            quad(at(a, 4.0), at(b, 4.0), at(d, 4.0), at(c, 4.0));
+            quad(at(c, 4.0), at(d, 4.0), at(d, top), at(c, top));
+            quad([0.0, 0.0, top], at(c, top), at(d, top), [0.0, 0.0, top]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_plates_corners_are_rounded_before_a_boss_goes_on_it() {
+        let ids = |boss: bool| {
+            let mesh = rounded_plate(boss);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            tree(&mesh, 0.05, u64::MAX, "Lid").0.program.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(true), ["Base", "Fillet 1", "Boss 1"]);
+        assert_eq!(ids(false), ["Base", "Fillet 1"]);
+    }
+
+    #[test]
+    fn a_rooms_corners_are_finished_before_the_doorway_beside_them() {
+        // A 20 mm block with a room 10 square, two of its corners cut off by 1 mm, and a doorway 9 mm
+        // wide through its +x wall that takes the middle of one of them.
+        let across = [-10.0, -5.0, -4.0, 4.0, 5.0, 10.0];
+        let mut mesh = crate::recognise::extrude::walled_tests::cells(&across, &across, &[0.0, 4.0, 5.0, 10.0, 16.0], &|i, j, k| {
+            let ring = |i: i32| (0..5).contains(&i);
+            let room = (1..4).contains(&i) && (1..4).contains(&j) && !matches!((i, j), (1, 1) | (3, 3));
+            let doorway = i >= 3 && (2..4).contains(&j) && k == 2;
+            ring(i) && ring(j) && (0..4).contains(&k) && (k == 0 || !room && !doorway)
+        });
+        for v in &mut mesh.vertices {
+            if v[0] == v[1] && v[0].abs() == 4.0 && v[2] >= 4.0 {
+                *v = [v[0] * 1.125, v[1] * 1.125, v[2]];
+            }
+        }
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = tree_and_candidates(&mesh, 0.05, u64::MAX, "Room");
+        let ids: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!((&ids[..3], ids.len()), (&["Base", "Pocket 1", "Chamfer 1"][..], 4), "{ids:?}");
     }
 
     #[test]

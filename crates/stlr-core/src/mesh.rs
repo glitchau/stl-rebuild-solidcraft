@@ -355,6 +355,34 @@ pub(crate) mod tests {
         Soup { triangles, ascii: false }
     }
 
+    /// The solid of the grid cells between `at`'s values that `solid` keeps (by place along x, y
+    /// and z), each corner moved by `to`: a closed mesh of a made-up stepped or warped part.
+    pub fn cells(at: [&[f64]; 3], solid: &dyn Fn([usize; 3]) -> bool, to: &dyn Fn(V3) -> V3) -> Mesh {
+        let size = at.map(|a| a.len() - 1);
+        let full = |c: [Option<usize>; 3]| matches!(c, [Some(x), Some(y), Some(z)] if x < size[0] && y < size[1] && z < size[2] && solid([x, y, z]));
+        let mut triangles = Vec::new();
+        for c in (0..size[0] * size[1] * size[2]).map(|i| [i % size[0], i / size[0] % size[1], i / size[0] / size[1]]) {
+            for (k, up) in (0..3).flat_map(|k| [(k, false), (k, true)]) {
+                let mut beside = c.map(Some);
+                beside[k] = if up { Some(c[k] + 1) } else { c[k].checked_sub(1) };
+                if !full(c.map(Some)) || full(beside) {
+                    continue;
+                }
+                let corner = |i: usize, j: usize| {
+                    let mut g = c;
+                    g[k] += usize::from(up);
+                    g[(k + 1) % 3] += i;
+                    g[(k + 2) % 3] += j;
+                    to([at[0][g[0]], at[1][g[1]], at[2][g[2]]])
+                };
+                let q = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                triangles.extend(if up { [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] } else { [[q[0], q[2], q[1]], [q[0], q[3], q[2]]] });
+            }
+        }
+        triangles.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
+        Mesh::weld(&Soup { triangles, ascii: false }, 1e-9)
+    }
+
     #[test]
     fn box_stats() {
         let mesh = Mesh::weld(&box_soup([1.0, 2.0, 3.0], [11.0, 7.0, 5.0]), 1e-9);

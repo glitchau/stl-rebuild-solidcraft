@@ -238,6 +238,8 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
     }
     // Its extent: the flank vertices on the profile, which a chamfer at either end is not.
     let (start, end) = on.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), p| (s.min(p.z), e.max(p.z)));
+    let ends = ends_at(mesh.vertices.iter().map(|v| polar_at(*v, origin, (x, y, d))), (start, end), (0.5 * minor - near, 0.5 * major + near), pitch, tol);
+    let (start, end) = (ends.0.unwrap_or(start), ends.1.unwrap_or(end));
     // Internal when the flanks face the axis: the material is round them.
     let mut facing = 0.0;
     for &t in &flank {
@@ -332,6 +334,29 @@ fn groove(on: &[&Polar], (pitch, right, internal): (f64, bool, bool), (major, mi
     // Its sizes as a person would type them.
     let typed = |v: f64| crate::profile::snap(v, (0.2 * tol).min(0.01));
     (g.root_width > tol && g.mouth_width > g.root_width && on.iter().filter(leans).count() as f64 >= 0.9 * on.len() as f64).then(|| Groove { root: typed(root), mouth: typed(mouth), root_width: typed(g.root_width), mouth_width: typed(g.mouth_width), ..g })
+}
+
+/// Where a thread from `start` to `end` runs on to, before and after: the one level of the points
+/// a little past it, within its radii. Its crest is flat over a quarter of the pitch at most, and
+/// no flank shows where that flat runs into the floor of a hole or a shoulder: the thread read
+/// from its flanks stops that much short of the face it is cut down to.
+fn ends_at(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), (inner, outer): (f64, f64), pitch: f64, tol: f64) -> (Option<f64>, Option<f64>) {
+    let (mut before, mut after) = ((f64::INFINITY, f64::NEG_INFINITY), (f64::INFINITY, f64::NEG_INFINITY));
+    for (z, _) in points.filter(|p| p.1 > inner && p.1 < outer) {
+        if z < start - 1e-6 && z >= start - 0.25 * pitch {
+            before = (before.0.min(z), before.1.max(z));
+        } else if z > end + 1e-6 && z <= end + 0.25 * pitch {
+            after = (after.0.min(z), after.1.max(z));
+        }
+    }
+    let one = |(lo, hi): (f64, f64)| (hi - lo <= tol && hi >= lo).then_some(0.5 * (lo + hi));
+    (one(before), one(after))
+}
+
+/// `p`'s height and distance from the axis through `origin`.
+fn polar_at(p: V3, origin: V3, (x, y, d): (V3, V3, V3)) -> (f64, f64) {
+    let q = geom::sub(p, origin);
+    (geom::dot(q, d), geom::dot(q, x).hypot(geom::dot(q, y)))
 }
 
 /// The pitch and hand that explain the radii of `polar` best, and the share they leave: ISO
@@ -763,6 +788,16 @@ mod tests {
     fn a_thread_of_its_size_has_no_groove_of_its_own() {
         let found = threads(&mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false)), 0.05);
         assert!(found.iter().all(|t| t.groove.is_none()) && !found.is_empty());
+    }
+
+    #[test]
+    fn a_thread_runs_on_to_the_one_level_a_little_past_it() {
+        // Flanks from 0.2 to 15.3, pitch 3: the floor of the hole at 15.5, its rim on the crest,
+        // and the hole's mouth at 0, wider than the thread.
+        let at = |points: &[(f64, f64)]| ends_at(points.iter().copied(), (0.2, 15.3), (13.2, 15.2), 3.0, 0.05);
+        assert_eq!(at(&[(15.5, 13.4), (15.5, 13.4), (7.0, 14.0), (0.0, 16.0)]), (None, Some(15.5)));
+        // Points at more than one level are no end, and one further on is another feature's.
+        assert_eq!(at(&[(15.5, 13.4), (15.8, 13.4), (18.0, 14.0), (-1.0, 14.0)]), (None, None));
     }
 
     #[test]
