@@ -168,7 +168,7 @@ fn groove(part: &Part, f: u32, e: V3) -> Option<Candidate> {
         return None;
     }
     let mut out = [(b[1] - a[1]) / width, (a[0] - b[0]) / width];
-    let inside = segs.iter().map(|s| middle(s)).chain(points.iter().copied()).max_by(|p, q| off(*p, a, out).abs().total_cmp(&off(*q, a, out).abs()))?;
+    let inside = segs.iter().map(middle).chain(points.iter().copied()).max_by(|p, q| off(*p, a, out).abs().total_cmp(&off(*q, a, out).abs()))?;
     if off(inside, a, out) > 0.0 {
         out = [-out[0], -out[1]];
     }
