@@ -14,6 +14,7 @@ pub mod flat;
 mod arm;
 pub mod full_round;
 pub mod hole;
+pub mod level;
 pub mod loft;
 pub mod notch;
 pub mod obround;
@@ -477,6 +478,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         rail::split_walls(part, c, &sides);
     }
     out.extend(slots);
+    out.extend(level::levels(part));
     out.extend(cove::coves(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
