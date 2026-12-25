@@ -351,12 +351,11 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
 
 /// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
 /// sides and ends too: one may reach only a little way into the other.
-fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+pub(crate) fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     let to = a.to.unwrap_or(a.sketch);
-    let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
-        crate::profile::Seg::Line { a, b } => [*a, *b],
-        crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
-    }).collect();
+    // Round the outline itself: a box round an arc's whole circle is so wide that a narrow slit falls
+    // between the points (decision 235-p13.3).
+    let corners = a.outer.polygon();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
     const AT: [f64; 13] = [0.002, 0.02, 0.06, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 0.94, 0.98, 0.998];
     AT.iter().any(|u| {

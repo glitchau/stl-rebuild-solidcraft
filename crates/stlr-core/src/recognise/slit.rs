@@ -88,4 +88,17 @@ mod tests {
         let [super::super::Candidate { shape: super::super::Shape::Hole(h), .. }] = holes.as_slice() else { panic!("{holes:?}") };
         assert!((h.at[2] - 18.0).abs() < 1e-6 && h.counterbore.is_some_and(|(d, l)| (d - 14.0).abs() < 1e-6 && (l - 14.0).abs() < 1e-6), "{h:?}");
     }
+    #[test]
+    fn a_slit_at_any_angle_meets_the_collar() {
+        let mesh = slitted(8);
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = super::super::Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = super::super::extrude::along(&part, [0.0, 0.0, 1.0]);
+        let prisms = |k: super::super::Kind| all.iter().filter(|c| c.kind == k).filter_map(|c| if let super::super::Shape::Prism(p) = &c.shape { Some(p) } else { None }).collect::<Vec<_>>();
+        let (slits, bosses) = (prisms(super::super::Kind::Step), prisms(super::super::Kind::Boss));
+        assert_eq!((slits.len(), bosses.len()), (8, 1));
+        assert!(slits.iter().all(|s| crate::assemble::meets(s, bosses[0])));
+    }
 }
