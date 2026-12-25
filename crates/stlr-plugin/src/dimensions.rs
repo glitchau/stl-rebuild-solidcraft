@@ -242,12 +242,12 @@ fn draw_star(star: &Star) -> Result<(), String> {
         circles.push(id);
     }
     for (line, circle) in star.lines.iter().zip(circles.iter().cycle()) {
-        step("sketch.constraint.coincident", json!({"a": format!("{line}.start"), "b": circle, "if_redundant": "skip"}))?;
+        relate("coincident", json!({"a": format!("{line}.start"), "b": circle}))?;
     }
     step("sketch.constraint.equal", json!({"curves": star.lines}))?;
     if let Some((i, kind)) = star.level {
         let corner = star.lines.get(i).map(|l| format!("{l}.start"));
-        step(&format!("sketch.constraint.{kind}"), json!({"points": [format!("{}.center", circles[0]), corner], "if_redundant": "skip"}))?;
+        relate(kind, json!({"points": [format!("{}.center", circles[0]), corner]}))?;
     }
     Ok(())
 }
