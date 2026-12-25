@@ -63,11 +63,12 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
     if posts.is_empty() || own.is_empty() || own.iter().any(|w| met.contains(w)) {
         return None;
     }
-    // The other side: it faces the other way and meets the same faces.
+    // The other side: it faces the other way and meets the same faces, or others on the same
+    // surfaces. Where the rib is as high as the post is round, its top is two scraps, one a side.
     let hi = part.level(c, e);
     let twin = |g: u32| {
         let beside = part.sharp.neighbours(g);
-        own.iter().chain(&met).all(|w| beside.iter().any(|(o, _)| o == w))
+        own.iter().chain(&met).all(|w| beside.iter().any(|(o, _)| part.one_surface(*o, *w)))
     };
     let other = (0..part.model.faces.len() as u32)
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-1.0) && part.level(g, e) < hi - part.same_level() && twin(g))
@@ -77,6 +78,12 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
     for post in &posts {
         let wall = |p: V3, d: V3| super::hole::first_crossing(part, p, d, 0.0, 10.0 * part.tol);
         outline = into_post(frame, &outline, post, 0.5 * (lo + hi), tol, &wall)?;
+    }
+    // The rib's edges from both sides.
+    for (o, k) in part.sharp.neighbours(other) {
+        if k == EdgeKind::Convex && !own.contains(&o) && own.iter().any(|w| part.one_surface(*w, o)) {
+            own.push(o);
+        }
     }
     let walls = own
         .iter()
