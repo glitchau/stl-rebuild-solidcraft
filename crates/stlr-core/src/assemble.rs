@@ -18,6 +18,7 @@ pub(crate) mod setback;
 mod ties;
 mod open_ends;
 mod reach;
+mod rims;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -2664,19 +2665,6 @@ fn one_rim(part: &Part, a: &crate::blends::Blend, b: &crate::blends::Blend) -> b
 fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
     let blends = &part.blends.blends;
     let kind = &kind;
-    let mid = |pts: &[V3]| -> V3 {
-        let total: f64 = pts.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum();
-        let mut acc = 0.0;
-        for w in pts.windows(2) {
-            let l = geom::norm(geom::sub(w[1], w[0]));
-            if acc + l >= 0.5 * total && l > 0.0 {
-                let t = (0.5 * total - acc) / l;
-                return geom::add(w[0], geom::scale(geom::sub(w[1], w[0]), t));
-            }
-            acc += l;
-        }
-        pts.first().copied().unwrap_or([0.0; 3])
-    };
         // Blends that make whole tangent chains are picked as a designer does: one edge of each
         // chain, the chain followed (a box's bottom round all round from one edge). Picks of
         // every piece go astray when the sizes change.
@@ -2691,7 +2679,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         } else {
             members.to_vec()
         };
-        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(mid(&blends[b].sharp_edge).map(round6))).collect();
+        let edges: Vec<EdgeRef> = picked.iter().flat_map(|&b| rims::picks(part, prog, &blends[b])).map(|p| EdgeRef::Point(p.map(round6))).collect();
         let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
         // Corner patches beside these blends go with them.
         for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
