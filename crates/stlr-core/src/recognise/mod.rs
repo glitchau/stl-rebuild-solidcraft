@@ -25,6 +25,7 @@ pub mod sweep;
 pub mod tower;
 pub mod trace;
 pub mod trough;
+pub mod web;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;
@@ -448,6 +449,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
+    let webs = web::webs(part, &out);
+    out.extend(webs);
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
@@ -509,5 +512,10 @@ pub(crate) mod tests {
         let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         f(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+    }
+
+    /// The least and greatest x and y of a loop's corners.
+    pub(crate) fn bounds(l: &Loop) -> [f64; 4] {
+        l.segs.iter().map(|s| s.start()).fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])])
     }
 }
