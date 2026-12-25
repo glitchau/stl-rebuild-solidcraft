@@ -2168,7 +2168,7 @@ mod tests {
         assert_eq!(kinds(&floor(&[(10.0, 4.4), (10.0, 2.75)])), ["cone", "cylinder", "cylinder", "plane", "plane"]);
         // Two equal rows of an arc between sharp edges stay a round.
         let arc = |deg: f64| (6.0 + 5.0 * f64::cos(deg.to_radians()), 2.2 + 5.0 * f64::sin(deg.to_radians()));
-        let even = [(30.0, arc(-25.0).1), (30.0, arc(25.0).1), arc(25.0), arc(0.0), arc(-25.0), (30.0, arc(-25.0).1)];
+        let even = [(30.0, arc(-10.0).1), (30.0, arc(10.0).1), arc(10.0), arc(0.0), arc(-10.0), (30.0, arc(-10.0).1)];
         assert_eq!(kinds(&even), ["cylinder", "plane", "plane", "torus"]);
     }
 
