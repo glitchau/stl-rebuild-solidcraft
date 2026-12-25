@@ -204,6 +204,7 @@ pub fn trace_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
         pts.extend(merged[0].points.iter().skip(1).copied());
         merged[0].points = pts;
     }
+    absorb_pieces(&mut merged, tol);
     for r in &merged {
         if r.own && r.points.iter().any(|q| r.trace.distance(*q) > tol) {
             return None;
@@ -282,6 +283,30 @@ pub fn trace_loop(runs: &[Run], tol: f64, reach: f64) -> Option<Loop> {
     }
     let lp = Loop { segs };
     Some(if valid(&lp, tol) { lp } else { exact })
+}
+
+/// Neighbouring runs on one round wall that the face model read as two, the smaller piece on a
+/// circle of its own: a few facets fit a radius loosely (decision 9-p22.1). Its points lie on the
+/// larger piece's circle, so they join it; the two circles, almost tangent, would meet anywhere.
+fn absorb_pieces(runs: &mut Vec<Run>, tol: f64) {
+    let length = |r: &Run| r.points.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>();
+    let mut i = 0;
+    while runs.len() > 2 && i < runs.len() {
+        let j = (i + 1) % runs.len();
+        let (small, large) = if length(&runs[i]) < length(&runs[j]) { (i, j) } else { (j, i) };
+        let circles = matches!((runs[i].trace, runs[j].trace), (Trace::Circle { .. }, Trace::Circle { .. }));
+        let one = circles && runs[i].own && runs[j].own && runs[i].push == runs[j].push && runs[small].points.iter().all(|q| runs[large].trace.distance(*q) <= tol);
+        if !one {
+            i += 1;
+            continue;
+        }
+        let mut points = runs[i].points.clone();
+        points.extend(runs[j].points.iter().skip(1).copied());
+        runs[i] = Run { points, ..runs[large].clone() };
+        runs.remove(j);
+        // Again from the start: the joined run has other neighbours.
+        i = 0;
+    }
 }
 
 /// Whether a traced loop is one a sketch can take: every arc's ends on its circle, each segment
@@ -458,5 +483,30 @@ mod tests {
         let lp = trace_loop(&runs, 1e-3, 1.0).expect("a loop");
         // The rib's own small area, not a ring of nearly the whole circle.
         assert!(lp.area() < 3.1, "{}", lp.area());
+    }
+
+    #[test]
+    fn a_round_wall_read_as_two_pieces_is_one_arc() {
+        // A 20 x 10 block with a corner scooped out to a radius of 6. The scoop's last few facets
+        // were fitted a radius of their own, 7.2, tangent to the rest within a hundredth.
+        let on = |c: P2, r: f64, a: f64| [c[0] + r * a.cos(), c[1] + r * a.sin()];
+        let c = [20.0, 10.0];
+        let arc = |from: f64, to: f64| -> Vec<P2> { (0..=6).map(|k| on(c, 6.0, (from + (to - from) * f64::from(k) / 6.0).to_radians())).collect() };
+        let line = |p: P2, q: P2| Run { trace: line(p, [q[0] - p[0], q[1] - p[1]]), points: vec![p, q], own: true, push: 0.0 };
+        let split = 195.0;
+        let small = on(c, 6.0, 187.5f64.to_radians());
+        let far = { let d = 7.2 - 6.0; let u = [(c[0] - small[0]) / 6.0, (c[1] - small[1]) / 6.0]; [c[0] + d * u[0], c[1] + d * u[1]] };
+        let runs = [
+            line([0.0, 0.0], [20.0, 0.0]),
+            line([20.0, 0.0], [20.0, 4.0]),
+            Run { trace: Trace::Circle { c, r: 6.0 }, points: arc(270.0, split), own: true, push: 0.0 },
+            Run { trace: Trace::Circle { c: far, r: 7.2 }, points: arc(split, 180.0), own: true, push: 0.0 },
+            line([14.0, 10.0], [0.0, 10.0]),
+            line([0.0, 10.0], [0.0, 0.0]),
+        ];
+        let lp = trace_loop(&runs, 0.05, 5.0).expect("a loop");
+        assert_eq!(lp.segs.len(), 6 - 1);
+        assert!(lp.segs.iter().any(|s| matches!(s, Seg::Arc { r, .. } if (r - 6.0).abs() < 1e-9)));
+        assert!((lp.area() - (200.0 - 9.0 * std::f64::consts::PI)).abs() < 1e-6, "{}", lp.area());
     }
 }

@@ -187,6 +187,15 @@ mod tests {
     }
 
     #[test]
+    fn a_knurl_has_a_note_where_its_gap_has_a_place() {
+        let why = "a knurl of 46 teeth round the outside";
+        let knurl = |at: Value| json!({"area_mm2": 888.0, "faces": [], "kind": "knurl", "text": why, "why": why, "part_of": 0, "at": at, "bbox": {"min": [-10.0, -5.0, -10.0], "max": [10.0, 5.0, 10.0]}});
+        let marks = of_reply(&json!({"verdict": "outside tolerance", "body": "nut", "gaps": [knurl(json!([9.3, 0.0, 0.0]))]}));
+        assert_eq!(marks, [Mark { at: json!([9.3, 0.0, 0.0]), text: "Missing: a place within 20.0 x 10.0 x 20.0 mm, 888 mm\u{b2} of its surface. A knurl of 46 teeth round the outside.".to_string() }]);
+        assert!(of_reply(&json!({"verdict": "outside tolerance", "body": "nut", "gaps": [knurl(Value::Null)]})).is_empty());
+    }
+
+    #[test]
     fn a_note_names_the_missing_feature_once_however_many_gaps_it_has() {
         let told = |region: u64, part_of: u64, area: f64, kind: &str, text: &str| {
             let mut g = gap(area);

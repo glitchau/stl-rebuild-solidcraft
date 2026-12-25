@@ -36,7 +36,10 @@ better than it is.
   `stl-rebuild.rebuild-mesh`: just `tolerance`, and `mesh: [{"type": "body", "name": ...}]` when
   the design has more than one mesh. It takes meshes of up to 16,384 triangles.
 - Each plugin call is one undo step. Undo the last rebuild or build before building again. Without
-  that, the build can fail, or the design keeps the old part in the same place as the new one.
+  that, the design keeps the old part in the same place as the new one. Do so only to compare the
+  two: the new body, features and parameters get names of their own (`bracket 2`, `Base (2)`,
+  `base_width_2`), as the reply lists them. An extrude up to a face (`extent.to`) follows the old
+  part's face there, so undo first when the Program has one.
 - Never add a feature only to close a gap. Add one only when you can say what kind of feature is
   missing there. Leave a gap you can't name, and tell the user where it is.
 - Which of two equally good designs to build is the user's decision, not yours. Ask when the reply's
@@ -99,8 +102,10 @@ pattern, and `text` says where the others are: add the feature once and pattern 
 | `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
-**2. See whether the design already has it.** The gap doesn't say so, and then the order of the
-features is wrong, not their number. Look in the `program` for features that reach into the gap's `bbox`:
+**2. See whether the design already has it.** Then the order of the features is wrong, not their
+number. Where the plugin can tell, `undone` names the `feature` that has the shape and those that undo
+it (`by`), and `text` ends with it: "the design has it already, in Lug 1, and Step 1 cuts it away".
+Without `undone`, look in the `program` for features that reach into the gap's `bbox`:
 
 - `missing`, and an earlier feature adds that very shape: a later cut takes it away. Move the cut
   before it, or remove the cut if the STL doesn't show it.
@@ -133,10 +138,10 @@ refine in SolidCraft, not through the Program.
 
 **5. Check that the gap is gone** and that there is no new one. If not, undo and look again.
 
-- **After a `build`,** read `gaps`: it lists only what the design it built still lacks. The design is
-  complete when `verdict` is `within tolerance`, or when `check.confirmed` is `true`. In the second case
-  `verdict` can still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and
-  SolidCraft found nothing off at the places in doubt. Report both.
+- **After a `build`,** read `design` and `gaps`. `complete` means that nothing is left to finish.
+  `unfinished` means that `gaps` lists what this design still lacks. With `complete`, `verdict` can
+  still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and SolidCraft
+  found nothing off at the places in doubt. Report both.
 - **After adding a feature in SolidCraft,** run SolidCraft's `inspect.compare` with `a` the reply's
   `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
   still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.

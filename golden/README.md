@@ -35,6 +35,7 @@ python -I golden/run.py --held                   # the parts on hold for SolidCr
 python -I golden/run.py --jobs 6                 # six parts at a time
 python -I golden/run.py --style strips --jobs 6  # every part, meshed as most CAD programs do
 python -I golden/tester_check.py --jobs 6        # the tester against SolidCraft (T2)
+python -I golden/build_twice.py                  # six parts built twice in one design
 python -I golden/offline_score.py [--user]       # the designer's trees scored offline (T3)
 python -I golden/faces_check.py --jobs 6         # the faces found, on three meshes of each part
 ```
