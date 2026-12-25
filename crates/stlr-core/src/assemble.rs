@@ -1202,7 +1202,8 @@ fn turned_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<Vec<TurnedSize
 /// - the other round lengths along the axis, shortest first;
 /// - a point's diameter where no line gives it (a cone's mouth), largest first, and a line across
 ///   the axis from it (the wall at the mouth);
-/// - a slope's run along the axis where nothing else sets it (a funnel's cone).
+/// - a slope's run along the axis where nothing else sets it (a funnel's cone), or at 45° its step
+///   across the axis (a spigot's shoulder).
 ///
 /// A round size is a whole number of hundredths: what follows from the others is left to
 /// auto-constrain. `None` for a full circle or an arc whose centre is off the axis, a loop whose
@@ -1550,9 +1551,14 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         }) else {
             break;
         };
-        tie(&mut uf, n + i, n + next(i));
         let name = named(&out, "length");
-        out.push((name, DimensionKind::Distance, i, run(&pts, i), false, (Some((i + n - 1) % n), Some(along_axis))));
+        // At 45° its step across the axis is as long. Measured there, a changed angle leaves both
+        // radii, and what stands on them, in place (decision 131-p4h.1).
+        let step = (across(&pts, i) - run(&pts, i)).abs() <= 1e-6 && tie(&mut uf, i, next(i));
+        if !step {
+            tie(&mut uf, n + i, n + next(i));
+        }
+        out.push((name, DimensionKind::Distance, i, run(&pts, i), false, (Some((i + n - 1) % n), Some(if step { across_axis } else { along_axis }))));
         settle(&mut uf, &mut pts, &mut out);
     }
     // A point whose radius nothing names is held where it is, by its distance from the axis (no
@@ -5131,9 +5137,18 @@ mod tests {
         assert!(sizes.iter().any(|s| s.4 && (s.3 - 66.0).abs() < 1e-9), "{:?}", sized(&sizes));
         assert!(sizes.iter().all(|s| !(s.4 && (s.3 - 62.0).abs() < 1e-9)), "{:?}", sized(&sizes));
         assert!(sizes.iter().any(|s| s.1 == DimensionKind::Angle && s.2 == 6 && (s.3 - 45.0).abs() < 1e-9), "{:?}", sized(&sizes));
-        assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::YAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
+        assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::XAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
         // Nothing is held: every point's radius is named or follows.
         assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_shoulder_at_45_degrees_is_measured_by_its_step() {
+        // A 75 mm tube on a 64.5 mm spigot. By its height, 10% more angle gave the spigot another
+        // radius, and the lugs on it came loose (decision 131-p4h.1).
+        let tube = poly(&[[29.75, 0.0], [32.25, 0.0], [32.25, 9.0], [37.5, 14.25], [37.5, 40.0], [35.0, 40.0], [35.0, 14.25], [29.75, 9.0]]);
+        let sizes = turned_sizes(&tube, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert!(sizes.iter().any(|s| s.2 == 2 && (s.3 - 5.25).abs() < 1e-9 && s.5.1 == Some(SketchAxis::XAxis)), "{:?}", sized(&sizes));
     }
 
     #[test]
