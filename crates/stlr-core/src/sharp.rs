@@ -370,6 +370,56 @@ mod tests {
         assert!(!corner(&[&rounds[..2], &[(4, EdgeKind::Convex)]].concat()));
     }
 
+    /// A plate 4.4 thick with a square pocket of rounded corners through it, whose walls flare by
+    /// 1 over their last 2.75: more than the straight wall they leave.
+    fn flared_pocket() -> crate::mesh::Mesh {
+        let ring = |half: f64, r: f64, z: f64| -> Vec<V3> {
+            (0..4)
+                .flat_map(|c| {
+                    let turn = f64::from(c) * std::f64::consts::FRAC_PI_2;
+                    let mid = [(half - r) * (turn.cos() - turn.sin()), (half - r) * (turn.cos() + turn.sin())];
+                    (0..=8).map(move |k| {
+                        let (s, c) = (turn + f64::from(k) * std::f64::consts::FRAC_PI_2 / 8.0).sin_cos();
+                        [mid[0] + r * c, mid[1] + r * s, z]
+                    })
+                })
+                .collect()
+        };
+        let rings = [ring(20.0, 2.0, 0.0), ring(20.0, 2.0, 4.4), ring(8.0, 2.0, 4.4), ring(8.0, 2.0, 2.75), ring(9.0, 3.0, 0.0)];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..rings.len() {
+            let (p, q) = (&rings[i], &rings[(i + 1) % rings.len()]);
+            for k in 0..p.len() {
+                let n = (k + 1) % p.len();
+                soup.triangles.push([p[k], p[n], q[n]]);
+                soup.triangles.push([p[k], q[n], q[k]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_wide_chamfer_goes_all_round_a_rounded_pocket() {
+        let mesh = flared_pocket();
+        assert!(mesh.stats().volume > 0.0);
+        let model = crate::faces::faces(&mesh);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = sharp(&model, &blends, 0.05);
+        let flares: Vec<bool> = (0..model.faces.len())
+            .filter(|&f| match &model.faces[f].surface {
+                Some(Surface::Plane { normal, .. }) => (0.1..0.9).contains(&normal[2].abs()),
+                Some(Surface::Cone { .. }) => true,
+                _ => false,
+            })
+            .map(|f| sharp.blend_of[f].is_some())
+            .collect();
+        assert_eq!(flares, [true; 8]);
+        // So the underside meets the pocket's own walls.
+        let under = (0..model.faces.len() as u32).find(|&f| plane_of(&model, f).is_some_and(|(p, n)| n[2].abs() > 0.99 && p[2].abs() < 1e-6));
+        let pocket = under.and_then(|f| sharp.loops[f as usize].iter().find(|l| !l.outer)).expect("the pocket's opening");
+        assert!(pocket.edges.len() == 4 && pocket.edges.iter().all(|e| sharp.kept(e.other)), "{:?}", pocket.edges.iter().map(|e| e.other).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_strip_narrower_than_the_tolerance_never_breaks_a_loop() {
         let mesh = stepped();
