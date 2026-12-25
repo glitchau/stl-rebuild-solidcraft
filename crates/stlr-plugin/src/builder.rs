@@ -209,27 +209,47 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
         }
         Op::Revolve { sketch, axis, angle, symmetric, operation } => {
             let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some((axis, matches!(operation, Operation::New) && angle.is_none())))?;
-            let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name});
-            if let Some(a) = angle {
-                args["angle"] = sizes.get(params, a)?;
+            let turn = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
+            if *operation == Operation::New {
+                // The first feature: made outright (a body is needed for anything after it).
+                let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name, "operation": "new", "body_name": params.1.program.body_name});
+                if let Some(a) = turn {
+                    args["angle"] = a;
+                }
+                if *symmetric {
+                    args["direction"] = json!("symmetric");
+                }
+                let made = step("solid.revolve", args)?;
+                Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
+            } else {
+                // Tried, as an extrude is: one that SolidCraft refuses is left out (decision 9-p16h.2).
+                let op = match operation {
+                    Operation::Join => "join",
+                    Operation::Cut => "cut",
+                    Operation::Intersect => "intersect",
+                    Operation::Trim | Operation::New => return Err(format!("{}: a revolve doesn't trim", feature.id)),
+                };
+                let line = match axis_value(axis) {
+                    Value::String(world) => json!({"type": "world", "axis": world}),
+                    mut line => {
+                        line["type"] = json!("line");
+                        line
+                    }
+                };
+                let mut def = json!({"type": "revolve", "name": name, "sketch": id, "axis": line, "operation": op, "targets": [body], "profiles": {"type": "all"},
+                    "convention": "sketch_normal", "join_profile_arcs": true, "join_profile_curves": true});
+                def["angle"] = turn.map_or(json!("360 deg"), extent_text);
+                if *symmetric {
+                    def["symmetric"] = json!(true);
+                }
+                match add_feature_checked(def)? {
+                    Ok(_) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }),
+                    Err(why) => {
+                        step("timeline.delete", json!({"feature": id}))?;
+                        Outcome::Refused(why)
+                    }
+                }
             }
-            if *symmetric {
-                args["direction"] = json!("symmetric");
-            }
-            match operation {
-                Operation::New => args["body_name"] = json!(params.1.program.body_name),
-                _ => args["targets"] = json!([body]),
-            }
-            args["operation"] = json!(match operation {
-                Operation::New => "new",
-                Operation::Join => "join",
-                Operation::Cut => "cut",
-                Operation::Intersect => "intersect",
-                Operation::Trim => return Err(format!("{}: a revolve doesn't trim", feature.id)),
-            });
-            // Made outright, as the turned route always has (a revolve it can't make ends it).
-            let made = step("solid.revolve", args)?;
-            Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 })
         }
         Op::Loft(l) => {
             // Each section drawn on its plane, then the loft through them in order. Made outright,
