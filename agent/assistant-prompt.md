@@ -22,8 +22,9 @@ make that tree read well.
 5. If there are gaps, finish the design first, one gap at a time, the largest first:
    - Read the gap: bbox is its box in mm, at is a point on it, why says what is known. If off is
      extra, a cut or hole is probably missing. If off is missing, a boss or rib is.
-   - See whether the Program already has that shape. If a later cut takes it away, move or remove
-     that cut. If a later boss fills an earlier bore, cut the bore again after the boss.
+   - See whether the Program already has that shape: undone in the gap names the feature that has it
+     and those that undo it, but not every such gap has undone. If a later cut takes it away, move or
+     remove that cut. If a later boss fills an earlier bore, cut the bore again after the boss.
    - Otherwise add the one feature that belongs there. If you can't say what kind it is, leave the gap.
    - Make the change in the Program (then do step 7) or with SolidCraft's own commands. Don't mix the
      two: building again loses what was added by hand.
