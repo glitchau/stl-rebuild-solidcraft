@@ -66,6 +66,11 @@ impl Mesh {
     }
 
     pub fn weld(soup: &Soup, rel_tol: f64) -> Mesh {
+        Mesh::weld_with(soup, rel_tol, &mut |_| ())
+    }
+
+    /// [`Mesh::weld`], telling `kept` the place in the soup of each triangle that stays, in order.
+    pub fn weld_with(soup: &Soup, rel_tol: f64, kept: &mut dyn FnMut(usize)) -> Mesh {
         let Some((lo, hi)) = geom::bounds(soup.triangles.iter().flatten().copied()) else {
             return Mesh::default();
         };
@@ -106,7 +111,7 @@ impl Mesh {
         };
         let mut triangles = Vec::with_capacity(soup.triangles.len());
         let mut dropped = 0;
-        for t in &soup.triangles {
+        for (k, t) in soup.triangles.iter().enumerate() {
             let ids = t.map(|p| find_or_add(p, &mut vertices));
             // Only a triangle with a repeated corner goes. A sliver with three distinct corners
             // stays even with no area: exporters use them to close T-junctions, and dropping them
@@ -115,6 +120,7 @@ impl Mesh {
                 dropped += 1;
                 continue;
             }
+            kept(k);
             triangles.push(ids);
         }
         Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }
@@ -347,6 +353,34 @@ pub(crate) mod tests {
             triangles.push([p(q[0]), p(q[2]), p(q[3])]);
         }
         Soup { triangles, ascii: false }
+    }
+
+    /// The solid of the grid cells between `at`'s values that `solid` keeps (by place along x, y
+    /// and z), each corner moved by `to`: a closed mesh of a made-up stepped or warped part.
+    pub fn cells(at: [&[f64]; 3], solid: &dyn Fn([usize; 3]) -> bool, to: &dyn Fn(V3) -> V3) -> Mesh {
+        let size = at.map(|a| a.len() - 1);
+        let full = |c: [Option<usize>; 3]| matches!(c, [Some(x), Some(y), Some(z)] if x < size[0] && y < size[1] && z < size[2] && solid([x, y, z]));
+        let mut triangles = Vec::new();
+        for c in (0..size[0] * size[1] * size[2]).map(|i| [i % size[0], i / size[0] % size[1], i / size[0] / size[1]]) {
+            for (k, up) in (0..3).flat_map(|k| [(k, false), (k, true)]) {
+                let mut beside = c.map(Some);
+                beside[k] = if up { Some(c[k] + 1) } else { c[k].checked_sub(1) };
+                if !full(c.map(Some)) || full(beside) {
+                    continue;
+                }
+                let corner = |i: usize, j: usize| {
+                    let mut g = c;
+                    g[k] += usize::from(up);
+                    g[(k + 1) % 3] += i;
+                    g[(k + 2) % 3] += j;
+                    to([at[0][g[0]], at[1][g[1]], at[2][g[2]]])
+                };
+                let q = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                triangles.extend(if up { [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] } else { [[q[0], q[2], q[1]], [q[0], q[3], q[2]]] });
+            }
+        }
+        triangles.retain(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]);
+        Mesh::weld(&Soup { triangles, ascii: false }, 1e-9)
     }
 
     #[test]
