@@ -54,7 +54,7 @@ fn text(gap: &Value, body: Option<&str>, area: f64) -> String {
 }
 
 /// The marks of a reply's gaps, or of its trees': one for the gaps of one missing feature, at the
-/// largest of them. A tree within the tolerance has nothing missing.
+/// largest of them. Where they are too many, one for those that are alike. A tree within the tolerance has nothing missing.
 pub fn of_reply(reply: &Value) -> Vec<Mark> {
     let several = reply["trees"].as_array();
     let trees = several.map_or_else(|| vec![reply], |t| t.iter().collect());
@@ -74,6 +74,16 @@ pub fn of_reply(reply: &Value) -> Vec<Mark> {
         }
     }
     gaps.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // Too many: one note for those that are alike, whose text says where the others are.
+    if gaps.len() > MOST + 1 {
+        let mut seen: Vec<(Option<&str>, &Value)> = Vec::new();
+        gaps.retain(|(g, body, _)| {
+            let set = (*body, &g["alike"]);
+            let first = g["alike"].is_null() || !seen.contains(&set);
+            seen.push(set);
+            first
+        });
+    }
     // One left over gets a note of its own, not a note that counts it.
     let shown = if gaps.len() > MOST + 1 { MOST } else { gaps.len() };
     let mut marks: Vec<Mark> = gaps[..shown].iter().map(|(g, b, all)| Mark { at: g["at"].clone(), text: text(g, *b, *all) }).collect();
@@ -153,6 +163,18 @@ mod tests {
     fn gap(area: f64) -> Value {
         json!({"area_mm2": area, "faces": [1, 2], "surfaces": ["cylinder", "plane"], "at": [area, 0.0, 0.0],
                "bbox": {"min": [0.0, 0.0, 7.0], "max": [12.0, 12.0, 10.0]}, "why": "no designer feature explains these faces"})
+    }
+
+    #[test]
+    fn alike_places_share_a_note_only_where_there_are_too_many() {
+        // Five copies of one place, the others each their own.
+        let reply = |own: usize| {
+            let gap = |i: usize| json!({"region": i, "part_of": i, "area_mm2": 100.0 - i as f64, "faces": [i], "kind": "unknown", "text": format!("place {i}"), "why": "", "at": [i, 0.0, 0.0], "alike": if i < 5 { json!(0) } else { Value::Null }});
+            json!({"verdict": "outside tolerance", "body": "part", "gaps": (0..5 + own).map(gap).collect::<Vec<_>>()})
+        };
+        assert_eq!(of_reply(&reply(8)).len(), 13);
+        let marks = of_reply(&reply(9));
+        assert_eq!(marks.iter().map(|m| m.at[0].as_u64().unwrap_or(99)).collect::<Vec<_>>(), [0, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     }
 
     #[test]
