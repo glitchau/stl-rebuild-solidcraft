@@ -21,6 +21,7 @@
     "reply": {
       "result": {
         "verdict": "within tolerance",
+        "design": "complete",
         "mode": "designer",
         "proposed": false,
         "features": [

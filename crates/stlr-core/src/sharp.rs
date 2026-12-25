@@ -7,7 +7,7 @@
 
 use crate::blends::{BlendKind, Blends};
 use crate::faces::{EdgeKind, FaceModel};
-use crate::geom::V3;
+use crate::geom::{self, V3};
 use crate::surface::Surface;
 
 /// One run of a face's boundary in the sharp model.
@@ -145,6 +145,11 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
             break;
         }
     }
+    for s in &blends.setbacks {
+        for f in setback_pieces(model, blends, &blend_of, s) {
+            corner_patch[f as usize] = true;
+        }
+    }
     let unsized_round: Vec<bool> = (0..n).map(|f| round[f] && !corner_patch[f]).collect();
     // A sliver: twice its area over its boundary's length (a strip's width) under the tolerance.
     let sliver: Vec<bool> = (0..n)
@@ -198,6 +203,35 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
 
 /// What `f`'s run along `other` becomes with the blends out: the face across it, the kind and
 /// whether it was restored; `None` when the run goes (it touched a blend at the blend's end).
+/// The pieces of a setback corner's patch (decision 129-p18.1): the curved faces that lie in the
+/// box its fillets stop short of, reached from those fillets through each other. On a coarse mesh
+/// the patch comes apart into small tori and cones that meet the flats beside them at a bend.
+pub(crate) fn setback_pieces(model: &FaceModel, blends: &Blends, blend_of: &[Option<usize>], s: &crate::blends::Setback) -> Vec<u32> {
+    let fillets: Vec<&crate::blends::Blend> = s.blends.iter().filter_map(|&i| blends.blends.get(i)).collect();
+    let along: Vec<V3> = fillets.iter().filter_map(|b| geom::unit(geom::sub(*b.sharp_edge.last()?, *b.sharp_edge.first()?))).collect();
+    // A piece can hold the first facets of the round beside it, so further than the setback. What
+    // holds the search in is that it never crosses a flat face or a blend.
+    let reach = 2.0 * s.distance;
+    let inside = |f: u32| {
+        model.loops.get(f as usize).is_some_and(|ls| {
+            ls.iter().flat_map(|l| &l.edges).flat_map(|e| &e.points).all(|p| along.iter().all(|u| geom::dot(geom::sub(*p, s.vertex), *u).abs() <= reach))
+        })
+    };
+    let beside = |f: u32| model.loops.get(f as usize).into_iter().flatten().flat_map(|l| &l.edges).map(|e| e.other).filter(|&o| o != u32::MAX);
+    let mut out: Vec<u32> = Vec::new();
+    let mut next: Vec<u32> = fillets.iter().map(|b| b.face).collect();
+    while let Some(f) = next.pop() {
+        for o in beside(f) {
+            let curved = model.faces.get(o as usize).is_some_and(|x| !matches!(x.surface, Some(Surface::Plane { .. })));
+            if curved && blend_of.get(o as usize).is_some_and(Option::is_none) && !out.contains(&o) && inside(o) {
+                out.push(o);
+                next.push(o);
+            }
+        }
+    }
+    out
+}
+
 fn resolve(f: u32, other: u32, kind: EdgeKind, blend_of: &[Option<usize>], corner_patch: &[bool], blends: &Blends, depth: usize) -> Option<(u32, EdgeKind, bool)> {
     // A corner patch goes, as a blend's end does.
     if corner_patch.get(other as usize).copied().unwrap_or(false) {
