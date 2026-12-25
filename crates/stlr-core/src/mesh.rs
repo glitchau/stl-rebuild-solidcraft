@@ -66,6 +66,11 @@ impl Mesh {
     }
 
     pub fn weld(soup: &Soup, rel_tol: f64) -> Mesh {
+        Mesh::weld_with(soup, rel_tol, &mut |_| ())
+    }
+
+    /// [`Mesh::weld`], telling `kept` the place in the soup of each triangle that stays, in order.
+    pub fn weld_with(soup: &Soup, rel_tol: f64, kept: &mut dyn FnMut(usize)) -> Mesh {
         let Some((lo, hi)) = geom::bounds(soup.triangles.iter().flatten().copied()) else {
             return Mesh::default();
         };
@@ -106,7 +111,7 @@ impl Mesh {
         };
         let mut triangles = Vec::with_capacity(soup.triangles.len());
         let mut dropped = 0;
-        for t in &soup.triangles {
+        for (k, t) in soup.triangles.iter().enumerate() {
             let ids = t.map(|p| find_or_add(p, &mut vertices));
             // Only a triangle with a repeated corner goes. A sliver with three distinct corners
             // stays even with no area: exporters use them to close T-junctions, and dropping them
@@ -115,6 +120,7 @@ impl Mesh {
                 dropped += 1;
                 continue;
             }
+            kept(k);
             triangles.push(ids);
         }
         Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }

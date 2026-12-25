@@ -37,6 +37,26 @@ pub struct Thread {
     pub residual: f64,
     /// The triangles of its flanks.
     pub triangles: Vec<u32>,
+    /// Its groove, where that is wider or narrower than its size's (decision 9-p20.1).
+    pub groove: Option<Groove>,
+}
+
+/// A thread's groove as it was read, for one that SolidCraft's thread of its size doesn't fit: a
+/// nut printed with wide grooves, for a loose fit. A trapezoid with its wide side at the mouth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Groove {
+    /// The radii of its floor and of the plain wall it is cut into, and its width along the axis
+    /// at each (mm).
+    pub root: f64,
+    pub mouth: f64,
+    pub root_width: f64,
+    pub mouth_width: f64,
+    /// The heights along `dir` from `origin` of its middle, where it starts and where it ends. Past
+    /// the part at an open end.
+    pub first: f64,
+    pub last: f64,
+    /// The way out from the axis to its middle at `first`.
+    pub out: V3,
 }
 
 /// ISO 261 metric sizes: the nominal diameter and its pitches, coarse first.
@@ -229,6 +249,33 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
     }
     let internal = facing < 0.0;
     let iso = designation(major, minor, pitch);
+    let diameter = iso.as_ref().map_or(major, |i| i.0);
+    let open = |from: f64, by: f64| {
+        // Past an open end the wall the groove is cut into is gone.
+        let r = 0.25 * (major + minor);
+        let walled = (0..16).filter(|k| {
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(*k) / 16.0).sin_cos();
+            let out = geom::add(geom::scale(x, r * cos), geom::scale(y, r * sin));
+            mesh.contains(geom::add(origin, geom::add(out, geom::scale(d, from + by))))
+        });
+        walled.count() < 8
+    };
+    let groove = groove(&on, (pitch, right_hand, internal), (major, minor), tol).filter(|g| {
+        // Its flanks are off the size's by more than the tolerance: at the pitch diameter a
+        // standard groove is half a pitch wide.
+        let at = 0.5 * (diameter - 0.75 * 0.866_025_403_784_438_6 * pitch);
+        let width = g.root_width + (g.mouth_width - g.root_width) * (at - g.root) / (g.mouth - g.root);
+        0.5 * (width - 0.5 * pitch).abs() * 0.866_025_403_784_438_6 > tol
+    });
+    let groove = groove.map(|mut g| {
+        let phase = g.first;
+        g.first = if open(start, -0.3 * pitch) { start - 0.6 * pitch } else { start + 0.5 * g.mouth_width };
+        g.last = if open(end, 0.3 * pitch) { end + 0.6 * pitch } else { end - 0.5 * g.mouth_width };
+        let turn = std::f64::consts::TAU * (g.first - phase) / pitch;
+        let (sin, cos) = (if right_hand { turn } else { -turn }).sin_cos();
+        g.out = geom::add(geom::scale(x, cos), geom::scale(y, sin));
+        g
+    });
     Some(Thread {
         origin,
         dir: d,
@@ -240,10 +287,51 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         start,
         end,
         designation: iso.as_ref().map(|i| i.1.clone()),
-        diameter: iso.map_or(major, |i| i.0),
+        diameter,
         residual,
         triangles: flank,
+        groove,
     })
+}
+
+/// The groove whose edges the flank vertices `on` lie on, its `first` the height of its middle at
+/// angle 0; `None` where they lie on no trapezoid (a rounded or a buttress thread).
+fn groove(on: &[&Polar], (pitch, right, internal): (f64, bool, bool), (major, minor): (f64, f64), tol: f64) -> Option<Groove> {
+    let (root, mouth) = if internal { (0.5 * major, 0.5 * minor) } else { (0.5 * minor, 0.5 * major) };
+    let phase = |p: &Polar| {
+        let lead = pitch * p.theta / std::f64::consts::TAU;
+        if right { p.z - lead } else { p.z + lead }
+    };
+    let near = |r: f64| on.iter().filter(move |p| (p.r - r).abs() <= 0.1 * (major - minor)).map(|p| phase(p)).collect::<Vec<f64>>();
+    let (floor, lips) = (near(root), near(mouth));
+    // The middle: the mean of the floor's edges round the pitch.
+    let turn = std::f64::consts::TAU / pitch;
+    let (s, c) = floor.iter().fold((0.0, 0.0), |(s, c), h| (s + (h * turn).sin(), c + (h * turn).cos()));
+    let middle = s.atan2(c) / turn;
+    let from = |h: f64| (h - middle + 0.5 * pitch).rem_euclid(pitch) - 0.5 * pitch;
+    // The two edges at one radius: the middle ones of the vertices on either side.
+    let edges = |hs: &[f64]| {
+        let side = |up: bool| {
+            let mut v: Vec<f64> = hs.iter().map(|h| from(*h)).filter(|h| (*h > 0.0) == up).collect();
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied()
+        };
+        Some((side(false)?, side(true)?))
+    };
+    let ((a0, a1), (b0, b1)) = (edges(&floor)?, edges(&lips)?);
+    // Its flanks lean alike.
+    let off = 0.5 * (a0 + a1);
+    if (0.5 * (b0 + b1) - off).abs() > 0.5 * tol {
+        return None;
+    }
+    let g = Groove { root, mouth, root_width: a1 - a0, mouth_width: b1 - b0, first: middle + off, last: 0.0, out: [0.0; 3] };
+    let leans = |p: &&&Polar| {
+        let half = 0.5 * (g.root_width + (g.mouth_width - g.root_width) * (p.r - root) / (mouth - root));
+        ((from(phase(p)) - off).abs() - half).abs() <= tol
+    };
+    // Its sizes as a person would type them.
+    let typed = |v: f64| crate::profile::snap(v, (0.2 * tol).min(0.01));
+    (g.root_width > tol && g.mouth_width > g.root_width && on.iter().filter(leans).count() as f64 >= 0.9 * on.len() as f64).then(|| Groove { root: typed(root), mouth: typed(mouth), root_width: typed(g.root_width), mouth_width: typed(g.mouth_width), ..g })
 }
 
 /// The pitch and hand that explain the radii of `polar` best, and the share they leave: ISO
@@ -330,6 +418,12 @@ impl Thread {
         self.designation.clone().unwrap_or_else(|| format!("Custom {}x{}x60", trim(self.diameter), trim(self.pitch)))
     }
 
+    /// The diameter of the plain shaft or hole it is cut into: SolidCraft's thread sets its face to
+    /// the size's, and a groove of its own is cut from the wall as it stands.
+    pub fn plain(&self) -> f64 {
+        self.groove.map_or(self.diameter, |g| 2.0 * g.mouth)
+    }
+
     /// Height along `dir` and distance from the axis of `p`.
     fn polar(&self, p: V3) -> (f64, f64) {
         let q = geom::sub(p, self.origin);
@@ -351,19 +445,116 @@ impl Thread {
 /// in the thread's band moved straight out from (or in to) the axis to the nominal radius, so
 /// the face model sees the plain shaft or hole a thread is cut into. A thread's surface has one
 /// radius over each height and angle, so the triangles keep their order on the cylinder.
-pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
+/// With the triangle of `mesh` that each of its triangles is (a piece of), empty where none was cut.
+pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> (Mesh, Vec<u32>) {
+    let near = |t: &Thread| tol.max(0.05 * t.pitch);
+    let cones: Vec<[Option<(f64, f64, f64)>; 2]> = threads.iter().map(|t| [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| countersink(mesh, t, at, way, tol))).collect();
+    // The chamfer's inner edge, which no vertex marks where the groove runs through it.
+    let mut split: Option<Mesh> = None;
+    let mut of: Vec<u32> = Vec::new();
+    for (t, ends) in threads.iter().zip(&cones) {
+        for ((at, rim, slope), way) in ends.iter().zip([1.0, -1.0]).filter_map(|(c, way)| c.map(|c| (c, way))) {
+            let level = at + way * (rim - 0.5 * t.plain()) / slope;
+            let (cut, from) = split_at(split.as_ref().unwrap_or(mesh), t, level, near(t), 0.2 * tol);
+            of = if split.is_none() { from } else { from.iter().filter_map(|&k| of.get(k as usize).copied()).collect() };
+            split = Some(cut);
+        }
+    }
+    let mesh = split.as_ref().unwrap_or(mesh);
     let mut vertices = mesh.vertices.clone();
-    for t in threads {
-        let near = tol.max(0.05 * t.pitch);
+    for (t, cones) in threads.iter().zip(&cones) {
+        let near = near(t);
         for v in &mut vertices {
             let (z, r) = t.polar(*v);
             if r > 1e-9 && z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near {
                 let foot = geom::add(t.origin, geom::scale(t.dir, z));
-                *v = geom::add(foot, geom::scale(geom::sub(*v, foot), 0.5 * t.diameter / r));
+                let plain = cones.iter().flatten().map(|(at, rim, slope)| rim - (z - at).abs() * slope).fold(0.5 * t.plain(), f64::max);
+                *v = geom::add(foot, geom::scale(geom::sub(*v, foot), plain / r));
             }
         }
     }
-    mesh.moved(vertices)
+    (mesh.moved(vertices), of)
+}
+
+/// The mesh with the thread's triangles that cross `level` along its axis cut there, and
+/// which of its triangles each one is a piece of. A vertex within `eps` of it is on it.
+fn split_at(mesh: &Mesh, t: &Thread, level: f64, near: f64, eps: f64) -> (Mesh, Vec<u32>) {
+    let mut soup = crate::stl::Soup::default();
+    let mut of: Vec<u32> = Vec::new();
+    let side = |p: V3| {
+        let h = t.polar(p).0 - level;
+        if h.abs() <= eps { 0.0 } else { h }
+    };
+    let ours = |p: V3| {
+        let (z, r) = t.polar(p);
+        z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near
+    };
+    for k in 0..mesh.triangles.len() {
+        let Some(c) = mesh.corners(k) else { continue };
+        // A corner on the level is put exactly there, so nothing leans across the edge.
+        let c = c.map(|p| if side(p) == 0.0 && ours(p) { geom::add(p, geom::scale(t.dir, level - t.polar(p).0)) } else { p });
+        // Each edge crossing the level, cut at the same point from both its triangles.
+        let mut ring: Vec<(V3, f64)> = Vec::new();
+        for i in 0..3 {
+            let (a, b) = (c[i], c[(i + 1) % 3]);
+            let (ha, hb) = (side(a), side(b));
+            ring.push((a, ha));
+            if ha * hb < 0.0 && ours(a) && ours(b) {
+                let (p, q, hp, hq) = if a < b { (a, b, ha, hb) } else { (b, a, hb, ha) };
+                ring.push((geom::add(p, geom::scale(geom::sub(q, p), hp / (hp - hq))), 0.0));
+            }
+        }
+        if ring.len() == 3 {
+            soup.triangles.push(c);
+        } else if let [Some(i), Some(j)] = {
+            let mut on = ring.iter().enumerate().filter(|(_, r)| r.1 == 0.0).map(|(i, _)| i);
+            [on.next(), on.next()]
+        } {
+            // The part on each side of the cut, as a fan.
+            for piece in [ring[i..=j].to_vec(), ring[j..].iter().chain(&ring[..=i]).copied().collect::<Vec<_>>()] {
+                (1..piece.len().saturating_sub(1)).for_each(|m| soup.triangles.push([piece[0].0, piece[m].0, piece[m + 1].0]));
+            }
+        } else {
+            // Cut on one edge only (the thread's rim): from the cut to the corner across.
+            let i = ring.iter().position(|r| r.1 == 0.0).unwrap_or(0);
+            (1..ring.len() - 1).for_each(|m| soup.triangles.push([ring[i].0, ring[(i + m) % ring.len()].0, ring[(i + m + 1) % ring.len()].0]));
+        }
+        of.resize(soup.triangles.len(), k as u32);
+    }
+    let mut kept = Vec::with_capacity(of.len());
+    let mesh = Mesh::weld_with(&soup, 1e-9, &mut |k| kept.extend(of.get(k)));
+    (mesh, kept)
+}
+
+/// The chamfer a hole with a groove of its own opens with at height `at`, `way` into the hole: that
+/// height, the chamfer's radius there and how much narrower it gets with each mm. The groove cuts
+/// through it, and a hole pressed plain to its mouth would lose it.
+fn countersink(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(f64, f64, f64)> {
+    let g = t.groove.filter(|_| t.internal)?;
+    let polar: Vec<(f64, f64)> = mesh.vertices.iter().map(|v| t.polar(*v)).collect();
+    let mut rim: Vec<f64> = polar.iter().filter(|p| (p.0 - at).abs() <= 0.2 * tol && p.1 < g.root + tol).map(|p| p.1).collect();
+    rim.sort_by(f64::total_cmp);
+    // A plain hole's edge is at the mouth's radius wherever the groove doesn't cut it.
+    if rim.first().is_none_or(|r| *r < g.mouth + tol) {
+        return None;
+    }
+    // The innermost ring: the groove's flank and floor can hold more of the end's vertices than a
+    // small chamfer's edge does.
+    let middle = rim.windows(12).find(|w| w[11] - w[0] <= 0.2 * tol).map(|w| w[6])?;
+    let on = |v: &u32| polar.get(*v as usize).is_some_and(|p| (p.0 - at).abs() <= 0.2 * tol && (p.1 - middle).abs() <= 0.2 * tol);
+    let mut slopes: Vec<(f64, f64)> = Vec::new();
+    for (k, tri) in mesh.triangles.iter().enumerate() {
+        if tri.iter().any(on)
+            && let Some((n, area)) = mesh.normal_area(k)
+        {
+            let along = geom::dot(n, t.dir) * -way;
+            if (0.2..0.98).contains(&along) {
+                slopes.push((along / (1.0 - along * along).sqrt(), area));
+            }
+        }
+    }
+    slopes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    slopes.get(slopes.len() / 2).map(|s| (at, middle, s.0))
 }
 
 /// Where a vertex's phase falls, as a bin.
@@ -512,6 +703,69 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_groove_is_read_with_its_widths() {
+        // An M14x2 nut's groove, 1/3 mm wider: 7/24 of a pitch across its floor, 11/12 at its mouth.
+        let (root, mouth) = (7.0, 5.9175);
+        for (right, corner) in [(true, 0.3), (false, 1.1)] {
+            let at = |r: f64, off: f64, k: usize| {
+                let turn = 0.05 * k as f64;
+                let lead = if right { 2.0 * turn } else { -2.0 * turn };
+                Polar { z: corner + lead + off, theta: (std::f64::consts::TAU * turn + 3.0).rem_euclid(std::f64::consts::TAU) - 3.0, r }
+            };
+            let points: Vec<Polar> = (0..100).flat_map(|k| [at(root, -0.29, k), at(root, 0.29, k), at(mouth, -0.915, k), at(mouth, 0.915, k)]).collect();
+            let on: Vec<&Polar> = points.iter().collect();
+            let g = groove(&on, (2.0, right, true), (14.0, 11.835), 0.05).expect("a groove");
+            assert!((g.root_width - 0.58).abs() < 1e-6 && (g.mouth_width - 1.83).abs() < 1e-6, "{g:?}");
+            assert_eq!((g.root, g.mouth), (7.0, 5.9175));
+            assert!(((g.first - corner + 1.0).rem_euclid(2.0) - 1.0).abs() < 1e-6, "{g:?}");
+            // One flank steeper than the other, as a buttress thread's, is no such groove.
+            let skew: Vec<Polar> = points.iter().map(|p| if p.r < 6.0 { Polar { z: p.z + 0.1, ..*p } } else { *p }).collect();
+            assert_eq!(groove(&skew.iter().collect::<Vec<_>>(), (2.0, right, true), (14.0, 11.835), 0.05), None);
+        }
+    }
+
+    #[test]
+    fn a_small_chamfer_is_seen_beside_the_groove_that_cuts_it() {
+        // The lower mouth of an M14x2 nut with a wide groove: 0.5 mm of chamfer round half of it, and
+        // round the other half the groove's floor and flank, with twice as many vertices.
+        let mut soup = Soup::default();
+        let at = |r: f64, k: usize, of: usize, z: f64| {
+            let a = std::f64::consts::PI * k as f64 / of as f64;
+            [r * a.cos(), r * a.sin(), z]
+        };
+        for k in 0..20 {
+            soup.triangles.extend([[at(6.42, k + 1, 20, 0.0), at(6.42, k, 20, 0.0), at(5.92, k, 20, 0.5)], [at(5.92, k + 1, 20, 0.5), at(6.42, k + 1, 20, 0.0), at(5.92, k, 20, 0.5)]]);
+        }
+        for k in 40..80 {
+            let r = |k: usize| (6.44 + 0.05 * (k - 40) as f64).min(7.0);
+            soup.triangles.push([at(9.0, k, 40, 0.0), at(r(k), k, 40, 0.0), at(r(k + 1), k + 1, 40, 0.0)]);
+        }
+        let groove = Groove { root: 7.0, mouth: 5.9175, root_width: 0.583, mouth_width: 1.9, first: 0.0, last: 10.0, out: [1.0, 0.0, 0.0] };
+        let t = Thread { groove: Some(groove), ..threads(&mesh(&threaded(0.0, 0.0, 14.0, 2.0, 10.0, true, false, false)), 0.05)[0].clone() };
+        let t = Thread { origin: [0.0; 3], dir: [0.0, 0.0, 1.0], ..t };
+        let (level, rim, slope) = countersink(&mesh(&soup), &t, 0.0, 1.0, 0.05).expect("the chamfer");
+        assert!(level == 0.0 && (rim - 6.42).abs() < 1e-6 && (slope - 1.0).abs() < 0.02, "{rim} {slope}");
+        // Cut half way up, each piece knows its triangle: the pieces of one have its way and its area.
+        let mesh = mesh(&soup);
+        let (cut, of) = split_at(&mesh, &t, 0.25, 0.2, 0.01);
+        assert_eq!(of.len(), cut.triangles.len());
+        assert!(cut.triangles.len() >= mesh.triangles.len() + 40, "{}", cut.triangles.len());
+        let mut left: Vec<f64> = (0..mesh.triangles.len()).map(|k| mesh.normal_area(k).map_or(0.0, |n| n.1)).collect();
+        for (k, &whole) in of.iter().enumerate() {
+            let ((n, area), (m, _)) = cut.normal_area(k).zip(mesh.normal_area(whole as usize)).expect("two normals");
+            assert!(geom::dot(n, m) > 1.0 - 1e-9);
+            left[whole as usize] -= area;
+        }
+        assert!(left.iter().all(|a| a.abs() < 1e-6), "{left:?}");
+    }
+
+    #[test]
+    fn a_thread_of_its_size_has_no_groove_of_its_own() {
+        let found = threads(&mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false)), 0.05);
+        assert!(found.iter().all(|t| t.groove.is_none()) && !found.is_empty());
+    }
+
+    #[test]
     fn a_left_hand_tapped_thread_is_internal_and_left() {
         let mesh = mesh(&threaded(0.0, 0.0, 8.0, 1.25, 12.0, false, false, false));
         let found = along(&mesh, [0.0, 0.0, 1.0], 0.05);
@@ -550,7 +804,7 @@ mod tests {
     fn a_thread_pressed_to_its_nominal_cylinder_leaves_a_plain_shaft() {
         let mesh = mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false));
         let found = threads(&mesh, 0.05);
-        let plain = nominal(&mesh, &found, 0.05);
+        let plain = nominal(&mesh, &found, 0.05).0;
         let off = plain.vertices.iter().filter(|v| v[0].hypot(v[1]) > 1e-9).map(|v| (v[0].hypot(v[1]) - 5.0).abs()).fold(0.0, f64::max);
         // Within the axis's own fit (a few ten-thousandths of a millimetre).
         assert!(off < 1e-3, "{off}");

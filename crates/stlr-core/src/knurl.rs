@@ -143,6 +143,14 @@ impl Knurl {
         format!("a knurl of {} teeth round the outside, from {:.2} mm to {:.2} mm across: the solid is plain there, at the smaller diameter", self.teeth, self.root, self.crest)
     }
 
+    /// The triangles of `mesh` with a corner on the knurl.
+    pub fn touching(&self, mesh: &Mesh) -> Vec<usize> {
+        let mut ours = vec![false; mesh.vertices.len()];
+        self.vertices.iter().for_each(|&v| if let Some(o) = ours.get_mut(v as usize) { *o = true });
+        let on = |t: &[u32; 3]| t.iter().any(|&v| ours.get(v as usize) == Some(&true));
+        mesh.triangles.iter().enumerate().filter(|(_, t)| on(t)).map(|x| x.0).collect()
+    }
+
     /// `mesh` with the knurl's teeth pressed straight in to the diameter they stand on.
     pub fn pressed(&self, mesh: &Mesh) -> Mesh {
         let mut vertices = mesh.vertices.clone();
@@ -205,6 +213,8 @@ mod tests {
         let k = knurl(&mesh, 0.05).expect("a knurl");
         assert_eq!(k.teeth, 30);
         assert!((k.root - 18.6).abs() < 1e-6 && k.crest > 19.8, "{k:?}");
+        // Its teeth, 240 round by 20 up, and the ends' triangles out to them: none of the bore's.
+        assert_eq!(k.touching(&mesh).len(), 2 * 240 * 20 + 2 * 2 * 240);
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
         assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole"], "{:?}", tree.program.features);
         assert!(off < 0.005, "{off}");
