@@ -98,8 +98,10 @@ missing feature. Where `text` says "something the plugin can't name", go by the 
 | `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
-**2. See whether the design already has it.** The gap doesn't say so, and then the order of the
-features is wrong, not their number. Look in the `program` for features that reach into the gap's `bbox`:
+**2. See whether the design already has it.** Then the order of the features is wrong, not their
+number. Where the plugin can tell, `undone` names the `feature` that has the shape and those that undo
+it (`by`), and `text` ends with it: "the design has it already, in Lug 1, and Step 1 cuts it away".
+Without `undone`, look in the `program` for features that reach into the gap's `bbox`:
 
 - `missing`, and an earlier feature adds that very shape: a later cut takes it away. Move the cut
   before it, or remove the cut if the STL doesn't show it.
