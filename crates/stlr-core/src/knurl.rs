@@ -39,15 +39,23 @@ pub struct Knurl {
 /// A knurl's grooves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grooves {
-    /// The point of the axis where a groove of each hand has its bottom in the direction `at`, at
-    /// or a little before the knurl's end; and how far it is from there to its other end.
+    /// Its two ends: the first where `dir` starts, the second where it ends, seen the other way.
+    pub ends: [End; 2],
+    /// From one end to the other.
+    pub length: f64,
+    /// How far along the axis a groove goes in one turn (mm).
+    pub lead: f64,
+    pub hand: Hand,
+}
+
+/// Where a knurl's grooves start at one of its ends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct End {
+    /// The point of the axis at that end, and the way from there to the bottom of one groove.
     pub from: V3,
     pub at: V3,
-    pub length: f64,
-    /// How far along the axis a groove goes in one turn, and how deep it is (mm).
-    pub lead: f64,
-    pub depth: f64,
-    pub hand: Hand,
+    /// Of crossed grooves, the same for one that winds to the left, where the two don't meet.
+    pub left: Option<V3>,
 }
 
 /// Fewest and most teeth. Fewer are lobes or a gear's teeth, which a designer draws and patterns.
@@ -158,13 +166,21 @@ fn about(mesh: &Mesh, d: V3, tol: f64) -> Option<Knurl> {
     // On the surface: its corners, and the middles of its triangles.
     let middles = triangles.iter().filter_map(|&t| mesh.corners(t as usize)).map(|c| geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0));
     let on: Vec<Polar> = points.iter().copied().chain(middles).map(|p| { let (up, out, w) = polar(p); Polar { turn: geom::dot(w, y).atan2(geom::dot(w, x)), up, out } }).collect();
-    let grooves = grooves(&on, teeth, root, crest, (from, to), tol).map(|(hand, lead, start, turn)| Grooves {
-        from: geom::add(origin, geom::scale(d, start)),
-        at: geom::add(geom::scale(x, turn.cos()), geom::scale(y, turn.sin())),
-        length: to - start,
-        lead,
-        depth: crest - root,
-        hand,
+    let grooves = grooves(&on, teeth, root, crest, to - from, tol).map(|(hand, lead, right, left)| {
+        let (rate, tooth) = (std::f64::consts::TAU / lead, std::f64::consts::TAU / teeth as f64);
+        let end = |up: f64| {
+            // The groove of each hand nearest to an angle, on it where it is as good as there.
+            let near = |turn: f64, to: f64| {
+                let off = (turn - to + 0.5 * tooth).rem_euclid(tooth) - 0.5 * tooth;
+                if off.abs() * crest <= 0.1 * tol { to } else { to + off }
+            };
+            let (r, l) = (right + rate * up, left - rate * up);
+            let first = near(if hand == Hand::Left { l } else { r }, 0.0);
+            let other = near(l, first);
+            let way = |turn: f64| geom::add(geom::scale(x, turn.cos()), geom::scale(y, turn.sin()));
+            End { from: geom::add(origin, geom::scale(d, up)), at: way(first), left: (hand == Hand::Both && other != first).then(|| way(other)) }
+        };
+        Grooves { ends: [end(from), end(to)], length: to - from, lead, hand }
     });
     Some(Knurl { origin, dir: d, teeth, root: 2.0 * root, crest: 2.0 * crest, area, min, max, grooves, vertices })
 }
@@ -183,10 +199,10 @@ const STEEPEST: f64 = 1.732;
 const COMPARED: usize = 400;
 
 /// How the V grooves of the knurl that `on` lies on run, `teeth` of each hand between the radii
-/// `root` and `crest` from height `lo` to `hi`: their hand, their lead, and the height, at `lo` or
-/// before it, and the angle at which a groove of each hand has its bottom in one place. `None`
-/// where straight-sided V's that meet in sharp teeth are not the surface.
-fn grooves(on: &[Polar], teeth: usize, root: f64, crest: f64, (lo, hi): (f64, f64), tol: f64) -> Option<(Hand, f64, f64, f64)> {
+/// `root` and `crest` over the length `long`: their hand, their lead, and the angles at which a right
+/// and a left one have their bottoms at height 0. `None` where straight-sided V's that meet in sharp
+/// teeth are not the surface.
+fn grooves(on: &[Polar], teeth: usize, root: f64, crest: f64, long: f64, tol: f64) -> Option<(Hand, f64, f64, f64)> {
     let tau = std::f64::consts::TAU;
     let n = teeth as f64;
     let bottoms: Vec<Polar> = on.iter().filter(|p| p.out <= root + 0.1 * (crest - root)).copied().collect();
@@ -218,7 +234,7 @@ fn grooves(on: &[Polar], teeth: usize, root: f64, crest: f64, (lo, hi): (f64, f6
     let off = |rate: f64, h: (Hand, f64, f64)| some.iter().map(|p| (surface(p, rate, h) - p.out).abs()).sum::<f64>() / some.len().max(1) as f64;
     let best = |rates: &mut dyn Iterator<Item = f64>| rates.flat_map(|r| hands(r).map(|h| (off(r, h), r, h))).min_by(|a, b| a.0.total_cmp(&b.0));
     // Every rate, in steps that turn a groove by a small part of a tooth from end to end; then finer.
-    let step = 0.05 * tau / (n * (hi - lo));
+    let step = 0.05 * tau / (n * long);
     let (_, mut rate, _) = best(&mut (1..=(STEEPEST / crest / step).ceil() as usize).map(|k| k as f64 * step))?;
     let (_, finer, found) = best(&mut (-10..=10).map(|k| rate + 0.1 * step * f64::from(k)).filter(|r| *r > 0.0))?;
     rate = finer;
@@ -242,29 +258,14 @@ fn grooves(on: &[Polar], teeth: usize, root: f64, crest: f64, (lo, hi): (f64, f6
     }
     // The lead as it is typed, where that moves no groove by more than a little at the ends.
     let lead = tau / rate;
-    let lead = profile::typed(profile::snap(lead, 0.2 * tol * lead / (crest * rate * (hi - lo))), tol);
+    let lead = profile::typed(profile::snap(lead, 0.2 * tol * lead / (crest * rate * long)), tol);
     let rate = tau / lead;
     let (_, _, found) = best(&mut std::iter::once(rate))?;
-    #[cfg(test)]
-    eprintln!("DBG lead {lead} {found:?} mean {} worst {:?}", on.iter().map(|p| (surface(p, rate, found) - p.out).abs()).sum::<f64>()/on.len() as f64, on.iter().map(|p| ((surface(p, rate, found) - p.out).abs(), p.up, p.out)).max_by(|a,b| a.0.total_cmp(&b.0)));
     if (on.iter().filter(|p| (surface(p, rate, found) - p.out).abs() <= tol).count() as f64) < GROOVED * on.len() as f64 {
         return None;
     }
     let (hand, right, left) = found;
-    // Crossed grooves meet at even heights: the last at or before the end.
-    let start = if hand == Hand::Both {
-        let every = half / rate;
-        let first = 0.5 * (left - right) / rate;
-        first + ((lo + 1e-6 - first) / every).floor() * every
-    } else {
-        lo
-    };
-    let start = if lo - start < 1e-3 { lo } else { start };
-    let turn = if hand == Hand::Left { left - rate * start } else { right + rate * start };
-    // The groove nearest the sketch's x axis, on it where it is as good as there.
-    let turn = (turn + half).rem_euclid(2.0 * half) - half;
-    let turn = if (turn * crest).abs() <= 0.1 * tol { 0.0 } else { turn };
-    Some((hand, lead, start, turn))
+    Some((hand, lead, right, left))
 }
 
 impl Knurl {
@@ -355,7 +356,10 @@ mod tests {
         let g = k.grooves.as_ref().expect("its grooves");
         // 30 grooves each way, 2.5 of them passed in 10 mm: a turn in 120 mm. They cross at the end.
         assert_eq!((k.teeth, g.hand, g.lead), (30, Hand::Both, 120.0), "{g:?}");
-        assert!(geom::norm(g.from) < 1e-3 && (g.length - 10.0).abs() < 1e-3, "{g:?}");
+        // Each way they start over the x axis, and at the top halfway round from there: a tooth's side.
+        let [low, high] = &g.ends;
+        assert!(geom::norm(low.from) < 1e-3 && (g.length - 10.0).abs() < 1e-3 && (high.from[2] - 10.0).abs() < 1e-3, "{g:?}");
+        assert_eq!((low.left, high.left), (None, None), "{g:?}");
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
         assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole", "knurl"], "{:?}", tree.program.features);
         assert!(off < 0.005 && tree.gaps.is_empty() && tree.explained > 0.99, "{off} {:?}", tree.gaps);
@@ -373,14 +377,19 @@ mod tests {
             let g = k.grooves.as_ref().expect("its grooves");
             assert_eq!((g.hand, g.lead), (hand, 150.0), "{g:?}");
             // A groove's bottom is where it says, at the end.
-            let turn = g.at[1].atan2(g.at[0]) / std::f64::consts::TAU;
-            assert!((one(by)(turn.rem_euclid(1.0), 0.0) - 9.3).abs() < 0.03, "{turn} {g:?}");
+            for (end, up) in g.ends.iter().zip([0.0, 1.0]) {
+                let turn = end.at[1].atan2(end.at[0]) / std::f64::consts::TAU;
+                assert!((one(by)(turn.rem_euclid(1.0), up) - 9.3).abs() < 0.03, "{turn} {g:?}");
+            }
         }
-        // Crossed grooves that don't cross at the end are drawn where they last cross before it.
-        let off = |t: f64, up: f64| 9.3 + 0.7 * wave(30.0 * t + 2.5 * up + 0.2).min(wave(30.0 * t - 2.5 * up));
+        // Crossed grooves that don't meet at the end start each at an angle of its own.
+        let off = |t: f64, up: f64| 9.3 + 0.7 * wave(30.0 * t + 2.5 * up + 4.0 / 24.0).min(wave(30.0 * t - 2.5 * up));
         let g = knurl(&ring_in(24, 60, &off), 0.05).and_then(|k| k.grooves).expect("its grooves");
         assert_eq!(g.lead, 120.0, "{g:?}");
-        assert!(g.from[2] < -0.3 && g.from[2] > -2.0 && (g.length + g.from[2] - 10.0).abs() < 1e-3, "{g:?}");
+        let turn = |v: V3| 30.0 * v[1].atan2(v[0]) / std::f64::consts::TAU;
+        let (right, left) = (turn(g.ends[0].at), turn(g.ends[0].left.expect("two angles")));
+        let whole = |v: f64| (v - v.round()).abs() < 0.02;
+        assert!(whole(right) && whole(left + 4.0 / 24.0), "{right} {left} {g:?}");
     }
 
     #[test]

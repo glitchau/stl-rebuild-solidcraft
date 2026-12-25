@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use super::{same_axis, world_of};
 use crate::geom::{self, V3};
-use crate::program::{self, Axis, Constraint, Curve, Dimension, DimensionKind, Feature, Op, Operation, Parameter, Program, Size, Unit};
+use crate::program::{self, Axis, Constraint, Curve, Dimension, DimensionKind, Extent, ExtentDirection, Feature, Op, Operation, Parameter, Program, Size, Unit};
 
 /// How near two radii are to be one.
 const SAME: f64 = 1e-4;
@@ -432,6 +432,50 @@ pub(super) fn cuts_follow(program: &mut Program) {
         let own = walls_of(&program.features[k], &walls, &value);
         walls.push(own);
     }
+}
+
+/// The sizes of the round outside a knurl is cut into ([`knurled`]).
+#[derive(Debug, Default)]
+pub(super) struct Knurled {
+    /// Its diameter by its name, and that size.
+    pub diameter: Option<(String, f64)>,
+    /// How far it runs, where one extrude gives the knurl's whole length.
+    pub length: Option<Size>,
+    /// That extrude runs against the knurl's direction.
+    pub turned: bool,
+}
+
+/// What names the round outside that the grooves `g` of `k` are cut into (decision 9-p20.13): the
+/// extruded circle that is as long as the knurl, else any extruded or turned wall of its size.
+pub(super) fn knurled(program: &Program, k: &crate::knurl::Knurl, g: &crate::knurl::Grooves) -> Knurled {
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let value = |e: &str| crate::evaluate::expression(e, &values).ok();
+    let near = |a: f64, b: f64| (a - b).abs() <= 1.5 * crate::profile::TYPED;
+    let mut found = Knurled::default();
+    for f in &program.features {
+        let walls = match &f.op {
+            Op::Revolve { angle: None, .. } => turned_walls(f, &value),
+            _ => round_walls(f, &value),
+        };
+        let about = |w: &Radius| off_axis(w.0, (k.origin, k.dir)) <= 0.01 && geom::unit(w.1).is_some_and(|d| geom::dot(d, k.dir).abs() > 1.0 - 1e-6) && near(2.0 * w.2, k.crest);
+        let Some(wall) = walls.into_iter().find(about) else { continue };
+        let name = wall.3.strip_suffix(" / 2").map_or_else(|| format!("2 * ({})", wall.3), str::to_string);
+        // From one end of the knurl to the other.
+        if let Op::Extrude { extent, .. } = &f.op
+            && let Extent { distance: Some(long), taper: None, to: None, distance2: None, through_all2: false, .. } = extent
+            && let Some(up) = match extent.direction { ExtentDirection::Positive => Some(1.0), ExtentDirection::Negative => Some(-1.0), _ => None }
+            && let Some(v) = match long { Size::Number(v) => Some(*v), Size::Expr(e) => value(e) }
+            && near(v, g.length)
+        {
+            let turned = up * geom::dot(wall.1, k.dir) < 0.0;
+            let start = &g.ends[usize::from(turned)].from;
+            if near(geom::dot(geom::sub(wall.0, *start), k.dir), 0.0) {
+                return Knurled { diameter: Some((name, 2.0 * wall.2)), length: Some(long.clone()), turned };
+            }
+        }
+        found.diameter.get_or_insert((name, 2.0 * wall.2));
+    }
+    found
 }
 
 /// The turned wall a thread is cut in keeps its number (decision 131-p2b.1): the thread is of that

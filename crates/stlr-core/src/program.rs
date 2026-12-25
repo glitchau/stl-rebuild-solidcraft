@@ -166,8 +166,7 @@ pub enum Op {
     Knurl(Knurled),
 }
 
-/// A knurl: V grooves evenly round an axis, all drawn in one sketch and cut in one twisted sweep
-/// along it for each way they wind.
+/// A knurl: V grooves evenly round an axis, cut in one twisted sweep along it for each way they wind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Knurled {
@@ -177,6 +176,9 @@ pub struct Knurled {
     pub length: Size,
     /// From the axis at `from`, the way to the bottom of one groove.
     pub groove: P3,
+    /// Of crossed grooves, the way to one that winds to the left, where that is another place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_groove: Option<P3>,
     pub teeth: u32,
     /// The diameter the teeth reach, how deep the grooves go, and how far along the axis one of
     /// them goes in a turn (mm).
@@ -1450,7 +1452,7 @@ mod tests {
     #[test]
     fn unknown_fields_and_kinds_are_refused() {
         assert!(Program::from_json(&E14.replace("\"units\": \"mm\",", "\"units\": \"mm\", \"colour\": 1,")).is_err());
-        assert!(Program::from_json(&E14.replace("\"kind\": \"chamfer\"", "\"kind\": \"knurl\"")).is_err());
+        assert!(Program::from_json(&E14.replace("\"kind\": \"chamfer\"", "\"kind\": \"emboss\"")).is_err());
     }
 
     #[test]
@@ -1458,7 +1460,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep", "knurl"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");

@@ -3915,28 +3915,35 @@ fn knurl_gap(t: &mut Tree, k: &crate::knurl::Knurl, plain: f64) {
 }
 
 /// Adds the knurl `k` to `t`, its grooves `g` cut into the round outside: last, so that it can be
-/// suppressed while the rest is edited. It names that outside's diameter and length where the tree
-/// has them, and follows them.
+/// suppressed while the rest is edited. It follows that outside's own diameter and length where the
+/// tree names them.
 fn knurl_feature(t: &mut Tree, k: &crate::knurl::Knurl, g: &crate::knurl::Grooves) {
     if t.program.features.is_empty() {
         return;
     }
+    let held = follow::knurled(&t.program, k, g);
     let params = &mut t.program.parameters;
-    let named = |params: &[Parameter], words: &[&str], value: f64| params.iter().find(|p| words.iter().any(|w| p.name.contains(w)) && (p.value - value).abs() <= 1.5 * profile::TYPED).map(|p| (p.name.clone(), p.value));
-    let (diameter, across) = named(params, &["diameter"], k.crest).unwrap_or_else(|| {
+    let (diameter, across) = held.diameter.unwrap_or_else(|| {
         let v = profile::typed(k.crest, 0.05);
         (add_param(params, "knurl_diameter".to_string(), v, "knurl.diameter", Unit::Mm), v)
     });
     let depth = add_param(params, "knurl_depth".to_string(), profile::typed(0.5 * (across - k.root), 0.05), "knurl.depth", Unit::Mm);
     let lead = add_param(params, "knurl_lead".to_string(), g.lead, "knurl.lead", Unit::Mm);
-    let long = geom::dot(geom::sub(k.max, k.min), k.dir.map(f64::abs));
-    let length = match named(params, &["length", "height"], long) {
-        Some((name, v)) if g.length - v > 1e-3 => Size::Expr(format!("{name} + {}", round6(g.length - v))),
-        Some((name, _)) => Size::Expr(name),
-        None => Size::Number(round6(g.length)),
-    };
+    // Drawn at the end that stays where it is when the length changes.
+    let (end, dir) = if held.turned { (&g.ends[1], geom::scale(k.dir, -1.0)) } else { (&g.ends[0], k.dir) };
     let id = "Knurl 1".to_string();
-    let op = Op::Knurl(program::Knurled { from: g.from.map(round6), dir: k.dir, length, groove: g.at, teeth: k.teeth as u32, diameter: Size::Expr(diameter), depth: Size::Expr(depth), lead: Size::Expr(lead), hand: g.hand });
+    let op = Op::Knurl(program::Knurled {
+        from: end.from.map(round6),
+        dir,
+        length: held.length.unwrap_or_else(|| Size::Number(round6(g.length))),
+        groove: end.at,
+        left_groove: end.left,
+        teeth: k.teeth as u32,
+        diameter: Size::Expr(diameter),
+        depth: Size::Expr(depth),
+        lead: Size::Expr(lead),
+        hand: g.hand,
+    });
     t.program.features.push(Feature { id: id.clone(), name: Some(id.clone()), after: Vec::new(), op, explains: None, confidence: 1.0 });
     t.kinds.push((id, "knurl"));
 }

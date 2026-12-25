@@ -596,7 +596,8 @@
             "shell",
             "draft",
             "loft",
-            "sweep"
+            "sweep",
+            "knurl"
           ]
         },
         "explains": {
@@ -1100,6 +1101,76 @@
               },
               "operation": {
                 "$ref": "#/$defs/operation"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "knurl"
+              }
+            }
+          },
+          "then": {
+            "description": "V grooves evenly round an axis, cut into a round outside.",
+            "required": [
+              "from",
+              "dir",
+              "length",
+              "groove",
+              "teeth",
+              "diameter",
+              "depth",
+              "lead",
+              "hand"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/p3",
+                "description": "A point of the axis: where the grooves are drawn."
+              },
+              "dir": {
+                "$ref": "#/$defs/p3",
+                "description": "The way they run along the axis."
+              },
+              "length": {
+                "$ref": "#/$defs/size",
+                "description": "How far they run."
+              },
+              "groove": {
+                "$ref": "#/$defs/p3",
+                "description": "From the axis at `from`, the way to the bottom of one groove."
+              },
+              "left_groove": {
+                "$ref": "#/$defs/p3",
+                "description": "Of crossed grooves, the way to one that winds to the left, where that is another place."
+              },
+              "teeth": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 500
+              },
+              "diameter": {
+                "$ref": "#/$defs/size",
+                "description": "The round outside they are cut into, where the teeth end."
+              },
+              "depth": {
+                "$ref": "#/$defs/size",
+                "description": "How deep a groove is."
+              },
+              "lead": {
+                "$ref": "#/$defs/size",
+                "description": "How far along the axis a groove goes in one turn."
+              },
+              "hand": {
+                "enum": [
+                  "right",
+                  "left",
+                  "both"
+                ],
+                "description": "The way the grooves wind: as a common screw's, the other way, or crossed."
               }
             }
           }
