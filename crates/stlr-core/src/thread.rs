@@ -527,10 +527,12 @@ fn countersink(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(
     let mut rim: Vec<f64> = polar.iter().filter(|p| (p.0 - at).abs() <= 0.2 * tol && p.1 < g.root + tol).map(|p| p.1).collect();
     rim.sort_by(f64::total_cmp);
     // A plain hole's edge is at the mouth's radius wherever the groove doesn't cut it.
-    let middle = *rim.get(rim.len() / 2)?;
-    if rim.first().is_none_or(|r| *r < g.mouth + tol) || rim.iter().filter(|r| (*r - middle).abs() <= 0.2 * tol).count() < 12 {
+    if rim.first().is_none_or(|r| *r < g.mouth + tol) {
         return None;
     }
+    // The innermost ring: the groove's flank and floor can hold more of the end's vertices than a
+    // small chamfer's edge does.
+    let middle = rim.windows(12).find(|w| w[11] - w[0] <= 0.2 * tol).map(|w| w[6])?;
     let on = |v: &u32| polar.get(*v as usize).is_some_and(|p| (p.0 - at).abs() <= 0.2 * tol && (p.1 - middle).abs() <= 0.2 * tol);
     let mut slopes: Vec<(f64, f64)> = Vec::new();
     for (k, tri) in mesh.triangles.iter().enumerate() {
@@ -712,6 +714,29 @@ mod tests {
             let skew: Vec<Polar> = points.iter().map(|p| if p.r < 6.0 { Polar { z: p.z + 0.1, ..*p } } else { *p }).collect();
             assert_eq!(groove(&skew.iter().collect::<Vec<_>>(), (2.0, right, true), (14.0, 11.835), 0.05), None);
         }
+    }
+
+    #[test]
+    fn a_small_chamfer_is_seen_beside_the_groove_that_cuts_it() {
+        // The lower mouth of an M14x2 nut with a wide groove: 0.5 mm of chamfer round half of it, and
+        // round the other half the groove's floor and flank, with twice as many vertices.
+        let mut soup = Soup::default();
+        let at = |r: f64, k: usize, of: usize, z: f64| {
+            let a = std::f64::consts::PI * k as f64 / of as f64;
+            [r * a.cos(), r * a.sin(), z]
+        };
+        for k in 0..20 {
+            soup.triangles.extend([[at(6.42, k + 1, 20, 0.0), at(6.42, k, 20, 0.0), at(5.92, k, 20, 0.5)], [at(5.92, k + 1, 20, 0.5), at(6.42, k + 1, 20, 0.0), at(5.92, k, 20, 0.5)]]);
+        }
+        for k in 40..80 {
+            let r = |k: usize| (6.44 + 0.05 * (k - 40) as f64).min(7.0);
+            soup.triangles.push([at(9.0, k, 40, 0.0), at(r(k), k, 40, 0.0), at(r(k + 1), k + 1, 40, 0.0)]);
+        }
+        let groove = Groove { root: 7.0, mouth: 5.9175, root_width: 0.583, mouth_width: 1.9, first: 0.0, last: 10.0, out: [1.0, 0.0, 0.0] };
+        let t = Thread { groove: Some(groove), ..threads(&mesh(&threaded(0.0, 0.0, 14.0, 2.0, 10.0, true, false, false)), 0.05)[0].clone() };
+        let t = Thread { origin: [0.0; 3], dir: [0.0, 0.0, 1.0], ..t };
+        let (level, rim, slope) = countersink(&mesh(&soup), &t, 0.0, 1.0, 0.05).expect("the chamfer");
+        assert!(level == 0.0 && (rim - 6.42).abs() < 1e-6 && (slope - 1.0).abs() < 0.02, "{rim} {slope}");
     }
 
     #[test]
