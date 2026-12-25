@@ -104,7 +104,7 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
                 Some(_) => Some(missing::Off::Mixed),
                 None => None,
             };
-            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), idle: g["why"].as_str().is_some_and(|w| w.ends_with(IDLE)), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
     // The features the solid has: one that SolidCraft refused undoes nothing.

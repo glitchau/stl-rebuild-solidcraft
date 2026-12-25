@@ -27,6 +27,8 @@ pub struct Spot {
     pub off: Option<Off>,
     /// The feature that was meant to make it and couldn't be built, or that made it wrong.
     pub feature: Option<String>,
+    /// That feature is a cut that found nothing to take away: what is off beside it isn't its doing.
+    pub idle: bool,
     pub lo: V3,
     pub hi: V3,
     pub area: f64,
@@ -231,7 +233,7 @@ impl Undone {
 
 /// The spots of one feature together: those it was refused for, those whose faces meet, and round
 /// ones about one axis that follow each other along it. A place too much is never joined to one
-/// too little.
+/// too little, nor a place to a cut that had nothing to take away.
 fn groups(model: &FaceModel, spots: &[Spot]) -> Vec<Vec<usize>> {
     let meet = |a: &Spot, b: &Spot| model.edges.iter().any(|e| (a.faces.contains(&e.faces[0]) && b.faces.contains(&e.faces[1])) || (a.faces.contains(&e.faces[1]) && b.faces.contains(&e.faces[0])));
     let round = |s: &Spot| s.faces.iter().filter_map(|&f| model.faces.get(f as usize)).filter_map(|f| Some((axis_of(f.surface.as_ref()?)?, f.area))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
@@ -248,6 +250,7 @@ fn groups(model: &FaceModel, spots: &[Spot]) -> Vec<Vec<usize>> {
             let opposed = matches!((a.off, b.off), (Some(x), Some(y)) if x != y);
             let one = match (&a.feature, &b.feature) {
                 (Some(x), Some(y)) => x == y,
+                _ if a.idle || b.idle => false,
                 (None, None) => meet(a, b) || follow(a, b),
                 // A refused feature takes in the scraps beside it, not a region much larger than it.
                 (Some(_), None) => b.area <= SCRAPS * a.area && meet(a, b),
@@ -769,6 +772,16 @@ mod tests {
         let found = describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Hole 1".to_string()), ..floor }, rest]);
         assert_eq!(found.len(), 2);
         assert!(!found[0].text.contains("Hole 1") && found[1].text.starts_with("Hole 1, "), "{found:?}");
+    }
+
+    #[test]
+    fn a_cut_that_found_nothing_to_cut_names_only_its_own_faces() {
+        let (mesh, model) = load("block-pocket");
+        let at = |z: f64| spot(&mesh, &model, pick(&mesh, &model, |s| (s.middle[2] - z).abs() < 0.1));
+        let told = |idle: bool| describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Step 7".to_string()), idle, ..at(16.0) }, at(12.0)]);
+        assert_eq!(told(false).len(), 1);
+        let found = told(true);
+        assert_eq!(found.iter().map(|m| m.text.starts_with("Step 7, ")).collect::<Vec<_>>(), [true, false], "{found:?}");
     }
 
     #[test]
