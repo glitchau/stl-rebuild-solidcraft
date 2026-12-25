@@ -431,7 +431,7 @@ impl Tester {
                 // A round meets its faces r / tan(half the corner's angle) from the sharp edge (a
                 // star's 36-degree points: 3.1r); each edge's angle is read from the body so far.
                 let mut step = blend_step(f, &fl.edges, r, self.band);
-                self.drop_edges_not_there(&mut step, r, hollow(f));
+                self.drop_edges_not_there(&mut step, r, &fl.hollow);
                 if let Tool::Bands { edges, reaches, .. } = &mut step.tool {
                     *reaches = edges.iter().map(|e| self.round_reach(e, r) + self.band).collect();
                     // A setback corner's patch reaches further into the faces than the rounds do.
@@ -452,7 +452,7 @@ impl Tester {
                 }
                 // A chamfer is set by its distances along the faces.
                 let mut step = blend_step(f, &ch.edges, 1.5 * r, self.band);
-                self.drop_edges_not_there(&mut step, r, hollow(f));
+                self.drop_edges_not_there(&mut step, r, &[]);
                 step
             }
             Op::Loft(l) => {
@@ -1191,11 +1191,6 @@ fn combine(state: Tri, tool: Tri, op: Operation, trim: Tri) -> Tri {
     }
 }
 
-/// Which of a blend's edges are in hollow corners, as far as it is known.
-fn hollow(f: &Feature) -> &[bool] {
-    f.explains.as_ref().map_or(&[], |e| &e.hollow)
-}
-
 fn blend_step(f: &Feature, edges: &[EdgeRef], reach: f64, band: f64) -> Step {
     let mut lines: Vec<Vec<V3>> = f.explains.as_ref().map(|e| e.sharp_edges.clone()).unwrap_or_default();
     let mut balls = Vec::new();
@@ -1491,9 +1486,9 @@ mod tests {
         for chamfer in [false, true] {
             let mut p = plate();
             let refs = edges.iter().map(|e| EdgeRef::SharpEdge(*e)).collect();
-            let op = if chamfer { Op::Chamfer(Chamfer { edges: refs, distance: 1.0.into(), distance2: None, angle: None, tangent_chain: false }) } else { Op::Fillet(Fillet { edges: refs, radius: 1.0.into(), radius2: None, start: None, tangent_chain: false, corner: None, setbacks: Vec::new() }) };
+            let op = if chamfer { Op::Chamfer(Chamfer { edges: refs, distance: 1.0.into(), distance2: None, angle: None, tangent_chain: false }) } else { Op::Fillet(Fillet { tangent_chain: false, ..Fillet::new(refs, 1.0.into()) }) };
             let mut f = feat("Blend 1", op);
-            f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: edges.iter().map(|e| e.to_vec()).collect(), hollow: Vec::new() });
+            f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: edges.iter().map(|e| e.to_vec()).collect() });
             p.features.push(f);
             let t = Tester::new(&p, 0.025).expect("a tester");
             assert_eq!(t.classify([19.9, 9.9, 2.5]), Tri::Unknown);
@@ -1513,8 +1508,8 @@ mod tests {
         let edge = [[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]];
         for (hollow, answer) in [(vec![], Tri::Unknown), (vec![false], Tri::Unknown), (vec![true], Tri::In)] {
             let mut p = plate();
-            let mut f = feat("Round", Op::Fillet(Fillet::new(vec![EdgeRef::SharpEdge(edge)], 1.0.into())));
-            f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: vec![edge.to_vec()], hollow });
+            let mut f = feat("Round", Op::Fillet(Fillet { hollow, ..Fillet::new(vec![EdgeRef::SharpEdge(edge)], 1.0.into()) }));
+            f.explains = Some(Explains { faces: Vec::new(), area_mm2: 0.0, sharp_edges: vec![edge.to_vec()] });
             p.features.push(f);
             assert_eq!(Tester::new(&p, 0.025).expect("a tester").classify([19.9, 9.9, 2.5]), answer);
         }

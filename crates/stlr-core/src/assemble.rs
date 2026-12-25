@@ -2182,7 +2182,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         faces.sort_unstable();
         faces.dedup();
         let area = faces.iter().map(|&f| part.area(f)).sum::<f64>();
-        Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new(), hollow: Vec::new() }
+        Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }
     };
 
     // Holes alike are one feature (patterned where they are in a row, grid or circle).
@@ -2343,7 +2343,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         name: Some(plabel.clone()),
                         after: Vec::new(),
                         op: Op::Pattern(program::Copies { features: vec![label.clone()], pattern }),
-                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new(), hollow: Vec::new() }),
+                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                         confidence: 1.0,
                     });
                     kinds.push((plabel, "pattern"));
@@ -2450,7 +2450,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         name: Some(plabel.clone()),
                         after: Vec::new(),
                         op: Op::Pattern(program::Copies { features: vec![label.clone()], pattern: pattern.clone() }),
-                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new(), hollow: Vec::new() }),
+                        explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                         confidence: 1.0,
                     });
                     kinds.push((plabel, "pattern"));
@@ -2593,7 +2593,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         plane: None,
                         face: h0.mouth_face.and_then(|g| crate::recognise::extrude::inside_point(part, g)).map(|q| q.map(round6)),
                     }),
-                    explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new(), hollow: Vec::new() }),
+                    explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                     confidence: 1.0,
                 });
                 kinds.push((label.clone(), "hole"));
@@ -2817,7 +2817,8 @@ fn deep_fillet(part: &Part, snap_tol: f64, members: &[&crate::blends::Blend], pr
     let ends = |b: &crate::blends::Blend| [b.sharp_edge.first(), b.sharp_edge.last()].into_iter().flatten().map(|p| p.map(round6)).collect();
     let mut fl = Fillet::new(members.iter().map(|b| EdgeRef::Point(middle(&b.sharp_edge).map(round6))).collect(), Size::Expr(name));
     fl.tangent_chain = false;
-    let explains = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: members.iter().map(|b| ends(b)).collect(), hollow: members.iter().map(|b| !b.convex).collect() });
+    fl.hollow = members.iter().map(|b| !b.convex).collect();
+    let explains = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: members.iter().map(|b| ends(b)).collect() });
     prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains, confidence: 1.0 });
     kinds.push((label, "fillet"));
 }
@@ -2873,7 +2874,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 pts
             })
             .collect();
-        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges, hollow: members.iter().map(|&b| !blends[b].convex).collect() });
+        let ex = Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges });
         match (kind, &first.kind) {
             (0, BlendKind::Fillet { r }) => {
                 k.0 += 1;
@@ -2883,6 +2884,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 let mut fl = Fillet::new(edges, Size::Expr(name));
                 setback::set_back(&mut fl, &set_back, fillet_k, params);
                 fl.tangent_chain = chained;
+                fl.hollow = members.iter().map(|&b| !blends[b].convex).collect();
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 1.0 });
                 kinds.push((label, "fillet"));
             }
@@ -2896,6 +2898,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 fl.radius2 = Some(Size::Expr(n2));
                 fl.start = first.sharp_edge.first().map(|p| p.map(round6));
                 fl.tangent_chain = chained;
+                fl.hollow = members.iter().map(|&b| !blends[b].convex).collect();
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Fillet(fl), explains: ex, confidence: 0.9 });
                 kinds.push((label, "fillet"));
             }
@@ -4244,7 +4247,7 @@ mod tests {
                 name: None,
                 after: Vec::new(),
                 op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None } }),
-                explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new(), hollow: Vec::new() }),
+                explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
                 confidence: 1.0,
             });
         }
