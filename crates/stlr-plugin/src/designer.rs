@@ -451,6 +451,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         Source::Part(part) => part.mesh.clone(),
     };
     outward(&mut mesh);
+    crate::round_sets::reading(&mesh);
     let stats = mesh.stats();
     if !stats.closed() {
         return Err(PluginError::Unsupported(format!(
@@ -1042,6 +1043,9 @@ fn volumes() -> Result<Vec<(String, f64)>, PluginError> {
 }
 
 fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
+    if let Some(outcome) = crate::round_sets::make(built, body, feature, program, notes)? {
+        return Ok(outcome);
+    }
     let declared = program.parameters.clone();
     let outcome = builder::run(built, body, feature.clone(), declared.clone()).map_err(PluginError::Unsupported)?;
     let edges: Vec<EdgeRef> = match &feature.op {
