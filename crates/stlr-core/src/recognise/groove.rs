@@ -237,7 +237,9 @@ fn groove(part: &Part, f: u32, e: V3) -> Option<Candidate> {
         return None;
     }
     let (from, to) = (if first.is_empty() { lo - gap } else { lo }, if last.is_empty() { hi + gap } else { hi });
-    if !clear(part, &frame, &outer, (from, to)) {
+    // The mesh's facets cut the corners of a round wall: what lies that near a wall is not judged.
+    let away = |q: P2| traces.iter().all(|t| t.distance(q) > 2.0 * part.tol + 0.02 * width);
+    if !clear(part, &frame, &outer, &away, (from, to)) {
         return None;
     }
     let faces: Vec<u32> = first.into_iter().chain(last).filter(|&g| flat(g).iter().all(|v| off(*v, a, out) <= part.tol)).collect();
@@ -275,11 +277,40 @@ fn middle(s: &Seg) -> P2 {
 }
 
 /// Whether the part has no material anywhere in the groove, by a grid of points in it.
-fn clear(part: &Part, frame: &Frame, outer: &Loop, (from, to): (f64, f64)) -> bool {
+fn clear(part: &Part, frame: &Frame, outer: &Loop, away: &dyn Fn(P2) -> bool, (from, to): (f64, f64)) -> bool {
     let poly = outer.polygon();
     let (lo, hi) = poly.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), q| ([l[0].min(q[0]), l[1].min(q[1])], [h[0].max(q[0]), h[1].max(q[1])]));
     const N: usize = 9;
     let at = |i: usize, k: usize| lo[k] + (i as f64 + 0.5) / N as f64 * (hi[k] - lo[k]);
-    let points: Vec<P2> = (0..N * N).map(|i| [at(i / N, 0), at(i % N, 1)]).filter(|q| outer.contains(*q)).collect();
+    let points: Vec<P2> = (0..N * N).map(|i| [at(i / N, 0), at(i % N, 1)]).filter(|q| outer.contains(*q) && away(*q)).collect();
     !points.is_empty() && !points.iter().any(|q| (0..N).any(|i| part.mesh.contains(frame.to3(*q, from + (i as f64 + 0.5) / N as f64 * (to - from)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recognise::tests::{bounds, seen};
+
+    #[test]
+    fn a_groove_crossed_by_a_deeper_one_is_one_cut() {
+        // A block 50 x 60 x 20 with a groove along x, 10 wide and 8 deep, and one across it, 14 deep.
+        let solid = |[i, j, k]: [usize; 3]| !(j == 1 && k == 2 || i == 1 && k >= 1);
+        let mesh = crate::mesh::tests::cells([&[0.0, 20.0, 30.0, 50.0], &[0.0, 25.0, 35.0, 60.0], &[0.0, 6.0, 12.0, 20.0]], &solid, &|p| p);
+        let cuts = seen(&mesh, |part| grooves(part, &[]));
+        let along_x: Vec<&Candidate> = cuts.iter().filter(|c| matches!(&c.shape, Shape::Prism(p) if p.frame.normal[0].abs() > 0.99)).collect();
+        assert_eq!(along_x.len(), 1, "{cuts:?}");
+        let Shape::Prism(p) = &along_x[0].shape else { panic!() };
+        // Its floor and both walls, each in two pieces, from past one side to past the other.
+        assert_eq!(along_x[0].walls.len(), 6);
+        assert!(p.sketch < 0.0 && p.to.is_some_and(|t| t > 50.0));
+        let b = bounds(&p.outer);
+        assert!((b[0] - 25.0).abs() < 1e-6 && (b[1] - 35.0).abs() < 1e-6 && (b[2] - 12.0).abs() < 1e-6 && b[3] > 20.0, "{b:?}");
+    }
+
+    #[test]
+    fn a_groove_nothing_splits_is_left_to_the_others() {
+        let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
+        let mesh = crate::mesh::tests::cells([&[0.0, 50.0], &[0.0, 25.0, 35.0, 60.0], &[0.0, 12.0, 20.0]], &solid, &|p| p);
+        assert!(seen(&mesh, |part| grooves(part, &[])).is_empty());
+    }
 }
