@@ -287,6 +287,33 @@ fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: 
     Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
 }
 
+/// Rounds the corner of `lp` between two lines that a circle about `c` of radius `r` touches both
+/// of: `false`, and nothing changed, where there is none.
+fn round_corner(lp: &mut Loop, c: P2, r: f64, tol: f64) -> bool {
+    let foot = |a: P2, b: P2| -> Option<P2> {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let t = ((c[0] - a[0]) * d[0] + (c[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+        let q = [a[0] + t * d[0], a[1] + t * d[1]];
+        (t > 0.0 && t < 1.0 && ((c[0] - q[0]).hypot(c[1] - q[1]) - r).abs() <= tol).then_some(q)
+    };
+    let n = lp.segs.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (Seg::Line { a, b }, Seg::Line { a: p, b: q }) = (lp.segs[i].clone(), lp.segs[j].clone()) else { continue };
+        let (Some(from), Some(to)) = (foot(a, b), foot(p, q)) else { continue };
+        // The corner between them, not the far side of a slot's two parallel lines.
+        let turn = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0]);
+        if n < 3 || (b[0] - c[0]).hypot(b[1] - c[1]) <= r || turn.abs() < 1e-9 {
+            continue;
+        }
+        lp.segs[i] = Seg::Line { a, b: from };
+        lp.segs[j] = Seg::Line { a: to, b: q };
+        lp.segs.insert(i + 1, Seg::Arc { c, r, a: from, b: to, ccw: turn > 0.0 });
+        return true;
+    }
+    false
+}
+
 /// The flat end at the mouth `hm` of a groove along `frame` that slopes from the groove's floor out
 /// to its open side: the level of its foot, the Draft that leans an upright end so, and its face.
 /// `walls`: the groove's own. Its floor is the one the end leans away from.
@@ -814,10 +841,21 @@ fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLo
     if !within(part, frame, floor, &profile) {
         return None;
     }
+    // A corner's round that goes on past the floor is an end of the cut through it too: no fillet
+    // can end on it, so it is drawn (decision 9-p21.16).
+    let (mut profile, mut faces) = (profile, vec![floor]);
+    for b in part.blends.blends.iter().filter(|b| !b.convex && b.supports.iter().all(|w| walls.contains(w)) && ends(b.face) > depth(to) + same) {
+        if let Some(crate::surface::Surface::Cylinder { origin, axis, radius }) = part.surface(b.face)
+            && geom::dot(*axis, e).abs() > 1.0 - 1e-6
+            && round_corner(&mut profile, frame.to2(*origin), *radius, tol)
+        {
+            faces.push(b.face);
+        }
+    }
     Some(Candidate {
         kind: Kind::Pocket,
         shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands: Vec::new(), sketch: h, to: Some(to), towards: -s, adds: false, face_point: inside_point(part, c), taper: 0.0, draft: None }),
-        faces: vec![floor],
+        faces,
         walls: walls.iter().map(|&w| WallSpan { face: w, dir: e, lo: h.min(to), hi: h.max(to) }).collect(),
         needs: Vec::new(),
         short: Vec::new(),
@@ -1467,6 +1505,25 @@ mod walled_tests {
         let d = p.draft.as_ref().expect("its draft");
         assert!((d.angle - 45.0).abs() < 1e-6 && (d.origin[1] - 5.0).abs() < 1e-6 && d.pull[1] > 0.999, "{d:?}");
         assert!((d.faces[0][0] - 7.0).abs() < 1e-6 && d.faces[0][1] > 5.0 && d.faces[0][1] < 10.0, "{d:?}");
+    }
+
+    #[test]
+    fn a_corner_two_lines_make_is_rounded_where_the_circle_touches_both() {
+        let c = [[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
+        let rect = Loop { segs: (0..4).map(|i| Seg::Line { a: c[i], b: c[(i + 1) % 4] }).collect() };
+        // The first corner, where the last line meets the first one, and one inside the loop.
+        for (centre, at) in [([5.0, 5.0], 4), ([25.0, 15.0], 2)] {
+            let mut lp = rect.clone();
+            assert!(round_corner(&mut lp, centre, 5.0, 0.01));
+            assert_eq!(lp.segs.len(), 5);
+            assert!(matches!(lp.segs[at], Seg::Arc { ccw: true, .. }), "{lp:?}");
+            assert!((lp.area() - (600.0 - 25.0 * (1.0 - std::f64::consts::FRAC_PI_4))).abs() < 1e-9, "{}", lp.area());
+            assert!((0..5).all(|i| lp.segs[i].end() == lp.segs[(i + 1) % 5].start()), "{lp:?}");
+        }
+        // It touches one line only, or none.
+        let mut lp = rect.clone();
+        assert!(!round_corner(&mut lp, [15.0, 5.0], 5.0, 0.01) && !round_corner(&mut lp, [15.0, 10.0], 5.0, 0.01));
+        assert_eq!(lp.segs.len(), 4);
     }
 
     #[test]
