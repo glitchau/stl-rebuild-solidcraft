@@ -58,27 +58,14 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         }
     }
     // Side faces sharing an edge are one ring.
-    let mut parent: Vec<u32> = (0..n as u32).collect();
-    fn root(p: &mut [u32], mut x: u32) -> u32 {
-        while p[x as usize] != x {
-            p[x as usize] = p[p[x as usize] as usize];
-            x = p[x as usize];
-        }
-        x
-    }
-    for uses in edges.values() {
-        for w in uses.windows(2) {
-            let (a, b) = (root(&mut parent, w[0].0), root(&mut parent, w[1].0));
-            parent[a as usize] = b;
-        }
-    }
-    let mut rings: HashMap<u32, Vec<u32>> = HashMap::new();
-    for f in (0..n as u32).filter(|&f| side[f as usize]) {
-        rings.entry(root(&mut parent, f)).or_default().push(f);
-    }
-    // By their first face: a map's own order changes from run to run.
-    let mut rings: Vec<Vec<u32>> = rings.into_values().collect();
-    rings.sort_unstable();
+    let level = |v: u32| frame.level(mesh.vertices[v as usize]);
+    let mut rings = joined(n, &side, &edges, |_, _, _, _| true);
+    // A straight collar on the end of a loft shares the loft's ring, and is no part of it: where a
+    // wall that runs along `d` meets one that leans, at one level all the way, the ring is read in
+    // two parts as well.
+    let folds = |f: u32, g: u32, a: u32, b: u32| part.is_wall(f, d) != part.is_wall(g, d) && (level(a) - level(b)).abs() <= part.same_level();
+    let parts = joined(n, &side, &edges, |f, g, a, b| !folds(f, g, a, b));
+    rings.extend(parts.into_iter().filter(|r| !rings.contains(r)).collect::<Vec<_>>());
     let mut out = Vec::new();
     for ring in rings {
         // The faces it explains: those the sharp model keeps.
@@ -99,13 +86,11 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         if faces.is_empty() || faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }))) {
             continue;
         }
-        let root_f = root(&mut parent, ring[0]);
         // The ring's open ends: edges of its triangles used once, chained the way they run.
         let mut next: BTreeMap<u32, u32> = BTreeMap::new();
         for uses in edges.values() {
-            if let [(f, a, b)] = uses.as_slice()
-                && root(&mut parent, *f) == root_f
-            {
+            let mut own = uses.iter().filter(|u| ring.binary_search(&u.0).is_ok());
+            if let (Some((_, a, b)), None) = (own.next(), own.next()) {
                 next.insert(*a, *b);
             }
         }
@@ -115,6 +100,33 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// The `n` faces that are `side` faces, in rings of those that share an edge (each face's edges in
+/// `edges`) that `joins` them: two faces and the edge's two vertices. By their first face, each in
+/// order: a map's own order changes from run to run.
+fn joined(n: usize, side: &[bool], edges: &HashMap<(u32, u32), EdgeUses>, joins: impl Fn(u32, u32, u32, u32) -> bool) -> Vec<Vec<u32>> {
+    let mut parent: Vec<u32> = (0..n as u32).collect();
+    fn root(p: &mut [u32], mut x: u32) -> u32 {
+        while p[x as usize] != x {
+            p[x as usize] = p[p[x as usize] as usize];
+            x = p[x as usize];
+        }
+        x
+    }
+    for (&(a, b), uses) in edges {
+        for w in uses.windows(2).filter(|w| w[0].0 == w[1].0 || joins(w[0].0, w[1].0, a, b)) {
+            let (x, y) = (root(&mut parent, w[0].0), root(&mut parent, w[1].0));
+            parent[x as usize] = y;
+        }
+    }
+    let mut rings: HashMap<u32, Vec<u32>> = HashMap::new();
+    for f in (0..n as u32).filter(|&f| side[f as usize]) {
+        rings.entry(root(&mut parent, f)).or_default().push(f);
+    }
+    let mut rings: Vec<Vec<u32>> = rings.into_values().collect();
+    rings.sort_unstable();
+    rings
 }
 
 /// The closed chains of `next` (each vertex to the one after it), or `None` where one doesn't close.
@@ -287,6 +299,37 @@ pub(crate) mod tests {
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(mesh, &model, &sharp, &blends, 0.05);
         along(&part, [0.0, 0.0, 1.0])
+    }
+
+    /// A block 60 x 60 x 30 with a duct through it: straight, 40 x 20, up to z 5, and from there
+    /// narrowing and widening to 20 x 30 at the top.
+    fn ducted_block() -> crate::mesh::Mesh {
+        let corners = |hx: f64, hy: f64, z: f64| [[-hx, -hy, z], [hx, -hy, z], [hx, hy, z], [-hx, hy, z]];
+        let rings: [[V3; 4]; 5] = [corners(30.0, 30.0, 0.0), corners(30.0, 30.0, 30.0), corners(10.0, 15.0, 30.0), corners(20.0, 10.0, 5.0), corners(20.0, 10.0, 0.0)];
+        let mut soup = crate::stl::Soup::default();
+        // Outside up, across the top, down the duct, and across the bottom.
+        for k in 0..5 {
+            let (from, to) = (rings[k], rings[(k + 1) % 5]);
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                soup.triangles.extend([[from[i], from[j], to[j]], [from[i], to[j], to[i]]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_loft_with_a_straight_collar_is_read_without_it() {
+        // The collar's four walls and the loft's share an edge at z 5 and make one ring.
+        for (mesh, adds, features) in [(stacked(&[(20.0, 10.0, 0.0), (20.0, 10.0, 5.0), (10.0, 15.0, 30.0)]), true, 2), (ducted_block(), false, 3)] {
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let found = lofts(&mesh);
+            let [Candidate { shape: Shape::Loft(l), .. }] = found.as_slice() else { panic!("{found:?}") };
+            assert!(l.adds == adds && (l.levels[0] - 5.0).abs() < 1e-6 && (l.levels[1] - 30.0).abs() < 1e-6, "{:?}", l.levels);
+            let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Duct");
+            let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+            assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == features, "{off} {made:?}");
+        }
     }
 
     #[test]

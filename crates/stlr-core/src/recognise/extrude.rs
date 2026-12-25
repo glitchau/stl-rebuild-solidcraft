@@ -207,7 +207,7 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         if concave > 0 {
             out.extend(floor_cut(part, &frame, c, s, h, outer, loops, tol));
         }
-        for inner in loops.iter().filter(|l| !l.outer && s > 0.0) {
+        for inner in loops.iter().filter(|l| !l.outer) {
             out.extend(through_cut(part, &frame, c, s, h, inner, tol));
         }
         for inner in loops.iter().filter(|l| !l.outer) {
@@ -937,14 +937,18 @@ fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &Sharp
             })
         })
     });
-    if !opposite {
+    // Or the walls end where walls that lean go on from them: the straight mouth of a duct or a
+    // funnel, cut down to there. The rest of the opening is another feature's.
+    let goes_on = |w: u32| part.sharp.neighbours(w).iter().any(|&(g, _)| part.cap_side(g, e).is_none() && !part.is_wall(g, e) && (part.sharp_span(g, e).0 - hf).abs().min((part.sharp_span(g, e).1 - hf).abs()) <= same);
+    // A cut right through is proposed once, from its upper end.
+    if opposite && s < 0.0 || !opposite && !walls.iter().all(|&w| goes_on(w)) {
         return None;
     }
     let profile = trace_loop(&rs, tol, reach(part))?;
     // Through all when nothing lies beyond the far cap; else to it and a little past.
     let (lo, hi) = part.extent(e);
     let beyond = if s > 0.0 { hf - lo } else { hi - hf };
-    let to = if beyond <= same { None } else { Some(hf - s * past(part).min(0.5 * beyond)) };
+    let to = if !opposite { Some(hf) } else if beyond <= same { None } else { Some(hf - s * past(part).min(0.5 * beyond)) };
     let spans: Vec<WallSpan> = walls
         .iter()
         .map(|&w| {
