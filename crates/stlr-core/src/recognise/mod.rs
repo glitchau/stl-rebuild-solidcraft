@@ -420,12 +420,12 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.retain(|c| !rail::traces(c, &rails, part.tol));
     for c in &mut out {
         rail::split_walls(part, c, &rails);
-        arm::into_hubs(part, c);
     }
     out.extend(rails);
     out.extend(hole::holes(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
     let fits = region::fits(part, &out);
