@@ -235,6 +235,19 @@ fn deep_round(model: &FaceModel, f: usize, surface: &Surface, touch: &[HashMap<u
     Some(Blend { face: f as u32, kind: BlendKind::Fillet { r: *radius }, supports: [**side, top?], sharp_edge, convex })
 }
 
+/// Whether a short chamfer with the neighbours `around` cuts the whole edge between its `supports`:
+/// at each end it meets a chamfer of its own `sizes` in a mitre, or a face that both supports end on
+/// (decision 9-p17.19).
+fn whole_edge<'a>(touch: &[HashMap<u32, Touch>], around: &[(u32, Touch)], supports: [u32; 2], sizes: [f64; 2], blend: &dyn Fn(u32) -> Option<&'a BlendKind>) -> bool {
+    let mut ends = around.iter().filter(|(g, _)| !supports.contains(g)).peekable();
+    ends.peek().is_some()
+        && ends.all(|(g, _)| match blend(*g) {
+            Some(BlendKind::Chamfer { d1, d2 }) => one_size(sizes, [*d1, *d2]),
+            Some(_) => false,
+            None => supports.iter().all(|s| touch[*g as usize].contains_key(s)),
+        })
+}
+
 /// Whether two chamfers have the same two sizes, either way round.
 pub fn one_size(a: [f64; 2], b: [f64; 2]) -> bool {
     let near = |x: f64, y: f64| (x - y).abs() <= 1e-3 * (1.0 + x.abs());
@@ -282,8 +295,12 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     let mut blend_of: HashMap<u32, usize> = HashMap::new();
     // Cones last: whether one is a variable fillet depends on its neighbours being blends or not.
     let is_cone = |f: usize| matches!(model.faces[f].surface, Some(Surface::Cone { .. }));
-    let order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
-    for f in order {
+    let mut order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
+    // Short chamfers after all others: they are judged by the faces at their ends too.
+    let first = order.len();
+    let mut at = 0;
+    while let Some(&f) = order.get(at) {
+        at += 1;
         let face = &model.faces[f];
         // A round its rolling ball showed: its walls are known.
         if let Some(round) = model.rounds.iter().find(|x| x.face as usize == f) {
@@ -410,7 +427,8 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     _ => None,
                 });
                 let short = (e1.length + e2.length) < 0.6 * perimeter;
-                if short && before.is_none() {
+                if short && before.is_none() && at <= first {
+                    order.push(f);
                     continue;
                 }
                 // Each bend shallower than a right angle: a block's own faces meet at 90°.
@@ -452,7 +470,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     Some(ds[ds.len() / 2])
                 };
                 let (Some(d1), Some(d2)) = (d(&e1.points), d(&e2.points)) else { continue };
-                if short && !before.is_some_and(|x| one_size([d1, d2], x)) {
+                if short && !before.is_some_and(|x| one_size([d1, d2], x)) && !(at > first && whole_edge(&touch, &around, [s1, s2], [d1, d2], &|g| out.blends.get(*blend_of.get(&g)?).map(|b| &b.kind))) {
                     continue;
                 }
                 // A cone between two flat faces is a turned cut across their edge, not a chamfer, when
@@ -795,6 +813,21 @@ mod tests {
         let BlendKind::Chamfer { d1, d2 } = b.blends[0].kind else { panic!("{b:?}") };
         let (lo, hi) = (d1.min(d2), d1.max(d2));
         assert!((lo - 2.0).abs() < 1e-6 && (hi - 3.0).abs() < 1e-6, "{d1} {d2}");
+    }
+
+    #[test]
+    fn a_short_chamfer_across_a_whole_edge_is_a_chamfer() {
+        // The block 4 long: the chamfer is 2.8 wide, so its two long sides are 58% of its boundary.
+        let mut soup = block("chamfer");
+        soup.triangles.iter_mut().flatten().for_each(|p| p[0] *= 0.2);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let b = blends(&mesh, &faces::faces(&mesh));
+        assert_eq!(b.blends.len(), 1, "{b:?}");
+        assert!(matches!(b.blends[0].kind, BlendKind::Chamfer { d1, d2 } if (d1 - 2.0).abs() < 1e-6 && (d2 - 2.0).abs() < 1e-6), "{b:?}");
+        // As wide as it is long, it is a sloped face.
+        soup.triangles.iter_mut().flatten().for_each(|p| p[0] *= 0.6);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        assert!(blends(&mesh, &faces::faces(&mesh)).blends.is_empty());
     }
 
     #[test]
