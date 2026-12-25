@@ -168,6 +168,33 @@ fn gain(ctx: &mut Ctx, cover: &Cover, c: &Candidate) -> f64 {
     after - before
 }
 
+/// What `c` must explain more to be a feature of its own: a ten-thousandth of the part's surface.
+/// Equal holes in one plane are one feature, so each needs only its part of that (decision
+/// 9-p17.3).
+fn least(ctx: &Ctx, all: &[Candidate], c: &Candidate) -> f64 {
+    let equal = match &c.shape {
+        Shape::Hole(h) => all.iter().filter(|o| matches!(&o.shape, Shape::Hole(k) if like(h, k, ctx.part.tol))).count(),
+        _ => 1,
+    };
+    1e-4 * ctx.total / equal.max(1) as f64
+}
+
+/// Whether two holes are one feature's: the same size and depth, drilled the same way from one plane.
+fn like(a: &crate::recognise::HoleShape, b: &crate::recognise::HoleShape, tol: f64) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= tol;
+    let depth = match (a.depth, b.depth) {
+        (Some(x), Some(y)) => near(x, y),
+        (None, None) => true,
+        _ => false,
+    };
+    depth
+        && near(a.diameter, b.diameter)
+        && geom::dot(a.into, b.into) >= crate::recognise::CAP_COS
+        && geom::dot(geom::sub(a.at, b.at), a.into).abs() <= tol
+        && a.counterbore.is_some() == b.counterbore.is_some()
+        && a.countersink.is_some() == b.countersink.is_some()
+}
+
 /// The cover of `chosen`.
 fn cover_of(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize]) -> Cover {
     let mut cover = Cover::new(ctx.wanted.len());
@@ -503,7 +530,6 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     // part (decision 233), not a second body.
     let base_dir = start.first().and_then(|&b| axis_of(&all[b]));
     let mut cover = cover_of(ctx, all, &chosen);
-    let floor = 1e-4 * ctx.total;
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
@@ -511,7 +537,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 continue;
             }
             let g = gain(ctx, &cover, c);
-            if g <= floor {
+            if g <= least(ctx, all, c) {
                 continue;
             }
             let better = match best {
@@ -548,10 +574,9 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
         k -= 1;
         let mut without = chosen.clone();
         let gone = without.remove(k);
-        let _ = gone;
         let area = cover_of(ctx, all, &without).area(ctx);
         let needs_ok = without.iter().all(|&i| all[i].needs.iter().all(|&f| without.iter().any(|&j| j != i && (all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))));
-        if area >= full - floor && needs_ok {
+        if area >= full - least(ctx, all, &all[gone]) && needs_ok {
             chosen = without;
         }
     }
