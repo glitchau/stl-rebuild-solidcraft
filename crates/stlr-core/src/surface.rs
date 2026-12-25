@@ -203,10 +203,12 @@ pub fn distinct(surfaces: &[Surface]) -> Vec<Surface> {
 ///
 /// Near a face of a kind not listed (a torus, a cone, a spline), the distance to the mesh can be
 /// up to `chord` more than the true one, since the mesh's facets cut inside curved faces; that
-/// share is taken off, so such a point is judged generously, never harshly. The flag says which
-/// way it was measured.
+/// share is taken off, so such a point is judged generously, never harshly. That holds beside a
+/// known surface too, when the facet nearest to `p` is on none: a wide chord reaches from a spline
+/// fillet to the wall it meets, and the wall's distance is not the body's (decision 9-p17.12). The
+/// flag says which way it was measured.
 pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<(f64, bool)> {
-    let (mesh_d, q) = tree.nearest(p)?;
+    let (mesh_d, q, facet) = tree.nearest_triangle(p)?;
     let near = 2.0 * chord + 1e-6;
     // A face counts when its surface passes near the mesh point nearest `p`, and `p` projected
     // onto it lands on the body (within the face's trim, not on its plane beyond its edge).
@@ -219,7 +221,9 @@ pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<
         .map(|s| s.distance(p))
         .filter(|d| *d <= mesh_d + chord + 1e-6)
         .fold(f64::INFINITY, f64::min);
-    Some(if exact.is_finite() { (exact, true) } else { ((mesh_d - chord).max(0.0), false) })
+    let by_mesh = (mesh_d - chord).max(0.0);
+    let listed = || tree.triangle(facet).is_none_or(|t| surfaces.iter().any(|s| t.iter().all(|c| s.distance(*c) <= ON)));
+    Some(if exact.is_finite() && (exact <= by_mesh || listed()) { (exact, true) } else { (by_mesh, false) })
 }
 
 /// `p`, a point of a body's mesh made with chord tolerance `chord`, moved onto the nearest of
@@ -460,5 +464,28 @@ mod tests {
         let w = one_way_exact(&[[5.0, 5.0, 1.003]], &tree, &[top, side], 0.01, 0.002);
         assert!((w.max - 0.003).abs() < 1e-12);
         assert_eq!(w.beyond, 1);
+    }
+
+    #[test]
+    fn a_point_on_a_face_not_listed_is_not_measured_from_the_wall_beside_it() {
+        // Two walls, one of them bent a little, that meet in a rounded edge, 2 mm in radius, in
+        // three facets. The round is not listed, as a spline's face isn't.
+        let at = |deg: f64, z: f64| [8.0 + 2.0 * deg.to_radians().cos(), 8.0 + 2.0 * deg.to_radians().sin(), z];
+        let outline = |z: f64| [[10.0, 0.0, z], at(0.0, z), at(30.0, z), at(60.0, z), at(90.0, z), [0.0, 10.0, z]];
+        let (low, high) = (outline(0.0), outline(10.0));
+        let tris: Vec<[V3; 3]> = (0..5).flat_map(|i| [[low[i], low[i + 1], high[i + 1]], [low[i], high[i + 1], high[i]]]).collect();
+        let tree = Tree::new(tris);
+        let bent = 10.0 - (1e6f64 - 16.0).sqrt();
+        let walls = [Surface::Cylinder { origin: [bent, 4.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 1000.0 }, Surface::Plane { point: [0.0, 10.0, 0.0], normal: [0.0, 1.0, 0.0] }];
+        // The round's middle is 0.59 mm from either wall, and on the body.
+        let (off, exact) = distance(at(45.0, 5.0), &tree, &walls, 0.6).unwrap();
+        assert!(off == 0.0 && !exact, "{off} {exact}");
+        // Where the round begins, and on a wall, the walls count as before.
+        assert_eq!(distance([10.0, 8.0, 5.0], &tree, &walls, 0.6).map(|x| x.1), Some(true));
+        let (off, exact) = distance([bent + 1000.3, 4.0, 5.0], &tree, &walls, 0.6).unwrap();
+        assert!((off - 0.3).abs() < 1e-9 && exact, "{off} {exact}");
+        // Off the round by more than the chord still counts.
+        let (off, _) = distance([10.5, 10.5, 5.0], &tree, &walls, 0.6).unwrap();
+        assert!(off > 0.4, "{off}");
     }
 }

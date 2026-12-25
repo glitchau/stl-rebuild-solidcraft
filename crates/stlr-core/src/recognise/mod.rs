@@ -1,16 +1,22 @@
 //! Recognisers (DESIGN.md §4.4): candidate designer features read from the sharp model, each
 //! with the faces it explains. Extrusions ([`extrude`]), holes ([`hole`]) and shells
-//! ([`shell`]), revolves ([`revolve`]) and lofts ([`loft`]).
+//! ([`shell`]), revolves ([`revolve`]), lofts ([`loft`]) and round tops that rise ([`crest`]).
 //!
 //! A candidate says what it is, where its sketch goes and what it explains: whole faces (caps,
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
 pub mod block;
+pub mod bore;
+pub mod cove;
+pub mod crest;
 pub mod extrude;
 pub mod flat;
+mod arm;
 pub mod full_round;
 pub mod hole;
+pub mod lettering;
+pub mod level;
 pub mod loft;
 pub mod notch;
 pub mod obround;
@@ -18,14 +24,22 @@ pub mod pin;
 pub mod rail;
 pub mod region;
 pub mod revolve;
+pub mod rib;
 pub mod hollow;
 pub mod rim;
 pub mod ring;
 pub mod room;
+pub mod slit;
 pub mod shell;
+pub mod slanted;
+pub mod slope;
+pub mod slope_round;
 pub mod sweep;
+pub mod tower;
 pub mod trace;
 pub mod trough;
+pub mod turn_steps;
+pub mod undercut;
 pub mod web;
 
 use crate::blends::Blends;
@@ -184,6 +198,15 @@ pub struct HoleShape {
     pub tip_angle: Option<f64>,
     /// The face the hole starts on.
     pub mouth_face: Option<u32>,
+}
+
+impl HoleShape {
+    /// Whether this hole starts further down the axis of the hole `wide`, on its way in.
+    pub(crate) fn goes_on_from(&self, wide: &Self, tol: f64) -> bool {
+        let on = geom::sub(self.at, wide.at);
+        let down = geom::dot(on, wide.into);
+        self.diameter < wide.diameter - tol && geom::dot(self.into, wide.into) >= CAP_COS && down > tol && geom::norm(geom::sub(on, geom::scale(wide.into, down))) <= tol
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -414,7 +437,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(extrude::along(part, d));
         out.extend(loft::along(part, d));
         out.extend(extrude::walled(part, d));
-        out.extend(extrude::tapered(part, d));
+        let mut tapered = extrude::tapered(part, d);
+        out.extend(tower::towers(part, d, &mut tapered));
+        out.extend(tapered);
         out.extend(ring::ringed(part, d));
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
@@ -433,19 +458,27 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(troughs);
     out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
+    let posts = slope::posts(part, &out);
+    out.retain(|c| !slope::without_slope(c, &posts, part.tol));
     out.extend(rounds);
+    out.extend(posts);
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
+    let bars: Vec<u32> = rails.iter().flat_map(|r| r.faces.iter().copied()).collect();
     for c in &mut out {
-        rail::split_walls(part, c, &rails);
+        rail::split_walls(part, c, &bars);
     }
     out.extend(rails);
     out.extend(hole::holes(part));
     let rims = rim::rim_holes(part, &out);
     out.extend(rims);
+    out.extend(bore::stepped_bores(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
+    out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     out.extend(sweep::sweeps(part));
+    let crests = crest::crests(part, &mut out);
+    out.extend(crests);
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
     let slots = obround::slots(part, &out);
@@ -455,11 +488,21 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(webs);
     let pins = pin::pins(part, &out);
     out.extend(pins);
+    let slots = region::ridge_slots(part, &out);
+    let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
+    for c in &mut out {
+        rail::split_walls(part, c, &sides);
+    }
+    out.extend(slots);
+    out.extend(level::levels(part));
+    out.extend(cove::coves(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
+    let slots = undercut::undercuts(part, &mut out);
+    out.extend(slots);
     out
 }
 

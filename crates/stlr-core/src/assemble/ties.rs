@@ -74,7 +74,7 @@ impl Reading {
         let part = Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol);
         let all = &self.candidates[..];
         let n = part.model.faces.len();
-        let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
+        let wanted = super::wanted(&part, all);
         let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
         let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
         let mut typed = Typed::default();

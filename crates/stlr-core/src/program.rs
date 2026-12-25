@@ -180,6 +180,19 @@ pub struct Threaded {
     pub pitch: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub left: bool,
+    /// The thread's groove, where its size's doesn't fit: cut as drawn, wound round the axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groove: Option<Groove>,
+}
+
+/// A thread's groove (decision 9-p20.1): its section, wound round the thread's axis and up it, a
+/// pitch each turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Groove {
+    /// On a plane through the axis: its origin on the axis, x out from it and y along it.
+    pub sketch: Sketch,
+    pub turns: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -353,6 +366,10 @@ pub struct Sketch {
     /// partial build's slab).
     #[serde(default, skip_serializing_if = "is_false")]
     pub section: bool,
+    /// Its loops keep their shape as one SolidCraft group, placed by two dimensions: an outline read
+    /// off the STL, such as lettering, has no sizes of its own (decision 9-p22.14).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub group: bool,
     /// The regions the feature uses, by a point inside each (in the plane's coordinates); none:
     /// every region of material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -361,7 +378,7 @@ pub struct Sketch {
 
 impl Sketch {
     pub fn new(plane: Plane, loops: Vec<Vec<Curve>>) -> Sketch {
-        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
     }
 }
 
@@ -789,7 +806,10 @@ impl Program {
     fn call(&mut self, parameter: impl Fn(&str) -> String, name: impl Fn(&str) -> String) {
         // Each old name, a stand-in and the new one: a new name can be another's old one.
         let known: Vec<(String, String, String)> = self.parameters.iter().enumerate().map(|(i, p)| (p.name.clone(), format!("stand_in_{i}_"), parameter(&p.name))).collect();
-        let new = |old: &str| known.iter().find(|k| k.0 == old).map(|k| k.2.clone());
+        let again = |e: &str| {
+            let apart = known.iter().fold(e.to_string(), |e, (old, stand_in, _)| rename(&e, old, stand_in));
+            known.iter().fold(apart, |e, (_, stand_in, new)| rename(&e, stand_in, new))
+        };
         for p in &mut self.parameters {
             p.name = parameter(&p.name);
         }
@@ -797,12 +817,7 @@ impl Program {
             f.name = Some(name(f.name.as_deref().unwrap_or(&f.id)));
             for size in f.sizes_mut() {
                 if let Size::Expr(e) = size {
-                    for (old, stand_in, _) in &known {
-                        *e = rename(e, old, stand_in);
-                    }
-                    for (_, stand_in, new) in &known {
-                        *e = rename(e, stand_in, new);
-                    }
+                    *e = again(e);
                 }
             }
             let sketches: Vec<&mut Sketch> = match &mut f.op {
@@ -814,7 +829,8 @@ impl Program {
             for s in sketches {
                 s.name = s.name.as_deref().map(&name);
                 for d in &mut s.dimensions {
-                    d.name = new(&d.name).unwrap_or_else(|| d.name.clone());
+                    // A turned profile's is half a diameter: `d / 2`, no name alone.
+                    d.name = again(&d.name);
                 }
             }
         }
@@ -965,6 +981,12 @@ impl Program {
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }
+                    if let Some(g) = &t.groove {
+                        check_sketch(&g.sketch, &names, &at, &mut bad, &mut sizes);
+                        if g.turns <= 0.0 || !matches!(g.sketch.plane, Plane::Frame { .. }) {
+                            bad.push(format!("{at}: a thread's groove needs its turns and a plane of its own"));
+                        }
+                    }
                 }
                 Op::Sweep(sw) => {
                     check_sketch(&sw.sketch, &names, &at, &mut bad, &mut sizes);
@@ -1113,6 +1135,9 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     if s.section && !(s.loops.is_empty() && s.curves.is_empty()) {
         bad.push(format!("{at}: a section's curves come from the STL: it has no loops or curves of its own"));
     }
+    if s.group && (s.section || !s.dimensions.is_empty() || !s.constraints.is_empty()) {
+        bad.push(format!("{at}: a group keeps its shape: its sketch has no dimensions, constraints or section"));
+    }
     if !s.section && s.loops.is_empty() && s.curves.is_empty() {
         bad.push(format!("{at}: the sketch has no loops or curves"));
     }
@@ -1253,6 +1278,26 @@ mod tests {
     }
 
     #[test]
+    fn a_dimension_of_half_a_diameter_gets_the_new_name_too() {
+        // Golden bulkhead-fitting built twice: the second revolve's sketch followed the first one's
+        // diameters (decision 160-p4c.2).
+        let mut p = Program::from_json(E14).expect("parses");
+        let half = |p: &mut Program| {
+            let Op::Extrude { sketch, .. } = &mut p.features[0].op else { panic!("an extrude") };
+            std::mem::replace(&mut sketch.dimensions[0].name, "plate_length / 2".into())
+        };
+        half(&mut p);
+        let given = p.clone();
+        p.of_run(2);
+        assert_eq!(half(&mut p.clone()), "plate_length_2 / 2");
+        p.without_run(2);
+        assert_eq!(half(&mut p), "plate_length / 2");
+        let mut p = given;
+        p.of_body(1);
+        assert_eq!(half(&mut p), "body_1_plate_length / 2");
+    }
+
+    #[test]
     fn every_kind_round_trips() {
         let sq = |s: f64| vec![Curve::Line([[0.0, 0.0], [s, 0.0]]), Curve::Line([[s, 0.0], [s, s]]), Curve::Line([[s, s], [0.0, s]]), Curve::Line([[0.0, s], [0.0, 0.0]])];
         let frame = Plane::Frame { origin: [0.0, 5.0, 0.0], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 0.0, 1.0] };
@@ -1262,14 +1307,14 @@ mod tests {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
                 symmetric: false,
                 operation: Operation::New,
             }),
             feat("lug", Op::Revolve {
-                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("lug_angle".into()),
                 symmetric: true,
@@ -1287,7 +1332,7 @@ mod tests {
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
@@ -1305,7 +1350,7 @@ mod tests {
                     dimensions: Vec::new(),
                     constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
                     curves: Vec::new(),
-                    section: false,
+                    section: false, group: false,
                     regions: Vec::new(),
                 },
                 extent: Extent { distance: None, direction: ExtentDirection::Negative, ..Default::default() },
@@ -1425,6 +1470,20 @@ mod tests {
         let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
         l.sections.truncate(1);
         assert!(p.check().expect_err("bad").iter().any(|b| b.contains("2 to 50 sections")));
+    }
+
+    #[test]
+    fn a_grouped_sketch_round_trips_and_has_no_sizes_of_its_own() {
+        let mut p = Program::from_json(LOFT).expect("parses");
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        l.sections[0].group = true;
+        assert_eq!(p.check(), Ok(()));
+        assert_eq!(Program::from_json(&p.to_json()).expect("its own JSON parses"), p);
+        let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
+        assert!(schema["$defs"]["sketch"]["properties"].get("group").is_some());
+        let Op::Loft(l) = &mut p.features[1].op else { unreachable!() };
+        l.sections[0].constraints.push(Constraint::Collinear([0, 1]));
+        assert!(p.check().expect_err("bad").iter().any(|b| b.contains("a group keeps its shape")));
     }
 
     #[test]
