@@ -374,7 +374,12 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             f.surface = ctx.fit(&f.triangles);
         }
     }
-    swallow(&ctx, &mut model);
+    // Again while any goes: one can lie among others that go first (decision 129-p17.1).
+    for _ in 0..4 {
+        if !swallow(&ctx, &mut model) {
+            break;
+        }
+    }
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
     give_back(&ctx, &mut model);
@@ -609,6 +614,21 @@ pub fn edge_curve(a: &Surface, b: &Surface, points: &[V3]) -> EdgeCurve {
 /// A mesh edge between two faces: its vertices, the angle across it, and whether it is convex.
 type EdgeSeg = (u32, u32, f64, bool);
 
+/// Whether a round and a flat face touch along a line, as near as the mesh tells: the flat face lies
+/// one radius from the round's axis, within ε. A round's last strip lies within ε of its wall over a
+/// few degrees, so the wall can take it, and the round then ends that much short of the line where
+/// they touch (decision 9-p19.8).
+fn touching(ctx: &Ctx, model: &FaceModel, (a, b): (u32, u32)) -> bool {
+    let surface = |f: u32| model.faces.get(f as usize).and_then(|x| x.surface.as_ref());
+    match (surface(a), surface(b)) {
+        (Some(Surface::Cylinder { origin, axis, radius }), Some(Surface::Plane { point, normal })) | (Some(Surface::Plane { point, normal }), Some(Surface::Cylinder { origin, axis, radius })) => {
+            let off = geom::dot(geom::sub(*point, *origin), *normal).abs();
+            geom::dot(*axis, *normal).abs() < 1e-3 && (off - radius).abs() <= ctx.eps
+        }
+        _ => false,
+    }
+}
+
 /// The edges between the faces (E1 step 5) and the corners where three or more meet (step 6).
 fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
     let mesh = ctx.mesh;
@@ -682,7 +702,7 @@ fn edges_and_corners(ctx: &Ctx, model: &mut FaceModel) {
                 continue;
             }
             let angle = angle / n as f64;
-            let kind = if angle < 2.0 {
+            let kind = if angle < 2.0 || (angle < 5.0 && touching(ctx, model, pair)) {
                 EdgeKind::Tangent
             } else if 2 * convex >= n {
                 EdgeKind::Convex
@@ -987,7 +1007,12 @@ fn drop_empty(ctx: &Ctx, model: &mut FaceModel) {
 /// one face can be fitted as something else (golden flanged-bushing: a chamfer cone split by a
 /// tilted cylinder of 10 facets). A flat on a shaft has its corners on the shaft too, but its
 /// facets' middles lie well inside it, so it stays.
-fn swallow(ctx: &Ctx, model: &mut FaceModel) {
+///
+/// An arc's last strip may be up to twice as wide as its others, where the export left out the point
+/// partway (golden pump-impeller on a coarse mesh). It goes to the arc too, as long as it lies no
+/// deeper than the mesh's own chords do on some other cylinder (decision 129-p16.1).
+fn swallow(ctx: &Ctx, model: &mut FaceModel) -> bool {
+    let chord = model.faces.iter().filter(|f| matches!(f.surface, Some(Surface::Cylinder { .. })) && trusted(ctx, f)).map(|f| sag(ctx, f)).fold(0.0, f64::max);
     let mut order: Vec<usize> = (0..model.faces.len()).collect();
     order.sort_by_key(|&i| model.faces[i].triangles.len());
     let mut sags: HashMap<u32, f64> = HashMap::new();
@@ -1015,16 +1040,32 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
                 })
         });
         let verts = ctx.vertices(&tris);
+        let flat = matches!(model.faces[id].surface, Some(Surface::Plane { .. }));
+        let mut fitted = None;
         let Some(to) = around.into_iter().find(|&b| {
-            let Some(s) = model.faces[b as usize].surface.clone() else { return false };
+            let Some(mut s) = model.faces[b as usize].surface.clone() else { return false };
             if !verts.iter().all(|p| s.distance(*p) <= ctx.eps) {
-                return false;
+                // A round's last strip, left out of its fit (decision 9-p19.8).
+                let Some(round) = flat.then(|| round_with(ctx, &model.faces[b as usize], &s, &verts)).flatten() else { return false };
+                fitted = Some((b, round.clone()));
+                s = round;
+            }
+            // A lone triangle with all its corners on a curved face is that face's (decision 129-p17.1).
+            if let ([t], false) = (tris.as_slice(), matches!(s, Surface::Plane { .. })) {
+                return ctx.on(&s, *t);
             }
             let own = *sags.entry(b).or_insert_with(|| sag(ctx, &model.faces[b as usize]));
-            tris.iter().all(|&t| ctx.depth(&s, t) <= own + ctx.eps)
+            // Twice as wide is four times as deep.
+            let deepest = if matches!(s, Surface::Cylinder { .. }) { own.max(chord.min(4.0 * own)) } else { own };
+            tris.iter().all(|&t| ctx.depth(&s, t) <= deepest + ctx.eps)
         }) else {
             continue;
         };
+        if let Some((b, round)) = fitted
+            && b == to
+        {
+            model.faces[to as usize].surface = Some(round);
+        }
         for &t in &tris {
             model.of[t as usize] = to;
         }
@@ -1039,6 +1080,20 @@ fn swallow(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+    changed
+}
+
+/// The cylinder of `face`, fitted again with the points `more` a hair off it: the one on which every
+/// point of both lies within 3ε (an export's round is often a curve that only comes near a circle). Grown from one side, a round can stop a strip short of its wall with
+/// a radius a few ε off, and then no fillet joins the two walls.
+fn round_with(ctx: &Ctx, face: &Face, s: &Surface, more: &[V3]) -> Option<Surface> {
+    if !matches!(s, Surface::Cylinder { .. }) || more.iter().any(|p| s.distance(*p) > 5.0 * ctx.eps) {
+        return None;
+    }
+    let mut points = ctx.vertices(&face.triangles);
+    points.extend(more);
+    let round = fit3d::polish(s, &points);
+    (matches!(round, Surface::Cylinder { .. }) && points.iter().all(|p| round.distance(*p) <= 3.0 * ctx.eps)).then_some(round)
 }
 
 /// The triangles at most a fragment has: a small curved face fitted on too few vertices to mean
@@ -1707,6 +1762,48 @@ mod tests {
     use crate::stl::Soup;
 
     #[test]
+    fn a_round_that_ends_short_of_its_wall_touches_it() {
+        let mesh = Mesh::weld(&Soup { triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 10.0, 10.0]]], ascii: false }, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        // A round of radius 3 along z beside a flat face square to y, `y` from its axis.
+        let beside = |y: f64, normal: V3| {
+            let faces = [Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 3.0 }, Surface::Plane { point: [-5.0, y, 1.0], normal }];
+            let model = FaceModel { faces: faces.map(|s| Face { surface: Some(s), triangles: Vec::new(), area: 1.0 }).to_vec(), ..FaceModel::default() };
+            touching(&ctx, &model, (0, 1)) && touching(&ctx, &model, (1, 0))
+        };
+        assert!(beside(3.0 + 0.5 * ctx.eps, [0.0, 1.0, 0.0]) && beside(-3.0, [0.0, 1.0, 0.0]));
+        // A wall that cuts into the round or stands off it, and one across the round's end.
+        assert!(!beside(3.0 - 3.0 * ctx.eps, [0.0, 1.0, 0.0]) && !beside(3.0 + 3.0 * ctx.eps, [0.0, 1.0, 0.0]) && !beside(3.0, [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_round_takes_its_last_strip_where_one_cylinder_holds_both() {
+        // A quarter round of radius 3, 10 high, of 22 facets and a last flat strip, `end` its far side.
+        let swallowed = |end: [f64; 2]| {
+            let at = |j: usize| (std::f64::consts::FRAC_PI_2 * j as f64 / 23.0).sin_cos();
+            let mut edges: Vec<[f64; 2]> = (0..23).map(at).map(|(s, c)| [3.0 * c, 3.0 * s]).collect();
+            edges.push(end);
+            let up = |p: [f64; 2], z: f64| [p[0], p[1], z];
+            let triangles = edges.windows(2).flat_map(|w| [[up(w[0], 0.0), up(w[1], 0.0), up(w[1], 10.0)], [up(w[0], 0.0), up(w[1], 10.0), up(w[0], 10.0)]]).collect();
+            let mesh = Mesh::weld(&Soup { triangles, ascii: false }, 1e-9);
+            let ctx = Ctx::new(&mesh);
+            let mut model = FaceModel { of: (0..46).map(|t| u32::from(t >= 44)).collect(), ..FaceModel::default() };
+            // The round's own fit leans to one side: right at its start, off at its end.
+            let round = Surface::Cylinder { origin: [-4e-4, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 3.0004 };
+            assert!(round.distance(up([0.0, 3.0], 0.0)) > ctx.eps);
+            model.faces.push(Face { surface: Some(round), triangles: (0..44).collect(), area: 45.0 });
+            model.faces.push(Face { surface: ctx.fit(&[44, 45]), triangles: vec![44, 45], area: 2.0 });
+            swallow(&ctx, &mut model);
+            let Some(Surface::Cylinder { radius, .. }) = model.faces[0].surface else { panic!("a cylinder") };
+            (model.faces.len(), radius)
+        };
+        let (faces, radius) = swallowed([0.0, 3.0]);
+        assert!(faces == 1 && (radius - 3.0).abs() < 1e-5, "{faces} {radius}");
+        // A strip that leaves the round is a wall of its own, and the round stays as it was.
+        assert_eq!(swallowed([-0.3, 3.0]), (2, 3.0004));
+    }
+
+    #[test]
     fn a_sliver_on_two_planes_never_joins_them() {
         // A top (z = 1) and a wall (x = 1) meet at P; the sliver X lies on both within ε, beside
         // each, as where a hex's side touches the circle of its top (golden hex-cone-chamfer).
@@ -1892,6 +1989,58 @@ mod tests {
         let middle = |t: usize| ctx.facets[t].map_or(0.0, |f| wall.distance(f.0));
         assert!(middle(1) > middle(0) + 0.005, "{} {}", middle(0), middle(1));
         assert!(ctx.depth(&wall, 1) < ctx.depth(&wall, 0), "{} {}", ctx.depth(&wall, 0), ctx.depth(&wall, 1));
+    }
+
+    #[test]
+    fn a_lone_triangle_with_its_corners_on_a_round_wall_is_the_walls() {
+        // A wall of radius 5.5, 36 facets round. On its top edge stands a triangle 20 degrees wide,
+        // twice a facet: its corners are on the wall, its middle deeper than any of the wall's own.
+        // Read as a flat of its own, as the facets of a coarse mesh can be, it goes to the wall.
+        let at = |deg: f64, z: f64| [5.5 * deg.to_radians().cos(), 5.5 * deg.to_radians().sin(), z];
+        let mut soup = turned(&[(5.5, 0.0), (5.5, 10.0)], 36);
+        soup.triangles.push([at(0.0, 10.0), at(10.0, 10.0), at(20.0, 11.0)]);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let mut m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
+        let t = mesh.triangles.len() as u32 - 1;
+        let mut lone = m.faces[0].clone();
+        let (point, normal) = (mesh.corners(t as usize).expect("corners")[0], mesh.normal_area(t as usize).expect("a normal").0);
+        (lone.triangles, lone.surface) = (vec![t], Some(Surface::Plane { point, normal }));
+        m.faces[0].triangles.retain(|x| *x != t);
+        m.faces.push(lone);
+        m.of[t as usize] = 1;
+        assert!(swallow(&Ctx::new(&mesh), &mut m));
+        assert_eq!(m.counts(), vec![("cylinder", 1)]);
+    }
+
+    #[test]
+    fn an_arcs_wide_last_strip_is_the_arcs() {
+        // A blade's side of radius 22.1 in strips of 5.45 degrees, the last one twice as wide, and
+        // another wall somewhere else, of radius 4.
+        let strips = |x: f64, r: f64, angles: &[f64]| {
+            let at = |deg: f64, z: f64| [x + r * deg.to_radians().cos(), r * deg.to_radians().sin(), z];
+            angles.windows(2).flat_map(|w| [[at(w[0], 0.0), at(w[1], 0.0), at(w[1], 9.0)], [at(w[0], 0.0), at(w[1], 9.0), at(w[0], 9.0)]]).collect::<Vec<_>>()
+        };
+        // The arc's faces: how many, with that wall in strips so wide and the last strip that wide.
+        let faces = |wall: f64, last: f64| {
+            let mut arc: Vec<f64> = (0..13).map(|k| 5.45 * k as f64).collect();
+            arc.push(arc[12] + last);
+            let mut triangles = strips(0.0, 22.1, &arc);
+            triangles.extend(strips(100.0, 4.0, &(0..12).map(|k| wall * k as f64).collect::<Vec<_>>()));
+            let mesh = Mesh::weld(&Soup { triangles, ..Soup::default() }, 1e-9);
+            let ctx = Ctx::new(&mesh);
+            let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
+            for (x, tris) in [(Some(0.0), 0..24), (None, 24..26), (Some(100.0), 26..48)] {
+                let tris: Vec<u32> = tris.collect();
+                let s = x.map(|x| Surface::Cylinder { origin: [x, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius: if x > 0.0 { 4.0 } else { 22.1 } });
+                push(&mut model, &ctx, s.or_else(|| ctx.fit(&tris)), tris);
+            }
+            swallow(&ctx, &mut model);
+            model.faces.len() - 1
+        };
+        assert_eq!(faces(25.0, 10.4), 1, "as deep as the mesh's chords elsewhere");
+        assert_eq!(faces(10.0, 10.4), 2, "deeper than any chord of the mesh: a flat");
+        assert_eq!(faces(25.0, 13.0), 2, "more than twice as wide: a flat");
     }
 
     #[test]

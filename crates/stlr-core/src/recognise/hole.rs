@@ -33,7 +33,7 @@ fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
 }
 
 /// Whether a cylinder face is a hole's (material outside it): its facets face the axis.
-fn concave(part: &Part, f: u32, o: V3, a: V3) -> bool {
+pub(super) fn concave(part: &Part, f: u32, o: V3, a: V3) -> bool {
     let n = part.outward.get(f as usize).copied().unwrap_or([0.0; 3]);
     // The mean outward normal of a whole turn is near zero: use the facets one by one.
     let Some(face) = part.model.faces.get(f as usize) else { return false };
@@ -141,7 +141,7 @@ pub(crate) fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> 
 
 /// A blind hole's depth, from `from` to somewhere in the empty run `gap` long beyond it: the
 /// roundest number in the run's middle half, nearest its middle (decision 9-p3a.1).
-fn round_depth(from: f64, gap: f64) -> f64 {
+pub(super) fn round_depth(from: f64, gap: f64) -> f64 {
     let (lo, hi, mid) = (from + 0.25 * gap, from + 0.75 * gap, from + 0.5 * gap);
     for step in [1.0, 0.5, 0.1, 0.01] {
         let d = (mid / step).round() * step;
