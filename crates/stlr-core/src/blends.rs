@@ -260,7 +260,17 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     };
                     mostly_one_point(&flat, &t.weights)
                 };
-                let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(_, t)| t.tangent && along(t)).collect();
+                // A flat face one radius from a cylinder's axis touches it along its length, also
+                // where a long facet lies across that line (decision 9-p19.12).
+                let rests = |s: u32| -> bool {
+                    match (surface, model.faces.get(s as usize).and_then(|x| x.surface.as_ref())) {
+                        (Surface::Cylinder { origin, axis, radius }, Some(Surface::Plane { point, normal })) => {
+                            geom::dot(*axis, *normal).abs() < 1e-4 && (geom::dot(geom::sub(*point, *origin), *normal).abs() - radius).abs() <= crate::faces::eps(mesh)
+                        }
+                        _ => false,
+                    }
+                };
+                let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(s, t)| t.tangent && (along(t) || rests(*s))).collect();
                 if tangent.len() < 2 {
                     continue;
                 }

@@ -15,8 +15,17 @@ use crate::surface::Surface;
 /// How far a point may lie off the round, as a part of its radius, and at most in mm.
 const OFF: f64 = 0.015;
 const OFF_MM: f64 = 0.05;
+/// How near a line's angle a round's points come (10 degrees).
+const NEAR: f64 = 0.175;
 /// The most small faces looked at for the flat face on a round's other side.
 const PIECES: usize = 64;
+
+/// The triangles of a round.
+struct Pieces {
+    on: Vec<u32>,
+    /// Those left over of its pieces, each with the flat face it goes to.
+    rest: Vec<(u32, u32)>,
+}
 
 /// A round that touches two flat faces along lines.
 struct Round {
@@ -48,6 +57,11 @@ impl Round {
         out
     }
 
+    /// How far a point may lie off it.
+    fn off(&self) -> f64 {
+        (OFF * self.radius).min(OFF_MM)
+    }
+
     /// Straight out from the axis at `p`, and how far `p` is from it.
     fn out(&self, p: V3) -> Option<(V3, f64)> {
         let v = geom::sub(p, self.origin);
@@ -58,7 +72,7 @@ impl Round {
     /// The angle from the first line to `p`, when `p` lies on the round between its two lines.
     fn angle(&self, p: V3) -> Option<f64> {
         let (dir, far) = self.out(p)?;
-        if (far - self.radius).abs() > (OFF * self.radius).min(OFF_MM) {
+        if (far - self.radius).abs() > self.off() {
             return None;
         }
         let from = |q: V3| Some(geom::dot(self.out(q)?.0, dir).clamp(-1.0, 1.0).acos());
@@ -91,6 +105,7 @@ pub(super) fn join(ctx: &Ctx, model: &mut FaceModel) -> bool {
     }
     let mut taken: BTreeSet<u32> = BTreeSet::new();
     let mut found: Vec<(Vec<u32>, Surface)> = Vec::new();
+    let mut rest: Vec<(u32, u32)> = Vec::new();
     for a in 0..model.faces.len() as u32 {
         let Some(flat) = plane(&model.faces[a as usize]) else { continue };
         for &(f, edge) in &beside[a as usize] {
@@ -98,10 +113,11 @@ pub(super) fn join(ctx: &Ctx, model: &mut FaceModel) -> bool {
             if face.area < model.faces[a as usize].area
                 && !face.triangles.iter().any(|t| taken.contains(t))
                 && let Some((round, s)) = round_at(ctx, model, &beside, (a, flat), f, edge)
-                && !round.iter().any(|t| taken.contains(t))
+                && !round.on.iter().chain(round.rest.iter().map(|r| &r.0)).any(|t| taken.contains(t))
             {
-                taken.extend(&round);
-                found.push((round, s));
+                taken.extend(round.on.iter().chain(round.rest.iter().map(|r| &r.0)));
+                rest.extend(round.rest);
+                found.push((round.on, s));
             }
         }
     }
@@ -109,10 +125,12 @@ pub(super) fn join(ctx: &Ctx, model: &mut FaceModel) -> bool {
         return false;
     }
     let area = |tris: &[u32]| tris.iter().filter_map(|t| ctx.facets.get(*t as usize).copied().flatten()).map(|f| f.2).sum::<f64>();
-    for face in &mut model.faces {
+    for (i, face) in (0u32..).zip(&mut model.faces) {
         let before = face.triangles.len();
         face.triangles.retain(|t| !taken.contains(t));
-        if face.triangles.len() < before {
+        let kept = face.triangles.len();
+        face.triangles.extend(rest.iter().filter(|r| r.1 == i).map(|r| r.0));
+        if kept < before || face.triangles.len() > kept {
             face.area = area(&face.triangles);
         }
     }
@@ -122,7 +140,7 @@ pub(super) fn join(ctx: &Ctx, model: &mut FaceModel) -> bool {
 }
 
 /// The rough round that starts with face `f` where it meets the flat face `a` along `edge`.
-fn round_at(ctx: &Ctx, model: &FaceModel, beside: &[Vec<(u32, usize)>], (a, flat): (u32, (V3, V3)), f: u32, edge: usize) -> Option<(Vec<u32>, Surface)> {
+fn round_at(ctx: &Ctx, model: &FaceModel, beside: &[Vec<(u32, usize)>], (a, flat): (u32, (V3, V3)), f: u32, edge: usize) -> Option<(Pieces, Surface)> {
     let line = &model.edges[edge].polyline;
     let (first, last) = (*line.first()?, *line.last()?);
     let way = geom::unit(geom::sub(last, first))?;
@@ -157,8 +175,8 @@ fn round_at(ctx: &Ctx, model: &FaceModel, beside: &[Vec<(u32, usize)>], (a, flat
 }
 
 /// The triangles of `round` from face `f` on, when they fill it from flat face to flat face `sides`.
-/// The flat faces can have taken its outermost facets. Any other face is on it whole or not at all.
-fn pieces(ctx: &Ctx, model: &FaceModel, round: &Round, f: u32, sides: [u32; 2]) -> Option<Vec<u32>> {
+/// The flat faces can have taken its outermost facets.
+fn pieces(ctx: &Ctx, model: &FaceModel, round: &Round, f: u32, sides: [u32; 2]) -> Option<Pieces> {
     let mut on = model.faces[f as usize].triangles.clone();
     let mut seen: BTreeSet<u32> = on.iter().copied().collect();
     let mut at = 0;
@@ -172,15 +190,23 @@ fn pieces(ctx: &Ctx, model: &FaceModel, round: &Round, f: u32, sides: [u32; 2]) 
         at += 1;
     }
     let size = |t: u32| ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
-    let mut parts: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
+    let mut parts: BTreeMap<u32, f64> = BTreeMap::new();
     for &t in &on {
-        let part = parts.entry(*model.of.get(t as usize)?).or_default();
-        *part = (part.0 + 1, part.1 + size(t));
+        *parts.entry(*model.of.get(t as usize)?).or_default() += size(t);
     }
-    let area: f64 = parts.values().map(|p| p.1).sum();
+    let area: f64 = parts.values().sum();
     // One face that is nearly all of it was read well enough.
-    if parts.values().any(|p| p.1 > 0.9 * area) || parts.iter().any(|(g, p)| !sides.contains(g) && p.0 < model.faces[*g as usize].triangles.len()) {
+    if parts.values().any(|p| *p > 0.9 * area) {
         return None;
+    }
+    // What is left of a piece lies in the flat face beside it: a facet across the line between them.
+    let mut rest = Vec::new();
+    for g in parts.keys().filter(|g| !sides.contains(g)) {
+        for &t in model.faces[*g as usize].triangles.iter().filter(|t| !seen.contains(t)) {
+            let corners = ctx.mesh.corners(t as usize)?;
+            let flat = |s: &u32| plane(&model.faces[*s as usize]).is_some_and(|(q, n)| corners.iter().all(|p| geom::dot(geom::sub(*p, q), n).abs() <= round.off()));
+            rest.push((t, sides.into_iter().find(flat)?));
+        }
     }
     let points = ctx.vertices(&on);
     let (lo, hi) = points.iter().map(|p| geom::dot(*p, round.along)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
@@ -191,8 +217,12 @@ fn pieces(ctx: &Ctx, model: &FaceModel, round: &Round, f: u32, sides: [u32; 2]) 
     };
     // Points between its two lines, at three angles at least: a chamfer has none, a step one.
     let between: BTreeSet<i64> = points.iter().filter_map(|p| round.angle(*p)).filter(|t| *t > 0.03 && *t < round.turn - 0.03).map(|t| t.to_degrees().round() as i64).collect();
+    // A long facet of a flat face can lie across the line where the round starts, so of the two
+    // lines one has to be there in the mesh, and at the other the round's points come near it.
+    let angles = || points.iter().filter_map(|p| round.angle(*p));
+    let ends = angles().fold(f64::INFINITY, f64::min) < NEAR && angles().fold(0.0, f64::max) > round.turn - NEAR;
     let whole = round.radius * round.turn * (hi - lo);
-    (between.len() >= 3 && area >= 0.9 * whole && area <= 1.05 * whole && round.touch.iter().all(|l| reaches(*l))).then_some(on)
+    (between.len() >= 3 && area >= 0.9 * whole && area <= 1.05 * whole && round.touch.iter().any(|l| reaches(*l)) && ends).then_some(Pieces { on, rest })
 }
 
 #[cfg(test)]
@@ -205,13 +235,14 @@ mod tests {
 
     /// A 20 mm block, 12 high, whose corner at (20, 20) has a round of radius 3. The round's points
     /// stand at the angles `low` below and `high` above, each so many µm inside the circle.
-    fn block(low: &[(f64, f64)], high: &[(f64, f64)]) -> Mesh {
+    /// The wall beside it at x = 20 ends at y = `end` at the top, where the round starts at y = 17.
+    fn block(low: &[(f64, f64)], high: &[(f64, f64)], end: f64) -> Mesh {
         let at = |(deg, um): (f64, f64), z: f64| -> V3 {
             let (r, t) = (3.0 - um * 1e-3, deg.to_radians());
             [17.0 + r * t.cos(), 17.0 + r * t.sin(), z]
         };
         let ring = |round: &[(f64, f64)], z: f64| -> Vec<V3> {
-            let mut v = vec![[0.0, 20.0, z], [0.0, 0.0, z], [20.0, 0.0, z], [20.0, 17.0, z]];
+            let mut v = vec![[0.0, 20.0, z], [0.0, 0.0, z], [20.0, 0.0, z], [20.0, if z > 0.0 { end } else { 17.0 }, z]];
             v.extend(round.iter().map(|p| at(*p, z)));
             v.push([17.0, 20.0, z]);
             v
@@ -225,7 +256,7 @@ mod tests {
             }
         }
         let mut wall = |p: V3, q: V3| {
-            let up = |v: V3| [v[0], v[1], 12.0];
+            let up = |v: V3| [v[0], if v[1] == 17.0 { end } else { v[1] }, 12.0];
             soup.triangles.push([p, q, up(q)]);
             soup.triangles.push([p, up(q), up(p)]);
         };
@@ -237,7 +268,7 @@ mod tests {
         let ends = |round: &[(f64, f64)]| -> Vec<(f64, f64)> { [&[(0.0, 0.0)], round, &[(90.0, 0.0)]].concat() };
         let (a, b) = (ends(low), ends(high));
         let place = |p: (f64, f64), z: f64| match p.0 {
-            0.0 => [20.0, 17.0, z],
+            0.0 => [20.0, if z > 0.0 { end } else { 17.0 }, z],
             90.0 => [17.0, 20.0, z],
             _ => at(p, z),
         };
@@ -257,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_round_with_points_off_its_circle_is_one_fillet() {
-        let mesh = block(&[(16.6, 2.5), (28.4, 0.3), (42.6, 0.0), (54.5, 2.8), (73.4, 2.5), (82.9, 3.0)], &[(3.5, 7.4), (14.2, 0.3), (26.0, 2.7), (45.0, 1.9), (64.0, 23.0), (80.5, 0.0)]);
+        let mesh = block(&[(16.6, 2.5), (28.4, 0.3), (42.6, 0.0), (54.5, 2.8), (73.4, 2.5), (82.9, 3.0)], &[(3.5, 7.4), (14.2, 0.3), (26.0, 2.7), (45.0, 1.9), (64.0, 23.0), (80.5, 0.0)], 17.0);
         let m = faces(&mesh);
         assert_eq!(m.counts(), vec![("cylinder", 1), ("plane", 6)]);
         let b = blends(&mesh, &m);
@@ -265,9 +296,16 @@ mod tests {
     }
 
     #[test]
+    fn a_wall_facet_across_the_line_where_the_round_starts_leaves_it_one_fillet() {
+        let mesh = block(&[(16.6, 2.5), (28.4, 0.3), (42.6, 0.0), (54.5, 2.8), (73.4, 2.5), (82.9, 3.0)], &[(3.5, 0.0), (14.2, 0.3), (26.0, 2.7), (45.0, 1.9), (64.0, 23.0), (80.5, 0.0)], 15.0);
+        let b = blends(&mesh, &faces(&mesh));
+        assert!(matches!(b.blends.as_slice(), [b] if matches!(b.kind, BlendKind::Fillet { r } if (r - 3.0).abs() < 1e-6)), "{:?}", b.blends);
+    }
+
+    #[test]
     fn a_corner_far_from_any_round_stays_in_pieces() {
         // 0.3 mm inside the circle halfway round.
-        let mesh = block(&[(20.0, 100.0), (45.0, 300.0), (70.0, 100.0)], &[(30.0, 200.0), (50.0, 300.0), (65.0, 150.0)]);
+        let mesh = block(&[(20.0, 100.0), (45.0, 300.0), (70.0, 100.0)], &[(30.0, 200.0), (50.0, 300.0), (65.0, 150.0)], 17.0);
         let m = faces(&mesh);
         assert!(blends(&mesh, &m).blends.iter().all(|b| !matches!(b.kind, BlendKind::Fillet { r } if (r - 3.0).abs() < 0.1)));
         assert!(m.faces.len() > 7);
@@ -275,7 +313,7 @@ mod tests {
 
     #[test]
     fn two_flats_in_place_of_a_round_stay_flat() {
-        let mesh = block(&[(45.0, 0.0)], &[(45.0, 0.0)]);
+        let mesh = block(&[(45.0, 0.0)], &[(45.0, 0.0)], 17.0);
         assert_eq!(faces(&mesh).counts(), vec![("plane", 8)]);
     }
 }
