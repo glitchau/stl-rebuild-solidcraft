@@ -1264,7 +1264,7 @@ pub fn changes(program: &Program, points: &[V3], tolerance: f64) -> Result<Vec<V
 }
 
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
-/// + - * /, a leading minus and brackets.
+/// + - * /, a leading minus, brackets, and `tan(angle)` and `min(a, b)` (decision 9-p20.12).
 pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {
     fn tokens(t: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -1332,6 +1332,20 @@ pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String
                     }
                     self.i += 1;
                     Ok(x)
+                }
+                Some(w @ ("tan" | "min")) if self.t.get(self.i + 1).is_some_and(|b| b == "(") => {
+                    let smallest = w == "min";
+                    self.i += 2;
+                    let mut x = self.sum()?;
+                    while smallest && self.peek() == Some(",") {
+                        self.i += 1;
+                        x = x.min(self.sum()?);
+                    }
+                    if self.peek() != Some(")") {
+                        return Err("a bracket is not closed".into());
+                    }
+                    self.i += 1;
+                    Ok(if smallest { x } else { x.to_radians().tan() })
                 }
                 Some(w) => {
                     let w = w.to_string();
@@ -1710,6 +1724,8 @@ mod tests {
         assert_eq!(expression("w / 5 + 1 mm", &v), Ok(3.0));
         assert_eq!(expression("(w - a) * 2", &v), Ok(14.0));
         assert_eq!(expression("30 deg", &v), Ok(30.0));
+        assert!((expression("min(w, a * 2) / 2 / tan(45 deg)", &v).unwrap() - 3.0).abs() < 1e-9);
+        assert!(expression("min(w, a", &v).is_err());
         assert!(expression("q", &v).is_err());
     }
 
