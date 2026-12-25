@@ -2165,7 +2165,7 @@ mod tests {
         let done = reply(0.003, true, json!([]));
         assert!(done["design"] == "complete" && said(&done, 1).contains("No corner of the STL is more than 0.004 mm off, and nothing else more than 0.063 mm"));
         let part = reply(0.2, false, json!([{}, {}]));
-        assert!(part["design"] == "unfinished" && said(&part, 0).starts_with("Unfinished: about 20%") && said(&part, 2).contains("lists 2 place(s)"));
+        assert!(part["design"] == "unfinished" && said(&part, 0).starts_with("Unfinished: about 20%") && said(&part, 2).contains("still missing: 2 gap(s)"));
         let far = reply(0.6, false, json!([]));
         assert!(far["design"] == "not usable" && said(&far, 1).starts_with("this Program doesn't make a usable design: 60%"));
         let fits = says_design(json!({"body": "part", "verdict": "within tolerance", "notes": []}));
