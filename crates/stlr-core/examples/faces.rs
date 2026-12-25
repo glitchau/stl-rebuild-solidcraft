@@ -62,7 +62,8 @@ fn main() {
                     let kept = sharp.loops[f].iter().flat_map(|l| &l.edges).any(|x| x.points.contains(&e.points[0]) && x.points.contains(&e.points[1]));
                     if !kept {
                         broken += 1;
-                        println!("  face {f} {} {:.1} mm2: {:.3} mm along sliver {} between {} {:?} and {} {:?}", model.faces[f].kind(), model.faces[f].area, long(&e.points), e.other, before.other, before.kind, after.other, after.kind);
+                        let runs: Vec<String> = model.loops[e.other as usize].iter().flat_map(|l| &l.edges).map(|x| format!("{} {:.3} {:?}", x.other, long(&x.points), x.kind)).collect();
+                        println!("  face {f} {} {:.1} mm2: {:.3} mm {:?} along sliver {} between {} {:?} and {} {:?}; it runs along {}", model.faces[f].kind(), model.faces[f].area, long(&e.points), e.kind, e.other, before.other, before.kind, after.other, after.kind, runs.join(", "));
                     }
                 }
             }
