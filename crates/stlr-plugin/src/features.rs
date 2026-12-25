@@ -412,6 +412,12 @@ impl Sketch {
         let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
         Ok((self.id, dof, profiles))
     }
+
+    /// Close the sketch with what was drawn since `before` as one group ([`crate::group::finish`]).
+    pub fn finish_grouped(self, before: &[String], name: &str) -> Result<(Value, i64, u64), String> {
+        let (dof, profiles) = crate::group::finish(before, name)?;
+        Ok((self.id, dof, profiles))
+    }
 }
 
 /// Whether a line between two points of a sketch is too short for SolidCraft: its ends are nearer
@@ -438,10 +444,11 @@ pub fn on_body(body: &str, points: &[V3]) -> Result<Vec<bool>, String> {
 /// a level from the STL's extent (a hole across a round bar) is the outermost mesh vertex,
 /// 0.025 µm inside the rebuilt cylinder (golden cross-drilled), and a fitted tab top sat
 /// 0.13 µm below the STL's (golden cable-clip). SolidCraft drills only from a point on a face.
+/// Only `body` is met: an earlier design can stand in the same place (decision 160-p4c.1).
 pub fn onto_surface(body: &str, points: &[V3], into: V3, limit: f64) -> Result<Vec<V3>, String> {
     let reach = 2.0 * limit;
     let rays: Vec<Value> = points.iter().map(|p| json!({"origin": round3(geom::add(*p, geom::scale(into, -reach))), "dir": into})).collect();
-    let reply = step("view.pick", json!({"rays": rays}))?;
+    let reply = step("view.pick", json!({"rays": rays, "bodies": [body]}))?;
     let hits = reply["hits"].as_array().cloned().unwrap_or_default();
     Ok(points
         .iter()
@@ -494,7 +501,7 @@ fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::
     // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
     // and their arcs turn the other way.
     let swap = |p: P2| if up { p } else { [p[1], p[0]] };
-    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
 }
 
 /// The plane at `level` along the prism's direction, facing along it (`up`) or against it.
@@ -525,7 +532,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
             };
             let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
             let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
-            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
         }
         None => plan_sketch_on(ctx, loops, level),
     }
@@ -533,7 +540,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
 
 /// [`plan_sketch`] facing along the direction, without looking for a face.
 pub fn plan_sketch_on(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketch {
-    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
 }
 
 /// A loop's curves in a plane's coordinates: `to` maps the prism frame's points; `mirror` when

@@ -29,5 +29,8 @@ fn main() {
             th.residual,
             th.triangles.len()
         );
+        if let Some(g) = &th.groove {
+            println!("    its own groove: {g:?}");
+        }
     }
 }
