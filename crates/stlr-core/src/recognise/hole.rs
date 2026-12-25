@@ -245,7 +245,11 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                         if let Some(t) = ce.iter().max_by(|x, y| (outward * x.level).total_cmp(&(outward * y.level)))
                             && t.others.iter().all(|(_, k)| *k == EdgeKind::Convex)
                         {
-                            return Kind2::Mouth { face: t.others.first().map(|x| x.0), level: t.level, sink: None, bore: Some((2.0 * rb, (t.level - end.level).abs(), cb, g, end.level)) };
+                            // Slits down from the rim lower the rim's mean level: the wall's own top counts
+                            // (decision 235-p13.1).
+                            let (lo, hi) = part.span(cb, a);
+                            let level = if outward > 0.0 { hi.max(t.level) } else { lo.min(t.level) };
+                            return Kind2::Mouth { face: t.others.first().map(|x| x.0), level, sink: None, bore: Some((2.0 * rb, (level - end.level).abs(), cb, g, end.level)) };
                         }
                         return Kind2::Unknown;
                     }
