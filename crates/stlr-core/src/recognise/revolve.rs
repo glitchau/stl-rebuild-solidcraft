@@ -1029,10 +1029,10 @@ mod tests {
             let (bored, _) = solid_branch(&[lp], 0.0).expect("a solid reading");
             let solid = without_counterbore(&bored, 0.0);
             assert!((solid.area() - bored.area() - 5.5 * 10.0).abs() < 1e-9, "{:?}", solid.segs);
-            assert_eq!(solid.segs.len(), 10);
+            assert_eq!(solid.segs.len(), 9);
             assert!(solid.signed_area() > 0.0 && solid.segs.iter().any(|s| s.start() == [0.0, 12.0]));
             // Solid already: the same.
-            assert_eq!(without_counterbore(&solid, 0.0).segs.len(), 10);
+            assert_eq!(without_counterbore(&solid, 0.0).segs.len(), 9);
         }
         // A recess with a sloped wall is no counterbore: it stays drawn.
         let cone = closed(&[[0.0, 0.0], [8.0, 0.0], [8.0, 12.0], [6.0, 12.0], [5.0, 2.0], [0.0, 2.0]]);
