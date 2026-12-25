@@ -15,8 +15,8 @@ pub mod rail;
 pub mod region;
 pub mod revolve;
 pub mod hollow;
-pub mod shell;
 pub mod slit;
+pub mod shell;
 pub mod sweep;
 pub mod trace;
 
