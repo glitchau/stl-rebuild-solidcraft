@@ -3245,6 +3245,9 @@ pub fn chosen_tree(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, work: Option
 pub struct Reading {
     /// The mesh the tree is read from: the STL's, its threads and knurl pressed to plain cylinders.
     mesh: crate::mesh::Mesh,
+    /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
+    /// how many the STL has.
+    pieces: (Vec<u32>, usize),
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
     tol: f64,
@@ -3260,7 +3263,8 @@ impl Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let threads = crate::thread::threads(mesh, tol);
-        let mesh = if threads.is_empty() { mesh.clone() } else { crate::thread::nominal(mesh, &threads, tol) };
+        let whole = mesh.triangles.len();
+        let (mesh, of) = if threads.is_empty() { (mesh.clone(), Vec::new()) } else { crate::thread::nominal(mesh, &threads, tol) };
         // A knurl too, to its root (decision 9-p12.1): it is a gap, not a feature.
         let knurl = crate::knurl::knurl(&mesh, tol);
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
@@ -3268,7 +3272,32 @@ impl Reading {
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, tol);
         let candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
-        Reading { mesh, threads, knurl, tol, blends, sharp, model, candidates }
+        Reading { mesh, pieces: (of, whole), threads, knurl, tol, blends, sharp, model, candidates }
+    }
+
+    /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
+    /// that a wide groove runs through); `None` where [`Reading::model`] has them already. A triangle
+    /// cut between two faces is in both, and `of` says the one with more of it.
+    pub fn model_on_stl(&self) -> Option<crate::faces::FaceModel> {
+        let (of, whole) = &self.pieces;
+        if of.is_empty() {
+            return None;
+        }
+        let mut model = self.model.clone();
+        for f in &mut model.faces {
+            f.triangles = f.triangles.iter().filter_map(|&t| of.get(t as usize).copied()).collect();
+            f.triangles.sort_unstable();
+            f.triangles.dedup();
+        }
+        let mut most = vec![(-1.0, u32::MAX); *whole];
+        for (k, (&t, &face)) in of.iter().zip(&self.model.of).enumerate() {
+            let area = self.mesh.normal_area(k).map_or(0.0, |n| n.1);
+            if let Some(m) = most.get_mut(t as usize).filter(|m| area > m.0) {
+                *m = (area, face);
+            }
+        }
+        model.of = most.into_iter().map(|m| m.1).collect();
+        Some(model)
     }
 
     /// The tree chosen from the candidates but those of `without` (their places in

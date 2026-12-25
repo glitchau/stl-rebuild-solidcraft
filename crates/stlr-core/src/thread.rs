@@ -445,15 +445,19 @@ impl Thread {
 /// in the thread's band moved straight out from (or in to) the axis to the nominal radius, so
 /// the face model sees the plain shaft or hole a thread is cut into. A thread's surface has one
 /// radius over each height and angle, so the triangles keep their order on the cylinder.
-pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
+/// With the triangle of `mesh` that each of its triangles is (a piece of), empty where none was cut.
+pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> (Mesh, Vec<u32>) {
     let near = |t: &Thread| tol.max(0.05 * t.pitch);
     let cones: Vec<[Option<(f64, f64, f64)>; 2]> = threads.iter().map(|t| [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| countersink(mesh, t, at, way, tol))).collect();
     // The chamfer's inner edge, which no vertex marks where the groove runs through it.
     let mut split: Option<Mesh> = None;
+    let mut of: Vec<u32> = Vec::new();
     for (t, ends) in threads.iter().zip(&cones) {
         for ((at, rim, slope), way) in ends.iter().zip([1.0, -1.0]).filter_map(|(c, way)| c.map(|c| (c, way))) {
             let level = at + way * (rim - 0.5 * t.plain()) / slope;
-            split = Some(split_at(split.as_ref().unwrap_or(mesh), t, level, near(t), 0.2 * tol));
+            let (cut, from) = split_at(split.as_ref().unwrap_or(mesh), t, level, near(t), 0.2 * tol);
+            of = if split.is_none() { from } else { from.iter().filter_map(|&k| of.get(k as usize).copied()).collect() };
+            split = Some(cut);
         }
     }
     let mesh = split.as_ref().unwrap_or(mesh);
@@ -469,13 +473,14 @@ pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> Mesh {
             }
         }
     }
-    mesh.moved(vertices)
+    (mesh.moved(vertices), of)
 }
 
-/// The mesh with the thread's triangles that cross `level` along its axis cut there. A vertex
-/// within `eps` of it is on it.
-fn split_at(mesh: &Mesh, t: &Thread, level: f64, near: f64, eps: f64) -> Mesh {
+/// The mesh with the thread's triangles that cross `level` along its axis cut there, and
+/// which of its triangles each one is a piece of. A vertex within `eps` of it is on it.
+fn split_at(mesh: &Mesh, t: &Thread, level: f64, near: f64, eps: f64) -> (Mesh, Vec<u32>) {
     let mut soup = crate::stl::Soup::default();
+    let mut of: Vec<u32> = Vec::new();
     let side = |p: V3| {
         let h = t.polar(p).0 - level;
         if h.abs() <= eps { 0.0 } else { h }
@@ -514,8 +519,11 @@ fn split_at(mesh: &Mesh, t: &Thread, level: f64, near: f64, eps: f64) -> Mesh {
             let i = ring.iter().position(|r| r.1 == 0.0).unwrap_or(0);
             (1..ring.len() - 1).for_each(|m| soup.triangles.push([ring[i].0, ring[(i + m) % ring.len()].0, ring[(i + m + 1) % ring.len()].0]));
         }
+        of.resize(soup.triangles.len(), k as u32);
     }
-    Mesh::weld(&soup, 1e-9)
+    let mut kept = Vec::with_capacity(of.len());
+    let mesh = Mesh::weld_with(&soup, 1e-9, &mut |k| kept.extend(of.get(k)));
+    (mesh, kept)
 }
 
 /// The chamfer a hole with a groove of its own opens with at height `at`, `way` into the hole: that
@@ -737,6 +745,18 @@ mod tests {
         let t = Thread { origin: [0.0; 3], dir: [0.0, 0.0, 1.0], ..t };
         let (level, rim, slope) = countersink(&mesh(&soup), &t, 0.0, 1.0, 0.05).expect("the chamfer");
         assert!(level == 0.0 && (rim - 6.42).abs() < 1e-6 && (slope - 1.0).abs() < 0.02, "{rim} {slope}");
+        // Cut half way up, each piece knows its triangle: the pieces of one have its way and its area.
+        let mesh = mesh(&soup);
+        let (cut, of) = split_at(&mesh, &t, 0.25, 0.2, 0.01);
+        assert_eq!(of.len(), cut.triangles.len());
+        assert!(cut.triangles.len() >= mesh.triangles.len() + 40, "{}", cut.triangles.len());
+        let mut left: Vec<f64> = (0..mesh.triangles.len()).map(|k| mesh.normal_area(k).map_or(0.0, |n| n.1)).collect();
+        for (k, &whole) in of.iter().enumerate() {
+            let ((n, area), (m, _)) = cut.normal_area(k).zip(mesh.normal_area(whole as usize)).expect("two normals");
+            assert!(geom::dot(n, m) > 1.0 - 1e-9);
+            left[whole as usize] -= area;
+        }
+        assert!(left.iter().all(|a| a.abs() < 1e-6), "{left:?}");
     }
 
     #[test]
@@ -784,7 +804,7 @@ mod tests {
     fn a_thread_pressed_to_its_nominal_cylinder_leaves_a_plain_shaft() {
         let mesh = mesh(&threaded(0.0, 0.0, 10.0, 1.5, 20.0, true, true, false));
         let found = threads(&mesh, 0.05);
-        let plain = nominal(&mesh, &found, 0.05);
+        let plain = nominal(&mesh, &found, 0.05).0;
         let off = plain.vertices.iter().filter(|v| v[0].hypot(v[1]) > 1e-9).map(|v| (v[0].hypot(v[1]) - 5.0).abs()).fold(0.0, f64::max);
         // Within the axis's own fit (a few ten-thousandths of a millimetre).
         assert!(off < 1e-3, "{off}");
