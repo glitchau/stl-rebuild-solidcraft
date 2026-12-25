@@ -70,17 +70,20 @@ struct Ctx<'a> {
     total: f64,
     /// Faces to explain: the sharp model's faces.
     wanted: Vec<bool>,
-    /// Which prisms share space.
+    /// Which prisms share space, and whether that joins them.
     meets: Meets,
 }
 
 /// Which prisms share space.
 #[derive(Default)]
 struct Meets {
-    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]).
+    /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]); for two
+    /// prisms that add, whether the first is one body with the second and no boss on it ([`crosses`]).
     known: std::cell::RefCell<HashMap<(usize, usize), bool>>,
     /// For a cut and a prism, which points of the cut's grid lie in the prism ([`cuts_nothing`]).
     within: std::cell::RefCell<HashMap<(usize, usize), [u64; GRID_WORDS]>>,
+    /// Whether a solid prism that runs into the tree's along the base's axis joins it ([`crosses`]).
+    joining: bool,
 }
 
 impl Ctx<'_> {
@@ -427,6 +430,41 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     left.iter().all(|w| *w == 0)
 }
 
+/// Whether the solid prism `i` along the base's axis is one body with the tree `chosen` and no boss
+/// on it: it shares space with a solid prism of the tree, and reaches out past that one, by its
+/// outline or by an end. A boss on a face of the tree's shares no space with it.
+fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
+    let Shape::Prism(a) = &all[i].shape else { return false };
+    a.to.is_some()
+        && chosen.iter().any(|&k| {
+            let Shape::Prism(b) = &all[k].shape else { return false };
+            b.adds
+                && b.to.is_some()
+                && geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6
+                && *ctx.meets.known.borrow_mut().entry((i, k)).or_insert_with(|| reaches_past(a, b) && meets(a, &|q| inside_prism(b, q)))
+        })
+}
+
+/// Whether any two of `all`'s solid prisms run into each other along one axis, neither inside the other.
+fn any_cross(all: &[Candidate]) -> bool {
+    let solids: Vec<&crate::recognise::Prism> = all.iter().filter_map(|c| match &c.shape {
+        Shape::Prism(p) if c.kind == Kind::Prism && p.adds && p.to.is_some() => Some(p),
+        _ => None,
+    }).collect();
+    solids.iter().enumerate().any(|(i, a)| solids[i + 1..].iter().any(|b| geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6 && reaches_past(a, b) && reaches_past(b, a) && meets(a, &|q| inside_prism(b, q))))
+}
+
+/// Whether some of prism `a` lies outside `b`, a prism along the same line: past one of its ends,
+/// or past its outline.
+fn reaches_past(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    let ends = |p: &crate::recognise::Prism| {
+        let (x, y) = (geom::dot(p.frame.to3([0.0; 2], p.sketch), b.frame.normal), geom::dot(p.frame.to3([0.0; 2], p.to.unwrap_or(p.sketch)), b.frame.normal));
+        (x.min(y), x.max(y))
+    };
+    let ((a0, a1), (b0, b1)) = (ends(a), ends(b));
+    a0 < b0 - 1e-2 || a1 > b1 + 1e-2 || outline_grid(&a.outer).into_iter().any(|q| !b.outer.contains(b.frame.to2(a.frame.to3(q, a.sketch))))
+}
+
 /// Points `off` in front of the faces the cut `c` explains: where it took material away, that was
 /// there. A cut that takes only a corner of a lug is found so, where a grid over the cut misses it.
 fn in_front(part: &Part, c: &Candidate, off: f64) -> Vec<V3> {
@@ -496,6 +534,17 @@ fn rises_from(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool 
     past && *ctx.meets.known.borrow_mut().entry((i, chosen[0])).or_insert_with(|| meets(p, &|q| inside_prism(b, q)))
 }
 
+/// [`GRID`]'s points inside the outline `lp`.
+fn outline_grid(lp: &Loop) -> Vec<[f64; 2]> {
+    let corners: Vec<[f64; 2]> = lp.segs.iter().flat_map(|s| match s {
+        crate::profile::Seg::Line { a, b } => [*a, *b],
+        crate::profile::Seg::Arc { c, r, .. } | crate::profile::Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
+    }).collect();
+    let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
+    let at = |u: f64, v: f64| [lo[0] + u * (hi[0] - lo[0]), lo[1] + v * (hi[1] - lo[1])];
+    GRID.iter().flat_map(|&u| GRID.iter().map(move |&v| at(u, v))).filter(|q| lp.contains(*q)).collect()
+}
+
 /// Greedy cover from `start` (the base, and the shell when the tree has one).
 /// Whether candidate `i` may join the tree `chosen` (its cover `cover`) after its base: with
 /// `branch_from`, the base's direction, a solid prism or a branch revolve on another axis joins
@@ -505,17 +554,19 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
-    // Another solid prism along the base's axis is a second body: bases only. On another axis it
-    // is a branch, joined (the tester and the clean-up judge it). A shell is tried from the start
-    // or not at all. A revolve proposed as a branch, closed at its root, joins too (decision 236).
+    // A solid prism on another axis than the base's is a branch, joined (the tester and the
+    // clean-up judge it). One along the base's axis is a second body, unless it shares space with
+    // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into
+    // (decision 235-p1.1), tried where the tree without it doesn't fit. A shell is tried from the start or not at all. A revolve proposed as a
+    // branch, closed at its root, joins too (decision 236).
     let joins = match &c.shape {
         Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
         Shape::Revolve(r) => r.branch,
         _ => false,
     };
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
-    // 9-p2c.1).
-    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty();
+    // 9-p2c.1), and so does a solid prism that runs into the tree's.
+    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && ctx.meets.joining && branch_from.is_some() && crosses(ctx, all, chosen, i);
     let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS)) || joins && branch_from.is_some() && rises_from(ctx, all, chosen, i);
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Hollow | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
@@ -2408,8 +2459,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         match &c.shape {
             Shape::Prism(_) => {
                 let Some(p) = &typed.prism(all, i, snap_tol, move_tol) else { continue };
+                // A solid prism along the base's axis stands on the base's two sides: a boss.
+                let along = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, p.frame.normal).abs() >= BRANCH_COS);
                 let role = match c.kind {
-                    Kind::Prism if !prog.features.is_empty() => "branch",
+                    Kind::Prism if !prog.features.is_empty() => if along { "boss" } else { "branch" },
                     Kind::Prism => "base",
                     Kind::Boss => "boss",
                     Kind::Pocket => "pocket",
