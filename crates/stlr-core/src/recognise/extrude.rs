@@ -287,6 +287,35 @@ fn drafted(part: &Part, frame: &Frame, walls: &[u32], lean: f64, foot: f64, to: 
     Some(Draft { angle: lean.to_degrees(), faces, origin: frame.to3([0.0, 0.0], foot), pull })
 }
 
+/// The flat end at the mouth `hm` of a groove along `frame` that slopes from the groove's floor out
+/// to its open side: the level of its foot, the Draft that leans an upright end so, and its face.
+/// `walls`: the groove's own. Its floor is the one the end leans away from.
+fn sloped_end(part: &Part, frame: &Frame, (s, hm): (f64, f64), walls: &[u32]) -> Option<(f64, Draft, u32)> {
+    let e = frame.normal;
+    let same = part.same_level();
+    let flat = |w: u32| matches!(part.surface(w), Some(crate::surface::Surface::Plane { .. }));
+    (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && flat(g) && !walls.contains(&g)).find_map(|g| {
+        let n = *part.outward.get(g as usize)?;
+        // It faces the far end, and leans.
+        let faces_in = -s * geom::dot(n, e);
+        let lean = faces_in.clamp(-1.0, 1.0).acos();
+        if !(1f64.to_radians()..=STEEP).contains(&lean) || (far_end(part, g, e, s, false) - hm).abs() > same {
+            return None;
+        }
+        let beside: Vec<u32> = part.sharp.neighbours(g).iter().filter(|(w, k)| *k == EdgeKind::Concave && walls.contains(w)).map(|(w, _)| *w).collect();
+        let out = geom::unit(geom::sub(n, geom::scale(e, geom::dot(n, e))))?;
+        let floor = *beside.iter().find(|&&w| flat(w) && geom::dot(part.outward[w as usize], out) > 1.0 - 1e-6)?;
+        let foot = far_end(part, floor, e, s, false);
+        // A side of the groove holds it as well: open at both, its outline along that side has it.
+        if beside.len() < 2 || (foot - hm).abs() <= same || (far_end(part, g, e, s, true) - foot).abs() > same {
+            return None;
+        }
+        let q = inside_point(part, g)?;
+        let on_end = geom::add(q, geom::scale(e, foot - geom::dot(q, e)));
+        Some((foot, Draft { angle: lean.to_degrees(), faces: vec![on_end], origin: inside_point(part, floor)?, pull: out }, g))
+    })
+}
+
 /// Replaces `lp`'s arc `i`, between two lines, by the line where `out` is `off`: `false`, and
 /// nothing changed, where the lines beside it don't cross that line.
 fn cut_to(lp: &mut Loop, i: usize, out: P2, off: f64) -> bool {
@@ -734,15 +763,20 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
         .find(|&g| part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Convex && concave.contains(o)));
     let open = outer.edges.iter().any(|x| x.kind != EdgeKind::Concave);
+    // An end that slopes up to the mouth is drafted: the cut starts at its foot (decision 9-p21.15).
+    let slope = if tp == 0.0 && islands.is_empty() { sloped_end(part, frame, (s, hm), &concave) } else { None };
+    let (start, draft, end) = slope.map_or((hm, None, None), |(foot, d, g)| (foot, Some(d), Some(g)));
+    let face_point = if draft.is_some() { None } else { mouth.and_then(|g| inside_point(part, g)) };
     // A groove along the direction, closed at the mouth's end too: that end faces the floor over
     // the same outline, and the one cut makes both (decision 9-p21.1).
     let mut faces = vec![f];
+    faces.extend(end);
     faces.extend((0..part.model.faces.len() as u32).filter(|&g| {
         part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - hm).abs() <= same && wholly_within(part, frame, g, &profile, tol) && part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && concave.contains(o))
     }));
     Some(Candidate {
         kind: if open { Kind::Step } else { Kind::Pocket },
-        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: mouth.and_then(|g| inside_point(part, g)), taper: tp, draft: None }),
+        shape: Shape::Prism(Prism { frame: *frame, outer: profile, islands, sketch: start, to: Some(h), towards: -s, adds: false, face_point, taper: tp, draft }),
         faces,
         walls: spans,
         needs: Vec::new(),
@@ -1395,6 +1429,44 @@ mod walled_tests {
         assert_eq!(along[0].faces.len(), 2);
         let Shape::Prism(p) = &along[0].shape else { panic!("no prism") };
         assert!((p.sketch - 10.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 40.0).abs() < 1e-6));
+    }
+
+    /// A block 40 x 10 x 20 with a groove in its top, from z 3 up and 5 deep: its floor from x 7 to
+    /// 30, an upright end at x 30, and one that slopes from x 7 up to x 2.
+    fn ramped_groove() -> crate::mesh::Mesh {
+        let mut soup = crate::stl::Soup::default();
+        let mut face = |out: V3, tris: &[[V3; 3]]| {
+            for t in tris {
+                let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+                soup.triangles.push(if geom::dot(n, out) > 0.0 { *t } else { [t[0], t[2], t[1]] });
+            }
+        };
+        let quad = |a: V3, b: V3, c: V3, d: V3| [[a, b, c], [a, c, d]];
+        let at = |z: f64| [[0.0, 0.0, z], [40.0, 0.0, z], [40.0, 10.0, z], [30.0, 10.0, z], [30.0, 5.0, z], [7.0, 5.0, z], [2.0, 10.0, z], [0.0, 10.0, z]];
+        let (b, m, [a0, a1, a2, a3, a4, a5, a6, a7]) = (at(0.0), at(3.0), at(20.0));
+        face([0.0, 0.0, 1.0], &[[a0, a5, a6], [a0, a6, a7], [a0, a1, a4], [a0, a4, a5], [a1, a2, a4], [a2, a3, a4]]);
+        face([0.0, 0.0, 1.0], &quad(m[3], m[4], m[5], m[6]));
+        face([0.0, 0.0, -1.0], &quad(b[0], b[1], b[2], b[7]));
+        face([0.0, -1.0, 0.0], &quad(b[0], b[1], a1, a0));
+        face([-1.0, 0.0, 0.0], &quad(b[0], b[7], a7, a0));
+        face([1.0, 0.0, 0.0], &quad(b[1], b[2], a2, a1));
+        face([0.0, 1.0, 0.0], &[[b[7], m[6], a7], [a7, m[6], a6], [b[7], b[2], m[3]], [b[7], m[3], m[6]], [b[2], a2, m[3]], [a2, a3, m[3]]]);
+        face([-1.0, 0.0, 0.0], &quad(m[3], m[4], a4, a3));
+        face([0.0, 1.0, 0.0], &quad(m[4], m[5], a5, a4));
+        face([1.0, 1.0, 0.0], &quad(m[5], m[6], a6, a5));
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_grooves_end_that_slopes_up_to_its_mouth_is_drafted() {
+        let mesh = ramped_groove();
+        let drafted: Vec<_> = floors(&mesh, 0).into_iter().filter(|(_, p)| p.draft.is_some()).collect();
+        assert_eq!(drafted.len(), 1, "{drafted:?}");
+        let (c, p) = &drafted[0];
+        assert!((p.sketch - 7.0).abs() < 1e-6 && p.to.is_some_and(|t| (t - 30.0).abs() < 1e-6) && c.faces.len() == 2, "{c:?}");
+        let d = p.draft.as_ref().expect("its draft");
+        assert!((d.angle - 45.0).abs() < 1e-6 && (d.origin[1] - 5.0).abs() < 1e-6 && d.pull[1] > 0.999, "{d:?}");
+        assert!((d.faces[0][0] - 7.0).abs() < 1e-6 && d.faces[0][1] > 5.0 && d.faces[0][1] < 10.0, "{d:?}");
     }
 
     #[test]
