@@ -495,8 +495,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let held = tie.as_ref().map(|_| choices::held()).transpose()?;
     // Names of its own: for each of several bodies, and where an earlier run's are in the design
     // (with that run's number, to take them back).
-    let taken = if matches!(source, Source::Part(_)) { Default::default() } else { taken()? };
+    let taken = if matches!(source, Source::Part(_)) { Taken::default() } else { taken(source)? };
     let own_names = |program: &mut Program| {
+        program.body_name = rebuild::free_name(settings.body_name.clone(), &taken.bodies);
         if let Source::Part(part) = source {
             program.of_body(part.place);
             return None;
@@ -682,6 +683,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         // The reply's Program has the names without the number, to be built again.
         log.without_run(k);
     }
+    log.body_name = settings.body_name.clone();
     if !gaps.is_empty() {
         notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
     }
@@ -718,27 +720,51 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     Ok(reply)
 }
 
-/// The names of the design's features and sketches, and of its parameters.
-fn taken() -> Result<(Vec<String>, Vec<String>), PluginError> {
-    let doc = host::run("document.inspect", &json!({"measure": false, "timeline": "summary", "bodies": false}))?;
-    let list = host::run("parameters.list", &json!({}))?;
-    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(str::to_string)).collect::<Vec<_>>();
-    Ok(([names(&doc["timeline"]), names(&doc["sketches"])].concat(), names(&list["parameters"])))
+/// The names the design has already.
+#[derive(Default)]
+struct Taken {
+    /// Its features and sketches.
+    features: Vec<String>,
+    parameters: Vec<String>,
+    /// Its bodies, without the STL's mesh when that is what is rebuilt: it gives up its name.
+    bodies: Vec<String>,
 }
 
-/// The number that gives `program` names of its own in a design with the names `taken` (features,
-/// parameters); `None` where its names are free as they are.
-fn free_run(program: &Program, taken: &(Vec<String>, Vec<String>)) -> Option<usize> {
+impl Taken {
+    /// Whether a tree or a body has the number `k` already.
+    fn number(&self, k: usize) -> bool {
+        self.features.iter().any(|t| t.contains(&format!(" ({k})"))) || self.parameters.iter().any(|t| t.ends_with(&format!("_{k}")))
+    }
+}
+
+fn taken(source: &Source) -> Result<Taken, PluginError> {
+    let doc = host::run("document.inspect", &json!({"measure": false, "timeline": "summary", "bodies": true}))?;
+    let list = host::run("parameters.list", &json!({}))?;
+    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(str::to_string)).collect::<Vec<_>>();
+    let mut bodies = names(&doc["bodies"]);
+    bodies.retain(|b| !matches!(source, Source::Body(mesh) if mesh == b));
+    Ok(Taken { features: [names(&doc["timeline"]), names(&doc["sketches"])].concat(), parameters: names(&list["parameters"]), bodies })
+}
+
+/// The number that gives `program` names of its own in a design with the names `taken`; `None`
+/// where its names are free as they are.
+fn free_run(program: &Program, taken: &Taken) -> Option<usize> {
     // The builder names a feature's further sketches and patterns after it.
     let after = |rest: &str| matches!(rest, " sketch" | " points" | " path" | " pattern") || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok());
-    let clashes = |name: &str| taken.0.iter().any(|t| t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || after(rest)));
+    let clashes = |name: &str| taken.features.iter().any(|t| t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || after(rest)));
     let sketches = |f: &Feature| match &f.op {
         Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.name.clone(),
         _ => None,
     };
-    let clash = program.features.iter().any(|f| clashes(f.name.as_deref().unwrap_or(&f.id)) || sketches(f).is_some_and(|s| clashes(&s))) || program.parameters.iter().any(|p| taken.1.contains(&p.name));
+    let clash = program.features.iter().any(|f| clashes(f.name.as_deref().unwrap_or(&f.id)) || sketches(f).is_some_and(|s| clashes(&s))) || program.parameters.iter().any(|p| taken.parameters.contains(&p.name));
     // Free for any Program: a tree read again must have its number too.
-    clash.then(|| (2..).find(|k| !taken.0.iter().any(|t| t.contains(&format!(" ({k})"))) && !taken.1.iter().any(|t| t.ends_with(&format!("_{k}")))).unwrap_or(2))
+    clash.then(|| (2..).find(|k| !taken.number(*k)).unwrap_or(2))
+}
+
+/// The number of the first of `count` bodies called `name`: those of an earlier run keep theirs.
+fn first_place(name: &str, count: usize, taken: &Taken) -> usize {
+    let used = |k: usize| taken.features.iter().any(|t| t.contains(&format!(" ({k})"))) || taken.parameters.iter().any(|p| p.starts_with(&format!("body_{k}_"))) || taken.bodies.contains(&format!("{name} {k}"));
+    (1..).find(|k| !(*k..*k + count).any(used)).unwrap_or(1)
 }
 
 /// A point of the design to go back to.
@@ -749,7 +775,7 @@ fn checkpoint() -> Result<Value, PluginError> {
 /// Builds `program`'s features one by one; those SolidCraft refuses are left out.
 fn features_of(program: &Program, settings: &Settings, reference: &str) -> Result<Built, PluginError> {
     let mut notes: Vec<String> = Vec::new();
-    let mut built = Params::new(&settings.body_name, settings.tolerance);
+    let mut built = Params::new(&program.body_name, settings.tolerance);
     built.1.reference = reference.to_string();
     built.1.one_program = true;
     let mut body: Option<String> = None;
@@ -887,11 +913,12 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         return Err(host::invalid("choices", format!("this STL holds {} separate bodies, and each is built its own way: there is no option to choose", found.len())));
     }
     let count = found.len().min(MAX_TREES);
+    let first = first_place(&settings.body_name, count, &taken(source)?);
     let reference = rebuild::reference_mesh(params, source, file, &settings.body_name, mesh)?;
     let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK);
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
-        let part = rebuild::Part { place: k + 1, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, k + 1), reference: reference.clone(), work };
+        let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
         let mut tree = run(params, &Source::Part(part), None)?;
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
@@ -1138,7 +1165,7 @@ mod tests {
     fn a_later_run_gets_names_the_design_does_not_have() {
         let program = Program::from_json(r#"{"schema": "stl-rebuild.program/1", "body_name": "Part", "parameters": [{"name": "base_width", "value": 5}],
             "features": [{"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": "base_width", "direction": "positive"}, "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": []}}]}"#).expect("a Program");
-        let run = |features: &[&str], parameters: &[&str]| free_run(&program, &(features.iter().map(|x| x.to_string()).collect(), parameters.iter().map(|x| x.to_string()).collect()));
+        let run = |features: &[&str], parameters: &[&str]| free_run(&program, &design(features, parameters, &[]));
         assert_eq!(run(&[], &[]), None);
         assert_eq!(run(&["Base plate", "Holes 1"], &["base_width_1"]), None);
         assert_eq!(run(&["Base sketch"], &[]), Some(2));
@@ -1146,6 +1173,19 @@ mod tests {
         assert_eq!(run(&["Base", "Base (2)"], &["base_width", "base_width_2"]), Some(3));
         // A size of the first run ends in _2 of its own.
         assert_eq!(run(&["Base"], &["base_width", "lug_width_2"]), Some(3));
+    }
+
+    fn design(features: &[&str], parameters: &[&str], bodies: &[&str]) -> Taken {
+        let names = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        Taken { features: names(features), parameters: names(parameters), bodies: names(bodies) }
+    }
+
+    #[test]
+    fn a_later_run_on_two_bodies_numbers_them_after_the_first_ones() {
+        assert_eq!(first_place("Pair", 2, &design(&[], &[], &["Pair (STL)"])), 1);
+        assert_eq!(first_place("Pair", 2, &design(&["Base (1)", "Base (2)"], &["body_1_width", "body_2_width"], &["Pair (STL)", "Pair 1", "Pair 2"])), 3);
+        // Two numbers in a row: the 1 alone is not enough.
+        assert_eq!(first_place("Pair", 2, &design(&[], &[], &["Pair 2"])), 3);
     }
 
     #[test]

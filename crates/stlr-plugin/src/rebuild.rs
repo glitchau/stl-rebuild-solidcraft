@@ -417,8 +417,8 @@ fn already_there(bodies: &[Value], mesh: &Mesh) -> Option<String> {
 }
 
 /// `name`, or with the first number that makes it one `taken` hasn't.
-fn free_name(name: String, taken: &[&str]) -> String {
-    let free = |n: &String| !taken.contains(&n.as_str());
+pub fn free_name(name: String, taken: &[impl AsRef<str>]) -> String {
+    let free = |n: &String| !taken.iter().any(|t| t.as_ref() == n);
     std::iter::once(name.clone()).chain((2..).map(|k| format!("{name} {k}"))).find(free).unwrap_or(name)
 }
 
