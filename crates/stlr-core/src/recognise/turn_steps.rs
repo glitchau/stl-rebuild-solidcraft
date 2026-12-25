@@ -27,8 +27,15 @@ struct Rim {
 pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Candidate]) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
     let mut out = Vec::new();
-    for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f) && matches!(part.surface(f), Some(Surface::Cylinder { .. }))) {
-        let Some(Trace::Line { p, t }) = rh_trace(part, f, o, d) else { continue };
+    for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)) {
+        let (p, t, least) = match (part.surface(f), rh_trace(part, f, o, d)) {
+            (Some(Surface::Cylinder { .. }), Some(Trace::Line { p, t })) => (p, t, SPAN_GAP),
+            (Some(Surface::Plane { .. }), _) => match strip(part, f, o, d) {
+                Some(r) => ([r, 0.0], [0.0, 1.0], 1e-3),
+                None => continue,
+            },
+            _ => continue,
+        };
         let taken = found.iter().any(|c| c.faces.contains(&f) && matches!(&c.shape, Shape::Revolve(r) if r.angle.is_some()));
         if taken || t[0].abs() > 1e-6 {
             continue;
@@ -41,7 +48,7 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
         let Some((m, rims)) = rims(part, f, o, d, p[0]) else { continue };
         for (b, a) in rims.iter().flat_map(|b| rims.iter().map(move |a| (b, a))).filter(|(b, a)| a.at[1] - b.at[1] > tol) {
             let (from, to) = (b.from.max(a.from), b.to.min(a.to));
-            if to - from >= SPAN_GAP {
+            if to - from >= least {
                 out.extend(region(part, o, d, lp, b, a).and_then(|r| cut(part, o, d, m, lp, r, (from, to), [f, b.other, a.other])));
             }
         }
@@ -49,6 +56,31 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     meet(part, o, d, &mut out);
     share(&mut out);
     out
+}
+
+/// The radius of the floor that the flat face `f` is a piece of: one strip of a mesh's round wall,
+/// so narrow that it was read as a plane. Its corners are on a round wall the part has elsewhere,
+/// and between them it strays from it by no more than the tolerance (decision 9-p17.20).
+fn strip(part: &Part, f: u32, o: V3, d: V3) -> Option<f64> {
+    let tol = part.tol.max(1e-3);
+    let Some(Surface::Plane { point, normal }) = part.surface(f) else { return None };
+    let inner = geom::dot(geom::sub(*point, o), *normal).abs();
+    if geom::dot(*normal, d).abs() > 1e-3 || inner <= tol {
+        return None;
+    }
+    let radius = |p: &V3| {
+        let w = geom::sub(*p, o);
+        geom::norm(geom::sub(w, geom::scale(d, geom::dot(w, d))))
+    };
+    let (low, high) = part.verts[f as usize].iter().map(radius).fold((f64::INFINITY, 0.0_f64), |(l, h), r| (l.min(r), h.max(r)));
+    let near = 0.1 * tol;
+    if high - inner > tol || high - low > near {
+        return None;
+    }
+    (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && matches!(part.surface(g), Some(Surface::Cylinder { .. }))).find_map(|g| match rh_trace(part, g, o, d)? {
+        Trace::Line { p, t } if t[0].abs() <= 1e-6 && (p[0] - high).abs() <= near => Some(p[0]),
+        _ => None,
+    })
 }
 
 /// Widens each cut to where the next one, or a wall across the turn, begins, when that is less than
@@ -78,6 +110,8 @@ fn meet(part: &Part, o: V3, d: V3, cuts: &mut [Candidate]) {
             stops.push((turn(middle), Some(f)));
         }
     }
+    // Where a cut goes on in another one: it isn't widened over that one.
+    let spans: Vec<(f64, f64)> = cuts.iter().filter_map(span).collect();
     for c in cuts {
         let Some((m, half)) = span(c) else { continue };
         let Shape::Revolve(r) = &mut c.shape else { continue };
@@ -93,6 +127,9 @@ fn meet(part: &Part, o: V3, d: V3, cuts: &mut [Candidate]) {
             let closes = |f: u32| part.verts[f as usize].iter().map(|p| rh(*p)).any(|p| lp.contains(p) || lp.boundary_distance(p) <= tol);
             let next = stops.iter().filter(|(a, f)| (1e-3..SPAN_GAP).contains(&on(*a)) && f.is_none_or(closes)).min_by(|a, b| on(a.0).total_cmp(&on(b.0)).then(b.1.cmp(&a.1)));
             let Some(&(a, wall)) = next else { continue };
+            if spans.iter().any(|(m, h)| (on(m - way * h) + 1e-3).rem_euclid(std::f64::consts::TAU) <= 2e-3) {
+                continue;
+            }
             let by = on(a);
             if empty(*end + way * 0.5 * by) {
                 *end += way * by;
@@ -380,5 +417,18 @@ mod tests {
         let cuts = cuts(&shaft(stop));
         let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
         assert_eq!(turns, [(30.0, 12.0), (60.0, 12.0), (63.0, 13.0)], "{cuts:?}");
+    }
+
+    #[test]
+    fn a_grooves_floor_one_strip_wide_is_a_cut() {
+        // After the stop, the groove is as deep as before for one step of the mesh.
+        let catch = |i: usize| match i {
+            30..=49 => [14.0, 13.0],
+            50 => [14.0, 12.0],
+            _ => bayonet(i),
+        };
+        let cuts = cuts(&shaft(catch));
+        let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
+        assert_eq!(turns, [(3.0, 12.0), (30.0, 12.0), (60.0, 12.0), (60.0, 13.0)], "{cuts:?}");
     }
 }
