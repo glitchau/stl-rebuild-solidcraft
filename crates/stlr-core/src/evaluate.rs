@@ -521,7 +521,10 @@ impl Tester {
         let Tool::Bands { edges, reaches, .. } = &mut step.tool else { return };
         let there = |a: V3, b: V3| {
             let (m, d) = (geom::scale(geom::add(a, b), 0.5), geom::sub(b, a));
-            let some = self.round(m, d, (0.5 * r).max(4.0 * self.band), 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
+            // A round larger than the part leaves all of it inside a wide circle: narrower ones count too.
+            let mixed = |rho: f64| self.round(m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
+            let least = 4.0 * self.band;
+            let some = std::iter::successors(Some((0.5 * r).max(least)), |rho| Some(0.5 * rho).filter(|q| *q >= least)).any(mixed);
             // On a flat face half of a small circle is inside, within ten degrees.
             some && self.round(m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| known < 48 || (2 * inside).abs_diff(known) > 4)
         };
@@ -1439,6 +1442,14 @@ mod tests {
             assert_eq!(t.classify([5.0, 9.5, 2.5]), Tri::In);
             assert_eq!(t.classify([5.0, 10.5, 2.5]), Tri::Out);
         }
+    }
+
+    #[test]
+    fn a_round_larger_than_the_part_still_hides_its_edge() {
+        // Half its radius reaches past the whole plate.
+        let mut p = plate();
+        p.features.push(feat("Round", Op::Fillet(crate::program::Fillet::new(vec![EdgeRef::SharpEdge([[20.0, 10.0, 0.0], [20.0, 10.0, 5.0]])], 100.0.into()))));
+        assert_eq!(Tester::new(&p, 0.025).expect("a tester").classify([0.0, 0.0, 2.5]), Tri::Unknown);
     }
 
     #[test]
