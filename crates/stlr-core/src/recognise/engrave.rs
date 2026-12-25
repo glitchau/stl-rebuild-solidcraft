@@ -65,15 +65,19 @@ pub fn engraved(part: &Part, frame: &Frame, f: u32, s: f64, h: f64) -> Option<Ca
     if outer.circle().is_some() && islands.is_empty() || outer.segs.len() + islands.iter().map(|l| l.segs.len()).sum::<usize>() > MOST {
         return None;
     }
-    let on = (0..part.model.faces.len() as u32)
-        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - mouth).abs() <= same)
-        .find(|&g| part.model.loops.get(g as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).any(|x| walls.contains(&x.other))));
+    // The caps at the mouth beside its walls: one with no other neighbour is the top of an island, which
+    // the cut leaves standing; the others are the face it is sunk into.
+    let beside = |g: u32| part.model.loops.get(g as usize).into_iter().flatten().flat_map(|l| &l.edges).map(|x| walls.contains(&x.other));
+    let (tops, on): (Vec<u32>, Vec<u32>) = (0..part.model.faces.len() as u32)
+        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - mouth).abs() <= same && beside(g).any(|w| w))
+        .partition(|&g| beside(g).all(|w| w));
     let spans = walls.iter().map(|&w| WallSpan { face: w, dir: e, lo: h.min(mouth), hi: h.max(mouth) }).collect();
     let mut faces = vec![f];
     faces.extend(&walls);
+    faces.extend(tops);
     Some(Candidate {
         kind: Kind::Pocket,
-        shape: Shape::Prism(Prism { frame: *frame, outer, islands, sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: on.and_then(|g| inside_point(part, g)), taper: 0.0, draft: None }),
+        shape: Shape::Prism(Prism { frame: *frame, outer, islands, sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: on.first().and_then(|&g| inside_point(part, g)), taper: 0.0, draft: None }),
         faces,
         walls: spans,
         needs: Vec::new(),
@@ -129,6 +133,10 @@ mod tests {
         let cut = engraved(&part, &frame, floor, 1.0, 4.0).expect("a pocket");
         let Shape::Prism(p) = &cut.shape else { panic!("{cut:?}") };
         assert_eq!((p.sketch, p.to, p.adds, p.islands.len()), (5.0, Some(4.0), false, 1));
+        // The island's top is the cut's own, and the sketch is on the face around the letter.
+        let around = p.face_point.expect("a face to sketch on");
+        let island = (0..model.faces.len() as u32).find(|&f| part.cap_side(f, [0.0, 0.0, 1.0]) == Some(1.0) && part.area(f) < 20.0 && (part.level(f, [0.0, 0.0, 1.0]) - 5.0).abs() < 1e-9).expect("the island's top");
+        assert!(cut.faces.contains(&island) && (around[0] - 10.0).hypot(around[1] - 10.0) > 3.0, "{around:?}");
         // The area of its floor, to half the tolerance along its edge.
         let area = p.outer.area() - p.islands[0].area();
         assert!((area - part.area(floor)).abs() < 0.025 * 45.0, "{area} {}", part.area(floor));
