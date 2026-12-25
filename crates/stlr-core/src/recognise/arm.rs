@@ -77,7 +77,14 @@ fn drawn_in(part: &Part, p: &Prism, k: usize) -> Option<[Seg; 3]> {
         .filter(|(o, d, b)| *b < r - 1e-3 && geom::dot(**d, p.frame.normal).abs() > 1.0 - 1e-6 && dot(sub(p.frame.to2(**o), c), sub(p.frame.to2(**o), c)).sqrt() < 1e-2)
         .map(|x| x.2)
         .fold(0.0, f64::max);
-    let (qa, qb) = [0.0, -0.5 * (r + bore)].iter().filter_map(|&d| at(d)).find(|&q| solid(q))?;
+    // Whether the piece is there across the arm's new end, but for its bore: a spanner's jaws, cut into
+    // the piece, leave it solid beside the two sides alone (decision 235-p18.1).
+    let across = |(qa, qb): (P2, P2)| {
+        let on = [0.1, 0.3, 0.5, 0.7, 0.9].map(|t| [qa[0] + t * (qb[0] - qa[0]), qa[1] + t * (qb[1] - qa[1])]);
+        let judged: Vec<bool> = on.into_iter().filter(|q| bore == 0.0 || dot(sub(*q, c), sub(*q, c)).sqrt() > bore + 0.02).map(|q| part.mesh.contains(p.frame.to3(q, 0.5 * (p.sketch + to)))).collect();
+        judged.is_empty() || 2 * judged.iter().filter(|x| !**x).count() < judged.len()
+    };
+    let (qa, qb) = [0.0, -0.5 * (r + bore)].iter().filter_map(|&d| at(d)).find(|&q| solid(q) && across(q))?;
     Some([Seg::Line { a: *a0, b: qa }, Seg::Line { a: qa, b: qb }, Seg::Line { a: qb, b: *b1 }])
 }
 
@@ -157,5 +164,22 @@ pub(crate) mod tests {
             let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
             assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == 3, "{hub:?} {end:?} {off} {made:?}");
         }
+    }
+
+    #[test]
+    fn an_arm_is_not_drawn_into_the_jaws_of_its_head() {
+        // A head of 30, 10 thick, with a square opening of 13 about its axis and a mouth out of it on
+        // the far side, and an arm 15 wide and 6 thick: solid beside the opening, along both sides.
+        let at = |j: usize, r: f64| { let t = (5.0 * j as f64).to_radians(); [r * t.cos(), r * t.sin()] };
+        let square = |j: usize| { let t = (5.0 * j as f64).to_radians(); at(j, 6.5 / t.cos().abs().max(t.sin().abs())) };
+        let mut cells: Vec<([P2; 4], [f64; 2])> = (0..72).filter(|j| !(32..40).contains(j)).map(|j| ([square(j), at(j, 15.0), at(j + 1, 15.0), square(j + 1)], [0.0, 10.0])).collect();
+        cells.extend((66..78).map(|j| ([at(j, 15.0), [60.0, at(j, 15.0)[1]], [60.0, at(j + 1, 15.0)[1]], at(j + 1, 15.0)], [2.0, 8.0])));
+        let mesh = crate::recognise::tests::stepped(&cells);
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let ends: Vec<f64> = read.candidates.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if c.kind == Kind::Prism && p.sketch.min(p.to?) > 1.0 && p.frame.normal[2].abs() > 0.99 => Some(crate::recognise::tests::bounds(&p.outer)[0]),
+            _ => None,
+        }).collect();
+        assert!(!ends.is_empty() && ends.iter().all(|x| (x - 7.5).abs() < 0.01), "{ends:?}");
     }
 }
