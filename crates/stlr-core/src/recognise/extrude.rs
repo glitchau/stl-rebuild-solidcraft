@@ -141,7 +141,7 @@ fn taper(lean: f64, near: &Loop, far: &Loop) -> f64 {
 }
 
 /// How far a corner may be from the mesh's: a round taken out moves it by up to its radius.
-fn reach(part: &Part) -> f64 {
+pub(super) fn reach(part: &Part) -> f64 {
     (0.25 * part.size).max(10.0 * part.tol)
 }
 
