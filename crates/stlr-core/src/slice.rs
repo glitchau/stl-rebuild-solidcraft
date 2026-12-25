@@ -315,7 +315,7 @@ pub fn read_loop(pts: &[P2], band: f64) -> Loop {
             _ => Seg::Line { a: ring[a], b: ring[b] },
         })
         .collect();
-    true_up(&mut segs);
+    true_up(&mut segs, band);
     Loop { segs }
 }
 
@@ -323,8 +323,10 @@ pub fn read_loop(pts: &[P2], band: f64) -> Loop {
 /// polygon points, within the band of the fitted circle but not on it, and SolidCraft draws an
 /// arc from its centre, start and end with the start's radius: the end then moves, the loop opens,
 /// and the sketch has no closed profile (perno stond's base). Where two arcs meet, the point goes
-/// to where their circles cross nearest it.
-fn true_up(segs: &mut [Seg]) {
+/// to where their circles cross nearest it. Two circles that run into each other smoothly often miss
+/// by a few hundredths, or cross far along from the point: it then goes halfway between them, and each
+/// arc's centre moves until the arc passes through both its ends (18 DP's engraved letters).
+fn true_up(segs: &mut [Seg], band: f64) {
     let n = segs.len();
     let circle = |s: &Seg| if let Seg::Arc { c, r, .. } = s { Some((*c, *r)) } else { None };
     let onto = |(c, r): (P2, f64), p: P2| {
@@ -340,13 +342,30 @@ fn true_up(segs: &mut [Seg]) {
         let q = match (circle(here), circle(next)) {
             (None, None) => continue,
             (Some(a), None) | (None, Some(a)) => onto(a, p),
-            (Some(a), Some(b)) => crossing(a, b, p).unwrap_or_else(|| onto(a, p)),
+            (Some(a), Some(b)) => crossing(a, b, p).filter(|q| dist(*q, p) <= band).unwrap_or_else(|| {
+                let (q, t) = (onto(a, p), onto(b, p));
+                [0.5 * (q[0] + t[0]), 0.5 * (q[1] + t[1])]
+            }),
         };
         if let Some(Seg::Line { b, .. } | Seg::Arc { b, .. }) = segs.get_mut(k) {
             *b = q;
         }
         if let Some(Seg::Line { a, .. } | Seg::Arc { a, .. }) = segs.get_mut((k + 1) % n) {
             *a = q;
+        }
+    }
+    for s in segs {
+        if let Seg::Arc { c, r, a, b, .. } = s
+            && (dist(*c, *a) - *r).abs().max((dist(*c, *b) - *r).abs()) > 1e-9
+        {
+            // The point nearest the centre that is as far from one end as from the other.
+            let (l, m) = (dist(*a, *b), [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]);
+            if l > 0.0 {
+                let u = [(a[1] - b[1]) / l, (b[0] - a[0]) / l];
+                let t = (c[0] - m[0]) * u[0] + (c[1] - m[1]) * u[1];
+                *c = [m[0] + t * u[0], m[1] + t * u[1]];
+                *r = dist(*c, *a);
+            }
         }
     }
 }
@@ -433,6 +452,29 @@ mod tests {
 
     fn weld(tris: Vec<[V3; 3]>) -> Mesh {
         Mesh::weld(&Soup { triangles: tris, ascii: false }, 1e-9)
+    }
+
+    #[test]
+    fn two_arcs_whose_circles_miss_each_other_meet_at_one_point() {
+        // An S: the circles are 0.03 apart, then 0.03 into each other, where they cross 0.27 off.
+        for gap in [0.03, -0.03] {
+            let (r, far, m) = (5.0, 10.0 + gap, 5.0 + 0.5 * gap);
+            let mut segs = vec![
+                Seg::Arc { c: [0.0, 0.0], r, a: [0.0, 5.0], b: [m, 0.0], ccw: false },
+                Seg::Arc { c: [far, 0.0], r, a: [m, 0.0], b: [far, -5.0], ccw: true },
+                Seg::Line { a: [far, -5.0], b: [0.0, -5.0] },
+                Seg::Line { a: [0.0, -5.0], b: [0.0, 5.0] },
+            ];
+            true_up(&mut segs, 0.025);
+            for (k, s) in segs.iter().enumerate() {
+                assert!(dist(s.end(), segs[(k + 1) % 4].start()) < 1e-9, "{gap}: {segs:?}");
+                if let Seg::Arc { c, r, a, b, .. } = s {
+                    assert!((dist(*c, *a) - r).abs() < 1e-9 && (dist(*c, *b) - r).abs() < 1e-9, "{gap}: {segs:?}");
+                    assert!((r - 5.0).abs() < 0.03, "{gap}: {segs:?}");
+                }
+            }
+            assert!(dist(segs[0].end(), [m, 0.0]) < 0.03, "{gap}: {segs:?}");
+        }
     }
 
     /// A prism of the polygon `pts` (counter-clockwise) from z = 0 to 10, closed with fans.
