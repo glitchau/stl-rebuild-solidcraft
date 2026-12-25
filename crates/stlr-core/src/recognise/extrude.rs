@@ -149,7 +149,7 @@ fn reach(part: &Part) -> f64 {
 pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     let frame = Frame::along(d);
     let e = frame.normal;
-    let mut out = Vec::new();
+    let mut out = super::rib::ribs(part, d);
     let mut whole: Vec<(Candidate, Vec<u32>)> = Vec::new();
     let tol = part.tol.max(1e-3);
     for c in 0..part.model.faces.len() as u32 {
