@@ -1305,7 +1305,12 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
 /// the merges tidy them up); the user's over-split STLs have 126–247.
 const SCRAPS: usize = 30;
 
-/// The patch's triangles not yet in a face, as freeform faces: one per connected piece.
+/// The fewest triangles of a patch's rest that are tried as one face.
+const WHOLE: usize = 32;
+
+/// The patch's triangles not yet in a face: one face per connected piece, on the one surface that
+/// goes through all of it, or freeform. No seed was tried in it yet, so it can be a face like any
+/// other (decision 9-p22.10); a piece of few triangles isn't tried, as many surfaces go through one.
 fn freeform_rest(ctx: &Ctx, members: &[u32], free: &mut [bool], model: &mut FaceModel) {
     for &seed in members {
         if !free[seed as usize] {
@@ -1323,7 +1328,8 @@ fn freeform_rest(ctx: &Ctx, members: &[u32], free: &mut [bool], model: &mut Face
                 }
             }
         }
-        push(model, ctx, None, piece);
+        let whole = if piece.len() >= WHOLE { ctx.candidates(&piece).into_iter().filter(|s| piece.iter().all(|&t| ctx.on(s, t))).min_by_key(rank) } else { None };
+        push(model, ctx, whole, piece);
     }
 }
 
@@ -2080,6 +2086,36 @@ mod tests {
         rows.extend((0..=3).map(|k| 3.0 * k as f64).map(|h| (320.0 - (300.0f64 * 300.0 - h * h).sqrt(), 5.0 + h)));
         let (of, kinds) = given_back(&rows, &[0, 1, 1, 1], &[]);
         assert_eq!((of, kinds), (vec![0, 1, 1, 1], vec!["cylinder", "torus"]));
+    }
+
+    #[test]
+    fn a_patchs_rest_on_one_surface_is_that_surfaces_face() {
+        // The round of 1 at the end of a wall 4 thick with a full round on top: a torus of 1 and 1,
+        // half a turn of it. `bump` lifts its points off it by as much.
+        let rest = |bump: f64| {
+            const N: usize = 12;
+            let at = |i: usize, j: usize| {
+                let (u, v) = (std::f64::consts::PI * i as f64 / N as f64, std::f64::consts::FRAC_PI_2 * j as f64 / N as f64);
+                let r = 1.0 + v.cos() + bump * (5.0 * u).sin() * (3.0 * v).sin();
+                [r * u.cos(), v.sin(), r * u.sin()]
+            };
+            let mut soup = crate::stl::Soup::default();
+            for i in 0..N {
+                for j in 0..N {
+                    soup.triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                    soup.triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+                }
+            }
+            let mesh = Mesh::weld(&soup, 1e-9);
+            let ctx = Ctx::new(&mesh);
+            let n = mesh.triangles.len();
+            let mut model = FaceModel { of: vec![u32::MAX; n], complete: true, ..FaceModel::default() };
+            freeform_rest(&ctx, &(0..n as u32).collect::<Vec<_>>(), &mut vec![true; n], &mut model);
+            model.faces.iter().map(|f| f.surface.clone()).collect::<Vec<_>>()
+        };
+        let whole = rest(0.0);
+        assert!(matches!(&whole[..], [Some(Surface::Torus { major, minor, .. })] if (major - 1.0).abs() < 1e-3 && (minor - 1.0).abs() < 1e-3), "{whole:?}");
+        assert!(matches!(&rest(0.1)[..], [None]));
     }
 
     #[test]
