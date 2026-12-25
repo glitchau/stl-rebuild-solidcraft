@@ -817,15 +817,24 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     let mut alike = vec![false; ctx.mesh.triangles.len()];
     let mut changed = false;
     for id in 0..model.faces.len() {
-        let Some(Surface::Torus { centre, axis, .. }) = model.faces[id].surface else { continue };
+        let Some(own @ (Surface::Torus { .. } | Surface::Cylinder { .. })) = model.faces[id].surface.clone() else { continue };
         let tris = model.faces[id].triangles.clone();
         let mut around: Vec<u32> = tris.iter().flat_map(|&t| ctx.neighbours[t as usize]).flatten().map(|u| model.of[u as usize]).filter(|&f| f != u32::MAX && f as usize != id).collect();
         around.sort_unstable();
         around.dedup();
         let near: Vec<(u32, Surface)> = around.into_iter().filter(|&f| trusted(ctx, &model.faces[f as usize])).filter_map(|f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
+        // What lies on no face beside it, when that is a flat (decision 129-p20.1).
+        let between = || {
+            let rest: Vec<u32> = tris.iter().copied().filter(|&t| !near.iter().any(|(_, s)| ctx.on(s, t))).collect();
+            if rest.is_empty() || rest.len() == tris.len() {
+                return None;
+            }
+            let s = ctx.fit(&rest).filter(|s| rank(s) == 0 && rest.iter().all(|&t| ctx.on(s, t)))?;
+            Some((None, s, rest))
+        };
         let most = |s: &Surface| Some(tris.iter().copied().filter(|&t| ctx.on(s, t)).collect::<Vec<u32>>()).filter(|on| 2.0 * area(on) > area(&tris));
-        let beside = near.iter().filter(|(_, s)| rank(s) <= 2).find_map(|(f, s)| Some((Some(*f), s.clone(), most(s)?)));
-        let Some((wall, surface, back)) = beside.or_else(|| {
+        let beside = || near.iter().filter(|(_, s)| rank(s) <= 2).find_map(|(f, s)| Some((Some(*f), s.clone(), most(s)?)));
+        let mut mostly = |centre: V3, axis: V3| beside().or_else(|| {
             let seed = tris.iter().copied().max_by(|a, b| area(&[*a]).total_cmp(&area(&[*b])).then(b.cmp(a)))?;
             let like = |t: &u32| (area(&[seed]) / ALIKE_FACET..=area(&[seed]) * ALIKE_FACET).contains(&area(&[*t]));
             tris.iter().filter(|t| like(t)).for_each(|&t| alike[t as usize] = true);
@@ -837,9 +846,12 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
                 let found = fit3d::about_axis_kinds(&largest.sample(), centre, axis, ctx.eps, 3);
                 found.into_iter().map(|(s, _)| s).min_by_key(rank).and_then(|s| Some((None, s.clone(), most(&s)?)))
             })
-        }) else {
-            continue;
-        };
+        });
+        let found = between().or_else(|| match own {
+            Surface::Torus { centre, axis, .. } => mostly(centre, axis),
+            _ => None,
+        });
+        let Some((wall, surface, back)) = found else { continue };
         // What is left, in connected pieces, each with the face it lies on.
         let mut left: HashSet<u32> = tris.iter().copied().collect();
         for t in &back {
@@ -2146,6 +2158,42 @@ mod tests {
     fn a_torus_through_a_wall_and_a_rounds_first_row_goes_back_to_both() {
         let (of, kinds) = given_back(&wall_on_a_round(), &[0, 1, 1, 2, 2, 2, 2, 2], &[]);
         assert_eq!((of, kinds), (vec![0, 0, 1, 1, 1, 1, 1, 1], vec!["cylinder", "torus"]));
+    }
+
+    #[test]
+    fn a_torus_through_a_narrow_ledge_and_a_rounds_first_row_is_the_ledge() {
+        // A 0.5 mm ledge at the foot of a 1.5 mm round in rows of 22.5° (golden stepped-shaft on a
+        // coarse mesh): the ledge is the smaller part of the torus.
+        let mut rows = vec![(10.0, -5.0), (10.0, 0.0), (9.5, 0.0)];
+        rows.extend((1..=4).map(|k| (22.5 * k as f64).to_radians()).map(|t| (9.5 - 1.5 * t.sin(), 1.5 - 1.5 * t.cos())));
+        let (of, kinds) = given_back(&rows, &[0, 1, 1, 2, 2, 2], &[]);
+        assert_eq!((of, kinds), (vec![0, 1, 2, 2, 2, 2], vec!["cylinder", "plane", "torus"]));
+    }
+
+    #[test]
+    fn a_cylinder_through_a_flat_and_a_row_of_the_round_either_side_is_the_flat() {
+        // The top of a rib, 1 mm wide between two 1.5 mm rounds in rows of 15° (golden u-channel on
+        // a coarse mesh). Its four edges lie on a cylinder of 3.5 mm.
+        let round = |deg: f64| [0.5 + 1.5 * deg.to_radians().sin(), 1.5 * deg.to_radians().cos()];
+        let mut rows: Vec<[f64; 2]> = (0..=6).rev().map(|k| round(15.0 * k as f64)).map(|[x, z]| [-x, z]).collect();
+        rows.extend((0..=6).map(|k| round(15.0 * k as f64)));
+        let mut soup = crate::stl::Soup::default();
+        for w in rows.windows(2) {
+            let at = |k: usize, y: f64| [w[k][0], y, w[k][1]];
+            for y in [0.0, 2.0, 4.0] {
+                soup.triangles.extend([[at(0, y), at(1, y), at(1, y + 2.0)], [at(0, y), at(1, y + 2.0), at(0, y + 2.0)]]);
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        for bands in [0..5, 5..8, 8..13] {
+            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 6))).collect();
+            push(&mut model, &ctx, ctx.fit(&tris), tris);
+        }
+        assert_eq!(model.faces.iter().map(Face::kind).collect::<Vec<_>>(), ["cylinder"; 3]);
+        give_back(&ctx, &mut model);
+        assert_eq!(model.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>(), [("cylinder", 36), ("plane", 6), ("cylinder", 36)]);
     }
 
     /// A neck 5 mm in radius and 2 mm high between two 0.5 mm rounds (golden turned-pin-blends).
