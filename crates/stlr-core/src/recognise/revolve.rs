@@ -249,6 +249,33 @@ fn bends(part: &Part) -> Vec<Candidate> {
     out
 }
 
+/// The torus face `f`, a whole ring, as a circle turned round its axis. It joins once `carried` are
+/// there: alone it would touch nothing.
+pub(super) fn ring(part: &Part, f: u32, carried: Vec<u32>) -> Option<Candidate> {
+    let Surface::Torus { centre, axis, major, minor } = *part.surface(f)? else { return None };
+    if minor >= major {
+        return None;
+    }
+    let (o, d, _) = axes(part).into_iter().find(|(p, e, _)| {
+        let w = geom::sub(centre, *p);
+        geom::dot(*e, axis).abs() >= super::CAP_COS && geom::norm(geom::sub(w, geom::scale(*e, geom::dot(w, *e)))) <= part.tol
+    })?;
+    let (plane, x, y, ex) = sketch_plane(o, d);
+    let world = matches!(plane, Plane::World { .. });
+    let at = geom::add(o, geom::add(geom::scale(ex, major), geom::scale(d, geom::dot(geom::sub(centre, o), d))));
+    let c = if world { [geom::dot(at, x), geom::dot(at, y)] } else { [geom::dot(geom::sub(at, o), x), geom::dot(geom::sub(at, o), y)] };
+    let c = c.map(|v| profile::snap(v, 0.2 * part.tol));
+    Some(Candidate {
+        kind: Kind::Revolve,
+        shape: Shape::Revolve(RevolveShape { plane, x, y, loops: vec![Loop { segs: vec![Seg::Circle { c, r: minor }] }], origin: o, dir: d, up: geom::dot(y, d).abs() > 0.9, angle: None, adds: true, radial: ex, branch: true, opening: None }),
+        faces: vec![f],
+        walls: Vec::new(),
+        needs: carried,
+        short: Vec::new(),
+        confidence: 0.9,
+    })
+}
+
 /// Axes more than about 25 degrees from the base's are a branch's, not along it (as in assembly).
 const BRANCH_COS: f64 = 0.9;
 
