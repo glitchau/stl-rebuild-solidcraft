@@ -55,7 +55,10 @@ pub fn tell(gaps: &mut [Value]) {
                     "extra" => "the model has too much material here",
                     _ => "the model is off both ways here",
                 };
-                format!("{what}, by up to {most:.2} mm")
+                // Only a part of it is off: the rest is as it should be.
+                let whole: f64 = same.clone().filter_map(|x| x["area_mm2"].as_f64()).sum();
+                let part = if missing + extra < MOST * whole { format!(" on {:.1} of its {whole:.1} mm\u{b2}", missing + extra) } else { String::new() };
+                format!("{what}{part}, by up to {most:.2} mm")
             })
         })
         .collect();
@@ -78,16 +81,18 @@ mod tests {
             json!({"kind": "pocket", "text": "a pocket", "part_of": 2}),
             json!({"kind": "unknown", "text": "b", "part_of": 3, "off": "extra"}),
             json!({"kind": "unknown", "text": "c", "part_of": 4}),
+            json!({"kind": "unknown", "text": "d", "part_of": 5, "area_mm2": 1028.64}),
         ];
         put(&mut gaps[0], &[json!([0.0, 30.0, 1.5])]);
         put(&mut gaps[1], &[json!([0.0, 5.0, 2.25, [1, 2, 3]]), json!([1.0, 9.0, 0.5, [4, 5, 6]])]);
         put(&mut gaps[2], &[json!([0.0, 5.0, 2.0])]);
         put(&mut gaps[4], &[json!([0.0, 0.0, 0.0])]);
+        put(&mut gaps[5], &[json!([28.1, 0.0, 0.5])]);
         assert_eq!((gaps[1]["at"].clone(), gaps[0]["at"].is_null()), (json!([4, 5, 6]), true));
         tell(&mut gaps);
         let texts: Vec<&str> = gaps.iter().filter_map(|g| g["text"].as_str()).collect();
         let far = "a; the model has too much material here, by up to 2.25 mm";
-        assert_eq!(texts, [far, far, "a pocket", "b", "c"]);
+        assert_eq!(texts, [far, far, "a pocket", "b", "c", "d; the model lacks material here on 28.1 of its 1028.6 mm\u{b2}, by up to 0.50 mm"]);
         assert_eq!((gaps[0]["beyond"]["off"].as_str(), gaps[4]["beyond"].is_null()), (Some("extra"), true));
         assert_eq!((way(9.5, 0.5), way(5.0, 5.0)), ("missing", "mixed"));
     }
