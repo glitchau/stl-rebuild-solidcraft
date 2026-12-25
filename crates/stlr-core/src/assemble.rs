@@ -72,6 +72,8 @@ struct Ctx<'a> {
     /// For a cut and a prism that adds, whether they share some space ([`cuts_nothing`]); for two
     /// prisms that add, whether the first is one body with the second and no boss on it ([`crosses`]).
     meets: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    /// Whether a solid prism that runs into the tree's along the base's axis joins it ([`crosses`]).
+    crossing: bool,
 }
 
 impl Ctx<'_> {
@@ -365,6 +367,15 @@ fn crosses(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> bool {
         })
 }
 
+/// Whether any two of `all`'s solid prisms run into each other along one axis, neither inside the other.
+fn any_cross(all: &[Candidate]) -> bool {
+    let solids: Vec<&crate::recognise::Prism> = all.iter().filter_map(|c| match &c.shape {
+        Shape::Prism(p) if c.kind == Kind::Prism && p.adds && p.to.is_some() => Some(p),
+        _ => None,
+    }).collect();
+    solids.iter().enumerate().any(|(i, a)| solids[i + 1..].iter().any(|b| geom::dot(a.frame.normal, b.frame.normal).abs() > 1.0 - 1e-6 && reaches_past(a, b) && reaches_past(b, a) && meets(a, b)))
+}
+
 /// Whether some of prism `a` lies outside `b`, a prism along the same line: past one of its ends,
 /// or past its outline.
 fn reaches_past(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
@@ -409,7 +420,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     // A solid prism on another axis than the base's is a branch, joined (the tester and the
     // clean-up judge it). One along the base's axis is a second body, unless it shares space with
     // what the tree adds and reaches out past it: a hub or an end boss that a lever's arm runs into
-    // (decision 235-p1.1). A shell is tried from the start or not at all. A revolve proposed as a
+    // (decision 235-p1.1), tried where the tree without it doesn't fit. A shell is tried from the start or not at all. A revolve proposed as a
     // branch, closed at its root, joins too (decision 236).
     let joins = match &c.shape {
         Shape::Prism(_) => c.kind == Kind::Prism && c.adds(),
@@ -418,7 +429,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     };
     // A turned piece standing on a face it needs joins on any axis, the base's too (decision
     // 9-p2c.1), and so does a solid prism that runs into the tree's.
-    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && branch_from.is_some() && crosses(ctx, all, chosen, i);
+    let stands = matches!(&c.shape, Shape::Revolve(r) if r.branch) && !c.needs.is_empty() || joins && ctx.crossing && branch_from.is_some() && crosses(ctx, all, chosen, i);
     let branch = stands || joins && branch_from.is_some_and(|b| axis_of(c).is_some_and(|d| geom::dot(b, d).abs() < BRANCH_COS));
     if matches!(c.kind, Kind::Prism | Kind::Shell | Kind::Hollow | Kind::Revolve | Kind::Sweep) && !branch {
         return false;
@@ -1599,7 +1610,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), crossing: false };
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
@@ -1758,7 +1769,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let n = part.model.faces.len();
     let wanted: Vec<bool> = (0..n as u32).map(|f| part.sharp.kept(f)).collect();
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
-    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default() };
+    let mut ctx = Ctx { part, dirs: Vec::new(), total: total_kept.max(1e-12), wanted, meets: Default::default(), crossing: false };
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
