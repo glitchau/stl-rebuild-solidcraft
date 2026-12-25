@@ -1547,7 +1547,7 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             let (a, b) = (rt(pts[i]), rt(pts[next(i)]));
             let deg = slope(&pts, i).0;
             let is_round = kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5;
-            is_round.then(|| if a.1 < b.1 { (a, b) } else { (b, a) })
+            is_round.then_some(if a.1 < b.1 { (a, b) } else { (b, a) })
         };
         let Some(((ra, ta), (rb, tb))) = at(i) else { return false };
         let s = (rb - ra) / (tb - ta);
