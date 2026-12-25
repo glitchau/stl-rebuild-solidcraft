@@ -64,11 +64,13 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
         return None;
     }
     // The other side: it faces the other way and meets the same faces, or others on the same
-    // surfaces. Where the rib is as high as the post is round, its top is two scraps, one a side.
+    // surfaces, in a corner too: a side that runs on into the post's round has material beside the
+    // post that isn't there. Where the rib is as high as the post is round, its top is two scraps, one a side.
     let hi = part.level(c, e);
     let twin = |g: u32| {
         let beside = part.sharp.neighbours(g);
-        own.iter().chain(&met).all(|w| beside.iter().any(|(o, _)| part.one_surface(*o, *w)))
+        own.iter().all(|w| beside.iter().any(|(o, _)| part.one_surface(*o, *w)))
+            && met.iter().all(|w| beside.iter().any(|(o, k)| *k == EdgeKind::Concave && part.one_surface(*o, *w)))
     };
     let other = (0..part.model.faces.len() as u32)
         .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(-1.0) && part.level(g, e) < hi - part.same_level() && twin(g))
@@ -203,13 +205,31 @@ mod tests {
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
-    fn found(bore: f64) -> Vec<(Prism, usize, usize)> {
-        let mesh = ribbed(bore);
+    /// A hinge's leaf: 30 long and 3 thick, its underside level with that of its knuckle 8 across.
+    fn leaf() -> crate::mesh::Mesh {
+        const N: usize = 48;
+        let start = -std::f64::consts::FRAC_PI_2;
+        // Round the knuckle from its underside to where the leaf's top meets it, then out and back.
+        let turn = (0.25f64).acos() - std::f64::consts::TAU;
+        let mut section: Vec<P2> = (0..=N).map(|k| start + turn * k as f64 / N as f64).map(|a| [4.0 * a.cos(), 4.0 + 4.0 * a.sin()]).collect();
+        section.extend([[30.0, 3.0], [30.0, 0.0]]);
+        section.reverse();
+        let mut soup = crate::stl::Soup::default();
+        for (i, p) in section.iter().enumerate() {
+            let q = section[(i + 1) % section.len()];
+            let at = |v: P2, x: f64| -> V3 { [x, v[0], v[1]] };
+            let (a, b, c, d) = (at(*p, 0.0), at(q, 0.0), at(q, 50.0), at(*p, 50.0));
+            soup.triangles.extend([[a, b, c], [a, c, d], [at([2.0, 1.5], 0.0), b, a], [at([2.0, 1.5], 50.0), d, c]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    fn found(mesh: &crate::mesh::Mesh) -> Vec<(Prism, usize, usize)> {
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
-        let model = crate::faces::faces_within(&mesh, u64::MAX);
-        let blends = crate::blends::blends(&mesh, &model);
+        let model = crate::faces::faces_within(mesh, u64::MAX);
+        let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
-        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let part = Part::new(mesh, &model, &sharp, &blends, 0.05);
         let all = super::super::directions(&part).into_iter().flat_map(|d| ribs(&part, d));
         all.map(|c| match c.shape {
             Shape::Prism(p) => (p, c.needs.len(), c.walls.len()),
@@ -220,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_rib_against_a_round_post_goes_on_to_its_axis() {
-        let ribs = found(0.0);
+        let ribs = found(&ribbed(0.0));
         assert_eq!(ribs.len(), 3, "{ribs:?}");
         for (p, needs, walls) in &ribs {
             // On the disc and the post, its sloping edge its own.
@@ -236,13 +256,21 @@ mod tests {
 
     #[test]
     fn a_rib_against_a_tube_ends_in_the_middle_of_its_wall() {
-        let ribs = found(8.0);
+        let ribs = found(&ribbed(8.0));
         assert_eq!(ribs.len(), 3, "{ribs:?}");
         for (p, ..) in &ribs {
             let (at, foot) = (143f64.sqrt(), 675f64.sqrt());
             let inside = p.outer.area() - 11.0 * (foot - at);
             assert!((inside / 22.0 - 2.0).abs() < 0.1, "{inside} {p:?}");
         }
+    }
+
+    #[test]
+    fn a_leaf_level_with_the_underside_of_its_knuckle_is_no_rib() {
+        // Its side goes on into the knuckle's round: carried on straight, it would fill the corner
+        // under the knuckle.
+        let ribs = found(&leaf());
+        assert!(ribs.is_empty(), "{ribs:?}");
     }
 
     #[test]
