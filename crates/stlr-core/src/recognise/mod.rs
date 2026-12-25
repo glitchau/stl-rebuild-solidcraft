@@ -7,6 +7,7 @@
 //! standing flush on it is explained in two parts).
 
 pub mod block;
+pub mod cove;
 pub mod crest;
 pub mod extrude;
 pub mod flat;
@@ -476,6 +477,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         rail::split_walls(part, c, &sides);
     }
     out.extend(slots);
+    out.extend(cove::coves(part));
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
