@@ -11,11 +11,11 @@ use crate::surface::Surface;
 use super::{Candidate, HoleShape, Kind, Part, Shape};
 
 /// How much of a full turn a hole's cylinder must cover (a slot's round end covers half).
-const MIN_TURN_DEG: f64 = 330.0;
+pub(super) const MIN_TURN_DEG: f64 = 330.0;
 
 /// How much of a turn face `f` covers round the axis through `o` along `a`: the largest gap
 /// between its vertices' angles, taken from a full turn.
-fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
+pub(super) fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
     let (u, v) = geom::frame(a);
     let mut angles: Vec<f64> = part.verts.get(f as usize).map(|vs| vs.iter().map(|p| {
         let w = geom::sub(*p, o);
@@ -152,7 +152,7 @@ pub(super) fn round_depth(from: f64, gap: f64) -> f64 {
     mid
 }
 
-fn coaxial(s: &Surface, o: V3, a: V3, eps: f64) -> bool {
+pub(super) fn coaxial(s: &Surface, o: V3, a: V3, eps: f64) -> bool {
     let on_axis = |p: V3| {
         let w = geom::sub(p, o);
         geom::norm(geom::sub(w, geom::scale(a, geom::dot(w, a)))) <= eps
