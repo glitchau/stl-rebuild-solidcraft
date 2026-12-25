@@ -19,6 +19,7 @@ pub mod ring;
 pub mod shell;
 pub mod sweep;
 pub mod trace;
+pub mod trough;
 
 use crate::blends::Blends;
 use crate::faces::FaceModel;
@@ -415,6 +416,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(channels);
     out.extend(extrude::wall_cuts(part));
     out.extend(flat::flats(part));
+    let troughs = trough::troughs(part, &out);
+    out.extend(troughs);
     let rounds = full_round::full_rounds(part, &out);
     out.extend(rounds);
     let rails = rail::rails(part);
