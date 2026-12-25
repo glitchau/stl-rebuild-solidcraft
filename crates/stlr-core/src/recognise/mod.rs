@@ -19,6 +19,7 @@ pub mod revolve;
 pub mod hollow;
 pub mod rim;
 pub mod ring;
+pub mod room;
 pub mod shell;
 pub mod sweep;
 pub mod trace;
@@ -414,6 +415,10 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         out.extend(ring::ringed(part, d));
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
+    }
+    for d in directions(part).into_iter().take(max_dirs) {
+        let rooms = room::rooms(part, d, &out);
+        out.extend(rooms);
     }
     // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
     let mut channels = extrude::channels(part);
