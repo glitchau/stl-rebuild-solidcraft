@@ -2,7 +2,7 @@
 //! round the axis inside the turned body, from an edge below to an edge above. What the body has
 //! between that floor, the faces beside it and its own outline is cut over the turn the two edges
 //! share. A floor whose lower edge changes on the way (a bayonet's entry, then its groove) is a
-//! cut for each.
+//! cut for each, and a face that several cuts share is the widest one's (decision 9-p17.10).
 
 use crate::geom::{self, V3};
 use crate::profile::{self, Loop, Seg};
@@ -46,7 +46,84 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
             }
         }
     }
+    meet(part, o, d, &mut out);
+    share(&mut out);
     out
+}
+
+/// Widens each cut to where the next one, or a wall across the turn, begins, when that is less than
+/// [`SPAN_GAP`] on and the part is empty up to there: a ramp between two floors, or a corner cut off
+/// where two grooves meet, otherwise leaves a thin fin between the two cuts (decision 9-p17.10).
+fn meet(part: &Part, o: V3, d: V3, cuts: &mut [Candidate]) {
+    let tol = part.tol.max(1e-3);
+    let x = geom::frame(d).0;
+    let y = geom::cross(d, x);
+    let turn = |v: V3| geom::dot(v, y).atan2(geom::dot(v, x));
+    let dir = |a: f64| geom::add(geom::scale(x, a.cos()), geom::scale(y, a.sin()));
+    let rh = |p: V3| {
+        let w = geom::sub(p, o);
+        let h = geom::dot(w, d);
+        [geom::norm(geom::sub(w, geom::scale(d, h))), h]
+    };
+    let span = |c: &Candidate| match &c.shape {
+        Shape::Revolve(r) => r.angle.map(|a| (turn(r.radial), 0.5 * a.to_radians())),
+        _ => None,
+    };
+    // Where the cuts end, and the planes through the axis.
+    let mut stops: Vec<(f64, Option<u32>)> = cuts.iter().filter_map(span).flat_map(|(m, h)| [(m - h, None), (m + h, None)]).collect();
+    for f in (0..part.model.faces.len() as u32).filter(|&f| !cuts.is_empty() && part.sharp.kept(f)) {
+        let Some(Surface::Plane { point, normal }) = part.surface(f) else { continue };
+        if geom::dot(*normal, d).abs() <= super::WALL_SIN && geom::dot(geom::sub(*point, o), *normal).abs() <= tol {
+            let middle = part.verts[f as usize].iter().fold([0.0; 3], |s, p| geom::add(s, geom::sub(*p, o)));
+            stops.push((turn(middle), Some(f)));
+        }
+    }
+    for c in cuts {
+        let Some((m, half)) = span(c) else { continue };
+        let Shape::Revolve(r) = &mut c.shape else { continue };
+        let Some((lp, q)) = r.loops.first().and_then(|l| Some((l.clone(), l.region_point(&[])?))) else { continue };
+        let empty = |a: f64| {
+            let near = lp.segs.iter().map(|s| [0, 1].map(|i| 0.95 * s.start()[i] + 0.05 * q[i]));
+            near.chain([q]).all(|q| !part.mesh.contains(geom::add(o, geom::add(geom::scale(dir(a), q[0]), geom::scale(d, q[1])))))
+        };
+        let mut ends = [m - half, m + half];
+        for (end, way) in ends.iter_mut().zip([-1.0, 1.0]) {
+            let on = |a: f64| (way * (a - *end)).rem_euclid(std::f64::consts::TAU);
+            // A plane counts where it closes this cut's own profile.
+            let closes = |f: u32| part.verts[f as usize].iter().map(|p| rh(*p)).any(|p| lp.contains(p) || lp.boundary_distance(p) <= tol);
+            let next = stops.iter().filter(|(a, f)| (1e-3..SPAN_GAP).contains(&on(*a)) && f.is_none_or(closes)).min_by(|a, b| on(a.0).total_cmp(&on(b.0)).then(b.1.cmp(&a.1)));
+            let Some(&(a, wall)) = next else { continue };
+            let by = on(a);
+            if empty(*end + way * 0.5 * by) {
+                *end += way * by;
+                c.faces.extend(wall);
+            }
+        }
+        let middle = dir(0.5 * (ends[0] + ends[1]));
+        r.angle = Some(profile::snap((ends[1] - ends[0]).to_degrees(), 0.01));
+        (r.x, r.radial) = (middle, middle);
+        if let Plane::Frame { x_dir, .. } = &mut r.plane {
+            *x_dir = middle;
+        }
+        c.faces.sort_unstable();
+        c.faces.dedup();
+    }
+}
+
+/// Leaves each face that several cuts have to the widest of them. The entry and the groove of a
+/// bayonet have one floor: with it given to both, the entry and the stop at the groove's far end
+/// left the groove nothing to explain, and it was not cut (the 3-Way module, decision 9-p17.10).
+fn share(cuts: &mut [Candidate]) {
+    let wide = |c: &Candidate| if let Shape::Revolve(r) = &c.shape { r.angle.unwrap_or(360.0) } else { 0.0 };
+    let all: Vec<(f64, Vec<u32>)> = cuts.iter().map(|c| (wide(c), c.faces.clone())).collect();
+    for (i, c) in cuts.iter_mut().enumerate() {
+        let wider = |f: &u32| all.iter().enumerate().any(|(j, (w, faces))| j != i && faces.contains(f) && (*w > all[i].0 || *w == all[i].0 && j < i));
+        let own: Vec<u32> = c.faces.iter().copied().filter(|f| !wider(f)).collect();
+        // A cut with no face of its own keeps them all.
+        if !own.is_empty() {
+            c.faces = own;
+        }
+    }
 }
 
 /// The edges at one height each of floor `f`, of radius `r`, with their turn about its middle
@@ -205,9 +282,16 @@ fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f
 mod tests {
     use super::*;
 
-    /// A shaft (radius 14, height 10, with a neck) with a bayonet slot in its side, floor at radius 12: open
-    /// below over 30° (height 0 to 6), then a groove over the next 60° (height 3 to 6).
-    fn shaft() -> crate::mesh::Mesh {
+    /// The shaft's side in steps of 3°: its radius from height 0 to 3, and from 3 to 6. A bayonet slot
+    /// with its floor at radius 12: open below over 30°, then a groove over the next 60°.
+    fn bayonet(i: usize) -> [f64; 2] {
+        [if i < 10 { 12.0 } else { 14.0 }, if i < 30 { 12.0 } else { 14.0 }]
+    }
+
+    /// A shaft (radius 14, height 10, with a neck) whose side is cut as `radii` says at each of its 120
+    /// steps, to a radius of [`RADII`].
+    fn shaft(radii: fn(usize) -> [f64; 2]) -> crate::mesh::Mesh {
+        const RADII: [f64; 4] = [12.0, 12.5, 13.0, 14.0];
         let n = 120;
         let step = std::f64::consts::TAU / n as f64;
         let mut soup = crate::stl::Soup::default();
@@ -218,68 +302,83 @@ mod tests {
             }
         };
         let at = |[r, z]: P2, i: usize| [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z];
-        // Which of the levels 0 to 3 and 3 to 6 are cut at step i.
-        let open = |i: usize| [i % n < 10, i % n < 30];
+        let rings = |from: f64, to: f64| RADII.windows(2).map(|w| [w[0], w[1]]).filter(move |w| w[0] >= from && w[1] <= to);
         for i in 0..n {
             let t = step * (i as f64 + 0.5);
-            let (radial, up) = ([t.cos(), t.sin(), 0.0], [0.0, 0.0, 1.0]);
+            let (radial, up, down) = ([t.cos(), t.sin(), 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
             let mut quad = |a: P2, b: P2, out: V3| {
                 push([at(a, i), at(b, i), at(b, i + 1)], out);
                 push([at(a, i), at(b, i + 1), at(a, i + 1)], out);
             };
-            let [low, high] = open(i);
-            quad([0.0, 0.0], [12.0, 0.0], geom::scale(up, -1.0));
+            let [low, high] = radii(i);
+            quad([0.0, 0.0], [12.0, 0.0], down);
             quad([8.0, 10.0], [14.0, 10.0], up);
             quad([8.0, 10.0], [8.0, 16.0], radial);
             quad([0.0, 16.0], [8.0, 16.0], up);
             quad([14.0, 6.0], [14.0, 10.0], radial);
-            for (cut, z) in [(low, 0.0), (high, 3.0)] {
-                let r = if cut { 12.0 } else { 14.0 };
-                quad([r, z], [r, z + 3.0], radial);
-            }
-            if !low {
-                quad([12.0, 0.0], [14.0, 0.0], geom::scale(up, -1.0));
-            }
-            if high && !low {
-                quad([12.0, 3.0], [14.0, 3.0], up);
-            }
-            if high {
-                quad([12.0, 6.0], [14.0, 6.0], geom::scale(up, -1.0));
-            }
+            quad([low, 0.0], [low, 3.0], radial);
+            quad([high, 3.0], [high, 6.0], radial);
+            rings(12.0, low).for_each(|[r, s]| quad([r, 0.0], [s, 0.0], down));
+            rings(high, low).for_each(|[r, s]| quad([r, 3.0], [s, 3.0], up));
+            rings(high, 14.0).for_each(|[r, s]| quad([r, 6.0], [s, 6.0], down));
         }
         for i in 0..n {
             let t = step * i as f64;
-            for (was, is, z) in [(open(i + n - 1)[0], open(i)[0], 0.0), (open(i + n - 1)[1], open(i)[1], 3.0)] {
-                if was != is {
-                    let out = geom::scale([-t.sin(), t.cos(), 0.0], if is { 1.0 } else { -1.0 });
-                    push([at([12.0, z], i), at([14.0, z], i), at([14.0, z + 3.0], i)], out);
-                    push([at([12.0, z], i), at([14.0, z + 3.0], i), at([12.0, z + 3.0], i)], out);
+            for (band, z) in [(0, 0.0), (1, 3.0)] {
+                let (was, is) = (radii((i + n - 1) % n)[band], radii(i)[band]);
+                let out = geom::scale([-t.sin(), t.cos(), 0.0], if is < was { 1.0 } else { -1.0 });
+                for [r, s] in rings(was.min(is), was.max(is)) {
+                    push([at([r, z], i), at([s, z], i), at([s, z + 3.0], i)], out);
+                    push([at([r, z], i), at([s, z + 3.0], i), at([r, z + 3.0], i)], out);
                 }
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
-    #[test]
-    fn a_bayonets_entry_and_groove_are_a_cut_each() {
-        let r = crate::assemble::Reading::new(&shaft(), 0.05, u64::MAX);
-        let mut cuts: Vec<(f64, Vec<P2>)> = r
+    /// Each cut's turn in degrees, its profile's corners and its faces, by its turn.
+    fn cuts(mesh: &crate::mesh::Mesh) -> Vec<(f64, Vec<P2>, Vec<u32>)> {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let r = crate::assemble::Reading::new(mesh, 0.05, u64::MAX);
+        let mut cuts: Vec<(f64, Vec<P2>, Vec<u32>)> = r
             .candidates
             .iter()
             .filter_map(|c| match &c.shape {
                 Shape::Revolve(v) if !v.adds => v.angle.map(|a| {
                     let mut pts: Vec<P2> = v.loops[0].segs.iter().map(|s| s.start().map(|x| (x * 1e2).round() / 1e2 + 0.0)).collect();
                     pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-                    (a, pts)
+                    (a, pts, c.faces.clone())
                 }),
                 _ => None,
             })
             .collect();
         cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        cuts
+    }
+
+    #[test]
+    fn a_bayonets_entry_and_groove_are_a_cut_each() {
+        let cuts = cuts(&shaft(bayonet));
         assert_eq!(cuts.len(), 2, "{cuts:?}");
-        for ((angle, pts), (want, low)) in cuts.iter().zip([(30.0, 0.0), (60.0, 3.0)]) {
+        for ((angle, pts, faces), (want, low)) in cuts.iter().zip([(30.0, 0.0), (60.0, 3.0)]) {
             assert!((angle - want).abs() < 0.05, "{cuts:?}");
             assert_eq!(pts, &vec![[12.0, low], [12.0, 6.0], [14.0, low], [14.0, 6.0]]);
+            assert!(!faces.is_empty());
         }
+        // Their floor and the edge above it are the groove's, the wider one.
+        assert!(cuts[0].2.iter().all(|f| !cuts[1].2.contains(f)), "{cuts:?}");
+    }
+
+    #[test]
+    fn a_shallower_floor_is_cut_up_to_the_groove_beside_it() {
+        // The groove goes on 3° less deep, then 60° less deep still: a stop at its far end.
+        let stop = |i: usize| match i {
+            30 => [14.0, 12.5],
+            31..=50 => [14.0, 13.0],
+            _ => bayonet(i),
+        };
+        let cuts = cuts(&shaft(stop));
+        let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
+        assert_eq!(turns, [(30.0, 12.0), (60.0, 12.0), (63.0, 13.0)], "{cuts:?}");
     }
 }
