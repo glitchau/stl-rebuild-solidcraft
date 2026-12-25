@@ -851,7 +851,7 @@ fn spans_of(part: &Part, o: V3, d: V3, alt: &crate::turn_faces::Alternative) -> 
 }
 
 /// `lp` through `map` (a rigid map: arcs keep their radius; a mirror flips their sense).
-fn mapped(lp: &Loop, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Loop {
+pub(super) fn mapped(lp: &Loop, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Loop {
     // Whether the map mirrors: the sense of the unit square's corners.
     let (o, u, v) = (map([0.0, 0.0]), map([1.0, 0.0]), map([0.0, 1.0]));
     let mirrors = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
