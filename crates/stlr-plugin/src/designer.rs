@@ -75,9 +75,41 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
     }).collect())
 }
 
+/// Takes out of a rebuild's `gaps` and `leftovers` the gaps where nothing is off, by the check's
+/// `still`, and says which faces they had. The others stay as they were, with all their faces, and
+/// so does one without faces, such as a knurl.
+fn drop_filled(gaps: &mut Vec<Value>, leftovers: &mut Vec<stlr_core::program::Leftover>, still: &Value) -> std::collections::BTreeSet<u32> {
+    let faces = |g: &Value| -> Vec<u32> { serde_json::from_value(g["faces"].clone()).unwrap_or_default() };
+    let mut fits = std::collections::BTreeSet::new();
+    let mut k = 0;
+    gaps.retain(|g| {
+        let of = faces(g);
+        let stays = of.is_empty() || still[k] == true;
+        k += 1;
+        if !stays {
+            fits.extend(of);
+        }
+        stays
+    });
+    for (k, gap) in gaps.iter_mut().enumerate() {
+        gap["region"] = json!(k);
+    }
+    leftovers.retain(|l| l.faces.is_empty() || !l.faces.iter().all(|f| fits.contains(f)));
+    fits
+}
+
+/// Whether a place is only the knurl's missing teeth, which have a gap of their own: `knurl` has the
+/// STL's triangles that are the knurl's.
+fn of_knurl(place: &Value, knurl: &[bool]) -> bool {
+    let ours = |t: &Value| t.as_u64().is_some_and(|t| knurl.get(t as usize) == Some(&true));
+    place["kind"] == "missing" && place["triangles"].as_array().is_some_and(|ts| !ts.is_empty() && ts.iter().all(ours))
+}
+
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
 /// the gaps can sit on, and one that has the shape already is named with what undoes it: `undone`.
+/// Of missing features that are alike each says where the others are, and `alike` is the region of
+/// the first of them.
 fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, tolerance: f64) {
     let whole = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as u32).collect() };
     let mut places: Vec<Vec<u32>> = Vec::new();
@@ -102,13 +134,16 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
                 Some(_) => Some(missing::Off::Mixed),
                 None => None,
             };
-            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), idle: g["why"].as_str().is_some_and(|w| w.ends_with(IDLE)), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
     // The features the solid has: one that SolidCraft refused undoes nothing.
     let mut built = program.clone();
     built.features.retain(|f| !spots.iter().any(|s| s.feature.as_deref() == Some(f.id.as_str())));
-    for m in missing::describe(mesh, model, program, &spots) {
+    let found = missing::describe(mesh, model, program, &spots);
+    let sets = missing::alike(model, &spots, &found);
+    for (i, m) in found.iter().enumerate() {
+        let set = sets.iter().find(|set| set.contains(&i));
         let Some(&first) = m.spots.first() else { continue };
         let undone = spots[first].off.and_then(|off| {
             let mut triangles: Vec<u32> = m.spots.iter().flat_map(|&s| places[s].iter().copied()).collect();
@@ -133,7 +168,16 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
                 gaps[s]["text"] = json!(format!("{}; {}", m.text, u.text(*off)));
                 gaps[s]["undone"] = json!({"feature": u.had, "by": u.by});
             }
+            if let Some(set) = set {
+                gaps[s]["text"] = json!(format!("{}; {}", gaps[s]["text"].as_str().unwrap_or(&m.text), missing::others(&spots, &found, set, i)));
+                gaps[s]["alike"] = json!(found[set[0]].spots[0]);
+            }
         }
+    }
+    // A knurl has no faces to be described by: the reading says what it is.
+    for g in gaps.iter_mut().filter(|g| g["surfaces"] == json!(["knurl"])) {
+        g["kind"] = json!("knurl");
+        g["text"] = g["why"].clone();
     }
 }
 
@@ -157,6 +201,12 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
     }
     gaps.iter_mut().for_each(unsaid);
     reply
+}
+
+/// How many gaps there are, and of how many missing features when several are pieces of one.
+pub fn count(gaps: &[Value]) -> String {
+    let whole = gaps.iter().filter(|g| g["part_of"].is_null() || g["part_of"] == g["region"]).count();
+    if whole == gaps.len() { format!("{whole} gap(s)") } else { format!("{whole} missing feature(s), in {} gaps", gaps.len()) }
 }
 
 fn undescribed(gap: &Value) -> bool {
@@ -202,6 +252,14 @@ fn on_surface(mesh: &Mesh, model: &stlr_core::faces::FaceModel, faces: &[u32]) -
     let centre = [0, 1, 2].map(|i| of.iter().map(|(p, w)| p[i] * w).sum::<f64>() / all);
     let far = |p: V3| geom::norm(geom::sub(p, centre));
     of.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Value::Null, |x| json!(round3(x.0)))
+}
+
+/// Where a gap of the tree is, for its note: on its faces, or on the knurl, which has none.
+fn place_of(reading: &assemble::Reading, mesh: &Mesh, gap: &Gap) -> Value {
+    match reading.knurl_at().filter(|_| gap.faces.is_empty()) {
+        Some(at) => json!(round3(at)),
+        None => on_surface(mesh, &reading.model, &gap.faces),
+    }
 }
 
 /// Marks what is missing, once for a run: a body of several is marked with the others.
@@ -495,8 +553,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let held = tie.as_ref().map(|_| choices::held()).transpose()?;
     // Names of its own: for each of several bodies, and where an earlier run's are in the design
     // (with that run's number, to take them back).
-    let taken = if matches!(source, Source::Part(_)) { Default::default() } else { taken()? };
+    let taken = if matches!(source, Source::Part(_)) { Taken::default() } else { taken(source)? };
     let own_names = |program: &mut Program| {
+        program.body_name = rebuild::free_name(settings.body_name.clone(), &taken.bodies);
         if let Source::Part(part) = source {
             program.of_body(part.place);
             return None;
@@ -562,12 +621,14 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
     notes.extend(read.reread.clone());
-    let model = &read.reading.model;
+    // By the STL's own triangles: the check, and where a gap is, go by those.
+    let on_stl = read.reading.model_on_stl();
+    let model = on_stl.as_ref().unwrap_or(&read.reading.model);
 
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
     for (gap, g) in gaps.iter_mut().zip(&tree.gaps) {
-        gap["at"] = on_surface(&mesh, model, &g.faces);
+        gap["at"] = place_of(&read.reading, &mesh, g);
     }
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let (mut missing_area, mut idle_area) = (0.0, 0.0);
@@ -629,7 +690,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
-            gap["at"] = on_surface(&mesh, model, &g.faces);
+            gap["at"] = place_of(&read.reading, &mesh, g);
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {
@@ -640,11 +701,17 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         }
         check
     } else {
-        let mut listed = vec![false; mesh.triangles.len()];
-        for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
-            f.triangles.iter().for_each(|&t| listed[t as usize] = true);
+        // A gap where nothing is off goes, and the others stay as they were read, with all their
+        // faces: what is left of a region has no name of its own (decision 160-p4h.2).
+        let triangles = |g: &Value| -> Vec<u32> { g["faces"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)).flat_map(|f| f.triangles.iter().copied()).collect() };
+        let regions: Vec<Vec<u32>> = gaps.iter().map(triangles).collect();
+        let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        let fits = drop_filled(&mut gaps, &mut log.leftovers, &check["still"]);
+        if !fits.is_empty() {
+            let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+            notes.push(format!("no feature explains {} face(s) of the STL, {} mm\u{b2} in all, but the model fits the STL there, so they are no gap", fits.len(), r2(area)));
         }
-        rebuild::check_places(&mesh, &body, tolerance, &listed)?
+        check
     };
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
@@ -657,7 +724,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         explained = (explained + idle_area / all_area).min(1.0);
     }
     // Nothing is off without a gap: the places no gap has yet (decision 160-p1.2).
-    if let Value::Array(places) = check["places"].take() {
+    if let Value::Array(mut places) = check["places"].take() {
+        let knurl = read.reading.knurl_on_stl();
+        places.retain(|p| !of_knurl(p, &knurl));
         let small = check["small_places"].as_u64().unwrap_or(0);
         if small > 0 {
             notes.push(format!("the model and the STL also part in {small} spot(s) under {:.2} mm across", 10.0 * tolerance));
@@ -680,8 +749,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         // The reply's Program has the names without the number, to be built again.
         log.without_run(k);
     }
+    log.body_name = settings.body_name.clone();
     if !gaps.is_empty() {
-        notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
+        notes.push(format!("{} left out of the solid, as the reply's gaps list them: the check counts them as off the STL", count(&gaps)));
     }
     let flex = features::flex(&built.0)?;
     if settings.keep_reference {
@@ -716,27 +786,51 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     Ok(reply)
 }
 
-/// The names of the design's features and sketches, and of its parameters.
-fn taken() -> Result<(Vec<String>, Vec<String>), PluginError> {
-    let doc = host::run("document.inspect", &json!({"measure": false, "timeline": "summary", "bodies": false}))?;
-    let list = host::run("parameters.list", &json!({}))?;
-    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(str::to_string)).collect::<Vec<_>>();
-    Ok(([names(&doc["timeline"]), names(&doc["sketches"])].concat(), names(&list["parameters"])))
+/// The names the design has already.
+#[derive(Default)]
+struct Taken {
+    /// Its features and sketches.
+    features: Vec<String>,
+    parameters: Vec<String>,
+    /// Its bodies, without the STL's mesh when that is what is rebuilt: it gives up its name.
+    bodies: Vec<String>,
 }
 
-/// The number that gives `program` names of its own in a design with the names `taken` (features,
-/// parameters); `None` where its names are free as they are.
-fn free_run(program: &Program, taken: &(Vec<String>, Vec<String>)) -> Option<usize> {
+impl Taken {
+    /// Whether a tree or a body has the number `k` already.
+    fn number(&self, k: usize) -> bool {
+        self.features.iter().any(|t| t.contains(&format!(" ({k})"))) || self.parameters.iter().any(|t| t.ends_with(&format!("_{k}")))
+    }
+}
+
+fn taken(source: &Source) -> Result<Taken, PluginError> {
+    let doc = host::run("document.inspect", &json!({"measure": false, "timeline": "summary", "bodies": true}))?;
+    let list = host::run("parameters.list", &json!({}))?;
+    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(str::to_string)).collect::<Vec<_>>();
+    let mut bodies = names(&doc["bodies"]);
+    bodies.retain(|b| !matches!(source, Source::Body(mesh) if mesh == b));
+    Ok(Taken { features: [names(&doc["timeline"]), names(&doc["sketches"])].concat(), parameters: names(&list["parameters"]), bodies })
+}
+
+/// The number that gives `program` names of its own in a design with the names `taken`; `None`
+/// where its names are free as they are.
+fn free_run(program: &Program, taken: &Taken) -> Option<usize> {
     // The builder names a feature's further sketches and patterns after it.
     let after = |rest: &str| matches!(rest, " sketch" | " points" | " path" | " pattern") || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok());
-    let clashes = |name: &str| taken.0.iter().any(|t| t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || after(rest)));
+    let clashes = |name: &str| taken.features.iter().any(|t| t.strip_prefix(name).is_some_and(|rest| rest.is_empty() || after(rest)));
     let sketches = |f: &Feature| match &f.op {
         Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.name.clone(),
         _ => None,
     };
-    let clash = program.features.iter().any(|f| clashes(f.name.as_deref().unwrap_or(&f.id)) || sketches(f).is_some_and(|s| clashes(&s))) || program.parameters.iter().any(|p| taken.1.contains(&p.name));
+    let clash = program.features.iter().any(|f| clashes(f.name.as_deref().unwrap_or(&f.id)) || sketches(f).is_some_and(|s| clashes(&s))) || program.parameters.iter().any(|p| taken.parameters.contains(&p.name));
     // Free for any Program: a tree read again must have its number too.
-    clash.then(|| (2..).find(|k| !taken.0.iter().any(|t| t.contains(&format!(" ({k})"))) && !taken.1.iter().any(|t| t.ends_with(&format!("_{k}")))).unwrap_or(2))
+    clash.then(|| (2..).find(|k| !taken.number(*k)).unwrap_or(2))
+}
+
+/// The number of the first of `count` bodies called `name`: those of an earlier run keep theirs.
+fn first_place(name: &str, count: usize, taken: &Taken) -> usize {
+    let used = |k: usize| taken.features.iter().any(|t| t.contains(&format!(" ({k})"))) || taken.parameters.iter().any(|p| p.starts_with(&format!("body_{k}_"))) || taken.bodies.contains(&format!("{name} {k}"));
+    (1..).find(|k| !(*k..*k + count).any(used)).unwrap_or(1)
 }
 
 /// A point of the design to go back to.
@@ -747,7 +841,7 @@ fn checkpoint() -> Result<Value, PluginError> {
 /// Builds `program`'s features one by one; those SolidCraft refuses are left out.
 fn features_of(program: &Program, settings: &Settings, reference: &str) -> Result<Built, PluginError> {
     let mut notes: Vec<String> = Vec::new();
-    let mut built = Params::new(&settings.body_name, settings.tolerance);
+    let mut built = Params::new(&program.body_name, settings.tolerance);
     built.1.reference = reference.to_string();
     built.1.one_program = true;
     let mut body: Option<String> = None;
@@ -875,21 +969,22 @@ fn given_is_none(built: &Program, proposed: &Program) -> bool {
     built.features == proposed.features
 }
 
-/// The most bodies of one STL that get a tree: SolidCraft gives a run 30 seconds of its own time.
+/// The most bodies of one STL that get a tree: each can take the search its whole budget (decision 9-p16g.1).
 const MAX_TREES: usize = 10;
 
 /// An STL of several bodies (issue #128): a tree for each, the largest first, in one design. They
-/// share the search's work, and what one leaves goes to the next.
+/// each get the whole of the search's work budget, and what one leaves goes to the next.
 fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, mesh: &Mesh, found: &[stlr_core::mesh::Body]) -> Result<Value, PluginError> {
     if chosen_option(params)?.is_some() {
         return Err(host::invalid("choices", format!("this STL holds {} separate bodies, and each is built its own way: there is no option to choose", found.len())));
     }
     let count = found.len().min(MAX_TREES);
+    let first = first_place(&settings.body_name, count, &taken(source)?);
     let reference = rebuild::reference_mesh(params, source, file, &settings.body_name, mesh)?;
-    let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK);
+    let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK * count as u64);
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
-        let part = rebuild::Part { place: k + 1, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, k + 1), reference: reference.clone(), work };
+        let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
         let mut tree = run(params, &Source::Part(part), None)?;
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
@@ -1106,6 +1201,29 @@ mod tests {
     }
 
     #[test]
+    fn a_knurls_missing_teeth_are_no_second_gap() {
+        let place = |kind: &str, triangles: Value| json!({"kind": kind, "triangles": triangles});
+        let knurl = [false, true, true];
+        assert!(of_knurl(&place("missing", json!([1, 2])), &knurl));
+        // Off elsewhere too, off the other way, or a part without a knurl: still a gap.
+        assert!(!of_knurl(&place("missing", json!([0, 1])), &knurl));
+        assert!(!of_knurl(&place("extra", json!([1, 2])), &knurl));
+        assert!(!of_knurl(&place("missing", json!([])), &knurl) && !of_knurl(&place("missing", json!([1])), &[]));
+        // And the knurl's own gap says what it is.
+        let mut gaps = [json!({"region": 0, "area_mm2": 888.0, "faces": [], "surfaces": ["knurl"], "why": "a knurl of 46 teeth"})];
+        say(&mut gaps, &Mesh::default(), &FaceModel::default(), &Program::new(""), 0.05);
+        assert_eq!((&gaps[0]["kind"], &gaps[0]["text"]), (&json!("knurl"), &json!("a knurl of 46 teeth")));
+    }
+
+    #[test]
+    fn gaps_of_one_missing_feature_are_counted_once() {
+        let gap = |region: u32, part_of: u32| json!({"region": region, "part_of": part_of});
+        assert_eq!(count(&[gap(0, 0), gap(1, 0), gap(2, 2), gap(3, 0)]), "2 missing feature(s), in 4 gaps");
+        assert_eq!(count(&[gap(0, 0), gap(1, 1)]), "2 gap(s)");
+        assert_eq!(count(&[json!({"region": 0})]), "1 gap(s)");
+    }
+
+    #[test]
     fn a_gap_nothing_described_says_what_the_check_found() {
         let mut found = json!({"region": 3, "why": "the STL has material here that the model lacks", "triangles": [1, 2]});
         unsaid(&mut found);
@@ -1114,6 +1232,25 @@ mod tests {
         let mut same = told.clone();
         unsaid(&mut same);
         assert_eq!(same, told);
+    }
+
+    #[test]
+    fn a_gap_stays_whole_while_anything_in_it_is_off() {
+        let gap = |k: u32, faces: &[u32], feature: Option<&str>| {
+            let mut gap = json!({"region": k, "area_mm2": 5.0, "faces": faces});
+            if let Some(id) = feature {
+                gap["feature"] = json!(id);
+            }
+            gap
+        };
+        let left = |k: u32, faces: &[u32]| stlr_core::program::Leftover { region: k, kind: "plane".to_string(), area_mm2: 5.0, faces: faces.to_vec(), centre: None };
+        let mut gaps = vec![gap(0, &[1, 2, 3], None), gap(1, &[4], None), gap(2, &[], None), gap(3, &[5, 6], Some("Fillet 1")), gap(4, &[7], Some("Chamfer 1"))];
+        let mut leftovers = vec![left(0, &[1, 2, 3]), left(1, &[4]), left(2, &[]), left(3, &[5, 6]), left(4, &[7])];
+        // Something is off in the first and the fillet; the check has nothing to say of a knurl.
+        let fits = drop_filled(&mut gaps, &mut leftovers, &json!([true, false, false, true, false]));
+        assert_eq!(gaps, [gap(0, &[1, 2, 3], None), gap(1, &[], None), gap(2, &[5, 6], Some("Fillet 1"))]);
+        assert_eq!(leftovers.iter().map(|l| l.region).collect::<Vec<_>>(), [0, 2, 3]);
+        assert_eq!(fits.into_iter().collect::<Vec<_>>(), [4, 7]);
     }
 
     #[test]
@@ -1136,7 +1273,7 @@ mod tests {
     fn a_later_run_gets_names_the_design_does_not_have() {
         let program = Program::from_json(r#"{"schema": "stl-rebuild.program/1", "body_name": "Part", "parameters": [{"name": "base_width", "value": 5}],
             "features": [{"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": "base_width", "direction": "positive"}, "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": []}}]}"#).expect("a Program");
-        let run = |features: &[&str], parameters: &[&str]| free_run(&program, &(features.iter().map(|x| x.to_string()).collect(), parameters.iter().map(|x| x.to_string()).collect()));
+        let run = |features: &[&str], parameters: &[&str]| free_run(&program, &design(features, parameters, &[]));
         assert_eq!(run(&[], &[]), None);
         assert_eq!(run(&["Base plate", "Holes 1"], &["base_width_1"]), None);
         assert_eq!(run(&["Base sketch"], &[]), Some(2));
@@ -1144,6 +1281,19 @@ mod tests {
         assert_eq!(run(&["Base", "Base (2)"], &["base_width", "base_width_2"]), Some(3));
         // A size of the first run ends in _2 of its own.
         assert_eq!(run(&["Base"], &["base_width", "lug_width_2"]), Some(3));
+    }
+
+    fn design(features: &[&str], parameters: &[&str], bodies: &[&str]) -> Taken {
+        let names = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        Taken { features: names(features), parameters: names(parameters), bodies: names(bodies) }
+    }
+
+    #[test]
+    fn a_later_run_on_two_bodies_numbers_them_after_the_first_ones() {
+        assert_eq!(first_place("Pair", 2, &design(&[], &[], &["Pair (STL)"])), 1);
+        assert_eq!(first_place("Pair", 2, &design(&["Base (1)", "Base (2)"], &["body_1_width", "body_2_width"], &["Pair (STL)", "Pair 1", "Pair 2"])), 3);
+        // Two numbers in a row: the 1 alone is not enough.
+        assert_eq!(first_place("Pair", 2, &design(&[], &[], &["Pair 2"])), 3);
     }
 
     #[test]
