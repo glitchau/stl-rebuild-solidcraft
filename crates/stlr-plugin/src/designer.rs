@@ -14,6 +14,7 @@ use stlr_core::faces::FaceModel;
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::missing;
+use stlr_core::profile::Seg;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
@@ -76,9 +77,10 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
 
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
-/// the gaps can sit on.
-fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
+/// the gaps can sit on, and one that has the shape already is named with what undoes it: `undone`.
+fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, tolerance: f64) {
     let whole = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as u32).collect() };
+    let mut places: Vec<Vec<u32>> = Vec::new();
     let spots: Vec<missing::Spot> = gaps
         .iter_mut()
         .map(|g| {
@@ -86,7 +88,9 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
             // A place's faces: those it holds at least half of.
             let mut held: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
             let triangles = g.as_object_mut().and_then(|o| o.remove("triangles")).unwrap_or(Value::Null);
-            whole(&triangles).iter().filter_map(|&t| model.of.get(t as usize)).for_each(|&f| *held.entry(f).or_default() += 1);
+            let triangles = whole(&triangles);
+            triangles.iter().filter_map(|&t| model.of.get(t as usize)).for_each(|&f| *held.entry(f).or_default() += 1);
+            places.push(triangles);
             faces.extend(held.into_iter().filter(|(f, n)| model.faces.get(*f as usize).is_some_and(|x| 2 * n >= x.triangles.len())).map(|x| x.0));
             let corner = |v: &Value| serde_json::from_value::<V3>(v.clone()).ok();
             let of_faces = || geom::bounds(faces.iter().filter_map(|&f| model.faces.get(f as usize)).flat_map(|f| &f.triangles).filter_map(|&t| mesh.corners(t as usize)).flatten());
@@ -101,16 +105,42 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program) {
             missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
+    // The features the solid has: one that SolidCraft refused undoes nothing.
+    let mut built = program.clone();
+    built.features.retain(|f| !spots.iter().any(|s| s.feature.as_deref() == Some(f.id.as_str())));
     for m in missing::describe(mesh, model, program, &spots) {
         let Some(&first) = m.spots.first() else { continue };
+        let undone = spots[first].off.and_then(|off| {
+            let mut triangles: Vec<u32> = m.spots.iter().flat_map(|&s| places[s].iter().copied()).collect();
+            let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
+            triangles.sort_by(|a, b| area(*b).total_cmp(&area(*a)));
+            // Just off the STL, where the model is wrong: in its material or out of it.
+            let by = OFF_BY * tolerance * if off == missing::Off::Missing { -1.0 } else { 1.0 };
+            let bit = |&t: &u32| {
+                let ((n, area), [a, b, c]) = mesh.normal_area(t as usize).zip(mesh.corners(t as usize))?;
+                let middle = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+                Some(missing::Bit { at: geom::add(middle, geom::scale(n, by)), area, face: model.of.get(t as usize).copied() })
+            };
+            let bits: Vec<missing::Bit> = triangles.iter().take(BITS).filter_map(bit).collect();
+            Some((off, missing::undone(&built, &bits, off, tolerance)?))
+        });
         for &s in &m.spots {
             gaps[s]["kind"] = json!(m.kind);
             gaps[s]["on"] = json!(m.on);
             gaps[s]["text"] = json!(m.text);
             gaps[s]["part_of"] = json!(first);
+            if let Some((off, u)) = &undone {
+                gaps[s]["text"] = json!(format!("{}; {}", m.text, u.text(*off)));
+                gaps[s]["undone"] = json!({"feature": u.had, "by": u.by});
+            }
         }
     }
 }
+
+/// How many tolerances off the STL's surface it is asked which feature undid a place.
+const OFF_BY: f64 = 4.0;
+/// The most triangles of a gap asked about, the largest first.
+const BITS: usize = 200;
 
 /// [`say`] for the gaps of a finished reply that nothing has described yet, whatever found them: a
 /// solid of the routes has no tree of features for a gap to sit on.
@@ -123,7 +153,7 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
     };
     if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
         let model = stlr_core::faces::faces_within(&mesh, crate::blend_build::FACE_WORK);
-        say(gaps, &mesh, &model, &Program::new(""));
+        say(gaps, &mesh, &model, &Program::new(""), 0.0);
     }
     gaps.iter_mut().for_each(unsaid);
     reply
@@ -197,11 +227,7 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
             "profile_area_mm2": r2(p.outer.area()),
             "taper_deg": (p.taper != 0.0).then(|| r2(p.taper)),
         }),
-        Shape::Revolve(rv) => json!({
-            "axis_origin": round3(rv.origin),
-            "axis_direction": round3(rv.dir),
-            "profile_curves": rv.loops.iter().map(|l| l.segs.len()).sum::<usize>(),
-        }),
+        Shape::Revolve(rv) => turned_json(rv),
         Shape::Loft(lf) => json!({
             "direction": round3(lf.frame.normal),
             "section_levels_mm": lf.levels.map(r2),
@@ -224,6 +250,53 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
         }),
     };
     json!({"id": i, "kind": c.kind.name(), "feature": c.kind.feature_kind(), "faces": faces, "confidence": c.confidence, "shape": shape})
+}
+
+/// The most curves of a turned profile whose corners `analyse` lists: a thread's has hundreds.
+const PROFILE: usize = 60;
+
+/// A turned shape with the sizes to draw it by: how far its profile reaches from the axis and
+/// along it, from `axis_origin`, and each corner as [distance from the axis, place along it].
+fn turned_json(rv: &stlr_core::recognise::revolve::RevolveShape) -> Value {
+    let from = if let stlr_core::program::Plane::Frame { origin, .. } = rv.plane { origin } else { [0.0; 3] };
+    let corner = |p: [f64; 2]| {
+        let v = geom::sub(geom::add(from, geom::add(geom::scale(rv.x, p[0]), geom::scale(rv.y, p[1]))), rv.origin);
+        let along = geom::dot(v, rv.dir);
+        [geom::norm(geom::sub(v, geom::scale(rv.dir, along))), along]
+    };
+    let r4 = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
+    let loops: Vec<Vec<[f64; 2]>> = rv.loops.iter().map(|l| l.segs.iter().map(|s| corner(s.start()).map(r4)).collect()).collect();
+    let arcs: Vec<f64> = rv.loops.iter().flat_map(|l| &l.segs).filter_map(|s| if let Seg::Arc { r, .. } | Seg::Circle { r, .. } = s { Some(r4(*r)) } else { None }).collect();
+    let curves = loops.iter().map(Vec::len).sum::<usize>();
+    // An arc can reach past its ends, where it turns back.
+    let turns = |s: &Seg| -> Vec<[f64; 2]> {
+        let (c, r, on): (_, _, Box<dyn Fn(f64) -> bool>) = match *s {
+            Seg::Line { .. } => return Vec::new(),
+            Seg::Circle { c, r } => (c, r, Box::new(|_| true)),
+            Seg::Arc { c, r, a, b, ccw } => {
+                let at = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let (from, to) = if ccw { (at(a), at(b)) } else { (at(b), at(a)) };
+                let turn = move |x: f64| (x - from).rem_euclid(std::f64::consts::TAU);
+                (c, r, Box::new(move |x| turn(x) <= turn(to)))
+            }
+        };
+        (0..4).map(|k| f64::from(k) * std::f64::consts::FRAC_PI_2).filter(|x| on(*x)).map(|x| corner([c[0] + r * x.cos(), c[1] + r * x.sin()]).map(r4)).collect()
+    };
+    let ends: Vec<[f64; 2]> = loops.iter().flatten().copied().chain(rv.loops.iter().flat_map(|l| &l.segs).flat_map(turns)).collect();
+    let reach = |i: usize| ends.iter().map(|c| c[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    let ((inner, outer), (lo, hi)) = (reach(0), reach(1));
+    json!({
+        "axis_origin": round3(rv.origin),
+        "axis_direction": round3(rv.dir),
+        "adds": rv.adds,
+        "angle_deg": rv.angle.map(r4),
+        "middle_direction": rv.angle.map(|_| round3(rv.radial)),
+        "diameters_mm": [r4(2.0 * inner), r4(2.0 * outer)],
+        "along_axis_mm": [lo, hi],
+        "profile_curves": curves,
+        "profile_mm": (curves <= PROFILE).then_some(loops),
+        "arc_radii_mm": arcs,
+    })
 }
 
 /// Turns the triangles the right way out when they all face inwards (a negative volume): the
@@ -522,7 +595,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             host::run("browser.visibility", &json!({"visible": true, "items": [reference]}))?;
         }
         host::progress(1.0, "Done");
-        say(&mut gaps, &mesh, model, &log);
+        say(&mut gaps, &mesh, model, &log, tolerance);
         notes.push("no designer feature could be made, so there is no body: the reply lists the gaps".to_string());
         let mut reply = json!({
             "body": Value::Null, "reference": reference, "mode": "designer", "bodies": bodies, "features": made, "parameters": [],
@@ -598,7 +671,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             gaps.push(gap);
         }
     }
-    say(&mut gaps, &mesh, model, &log);
+    say(&mut gaps, &mesh, model, &log, tolerance);
     if is_given {
         explained = (1.0 - gaps.iter().filter_map(|g| g["area_mm2"].as_f64()).sum::<f64>() / all_area).max(0.0);
     }
@@ -1007,6 +1080,30 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_candidate_has_the_sizes_to_draw_it_by() {
+        // A lug 20 degrees of the way round Y, drawn on a plane whose x is at 120 degrees.
+        let x = [-0.5, 0.0, 0.75f64.sqrt()];
+        let pts = [[32.4, 7.0], [35.0, 7.0], [35.0, 9.0], [32.4, 9.0]];
+        let segs = (0..4).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % 4] }).collect();
+        let origin = [0.0, 100.0, 0.0];
+        let mut lug = stlr_core::recognise::revolve::RevolveShape {
+            plane: stlr_core::program::Plane::Frame { origin, x_dir: x, y_dir: [0.0, 1.0, 0.0] },
+            x, y: [0.0, 1.0, 0.0], loops: vec![stlr_core::profile::Loop { segs }], origin: [0.0; 3], dir: [0.0, 1.0, 0.0],
+            up: true, angle: Some(20.0), adds: true, radial: x, branch: false, opening: None,
+        };
+        let told = turned_json(&lug);
+        assert_eq!((&told["diameters_mm"], &told["along_axis_mm"]), (&json!([64.8, 70.0]), &json!([107.0, 109.0])));
+        assert_eq!((&told["angle_deg"], &told["adds"], &told["middle_direction"]), (&json!(20.0), &json!(true), &json!(round3(x))));
+        assert_eq!(told["profile_mm"], json!([[[32.4, 107.0], [35.0, 107.0], [35.0, 109.0], [32.4, 109.0]]]));
+        // A bead's round side reaches past its corners.
+        lug.loops = vec![stlr_core::profile::Loop { segs: vec![Seg::Line { a: [35.0, 9.0], b: [35.0, 5.0] }, Seg::Arc { c: [35.0, 7.0], r: 2.0, a: [35.0, 5.0], b: [35.0, 9.0], ccw: true }] }];
+        assert_eq!((&turned_json(&lug)["diameters_mm"], &turned_json(&lug)["arc_radii_mm"]), (&json!([70.0, 74.0]), &json!([2.0])));
+        // A whole turn has no middle.
+        lug.angle = None;
+        assert!(turned_json(&lug)["angle_deg"].is_null() && turned_json(&lug)["middle_direction"].is_null());
+    }
 
     #[test]
     fn a_gap_nothing_described_says_what_the_check_found() {
