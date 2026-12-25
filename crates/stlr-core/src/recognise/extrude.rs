@@ -512,7 +512,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     let Some((profile, walls, lean)) = found else { return Vec::new() };
     // The profile at another level (a drafted prism's changes with it).
     let at = |lvl: f64| if span { spanning(lvl, steep) } else { bridge(lvl) }.map(|x| x.0);
-    if profile.area() < 1e-9 {
+    if profile.area() < 1e-9 || (bridged && super::slit::slit_floor(part, frame, &walls, &profile, tol)) {
         return Vec::new();
     }
     // The cap is on the prism's end: a wall's own opening, whose sides are its only edges that turn

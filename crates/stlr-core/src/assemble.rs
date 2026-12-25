@@ -496,10 +496,9 @@ const GRID_WORDS: usize = (GRID.len() * GRID.len() * GRID.len()).div_ceil(64);
 /// A grid of points over prism `a`, close to its sides and ends too, each with its place in the grid.
 fn grid(a: &crate::recognise::Prism) -> impl Iterator<Item = (usize, V3)> + '_ {
     let to = a.to.unwrap_or(a.sketch);
-    let corners: Vec<[f64; 2]> = a.outer.segs.iter().flat_map(|s| match s {
-        Seg::Line { a, b } => [*a, *b],
-        Seg::Arc { c, r, .. } | Seg::Circle { c, r } => [[c[0] - r, c[1] - r], [c[0] + r, c[1] + r]],
-    }).collect();
+    // Round the outline itself: a box round an arc's whole circle is so wide that a narrow slit falls
+    // between the points (decision 235-p13.3).
+    let corners = a.outer.polygon();
     let (lo, hi) = corners.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
     let n = GRID.len();
     (0..n * n).filter_map(move |uv| {

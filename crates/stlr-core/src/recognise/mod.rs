@@ -29,6 +29,7 @@ pub mod hollow;
 pub mod rim;
 pub mod ring;
 pub mod room;
+pub mod slit;
 pub mod shell;
 pub mod slanted;
 pub mod slope;
