@@ -45,6 +45,7 @@
       "sketch.constraint.horizontal",
       "sketch.constraint.parallel",
       "sketch.constraint.perpendicular",
+      "sketch.constraint.polygon",
       "sketch.constraint.symmetry",
       "sketch.constraint.vertical",
       "sketch.dimension",
