@@ -37,7 +37,12 @@ pub(super) fn patches(part: &Part, corners: &[&Setback], r: f64, tol: f64) -> Ve
     let smooth = |f: usize| {
         !matches!(part.model.faces[f].surface, Some(Surface::Plane { .. })) && part.model.loops.get(f).is_some_and(|ls| ls.iter().flat_map(|l| l.edges.iter()).all(|e| e.kind == EdgeKind::Tangent))
     };
-    (0..part.verts.len()).filter(|&f| part.sharp.blend_of[f].is_none() && !part.verts[f].is_empty() && part.verts[f].iter().all(near) && (!part.sharp.kept(f as u32) || smooth(f))).map(|f| f as u32).collect()
+    let mut out: Vec<u32> = (0..part.verts.len()).filter(|&f| part.sharp.blend_of[f].is_none() && !part.verts[f].is_empty() && part.verts[f].iter().all(near) && (!part.sharp.kept(f as u32) || smooth(f))).map(|f| f as u32).collect();
+    // And every piece a coarse mesh breaks them into (decision 129-p18.1).
+    out.extend(corners.iter().flat_map(|s| crate::sharp::setback_pieces(part.model, part.blends, &part.sharp.blend_of, s)));
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Sets `fl`, fillet `k`, back at `corners`, all by one named distance.
@@ -126,5 +131,15 @@ mod tests {
         assert_eq!((size("fillet_1_radius"), size("fillet_1_setback")), (Some(3.0), Some(6.0)));
         // The patch is the fillet's: at most scraps of it are left over.
         assert!(t.explained > 0.99 && t.gaps.iter().all(|g| g.area < 6.0), "{} {:?}", t.explained, t.gaps);
+    }
+
+    /// Decision 129-p18.1: a coarse mesh breaks the patch into pieces that meet the flats at a bend.
+    #[test]
+    fn a_setback_corner_on_a_coarse_mesh_is_still_the_fillets() {
+        let mesh = block([40.0, 30.0, 20.0], 3.0, 6.0, [6, 4, 6]);
+        let t = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX).tree(Some(crate::assemble::search::WORK), "Block", &[]).0;
+        let [_, round] = t.program.features.as_slice() else { panic!("{:?}", t.program.features) };
+        assert!(matches!(&round.op, Op::Fillet(fl) if fl.edges.len() == 3 && fl.setbacks.len() == 1), "{round:?}");
+        assert!(t.explained > 0.999 && t.gaps.iter().all(|g| g.area < 1.0), "{} {:?}", t.explained, t.gaps);
     }
 }
