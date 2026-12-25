@@ -34,7 +34,7 @@ pub fn tell(gaps: &mut [Value]) {
         .iter()
         .map(|g| {
             let same = gaps.iter().filter(|x| !g["part_of"].is_null() && x["part_of"] == g["part_of"]);
-            let sum = |key: &str| same.clone().filter_map(|x| x["beyond"][key].as_f64());
+            let sum = |key: &str| same.clone().filter_map(move |x| x["beyond"][key].as_f64());
             let (missing, extra) = (sum("missing_mm2").sum::<f64>(), sum("extra_mm2").sum::<f64>());
             let most = sum("max_mm").fold(0.0, f64::max);
             // A place that the check found has its way in `off`.
