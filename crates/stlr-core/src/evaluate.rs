@@ -464,6 +464,8 @@ impl Tester {
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
+            // The tree is read and tested on the plain round outside a knurl is cut into.
+            Op::Knurl(_) => Step { tool: Tool::Bands { edges: Vec::new(), reaches: Vec::new(), balls: Vec::new(), reach: 0.0 }, op: Operation::Intersect },
             Op::Thread(Threaded { groove: Some(g), pitch, left, .. }) => {
                 let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: Self::region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
                 Step { tool, op: Operation::Cut }

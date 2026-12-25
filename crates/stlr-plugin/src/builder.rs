@@ -312,6 +312,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             }
             tried(def, &name)?
         }
+        Op::Knurl(n) => knurl(params, body, &name, n, &mut sizes)?,
         Op::Mirror(m) => {
             let mut copied = Vec::new();
             for of in &m.features {
@@ -1008,6 +1009,53 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     });
     let made = step("solid.sweep", args)?;
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
+}
+
+/// A knurl (decision 9-p20.13): one groove drawn from its sizes and patterned round the axis, inside
+/// a circle past the part's outside, and what lies between swept along the axis with a twist as one
+/// cut for each way the grooves wind. Each is tried on the timeline, and all taken back when one is
+/// refused.
+fn knurl(params: &mut Params, body: &str, name: &str, n: &program::Knurled, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let mut size = |s: &Size| -> Result<String, String> {
+        Ok(match sizes.get(params, s)? {
+            Value::String(e) => format!("({e})"),
+            v => format!("({v} mm)"),
+        })
+    };
+    let (length, diameter, depth, lead) = (size(&n.length)?, size(&n.diameter)?, size(&n.depth)?, size(&n.lead)?);
+    let (from, dir) = (round3(n.from), geom::unit(n.dir).ok_or_else(|| format!("{name}: no direction"))?);
+    let across = geom::cross(dir, n.groove);
+    // Each corner of the groove, its bottom and the teeth beside it, follows the sizes.
+    let half = format!("180 deg / {}", n.teeth);
+    let teeth = step("sketch.create", json!({"plane": {"origin": from, "normal": dir, "x_dir": n.groove, "y_dir": across}, "name": format!("{name} sketch")}))?["sketch"].clone();
+    let tooth = |sign: &str| json!([format!("{diameter} / 2 * cos({half})"), format!("{sign}{diameter} / 2 * sin({half})")]);
+    let drawn = step("sketch.line", json!({"points": [tooth("-"), [format!("{diameter} / 2 - {depth}"), "0"], tooth("")], "infer": false}))?;
+    step("sketch.pattern.circular", json!({"entities": drawn["created"]["curves"], "center": "origin", "count": n.teeth}))?;
+    step("sketch.circle.center", json!({"center": "origin", "diameter": format!("{diameter} * 1.1")}))?;
+    step("sketch.finish", json!({}))?;
+    let path = step("sketch.create", json!({"plane": {"origin": from, "normal": geom::cross(n.groove, dir), "x_dir": n.groove, "y_dir": dir}, "name": format!("{name} path")}))?["sketch"].clone();
+    let line = step("sketch.line", json!({"points": [[0, 0], ["0", length]], "infer": false}))?["created"]["curves"].clone();
+    step("sketch.finish", json!({}))?;
+    let ways: &[(&str, &str)] = match n.hand {
+        program::Hand::Right => &[("", "")],
+        program::Hand::Left => &[("", "-")],
+        program::Hand::Both => &[("", ""), (" left", "-")],
+    };
+    let mut made: Vec<Value> = Vec::new();
+    for (more, sign) in ways {
+        let name = format!("{name}{more}");
+        let def = json!({"type": "sweep", "name": name, "operation": "cut", "sketch": teeth, "path_sketch": path, "path": line, "twist": format!("{sign}360 deg * {length} / {lead}"),
+                         "profiles": {"type": "drawn_material_filled"}, "targets": [body], "whole_curves": true});
+        if let Err(why) = add_feature_checked(def)? {
+            for f in made.iter().rev().chain([&path, &teeth]) {
+                step("timeline.delete", json!({"feature": f}))?;
+            }
+            return Ok(Outcome::Refused(why));
+        }
+        made.push(json!(name));
+    }
+    let dof = [&teeth, &path].into_iter().map(|s| step("sketch.solve", json!({"sketch": s})).map(|r| r["dof"].as_i64().unwrap_or(0))).sum::<Result<i64, _>>()?;
+    Ok(Outcome::Made(Done { features: made, on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
 
 /// A thread whose groove is not its size's: the groove, wound round the axis as one cut (decision
