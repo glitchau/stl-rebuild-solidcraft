@@ -20,6 +20,7 @@ use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
 
 use super::trace::{Run, Trace, trace_loop};
+use super::full_round::{corners, full_round};
 use super::{Candidate, Draft, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// How far a step's sketch goes past the part's edge.
@@ -62,7 +63,7 @@ fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> boo
 /// pushed out. Leaning walls' points are moved onto their traces at `at`.
 #[allow(clippy::too_many_arguments)]
 fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
-    runs_with(part, frame, l, keep, push, cap, at, false)
+    runs_with(part, frame, l, keep, push, cap, at, (false, false))
 }
 
 /// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
@@ -70,18 +71,45 @@ const STEEP: f64 = std::f64::consts::FRAC_PI_3;
 
 /// As `runs`; with `ends`, the concave runs are on walls the feature meets (a spoke's ends on
 /// the rings it spans): they keep their own lean, up to a draft's, and the others' shared lean
-/// may be steep, up to `STEEP`.
+/// may be steep, up to `STEEP`. With `across`, an end that is a full round has its outermost
+/// line in the outline: a plate's, never a cut's (decision 9-p18.1).
 #[allow(clippy::too_many_arguments)]
-fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, ends: bool) -> Option<(Vec<Run>, Vec<u32>, f64)> {
+fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, (ends, across): (bool, bool)) -> Option<(Vec<Run>, Vec<u32>, f64)> {
     let mut out = Vec::new();
     let mut walls = Vec::new();
     let mut lean: Option<f64> = None;
-    for e in &l.edges {
+    for (i, e) in l.edges.iter().enumerate() {
         if !keep(e.kind) {
             continue;
         }
         if e.other == u32::MAX || !part.sharp.kept(e.other) {
             return None;
+        }
+        // A plate's end rounded over its whole thickness: its outermost line, and the outline's
+        // corner rounds either side of it (decision 9-p18.1).
+        if across
+            && e.kind == EdgeKind::Tangent
+            && let Some(round) = full_round(part, e.other, frame.normal)
+        {
+            let line = round.trace(frame)?;
+            let (from, to) = (frame.to2(*e.points.first()?), frame.to2(*e.points.last()?));
+            let [before, after] = corners(part, l, i, frame.normal);
+            let corner = |w: u32, start: P2| -> Option<Run> {
+                let mut points: Vec<P2> = part.verts.get(w as usize)?.iter().map(|p| frame.to2(*p)).collect();
+                let far = |q: &P2| (q[0] - start[0]).hypot(q[1] - start[1]);
+                points.sort_by(|a, b| far(a).total_cmp(&far(b)));
+                Some(Run { trace: Trace::at(part.surface(w)?, frame, at)?, points, own: false, push: 0.0 })
+            };
+            if let Some(w) = before {
+                out.push(corner(w, from)?);
+            }
+            out.push(Run { trace: line, points: vec![line.foot(from), line.foot(to)], own: false, push: 0.0 });
+            if let Some(w) = after {
+                let mut run = corner(w, to)?;
+                run.points.reverse();
+                out.push(run);
+            }
+            continue;
         }
         let met = ends && e.kind == EdgeKind::Concave;
         let a = if !ends || met { part.lean(e.other, frame.normal)? } else { part.lean_within(e.other, frame.normal, STEEP)? };
@@ -334,7 +362,7 @@ fn lengthwise(frame: &Frame, lp: &Loop, i: usize, lean: f64, (foot, top): (f64, 
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
     let reach_b = if bridged { part.size } else { reach(part) };
-    let bridge = |at: f64| runs(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
+    let bridge = |at: f64| runs_with(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at, (false, true)).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
     // A rib between two walls: its concave runs along them can't be bridged, so they are its
     // profile's ends (the walls it meets, not its own).
     // With `steep`, its sides may lean further than a taper's, and a Draft makes them.
@@ -342,7 +370,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         if !bridged {
             return None;
         }
-        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, steep)?;
+        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, (steep, false))?;
         let profile = trace_loop(&rs, tol, reach(part))?;
         let met: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
         walls.retain(|w| !met.contains(w));
@@ -377,9 +405,11 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
     if (farthest - nearest).abs() > same {
         ends.push(farthest);
     }
+    // A plate with a full round is as thick as the round.
+    let thick: Vec<f64> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Tangent).filter_map(|x| full_round(part, x.other, e)).map(|r| 2.0 * r.radius).collect();
     let mut out = Vec::new();
     for he in ends {
-        if (he - h).abs() <= same || !he.is_finite() {
+        if (he - h).abs() <= same || !he.is_finite() || thick.iter().any(|t| ((he - h).abs() - t).abs() > tol) {
             continue;
         }
         let ids = 0..part.model.faces.len() as u32;
@@ -418,6 +448,10 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
                 let ends = |low: bool, at: f64| capped_end(part, w, e, low).is_some_and(|c| (c - at).abs() <= same);
                 WallSpan { face: w, dir: e, lo: if ends(true, lo) { a } else { a.max(lo) }, hi: if ends(false, hi) { b } else { b.min(hi) } }
             })
+            .chain((0..outer.edges.len()).filter(|&i| full_round(part, outer.edges[i].other, e).is_some()).flat_map(|i| corners(part, outer, i, e)).flatten().map(|w| {
+                let (a, b) = part.sharp_span(w, e);
+                WallSpan { face: w, dir: e, lo: a.max(lo), hi: b.min(hi) }
+            }))
             .filter(|x| x.hi > x.lo)
             .collect();
         let short: Vec<(u32, f64)> = walls.iter().zip(&fars).filter(|(_, f)| deeper(he, **f) && (**f - he).abs() > same).map(|(w, f)| (*w, *f)).collect();
@@ -859,10 +893,14 @@ pub fn walled(part: &Part, d: V3) -> Option<Candidate> {
         let n2 = [n2[0] / len, n2[1] / len];
         let q = at(*point);
         let side = |v: &V3| (at(*v)[0] - q[0]) * n2[0] + (at(*v)[1] - q[1]) * n2[1];
-        let (lo, hi) = part.mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(side(v)), hi.max(side(v))));
-        let n2 = if hi <= tol {
+        // A round face that meets the wall at a convex edge ends there. On a coarse mesh its own
+        // points can still lie a little past it (decision 129-p17.1).
+        let ends_at = |g: u32| !matches!(part.surface(g), Some(crate::surface::Surface::Plane { .. }) | None) && part.sharp.neighbours(f).iter().any(|&(o, k)| o == g && k == EdgeKind::Convex);
+        let slack: Vec<f64> = (0..part.verts.len() as u32).map(|g| if ends_at(g) { 10.0 * tol } else { tol }).collect();
+        let behind = |s: f64| part.verts.iter().zip(&slack).all(|(vs, t)| vs.iter().all(|v| s * side(v) <= *t));
+        let n2 = if behind(1.0) {
             n2
-        } else if lo >= -tol {
+        } else if behind(-1.0) {
             [-n2[0], -n2[1]]
         } else {
             continue;
@@ -1074,15 +1112,21 @@ pub fn channels(part: &Part) -> Vec<Candidate> {
         let (y0, y1) = (ya.min(yb), ya.max(yb));
         let h = part.level(f, d);
         let deep = spans(d);
-        let mouth = if s > 0.0 { deep.1 + gap } else { deep.0 - gap };
+        // Open outwards, or closed by a face across from the floor: the cut stops there
+        // (decision 9-p19.5).
+        let end = if s > 0.0 { deep.1 } else { deep.0 };
+        let closed = part.sharp.neighbours(a.other).iter().any(|(g, k)| *k == EdgeKind::Concave && part.cap_side(*g, d) == Some(-s) && (part.level(*g, d) - end).abs() <= part.same_level());
+        let mouth = if closed { end } else { end + s * gap };
         if y1 - y0 <= tol || (mouth - h) * s <= tol {
             return None;
         }
-        let q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        // On a world plane the sketch has that plane's axes, whichever way the channel runs.
+        let on = Frame::along(d);
+        let q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|q| on.to2(frame.to3(q, 0.0)));
         let outer = Loop { segs: (0..4).map(|i| Seg::Line { a: q[i], b: q[(i + 1) % 4] }).collect() };
         Some(Candidate {
             kind: Kind::Step,
-            shape: Shape::Prism(Prism { frame, outer, islands: Vec::new(), sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: None, taper: 0.0, draft: None }),
+            shape: Shape::Prism(Prism { frame: on, outer, islands: Vec::new(), sketch: mouth, to: Some(h), towards: -s, adds: false, face_point: None, taper: 0.0, draft: None }),
             faces: vec![f],
             walls: [a.other, b.other].map(|w| WallSpan { face: w, dir: d, lo: h.min(mouth), hi: h.max(mouth) }).to_vec(),
             needs: Vec::new(),
@@ -1129,6 +1173,55 @@ pub(crate) mod walled_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_channel_under_a_ceiling_stops_there() {
+        // A block 40 x 30 x 20 with a tunnel along it, 10 wide and from 5 to 12 up. One end leans.
+        let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
+        let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 10.0, 20.0, 30.0], &[0.0, 5.0, 12.0, 20.0]], &solid, &|p| [if p[0] > 0.0 { 40.0 - 0.3 * p[2] } else { 0.0 }, p[1], p[2]]);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let cuts = channels(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+        assert!(!cuts.is_empty());
+        for c in &cuts {
+            let Shape::Prism(p) = &c.shape else { panic!("a prism") };
+            let (a, b) = (p.sketch.min(p.to.unwrap()), p.sketch.max(p.to.unwrap()));
+            assert!((a - 5.0).abs() < 1e-6 && (b - 12.0).abs() < 1e-6, "{a} to {b}");
+        }
+    }
+
+    #[test]
+    fn a_channel_is_cut_where_it_is_whichever_way_it_runs() {
+        // Blocks with a channel 10 wide in one side, off the middle, along each axis in turn.
+        // One end leans: with two square ends the end face shows the channel, and `channels` leaves it.
+        let solid = |[_, j, k]: [usize; 3]| !(j == 1 && k == 1);
+        for turn in 0..3 {
+            for flip in [false, true] {
+                let place = |p: V3| {
+                    let p = if flip { [p[0], -p[2], p[1]] } else { p };
+                    [p[(3 - turn) % 3], p[(4 - turn) % 3], p[(5 - turn) % 3]]
+                };
+                let mesh = crate::mesh::tests::cells([&[0.0, 40.0], &[0.0, 4.0, 14.0, 30.0], &[0.0, 12.0, 20.0]], &solid, &|p| place([if p[0] > 0.0 { 40.0 - 0.3 * p[2] } else { 0.0 }, p[1], p[2]]));
+                assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+                let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Block");
+                let blends = crate::blends::blends(&mesh, &model);
+                let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+                let cuts = channels(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+                assert!(!cuts.is_empty());
+                for c in &cuts {
+                    let Shape::Prism(p) = &c.shape else { panic!("a prism") };
+                    let world = Frame::along(p.frame.normal);
+                    let level = 0.5 * (p.sketch + p.to.unwrap());
+                    // On the world plane's own axes, the cut holds the channel's middle and not its mirror's.
+                    let (at, other) = (place([20.0, 9.0, 16.0]), place([20.0, 21.0, 16.0]));
+                    assert!(p.outer.contains(world.to2(at)) && !p.outer.contains(world.to2(other)), "turn {turn} {flip}: {:?}", p.outer);
+                    assert!((world.level(at) - level).abs() < 6.0);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1360,6 +1453,50 @@ pub(crate) mod walled_tests {
         for s in &p.outer.segs {
             let Seg::Line { a, b } = s else { panic!("{s:?}") };
             assert!(((b[0] - a[0]).hypot(b[1] - a[1]) - 36.0 / 3f64.sqrt()).abs() < 1e-3, "{s:?}");
+        }
+    }
+
+    /// A hex 36 across its flats and 40 high, both ends cut 30 degrees by a cone, from 26
+    /// across at the cap, 36 facets round. On two flats the top cone has a point 0.17 mm past its
+    /// edge, as coarse meshes have.
+    fn turned_hex(past: bool) -> crate::mesh::Mesh {
+        const N: usize = 36;
+        let a = |j: f64| std::f64::consts::TAU * j / N as f64;
+        let flat = |j: f64| 18.0 / ((a(j) + std::f64::consts::PI / 6.0).rem_euclid(std::f64::consts::PI / 3.0) - std::f64::consts::PI / 6.0).cos();
+        let on = |j: f64, r: f64, top: bool| {
+            let drop = (r - 13.0) * 30f64.to_radians().tan();
+            [r * a(j).cos(), r * a(j).sin(), if top { 40.0 - drop } else { drop }]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..N {
+            let (j, i) = (k as f64, ((k + 1) % N) as f64);
+            let edge = |j: f64, top: bool| on(j, flat(j), top);
+            for top in [true, false] {
+                let (r, s, e, f) = (on(j, 13.0, top), on(i, 13.0, top), edge(j, top), edge(i, top));
+                let mut tri = |x: V3, y: V3, z: V3| soup.triangles.push(if top { [x, y, z] } else { [x, z, y] });
+                tri([0.0, 0.0, if top { 40.0 } else { 0.0 }], r, s);
+                tri(s, r, f);
+                if past && top && (k == 1 || k == 13) {
+                    let q = on(j + 0.5, flat(j + 0.5) + 0.17, true);
+                    tri(r, e, q);
+                    tri(r, q, f);
+                    tri(e, f, q);
+                } else {
+                    tri(r, e, f);
+                }
+            }
+            soup.triangles.extend([[edge(j, false), edge(i, false), edge(i, true)], [edge(j, false), edge(i, true), edge(j, true)]]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_cones_points_past_a_flat_leave_the_hex() {
+        for past in [false, true] {
+            let mesh = turned_hex(past);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let (_, _, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hex");
+            assert!(cands.iter().any(|c| c.kind == Kind::Prism && matches!(&c.shape, Shape::Prism(p) if p.outer.segs.len() == 6)), "past {past}");
         }
     }
 
