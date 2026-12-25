@@ -9,7 +9,7 @@ use crate::surface::Surface;
 
 use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
-/// The obround slots whose sides no cut in `others` makes.
+/// The obround slots with a side or a round end that no cut in `others` makes.
 pub fn slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
     let made = |w: u32| others.iter().any(|o| !o.adds() && o.walls.iter().any(|x| x.face == w));
     let n = part.model.faces.len() as u32;
@@ -32,15 +32,23 @@ pub fn slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
         for &(b, pb, nb) in &planes[i + 1..] {
             let gap = geom::dot(geom::sub(pb, pa), na);
             // They face each other over the slot.
-            if geom::dot(na, nb) > -super::CAP_COS || gap <= part.tol || made(a) && made(b) {
+            if geom::dot(na, nb) > -super::CAP_COS || gap <= part.tol {
                 continue;
             }
-            if let Some(c) = slot(part, (a, pa, na), b, gap, &hollow) {
+            // Where a slot shares its end's round with a recess, a step is read between its sides
+            // that goes on past that end, square (decision 9-p21.20).
+            if let Some(c) = slot(part, (a, pa, na), b, gap, &hollow).filter(|c| !c.walls.iter().all(|w| made(w.face))) {
                 out.push(c);
             }
         }
     }
     out
+}
+
+/// Takes out the steps between a slot's sides whose every face is that slot's: the slot has both
+/// its ends (decision 9-p21.20).
+pub fn drop_steps(all: &mut Vec<Candidate>, slots: &[Candidate]) {
+    all.retain(|c| c.kind != Kind::Step || !slots.iter().any(|s| c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).all(|f| s.walls.iter().any(|w| w.face == f))));
 }
 
 /// The slot between side `a` and side `b`, `gap` apart.
@@ -143,8 +151,19 @@ mod tests {
             assert!(!p.adds && found[0].kind == Kind::Through);
             assert!((p.outer.area() - (200.0 + 25.0 * std::f64::consts::PI)).abs() < 0.1, "{}", p.outer.area());
             assert!(bounds(&p.outer).iter().zip([10.0, 20.0, 15.0, 35.0]).all(|(a, b)| (a - b).abs() < 1e-2), "{:?}", bounds(&p.outer));
-            // A cut that has both sides already is that slot.
+            // A cut that has all its walls already is that slot.
             assert!(slots(part, &found).is_empty());
+            // One with its sides and one end only is not, and gives way to it.
+            let mut step = found[0].clone();
+            step.kind = Kind::Step;
+            step.walls.truncate(3);
+            assert_eq!(slots(part, &[step.clone()]).len(), 1);
+            // A step that has a face of its own as well stays.
+            let mut more = step.clone();
+            more.faces.push(u32::MAX);
+            let mut all = vec![step, more];
+            drop_steps(&mut all, &found);
+            assert!(all.len() == 1 && all[0].faces == [u32::MAX]);
         });
     }
 }
