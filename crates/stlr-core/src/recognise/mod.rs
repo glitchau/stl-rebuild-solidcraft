@@ -17,6 +17,7 @@ pub mod rail;
 pub mod region;
 pub mod revolve;
 pub mod hollow;
+pub mod rim;
 pub mod ring;
 pub mod shell;
 pub mod sweep;
@@ -432,6 +433,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(rails);
     out.extend(hole::holes(part));
+    let rims = rim::rim_holes(part, &out);
+    out.extend(rims);
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
     out.extend(sweep::sweeps(part));
