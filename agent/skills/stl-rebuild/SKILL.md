@@ -91,7 +91,7 @@ take the next.
 22 mm across and 30 mm long, in Base": its `kind`, its size and the feature it sits `on`. The size is
 read from the faces to 0.1 mm, so measure before you draw. Gaps with the same `part_of` are one
 missing feature. Those with the same `alike` are equal in kind and size, such as the copies of a
-pattern, and `text` says where the others are: add the feature once and pattern it. Where `text` says "something the plugin can't name", go by the sort of gap:
+pattern, and `text` says where the others are: add the feature once and pattern it. Where `kind` is `unknown`, go by the sort of gap:
 
 | The gap has | What it means |
 |---|---|
