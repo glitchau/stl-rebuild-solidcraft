@@ -336,7 +336,7 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
             let to = |p: P2| [geom::dot(place(p), x), geom::dot(place(p), y)];
             let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
             let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
-            let sketch = program::Sketch { name: Some("Profile".into()), plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| features::curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, regions: Vec::new() };
+            let sketch = program::Sketch { name: Some("Profile".into()), plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| features::curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() };
             (sketch, [v[0] - o[0], v[1] - o[1]])
         }
         None => (program::Sketch {
@@ -347,7 +347,7 @@ fn revolve_profile(ctx: &Context, f: &Frame, half: &[Loop], params: &mut Params)
             dimensions: Vec::new(),
             constraints: Vec::new(),
             curves: Vec::new(),
-            section: false,
+            section: false, group: false,
             regions: Vec::new(),
         }, [0.0, 1.0]),
     };
@@ -617,7 +617,7 @@ fn build_lug_set(
             dimensions: Vec::new(),
             constraints: Vec::new(),
             curves: Vec::new(),
-            section: false,
+            section: false, group: false,
             regions: Vec::new(),
         };
         let operation = if cut { program::Operation::Cut } else { program::Operation::Join };
