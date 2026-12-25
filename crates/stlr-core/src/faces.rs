@@ -3,6 +3,8 @@
 //! smooth patches (runs of faces meeting tangentially); each is split into faces by growing them
 //! from seeds while every vertex stays within ε of a fitted surface, the simplest that fits.
 
+pub mod rounds;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::fit3d::{self, Chord, Facet, Sample};
@@ -103,6 +105,8 @@ pub struct FaceModel {
     /// False when the work budget ran out ([`faces_within`]): some curved patches are left whole
     /// as freeform faces.
     pub complete: bool,
+    /// The rounds only their rolling ball shows: faces without a surface (decision 9-p17.6).
+    pub rounds: Vec<rounds::Round>,
 }
 
 impl FaceModel {
@@ -389,6 +393,7 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     if alike_pieces(&ctx, &mut model) {
         swallow(&ctx, &mut model);
     }
+    model.rounds = rounds::rolling(&ctx, &mut model);
     edges_and_corners(&ctx, &mut model);
     boundary_loops(&ctx, &mut model);
     model
