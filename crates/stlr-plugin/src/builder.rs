@@ -1223,6 +1223,19 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
     out
 }
 
+/// How many points of a hole's axis are looked at for the body it is to be drilled into.
+const AHEAD: usize = 16;
+
+/// [`AHEAD`] points on the axis of each hole from `starts`, evenly over its `depth`.
+fn down_the_axis(starts: &[V3], into: V3, depth: f64) -> Vec<V3> {
+    starts.iter().flat_map(|p| (0..AHEAD).map(move |k| geom::add(*p, geom::scale(into, depth * (k as f64 + 0.5) / AHEAD as f64)))).collect()
+}
+
+/// Whether there is material on the axis of each hole, given the class of each of its [`AHEAD`] points.
+fn every_way_meets(ways: &[String]) -> bool {
+    ways.chunks(AHEAD).all(|way| way.iter().any(|c| c == "inside"))
+}
+
 fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Sizes) -> Result<Outcome, String> {
     let Some(&first) = h.at.first() else { return Err(format!("{}: a hole needs a point", f.id)) };
     let plane = h.plane.as_ref().map(|p| frame(params, sizes, p)).transpose()?;
@@ -1241,14 +1254,27 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     // SolidCraft drills only from inside a face).
     let behind: Vec<V3> = starts.iter().map(|p| geom::add(*p, geom::scale(into, 0.01))).collect();
     let inside = classify(body, &behind)?;
+    // A single or patterned blind hole can be drilled from a start in the air (below), where the
+    // body lies on its axis.
+    let depth = h.depth.as_ref().and_then(|d| sizes.value(params, d)).filter(|_| h.counterbore.is_none() && h.countersink.is_none() && (h.pattern.is_some() || h.at.len() == 1));
+    let meets = || match depth {
+        Some(depth) => classify(body, &down_the_axis(&starts, into, depth)).map(|ways| every_way_meets(&ways)),
+        None => Ok(false),
+    };
     if inside.iter().all(|c| c == "outside") {
         let r = 1.3 * 0.5 * sizes.value(params, &h.diameter).unwrap_or(0.0);
         let ring: Vec<V3> = behind.iter().flat_map(|p| [geom::scale(x, r), geom::scale(x, -r), geom::scale(y, r), geom::scale(y, -r)].map(|v| geom::add(*p, v))).collect();
-        if classify(body, &ring)?.iter().all(|c| c == "inside") {
+        // Air with material round it is the hole itself, unless there is material further down its
+        // axis: a narrow hole that goes on from a wider one's drill point starts in such air too.
+        if classify(body, &ring)?.iter().all(|c| c == "inside") && !meets()? {
             return Ok(Outcome::Drilled);
         }
     }
-    if !on_body(body, &starts)?.iter().all(|on| *on) || !inside.iter().all(|c| c == "inside") {
+    // A start on no face: a mouth on a slope or in another hole's drill point has only air on its
+    // axis. SolidCraft drills from there all the same, with the depth measured from the point, where
+    // the drill meets the body (decision 9-p22.6).
+    let on_face = on_body(body, &starts)?.iter().all(|on| *on) && inside.iter().all(|c| c == "inside");
+    if !on_face && !meets()? {
         return Ok(Outcome::NoFace(starts[0]));
     }
     // A counterbore is drilled into material for its whole depth, wider than the hole and, for a
@@ -1300,8 +1326,12 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // On the body's face, as the starts above are: SolidCraft 0.56 refuses a position on no
         // face (the level can sit a hair off the face that was built: the user's perno stond and
         // Dyson mount).
-        let at = onto_surface(body, &[first], into, limit)?[0];
+        let at = if on_face { onto_surface(body, &[first], into, limit)?[0] } else { first };
         cmd["position"] = position(params, sizes, h.plane.as_ref(), at)?;
+        if !on_face {
+            cmd["direction"] = json!(into);
+            cmd["measure_from"] = json!("position");
+        }
         step("solid.hole", cmd)?
     } else {
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
@@ -1418,6 +1448,22 @@ mod tests {
         // A spacing with no value to read: the seeds alone.
         let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
+    }
+
+    #[test]
+    fn a_hole_from_the_air_is_looked_for_down_its_own_axis() {
+        let along = down_the_axis(&[[0.0, 0.0, 5.0], [9.0, 0.0, 5.0]], [0.0, 0.0, -1.0], 8.0);
+        assert_eq!(along.len(), 2 * AHEAD);
+        assert!(along[..AHEAD].iter().all(|p| p[0] == 0.0 && p[2] < 5.0 && p[2] > -3.0), "{along:?}");
+        assert_eq!((along[AHEAD], along[2 * AHEAD - 1]), ([9.0, 0.0, 4.75], [9.0, 0.0, -2.75]));
+    }
+
+    #[test]
+    fn each_hole_needs_material_on_its_own_axis() {
+        let way = |inside: usize| (0..AHEAD).map(move |k| if k >= AHEAD - inside { "inside" } else { "outside" }.to_string());
+        let ways = |a: usize, b: usize| way(a).chain(way(b)).collect::<Vec<_>>();
+        assert!(every_way_meets(&ways(12, 1)));
+        assert!(!every_way_meets(&ways(12, 0)));
     }
 
     #[test]
