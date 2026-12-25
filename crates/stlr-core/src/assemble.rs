@@ -1973,6 +1973,19 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let touches = |i: usize| all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| beside.contains(&f) && !of_base(f));
         m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| of_base(s))) && order.iter().skip(1).any(|&i| added(i) && touches(i))
     };
+    // And the rounds of the base's own corners, over its whole height, where a boss stands on the
+    // face they run into: a boss made larger reaches the rounds, and can't be in their way when it
+    // comes after them (decision 235-p8.2).
+    let corners_under = |m: &[usize]| {
+        let Some((base, Shape::Prism(p))) = order.first().map(|&i| (i, &all[i].shape)) else { return false };
+        let (Some(to), n) = (p.to, p.frame.normal) else { return false };
+        let ends: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).filter(|&f| all[base].faces.contains(&f) && part.cap_side(f, n).is_some()).collect();
+        let corner = |b: usize| {
+            let (lo, hi) = part.verts[blends[b].face as usize].iter().map(|q| geom::dot(*q, n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+            blends[b].convex && (lo - p.sketch.min(to)).abs() <= part.tol && (hi - p.sketch.max(to)).abs() <= part.tol && blends[b].supports.iter().all(|&s| of_base(s) && part.is_wall(s, n))
+        };
+        p.adds && m.iter().all(|&b| corner(b)) && order.iter().skip(1).any(|&i| added(i) && all[i].needs.iter().any(|f| ends.contains(f)))
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -1980,7 +1993,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let whole = || before.iter().copied().find(|&i| m.iter().all(|&b| blends[b].convex && blends[b].supports.iter().all(|&s| rims(i, s))));
         if !shell_outer.is_empty() {
             None
-        } else if built_on(m) {
+        } else if built_on(m) || corners_under(m) {
             order.first().copied()
         } else if split() {
             whole()
@@ -4826,6 +4839,42 @@ mod tests {
         assert_eq!(ids[..2], ["Base", "Chamfer 1"], "{ids:?}");
         let Op::Chamfer(ch) = &tree.program.features[1].op else { panic!("a chamfer") };
         assert!(ch.edges.len() == 1 && !ids.contains(&"Chamfer 2"), "{ids:?}");
+    }
+
+    /// A plate 60 x 40 x 4 with 5 mm rounds at its corners, and with `boss` a block 3 high on it, 4 mm
+    /// inside its edges.
+    fn rounded_plate(boss: bool) -> crate::mesh::Mesh {
+        // Each corner's round, as points (x, y), and the block's corner beside it.
+        let ring: Vec<([f64; 2], [f64; 2])> = [(1.0, 1.0, 0.0), (-1.0, 1.0, 0.25), (-1.0, -1.0, 0.5), (1.0, -1.0, 0.75)].iter().flat_map(|&(x, y, turn)| {
+            (0..=12).map(move |k| {
+                let a = std::f64::consts::TAU * (turn + k as f64 / 48.0);
+                ([x * 25.0 + 5.0 * a.cos(), y * 15.0 + 5.0 * a.sin()], [x * 26.0, y * 16.0])
+            })
+        }).collect();
+        let at = |q: [f64; 2], z: f64| [q[0], q[1], z];
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |p: V3, q: V3, r: V3, s: V3| soup.triangles.extend([[p, q, r], [p, r, s]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+        for j in 0..ring.len() {
+            let ((a, c), (b, d)) = (ring[j], ring[(j + 1) % ring.len()]);
+            quad(at(a, 0.0), at(b, 0.0), at(b, 4.0), at(a, 4.0));
+            quad([0.0; 3], at(b, 0.0), at(a, 0.0), [0.0; 3]);
+            let top = if boss { 7.0 } else { 4.0 };
+            quad(at(a, 4.0), at(b, 4.0), at(d, 4.0), at(c, 4.0));
+            quad(at(c, 4.0), at(d, 4.0), at(d, top), at(c, top));
+            quad([0.0, 0.0, top], at(c, top), at(d, top), [0.0, 0.0, top]);
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_plates_corners_are_rounded_before_a_boss_goes_on_it() {
+        let ids = |boss: bool| {
+            let mesh = rounded_plate(boss);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            tree(&mesh, 0.05, u64::MAX, "Lid").0.program.features.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(true), ["Base", "Fillet 1", "Boss 1"]);
+        assert_eq!(ids(false), ["Base", "Fillet 1"]);
     }
 
     #[test]
