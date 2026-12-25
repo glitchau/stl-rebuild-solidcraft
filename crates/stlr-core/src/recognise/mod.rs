@@ -35,6 +35,7 @@ pub mod tower;
 pub mod trace;
 pub mod trough;
 pub mod turn_steps;
+pub mod undercut;
 pub mod web;
 
 use crate::blends::Blends;
@@ -495,6 +496,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
+    let slots = undercut::undercuts(part, &mut out);
+    out.extend(slots);
     out
 }
 
