@@ -113,7 +113,7 @@ fn level(part: &Part, f: u32) -> Option<Candidate> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::mesh::Mesh;
     use crate::stl::Soup;
@@ -123,7 +123,7 @@ pub(crate) mod tests {
 
     /// Two walls 4 thick and 23 high that meet square, their tops full rounds of 2, the corner
     /// between them rounded to 15 inside and sharp outside. Each runs on for `long`.
-    pub(crate) fn corner(long: f64) -> Mesh {
+    fn corner(long: f64) -> Mesh {
         let half = std::f64::consts::FRAC_PI_2;
         let step = |k: usize| half * k as f64 / ROUND as f64;
         // One section, from the inside to the outside: over the fillet, the flat, the outer round.

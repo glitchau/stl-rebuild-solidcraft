@@ -254,15 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_behind_a_fillet_is_in_the_tree() {
-        // Two walls with round tops that meet in a corner of 15: the flat between the tops lies in
-        // the corner fillet's band, where the tester can't tell.
-        let (tree, off, _) = search_tree(&crate::recognise::level::tests::corner(25.0), 0.05, u64::MAX, WORK, "Walls");
-        let ops: Vec<&str> = tree.program.features.iter().map(|f| f.id.as_str()).collect();
-        assert!(tree.gaps.is_empty() && off <= FITS, "{ops:?} {off} {:?}", tree.gaps);
-    }
-
-    #[test]
     fn a_refused_base_is_read_another_way() {
         // A block is an extrude any of three ways: with one refused, another is as near.
         let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([0.0; 3], [40.0, 20.0, 10.0]), 1e-9);
@@ -341,5 +332,14 @@ mod tests {
         assert_eq!(finish(&mut ctx, &all, (plate.clone(), off), &score, &|| false), (plate.clone(), off), "no work left");
         let (tree, off) = finish(&mut ctx, &all, (plate, off), &score, &|| true);
         assert!(tree.len() == 3 && off <= FITS, "{tree:?} {off}");
+        // As if a blend hid the posts: the tester sees no change, and only the tree without its
+        // blends can speak for them.
+        let hidden = |_: &[usize]| 0.2;
+        assert_eq!(behind_blends(&mut ctx, &all, (tree[..1].to_vec(), 0.2), &hidden, &hidden).0, tree[..1], "nothing speaks for them");
+        let (found, off) = behind_blends(&mut ctx, &all, (tree[..1].to_vec(), 0.2), &hidden, &score);
+        assert!(found.len() == 3 && off == 0.2 && score(&found) <= FITS, "{found:?} {off}");
+        // Nor is a body added that the tester finds further off.
+        let worse = |c: &[usize]| 0.2 + 0.1 * c.len() as f64;
+        assert_eq!(behind_blends(&mut ctx, &all, (tree[..1].to_vec(), 0.2), &worse, &score).0, tree[..1]);
     }
 }
