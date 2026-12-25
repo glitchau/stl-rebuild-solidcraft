@@ -421,5 +421,9 @@ mod tests {
         holes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let near = |(a, b, c): (f64, f64, f64), (x, y, z): (f64, f64, f64)| (a - x).abs() < 0.02 && (b - y).abs() < 0.02 && (c - z).abs() < 0.02;
         assert!(holes.len() == 2 && near(holes[0], (3.0, 12.0, 8.0)) && near(holes[1], (7.0, 0.0, 10.0)), "{holes:?}");
+        // The wide one is drilled first.
+        let t = read.tree(None, "Block", &[]).0;
+        let wide = t.program.parameters.iter().find(|p| p.name == "hole_1_diameter").map(|p| p.value);
+        assert!(wide.is_some_and(|d| (d - 7.0).abs() < 0.02), "{:?}", t.program.parameters);
     }
 }

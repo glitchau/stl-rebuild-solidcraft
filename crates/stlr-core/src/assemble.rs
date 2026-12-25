@@ -1737,11 +1737,18 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         rest.sort_by_key(|&i| rank(all[i].kind));
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
+        // A hole that goes on from a wider one's drill point goes after it: SolidCraft would clear
+        // the narrow one's way in from outside, and leave the wide one nothing on its axis to start in
+        // (decision 9-p22.5).
         let mut pending = rest;
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
+                let deeper = |&j: &usize| matches!((&all[i].shape, &all[j].shape), (Shape::Hole(h), Shape::Hole(wide)) if h.goes_on_from(wide, part.tol));
+                if pending.iter().any(deeper) {
+                    return false;
+                }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))
                     || !pending.iter().any(|&j| j != i && all[i].needs.iter().any(|&f| all[j].faces.contains(&f)))
             });
