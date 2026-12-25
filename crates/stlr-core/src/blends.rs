@@ -853,7 +853,7 @@ mod tests {
         assert!((ball_ends(&tip) - 1.239).abs() < 1e-3, "{}", ball_ends(&tip));
         // Its rounds, of R1 and ending `d` from the tip: set back only beyond what the ball does.
         let rounds = |d: f64| tip.map(|u| Blend { face: 0, kind: BlendKind::Fillet { r: 1.0 }, supports: [0, 1], sharp_edge: vec![geom::scale(u, d), geom::scale(u, 9.0)], convex: true });
-        let set_back = |b: &[Blend]| setbacks(b, 1e-6);
+        let set_back = |b: &[Blend]| setbacks(b, &HashSet::new(), 1e-6);
         assert!(set_back(&rounds(1.24)).is_empty());
         assert_eq!(set_back(&rounds(2.0)).len(), 1);
         // No one ball touches the faces of a corner whose edges aren't even.
