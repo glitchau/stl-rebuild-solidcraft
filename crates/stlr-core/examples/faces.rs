@@ -47,6 +47,28 @@ fn main() {
         }).collect();
         let area: f64 = slivers.iter().map(|s| s.2).sum();
         println!("{} faces, {} slivers under {tol} mm wide, {area:.1} mm2 of {:.1}", model.faces.len(), slivers.len(), model.faces.iter().map(|f| f.area).sum::<f64>());
+        // What the recognisers read: the sharp model, whose loops leave out slivers. A run of a loop
+        // that ends more than TOL from where the next one starts has a hole a sliver left.
+        let blends = stlr_core::blends::blends(&mesh, &model);
+        let sharp = stlr_core::sharp::sharp(&model, &blends, tol);
+        let long = |p: &[[f64; 3]]| p.windows(2).map(|w| (0..3).map(|k| (w[1][k] - w[0][k]).powi(2)).sum::<f64>().sqrt()).sum::<f64>();
+        let (mut along, mut broken) = (0, 0);
+        for (f, ls) in model.loops.iter().enumerate().filter(|(f, _)| sharp.kept(*f as u32)) {
+            for l in ls {
+                let n = l.edges.len();
+                for (k, e) in l.edges.iter().enumerate().filter(|(_, e)| sharp.sliver.get(e.other as usize) == Some(&true) && long(&e.points) > tol) {
+                    along += 1;
+                    let (before, after) = (&l.edges[(k + n - 1) % n], &l.edges[(k + 1) % n]);
+                    let kept = sharp.loops[f].iter().flat_map(|l| &l.edges).any(|x| x.points.contains(&e.points[0]) && x.points.contains(&e.points[1]));
+                    if !kept {
+                        broken += 1;
+                        println!("  face {f} {} {:.1} mm2: {:.3} mm along sliver {} between {} {:?} and {} {:?}", model.faces[f].kind(), model.faces[f].area, long(&e.points), e.other, before.other, before.kind, after.other, after.kind);
+                    }
+                }
+            }
+        }
+        let still: usize = sharp.loops.iter().flatten().flat_map(|l| &l.edges).filter(|e| slivers.iter().any(|s| s.0 == e.other as usize)).count();
+        println!("sharp model: {still} runs along a sliver; {along} left out longer than {tol} mm, {broken} of them leave a hole in a loop");
         for (i, w, a) in slivers.iter().take(if args.iter().any(|a| a == "--all") { usize::MAX } else { 12 }) {
             println!("{i:5} {:9} {:5} tris {a:9.3} mm2 width {w:.4}", model.faces[*i].kind(), model.faces[*i].triangles.len());
         }
