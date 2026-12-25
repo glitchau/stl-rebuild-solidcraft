@@ -1317,7 +1317,7 @@ mod tests {
         assert_eq!(typed(12.3479, 0.001), snap(12.3479, 0.001));
     }
 
-    pub(crate) fn polygon(pts: &[P2]) -> Loop {
+    fn polygon(pts: &[P2]) -> Loop {
         Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }
     }
 

@@ -351,7 +351,7 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
 
 /// Whether the prisms `a` and `b` share some space, by a grid of points over `a`, close to its
 /// sides and ends too: one may reach only a little way into the other.
-pub(crate) fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+fn meets(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     let to = a.to.unwrap_or(a.sketch);
     // Round the outline itself: a box round an arc's whole circle is so wide that a narrow slit falls
     // between the points (decision 235-p13.3).

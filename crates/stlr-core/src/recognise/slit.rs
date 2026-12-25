@@ -23,8 +23,8 @@ pub(super) fn slit_floor(part: &Part, frame: &Frame, walls: &[u32], profile: &Lo
 mod tests {
     /// A disc 30 across and 6 thick with a collar 18 across on it up to z 18, and a hole 10
     /// across through both that is 14 across down to z 4. `n` slits 2 wide go down the collar
-    /// from its top to z 10.
-    fn slitted(n: usize) -> crate::mesh::Mesh {
+    /// from its top to z 10. `square`: the disc is a square plate 30 wide.
+    fn slitted(n: usize, square: bool) -> crate::mesh::Mesh {
         // Each part of the turn: `ACROSS` columns of the mesh over the slit, its sides 1 from its
         // middle at the collar's two walls, and the rest to the next slit.
         const ACROSS: usize = 4;
@@ -35,7 +35,8 @@ mod tests {
             let r = p[0].clamp(7.0, 9.0);
             let half = (1.0 / r).asin();
             let a = q * whole + if k <= ACROSS { ((2.0 * k as f64 / ACROSS as f64 - 1.0) / r).asin() } else { half + (whole - 2.0 * half) * (k - ACROSS) as f64 / (each - ACROSS) as f64 };
-            [p[0] * a.cos(), p[0] * a.sin(), p[1]]
+            let r = if square && p[0] == 15.0 { 15.0 / a.cos().abs().max(a.sin().abs()) } else { p[0] };
+            [r * a.cos(), r * a.sin(), p[1]]
         };
         let mut soup = crate::stl::Soup::default();
         for j in 0..n * each {
@@ -66,7 +67,7 @@ mod tests {
     #[test]
     fn slits_through_a_collar_are_one_cut_and_a_pattern() {
         for n in [3, 8] {
-            let mesh = slitted(n);
+            let mesh = slitted(n, false);
             assert!(mesh.stats().closed(), "{:?}", mesh.stats());
             let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Gland");
             let kinds: Vec<&str> = t.kinds.iter().map(|k| k.1).collect();
@@ -76,7 +77,7 @@ mod tests {
     }
     #[test]
     fn a_slits_floor_is_no_boss_and_the_bore_starts_at_the_collars_top() {
-        let mesh = slitted(8);
+        let mesh = slitted(8, false);
         let model = crate::faces::faces_within(&mesh, u64::MAX);
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
@@ -89,16 +90,14 @@ mod tests {
         assert!((h.at[2] - 18.0).abs() < 1e-6 && h.counterbore.is_some_and(|(d, l)| (d - 14.0).abs() < 1e-6 && (l - 14.0).abs() < 1e-6), "{h:?}");
     }
     #[test]
-    fn a_slit_at_any_angle_meets_the_collar() {
-        let mesh = slitted(8);
-        let model = crate::faces::faces_within(&mesh, u64::MAX);
-        let blends = crate::blends::blends(&mesh, &model);
-        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
-        let part = super::super::Part::new(&mesh, &model, &sharp, &blends, 0.05);
-        let all = super::super::extrude::along(&part, [0.0, 0.0, 1.0]);
-        let prisms = |k: super::super::Kind| all.iter().filter(|c| c.kind == k).filter_map(|c| if let super::super::Shape::Prism(p) = &c.shape { Some(p) } else { None }).collect::<Vec<_>>();
-        let (slits, bosses) = (prisms(super::super::Kind::Step), prisms(super::super::Kind::Boss));
-        assert_eq!((slits.len(), bosses.len()), (8, 1));
-        assert!(slits.iter().all(|s| crate::assemble::meets(s, bosses[0])));
+    fn slits_at_every_angle_are_taken() {
+        // On a square flange, so that the whole is no turned body. The slits at 45 degrees were
+        // thought to meet nothing (decision 235-p13.3).
+        let mesh = slitted(8, true);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Gland");
+        let kinds: Vec<&str> = t.kinds.iter().map(|k| k.1).collect();
+        assert!(off < 0.01 && t.gaps.is_empty(), "{off} {:?} {kinds:?}", t.gaps);
+        assert_eq!(kinds, ["extrude", "extrude", "cut", "pattern", "hole"]);
     }
 }
