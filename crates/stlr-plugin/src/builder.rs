@@ -208,7 +208,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             tried(def, &name)?
         }
         Op::Revolve { sketch, axis, angle, symmetric, operation } => {
-            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some(axis))?;
+            let (id, dof, _, _) = draw(params, &mut sizes, sketch, &name, None, Some((axis, matches!(operation, Operation::New) && angle.is_none())))?;
             let mut args = json!({"sketch": id, "axis": axis_value(axis), "name": name});
             if let Some(a) = angle {
                 args["angle"] = sizes.get(params, a)?;
@@ -540,8 +540,9 @@ fn created(made: &Value) -> Vec<String> {
 /// Draws `sk` (on its face when `on` is given, else its plane), with its named dimensions: the
 /// sketch, its degrees of freedom, its closed profiles, and whether the sketch's normal is the
 /// plane's (a face's sketch can face the other way).
-/// `axis`: a revolve's, whose sketch holds the lines drawn on it there (decision 237).
-fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>, axis: Option<&Axis>) -> Result<(Value, i64, u64, bool), String> {
+/// `axis`: a revolve's, whose sketch holds the lines drawn on it there (decision 237), and whether
+/// it is the base, whose foot is held too.
+fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &str, on: Option<Value>, axis: Option<(&Axis, bool)>) -> Result<(Value, i64, u64, bool), String> {
     let (origin, x, y) = frame(params, sizes, &sk.plane)?;
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
@@ -562,11 +563,43 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if !sk.dimensions.is_empty() || !sk.constraints.is_empty() {
         dimension(params, sizes, sk, &sketch, &place)?;
     }
-    if let Some(axis) = axis {
+    if let Some((axis, stands)) = axis {
         hold_on_axis(&sketch, axis)?;
+        if stands {
+            hold_foot(&sketch, axis)?;
+        }
     }
     let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.still)?;
     Ok((id, dof, profiles, same_way))
+}
+
+/// A turned base's sketch: the end the part stands on, a line across the axis through the sketch's
+/// origin, is held there (decision 131-p4f.1). What is drawn beside it stands on the same plane.
+/// Auto-constrain held the profile by another corner, so a size that moved that end along the axis
+/// left the ribs under it in the air. An end elsewhere, or a shoulder at the origin, is left alone.
+fn hold_foot(sketch: &Sketch, axis: &Axis) -> Result<(), String> {
+    let o = sketch.at(axis.origin);
+    let e = sketch.at(geom::add(axis.origin, axis.dir));
+    let Some((k, name)) = [(1, "x"), (0, "y")].into_iter().find(|&(k, _)| (e[k] - o[k]).abs() > 1.0 - 1e-6) else { return Ok(()) };
+    let inspected = step("sketch.inspect", json!({}))?;
+    for point in foot(&inspected["curves"], k) {
+        step("sketch.constraint.coincident", json!({"a": point, "b": name, "if_redundant": "skip"}))?;
+    }
+    Ok(())
+}
+
+/// The ends of the drawn lines across the axis at 0 along it (the sketch's coordinate `k`), when
+/// that is an end of the whole profile.
+fn foot(curves: &Value, k: usize) -> Vec<String> {
+    const ON: f64 = 1e-4;
+    let lines = curves.as_array().into_iter().flatten().filter_map(|c| {
+        let place = |v: &Value| v[k].as_f64();
+        Some((place(&c["start_at"])?, place(&c["end_at"])?, c))
+    });
+    let lines: Vec<_> = lines.collect();
+    let is_end = lines.iter().all(|l| l.0.min(l.1) >= -ON) || lines.iter().all(|l| l.0.max(l.1) <= ON);
+    let at_foot = lines.iter().filter(|l| is_end && l.2["type"].as_str() == Some("line") && l.0.abs() <= ON && l.1.abs() <= ON);
+    at_foot.flat_map(|l| [&l.2["start"], &l.2["end"]]).filter_map(|p| p.as_str().map(str::to_string)).collect()
 }
 
 /// A revolve's sketch: each line drawn on the revolve's axis is held on it, when the axis is one
@@ -1512,5 +1545,18 @@ mod tests {
         let up = Plane::World { world: WorldPlane::XY, offset: 2.5.into() };
         let (o, x, y) = frame(&params, &sizes, &up).expect("frame");
         assert_eq!(plane_value(&up, o, x, y), json!({"origin": [0.0, 0.0, 2.5], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}));
+    }
+
+    #[test]
+    fn a_turned_bases_foot_is_its_end_at_the_origin() {
+        let line = |id: &str, a: [f64; 2], b: [f64; 2]| json!({"type": "line", "start": format!("{id}.start"), "end": format!("{id}.end"), "start_at": a, "end_at": b});
+        // A cup's section about Y: its rim 40 up, its spigot's end and its tray's both at 0.
+        let cup = |by: f64| json!([line("l1", [30.0, 40.0 + by], [30.0, by]), line("l2", [30.0, by], [27.0, by]), line("l3", [27.0, by], [12.0, 5.0 + by]), line("l4", [12.0, 5.0 + by], [12.0, by]), line("l5", [12.0, by], [0.0, by])]);
+        assert_eq!(foot(&cup(0.0), 1), ["l2.start", "l2.end", "l5.start", "l5.end"]);
+        // Its end somewhere else, or a shoulder at the origin with the part on both sides of it.
+        assert!(foot(&cup(3.0), 1).is_empty());
+        assert!(foot(&cup(-5.0), 1).is_empty());
+        // The end at the top, with the part hanging below.
+        assert_eq!(foot(&cup(-40.0), 1), Vec::<String>::new(), "a corner, no line across");
     }
 }
