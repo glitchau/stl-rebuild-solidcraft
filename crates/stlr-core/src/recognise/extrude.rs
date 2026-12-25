@@ -1050,17 +1050,42 @@ pub fn tapered(part: &Part, d: V3) -> Vec<Candidate> {
                 .collect();
             clipped(part, &half).map(|p| Loop { segs: (0..p.len()).map(|i| Seg::Line { a: p[i], b: p[(i + 1) % p.len()] }).collect() })
         };
-        let (Some(near), Some(far)) = (outline(lo), outline(hi)) else { continue };
+        // Four sides that lean in to a point or a ridge, whose tip is rounded off: up to where they
+        // meet (decision 9-p20.12).
+        let up = s > 0.0;
+        let (end, part_end, way) = if up { (hi, to, 1.0) } else { (lo, from, -1.0) };
+        let flat = kept().any(|c| part.cap_side(c, e) == Some(way) && (part.level(c, e) - part_end).abs() <= same);
+        let tip = if sides.len() == 4 && !flat && outline(end).is_some() && outline(end + way * reach).is_none() {
+            let (mut open, mut shut) = (end, end + way * reach);
+            for _ in 0..50 {
+                let m = 0.5 * (open + shut);
+                if outline(m).is_some() { open = m } else { shut = m }
+            }
+            Some(open).filter(|t| (part_end - end) * way > tol && (t - part_end) * way > -tol)
+        } else {
+            None
+        };
+        // The outline at the tip has no size: the one a little before it says which way it leans.
+        let before = way * 0.01 * (hi - lo);
+        match tip {
+            Some(t) if up => hi = t,
+            Some(t) => lo = t,
+            None => {}
+        }
+        let (at_lo, at_hi) = if tip.is_none() { (lo, hi) } else if up { (lo, hi - before) } else { (lo - before, hi) };
+        let (Some(near), Some(far)) = (outline(at_lo), outline(at_hi)) else { continue };
         let caps = kept().filter(|&g| {
             part.cap_side(g, e).is_some_and(|s| {
                 let (level, lp) = if s > 0.0 { (hi, &far) } else { (lo, &near) };
                 (part.level(g, e) - level).abs() <= same && within(part, &frame, g, lp)
             })
         });
-        let tp = taper(s.abs().asin(), &near, &far);
+        // Drawn at its foot: never at its tip.
+        let (foot, top, towards, near, far) = if tip.is_some() && !up { (hi, lo, -1.0, &far, &near) } else { (lo, hi, 1.0, &near, &far) };
+        let tp = taper(s.abs().asin(), near, far);
         out.push(Candidate {
             kind: Kind::Prism,
-            shape: Shape::Prism(Prism { frame, outer: near.clone(), islands: Vec::new(), sketch: lo, to: Some(hi), towards: 1.0, adds: true, face_point: None, taper: tp, draft: None }),
+            shape: Shape::Prism(Prism { frame, outer: near.clone(), islands: Vec::new(), sketch: foot, to: Some(top), towards, adds: true, face_point: None, taper: tp, draft: None }),
             faces: caps.collect(),
             walls: walls.iter().map(|w| WallSpan { face: w.0, dir: e, lo, hi }).collect(),
             needs: Vec::new(),
@@ -1243,6 +1268,55 @@ pub(crate) mod walled_tests {
         let mut sizes = ["chamfer_1_distance", "chamfer_1_distance2"].map(|n| t.program.parameters.iter().find(|p| p.name == n).map_or(0.0, |p| p.value));
         sizes.sort_by(f64::total_cmp);
         assert!((sizes[0] - 1.0255).abs() < 0.01 && (sizes[1] - 1.2273).abs() < 0.01, "{sizes:?}");
+    }
+
+    /// A block `w` by `d` and 10 high, on it a roof whose sides lean in by 35°, and its tip taken off
+    /// `cut` below the point or ridge they meet in: flat there, or blunt.
+    fn roofed(w: f64, d: f64, cut: f64, blunt: bool) -> crate::mesh::Mesh {
+        let up = 0.5 * w.min(d) / 35f64.to_radians().tan() - cut;
+        let inset = up * 35f64.to_radians().tan();
+        let ring = |z: f64, by: f64| [[by, by, z], [w - by, by, z], [w - by, d - by, z], [by, d - by, z]];
+        let rings = [ring(0.0, 0.0), ring(10.0, 0.0), ring(10.0 + up, inset)];
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        let [a, _, c] = &rings;
+        quad(a[3], a[2], a[1], a[0]);
+        if blunt {
+            let top = [0.5 * w, 0.5 * d, 10.0 + up + 0.4 * cut];
+            for i in 0..4 {
+                quad(c[i], c[(i + 1) % 4], top, top);
+            }
+        } else {
+            quad(c[0], c[1], c[2], c[3]);
+        }
+        for k in 0..2 {
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                quad(rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_roof_whose_tip_is_rounded_off_is_drawn_to_its_point() {
+        let mesh = roofed(20.0, 20.0, 0.6, true);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, all) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hut");
+        let point = 10.0 + 10.0 / 35f64.to_radians().tan();
+        let to = |c: &Candidate| if let Shape::Prism(p) = &c.shape { (p.taper < 0.0).then_some(p.to).flatten() } else { None };
+        assert!(all.iter().filter_map(to).any(|t| (t - point).abs() < 1e-3), "{:?}", all.iter().filter_map(to).collect::<Vec<_>>());
+        // Its height follows from its sizes, whichever is the shorter side.
+        assert!(format!("{:?}", tree.program).contains(") / 2 / tan("), "{:?}", tree.program.features);
+        assert!(!tree.program.parameters.iter().any(|p| p.value > 14.0 && p.value < 14.4), "{:?}", tree.program.parameters);
+    }
+
+    #[test]
+    fn a_roof_with_a_flat_top_stops_there() {
+        let mesh = roofed(20.0, 20.0, 0.6, false);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Hut");
+        assert!(!format!("{:?}", tree.program).contains("tan("), "{:?}", tree.program.features);
     }
 
     #[test]

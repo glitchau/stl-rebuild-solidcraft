@@ -780,6 +780,12 @@ fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, 
     unique
 }
 
+/// Whether a rectangle whose sides lean in by `taper` degrees closes, to a point or a ridge, `far`
+/// from where it is drawn (decision 9-p20.12).
+fn tapers_shut(outer: &Loop, taper: f64, far: f64, tol: f64) -> bool {
+    taper < -1e-6 && rectangle(outer).is_some_and(|(w, h)| (0.5 * w.min(h) / taper.to_radians().tan().abs() - far).abs() <= tol)
+}
+
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
 /// a circle's diameter, else what [`profile_sizes`] dimensions. `up`: as there.
 fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
@@ -2191,7 +2197,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
                 name_sizes(&mut sk, &p.outer, &key, up, &mut params, snap_tol);
+                // A rectangle that tapers to its point or ridge has no height of its own.
+                let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
                 let mut extent = match p.to {
+                    Some(t) if to_tip => Extent { distance: None, direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
                         let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
@@ -2204,6 +2213,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if p.taper.abs() > 1e-6 {
                     let a = profile::snap_steps(p.taper.abs(), 0.05, &[1.0, 0.5, 0.25]);
                     let name = add_param(&mut params, format!("{key}_draft_angle"), a, "extent.taper", Unit::Deg);
+                    if to_tip && let [.., l, w] = &sk.dimensions[..] {
+                        extent.distance = Some(Size::Expr(format!("min({}, {}) / 2 / tan({name})", l.name, w.name)));
+                    }
                     extent.taper = Some(Size::Expr(if p.taper > 0.0 { name } else { format!("-{name}") }));
                 }
                 let operation = if first {
