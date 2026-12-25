@@ -366,7 +366,12 @@ impl Sketch {
         let mut run: Vec<P2> = Vec::new();
         let flush = |run: &mut Vec<P2>| -> Result<(), String> {
             if run.len() >= 2 {
-                step("sketch.line", json!({"points": run}))?;
+                let mut line = json!({"points": run});
+                // A regular polygon's corners are shared points, which its constraint needs.
+                if crate::dimensions::is_regular(run) {
+                    line = json!({"points": run[..run.len() - 1], "closed": true});
+                }
+                step("sketch.line", line)?;
             }
             run.clear();
             Ok(())
