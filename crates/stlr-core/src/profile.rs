@@ -225,7 +225,7 @@ impl Loop {
         Loop { segs: self.segs.iter().rev().map(Seg::reversed).collect() }
     }
 
-    fn polygon(&self) -> Vec<P2> {
+    pub(crate) fn polygon(&self) -> Vec<P2> {
         let mut out = Vec::new();
         for s in &self.segs {
             s.polyline(&mut out);
@@ -1317,7 +1317,7 @@ mod tests {
         assert_eq!(typed(12.3479, 0.001), snap(12.3479, 0.001));
     }
 
-    fn polygon(pts: &[P2]) -> Loop {
+    pub(crate) fn polygon(pts: &[P2]) -> Loop {
         Loop { segs: (0..pts.len()).map(|k| Seg::Line { a: pts[k], b: pts[(k + 1) % pts.len()] }).collect() }
     }
 
