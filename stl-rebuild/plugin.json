@@ -43,6 +43,8 @@
       "sketch.constraint.coincident",
       "sketch.constraint.collinear",
       "sketch.constraint.horizontal",
+      "sketch.constraint.parallel",
+      "sketch.constraint.perpendicular",
       "sketch.constraint.symmetry",
       "sketch.constraint.vertical",
       "sketch.dimension",
