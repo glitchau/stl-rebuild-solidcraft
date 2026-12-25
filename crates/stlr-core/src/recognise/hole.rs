@@ -33,7 +33,7 @@ fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
 }
 
 /// Whether a cylinder face is a hole's (material outside it): its facets face the axis.
-fn concave(part: &Part, f: u32, o: V3, a: V3) -> bool {
+pub(super) fn concave(part: &Part, f: u32, o: V3, a: V3) -> bool {
     let n = part.outward.get(f as usize).copied().unwrap_or([0.0; 3]);
     // The mean outward normal of a whole turn is near zero: use the facets one by one.
     let Some(face) = part.model.faces.get(f as usize) else { return false };
