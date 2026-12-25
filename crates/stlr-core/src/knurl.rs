@@ -143,6 +143,14 @@ impl Knurl {
         format!("a knurl of {} teeth round the outside, from {:.2} mm to {:.2} mm across: the solid is plain there, at the smaller diameter", self.teeth, self.root, self.crest)
     }
 
+    /// The triangles of `mesh` with a corner on the knurl.
+    pub fn touching(&self, mesh: &Mesh) -> Vec<usize> {
+        let mut ours = vec![false; mesh.vertices.len()];
+        self.vertices.iter().for_each(|&v| if let Some(o) = ours.get_mut(v as usize) { *o = true });
+        let on = |t: &[u32; 3]| t.iter().any(|&v| ours.get(v as usize) == Some(&true));
+        mesh.triangles.iter().enumerate().filter(|(_, t)| on(t)).map(|x| x.0).collect()
+    }
+
     /// `mesh` with the knurl's teeth pressed straight in to the diameter they stand on.
     pub fn pressed(&self, mesh: &Mesh) -> Mesh {
         let mut vertices = mesh.vertices.clone();
@@ -153,6 +161,13 @@ impl Knurl {
             *p = geom::add(foot, geom::scale(out, 0.5 * self.root / geom::norm(out).max(1e-9)));
         }
         mesh.moved(vertices)
+    }
+
+    /// A point of the knurl on `mesh`, the STL's or the pressed one: a corner halfway along it.
+    pub fn at(&self, mesh: &Mesh) -> Option<V3> {
+        let along = |p: &V3| geom::dot(*p, self.dir);
+        let half = along(&geom::scale(geom::add(self.min, self.max), 0.5));
+        self.vertices.iter().filter_map(|&v| mesh.vertices.get(v as usize)).copied().min_by(|a, b| (along(a) - half).abs().total_cmp(&(along(b) - half).abs()))
     }
 }
 
@@ -198,9 +213,18 @@ mod tests {
         let k = knurl(&mesh, 0.05).expect("a knurl");
         assert_eq!(k.teeth, 30);
         assert!((k.root - 18.6).abs() < 1e-6 && k.crest > 19.8, "{k:?}");
+        // Its teeth, 240 round by 20 up, and the ends' triangles out to them: none of the bore's.
+        assert_eq!(k.touching(&mesh).len(), 2 * 240 * 20 + 2 * 2 * 240);
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
         assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole"], "{:?}", tree.program.features);
         assert!(off < 0.005, "{off}");
+        // Its place is on the model's round outside, halfway up, and not in the ring's empty middle.
+        let pressed = k.pressed(&mesh);
+        let at = k.at(&pressed).expect("a place");
+        let half = geom::scale(geom::add(k.min, k.max), 0.5);
+        let out = geom::sub(at, half);
+        let up = geom::dot(out, k.dir);
+        assert!((geom::norm(geom::sub(out, geom::scale(k.dir, up))) - 0.5 * k.root).abs() < 1e-3 && up.abs() < 0.5, "{at:?}");
         // The knurl is the one gap, in the tree and in its Program.
         assert_eq!(tree.gaps.iter().map(|g| g.kinds.join(" ")).collect::<Vec<_>>(), ["knurl"]);
         assert_eq!(tree.program.leftovers.len(), 1);

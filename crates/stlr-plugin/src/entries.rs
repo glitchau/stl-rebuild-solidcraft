@@ -35,7 +35,7 @@ For agents (the plugin proposes, you refine):\n\
 merge or split features; reorder them; change a feature's kind where its faces allow (a pocket into a through cut); move a sketch to another plane or face; \
 turn equal features into a pattern; drop a low-confidence feature (its faces become a gap); add a feature for a gap only when you can say which faces it explains. \
 Never add geometry just to close a gap, and never raise the tolerance.\n\
-4. Each run is one undo step: undo the last one before building again, or the design gets a second body.\n\
+4. Each run is one undo step. Undo the last one before building again, unless you want both designs to compare: the new one then gets a body, features and parameters of its own names, in the same place.\n\
 5. Report the verdict, the gaps, the volume difference, the largest deviation, the flex test and the notes as they are.\n\
 rebuild and rebuild-mesh build the designer tree. The reply's `design` says what came of it: `complete` (within tolerance), `unfinished` (most of the part is there: finish it from its `gaps`, one at a time: one with `off` was found by the check, `missing` or `extra` material at `at`, and `why` names the feature that may be wrong. Look first whether the Program already has that shape: a later cut may take it away, or a later boss may fill a bore), `routes` (no usable tree was found, so an older pipeline of turned profiles, extrusions, sides and sections built the solid: its `gaps` say where that is off, but its features are not a design to finish) or `not usable`. legacy_routes: true runs the routes alone.\n\
 In the SolidCraft Assistant, each plugin run asks the user first.";
