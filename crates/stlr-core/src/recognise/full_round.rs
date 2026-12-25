@@ -328,7 +328,7 @@ mod tests {
         // From its outline seen from above alone: its ends' own outline would give it too.
         let mut all = crate::recognise::candidates(&part, 6);
         all.retain(|c| matches!(&c.shape, Shape::Prism(p) if !p.adds || p.frame.normal[2].abs() > 0.99));
-        let ends: Vec<f64> = all.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { (!p.adds).then(|| [Some(p.sketch), p.to]) } else { None }).flatten().flatten().filter(|l| l.abs() < 40.0).collect();
+        let ends: Vec<f64> = all.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { (!p.adds).then_some([Some(p.sketch), p.to]) } else { None }).flatten().flatten().filter(|l| l.abs() < 40.0).collect();
         assert!(ends.iter().filter(|l| l.abs() < 1e-3).count() == 2, "the cuts beside the round stop where it starts: {ends:?}");
         let tree = crate::assemble::assemble(&part, &all, "Wall");
         let f = &tree.program.features;
