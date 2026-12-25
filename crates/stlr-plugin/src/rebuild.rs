@@ -248,9 +248,9 @@ pub fn design(reply: &Value) -> &'static str {
 
 /// An unfinished tree's note: what to do with it.
 fn unfinished(reply: &Value) -> String {
-    let gaps = reply["gaps"].as_array().map_or(0, Vec::len);
+    let gaps = crate::designer::count(reply["gaps"].as_array().map_or(&[], Vec::as_slice));
     format!(
-        "this design is unfinished: its features explain {:.0}% of the STL's surface, and `gaps` lists {gaps} place(s) where something is still missing. It can be finished by hand or by an agent, one gap at a time",
+        "this design is unfinished: its features explain {:.0}% of the STL's surface, and `gaps` lists what is still missing: {gaps}. It can be finished by hand or by an agent, one gap at a time",
         100.0 * reply["explained_share"].as_f64().unwrap_or(0.0)
     )
 }

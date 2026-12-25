@@ -159,6 +159,12 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
     reply
 }
 
+/// How many gaps there are, and of how many missing features when several are pieces of one.
+pub fn count(gaps: &[Value]) -> String {
+    let whole = gaps.iter().filter(|g| g["part_of"].is_null() || g["part_of"] == g["region"]).count();
+    if whole == gaps.len() { format!("{whole} gap(s)") } else { format!("{whole} missing feature(s), in {} gaps", gaps.len()) }
+}
+
 fn undescribed(gap: &Value) -> bool {
     gap["text"].is_null()
 }
@@ -681,7 +687,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         log.without_run(k);
     }
     if !gaps.is_empty() {
-        notes.push(format!("{} gap(s) are left out of the solid, as the reply's gaps list them: the check counts them as off the STL", gaps.len()));
+        notes.push(format!("{} left out of the solid, as the reply's gaps list them: the check counts them as off the STL", count(&gaps)));
     }
     let flex = features::flex(&built.0)?;
     if settings.keep_reference {
@@ -1103,6 +1109,14 @@ mod tests {
         // A whole turn has no middle.
         lug.angle = None;
         assert!(turned_json(&lug)["angle_deg"].is_null() && turned_json(&lug)["middle_direction"].is_null());
+    }
+
+    #[test]
+    fn gaps_of_one_missing_feature_are_counted_once() {
+        let gap = |region: u32, part_of: u32| json!({"region": region, "part_of": part_of});
+        assert_eq!(count(&[gap(0, 0), gap(1, 0), gap(2, 2), gap(3, 0)]), "2 missing feature(s), in 4 gaps");
+        assert_eq!(count(&[gap(0, 0), gap(1, 1)]), "2 gap(s)");
+        assert_eq!(count(&[json!({"region": 0})]), "1 gap(s)");
     }
 
     #[test]
