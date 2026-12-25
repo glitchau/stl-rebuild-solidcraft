@@ -54,7 +54,7 @@ fn text(gap: &Value, body: Option<&str>, area: f64) -> String {
 }
 
 /// The marks of a reply's gaps, or of its trees': one for the gaps of one missing feature, at the
-/// largest of them. A tree within the tolerance has nothing missing.
+/// largest of them. Where they are too many, one for those that are alike. A tree within the tolerance has nothing missing.
 pub fn of_reply(reply: &Value) -> Vec<Mark> {
     let several = reply["trees"].as_array();
     let trees = several.map_or_else(|| vec![reply], |t| t.iter().collect());
@@ -74,6 +74,16 @@ pub fn of_reply(reply: &Value) -> Vec<Mark> {
         }
     }
     gaps.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // Too many: one note for those that are alike, whose text says where the others are.
+    if gaps.len() > MOST + 1 {
+        let mut seen: Vec<(Option<&str>, &Value)> = Vec::new();
+        gaps.retain(|(g, body, _)| {
+            let set = (*body, &g["alike"]);
+            let first = g["alike"].is_null() || !seen.contains(&set);
+            seen.push(set);
+            first
+        });
+    }
     // One left over gets a note of its own, not a note that counts it.
     let shown = if gaps.len() > MOST + 1 { MOST } else { gaps.len() };
     let mut marks: Vec<Mark> = gaps[..shown].iter().map(|(g, b, all)| Mark { at: g["at"].clone(), text: text(g, *b, *all) }).collect();
@@ -156,12 +166,33 @@ mod tests {
     }
 
     #[test]
+    fn alike_places_share_a_note_only_where_there_are_too_many() {
+        // Five copies of one place, the others each their own.
+        let reply = |own: usize| {
+            let gap = |i: usize| json!({"region": i, "part_of": i, "area_mm2": 100.0 - i as f64, "faces": [i], "kind": "unknown", "text": format!("place {i}"), "why": "", "at": [i, 0.0, 0.0], "alike": if i < 5 { json!(0) } else { Value::Null }});
+            json!({"verdict": "outside tolerance", "body": "part", "gaps": (0..5 + own).map(gap).collect::<Vec<_>>()})
+        };
+        assert_eq!(of_reply(&reply(8)).len(), 13);
+        let marks = of_reply(&reply(9));
+        assert_eq!(marks.iter().map(|m| m.at[0].as_u64().unwrap_or(99)).collect::<Vec<_>>(), [0, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    }
+
+    #[test]
     fn a_note_says_what_is_missing_on_its_own() {
         assert_eq!(text(&gap(151.2), None, 151.2), "Missing: 2 face(s) of the STL (cylinder, plane) within 12.0 x 12.0 x 3.0 mm, 151 mm\u{b2} of its surface. No designer feature explains these faces.");
         let extra = json!({"area_mm2": 40.0, "faces": [], "off": "extra", "bbox": {"min": [0.0, 0.0, 0.0], "max": [5.0, 8.0, 0.0]}, "why": "the model has material here that the STL lacks: Boss 1 may be wrong, or a cut is missing"});
         assert_eq!(text(&extra, None, 40.0), "Too much material: a place within 5.0 x 8.0 x 0.0 mm, 40 mm\u{b2} of its surface. The model has material here that the STL lacks: Boss 1 may be wrong, or a cut is missing.");
         let refused = json!({"area_mm2": 80.0, "faces": [3], "feature": "Boss 2", "why": "Boss 2 could not be built: it ends apart from the part"});
         assert_eq!(text(&refused, Some("part 2"), 80.0), "Missing in part 2: Boss 2, 80 mm\u{b2} of its surface. Boss 2 could not be built: it ends apart from the part.");
+    }
+
+    #[test]
+    fn a_knurl_has_a_note_where_its_gap_has_a_place() {
+        let why = "a knurl of 46 teeth round the outside";
+        let knurl = |at: Value| json!({"area_mm2": 888.0, "faces": [], "kind": "knurl", "text": why, "why": why, "part_of": 0, "at": at, "bbox": {"min": [-10.0, -5.0, -10.0], "max": [10.0, 5.0, 10.0]}});
+        let marks = of_reply(&json!({"verdict": "outside tolerance", "body": "nut", "gaps": [knurl(json!([9.3, 0.0, 0.0]))]}));
+        assert_eq!(marks, [Mark { at: json!([9.3, 0.0, 0.0]), text: "Missing: a place within 20.0 x 10.0 x 20.0 mm, 888 mm\u{b2} of its surface. A knurl of 46 teeth round the outside.".to_string() }]);
+        assert!(of_reply(&json!({"verdict": "outside tolerance", "body": "nut", "gaps": [knurl(Value::Null)]})).is_empty());
     }
 
     #[test]

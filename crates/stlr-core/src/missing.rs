@@ -27,6 +27,8 @@ pub struct Spot {
     pub off: Option<Off>,
     /// The feature that was meant to make it and couldn't be built, or that made it wrong.
     pub feature: Option<String>,
+    /// That feature is a cut that found nothing to take away: what is off beside it isn't its doing.
+    pub idle: bool,
     pub lo: V3,
     pub hi: V3,
     pub area: f64,
@@ -42,6 +44,8 @@ pub struct Missing {
     /// The feature whose faces it meets along the longest edge.
     pub on: Option<String>,
     pub text: String,
+    /// Its shape's size in words; empty where that can't be told.
+    size: String,
 }
 
 /// A region's faces share a direction or an axis within this (the cosine of 1°).
@@ -88,11 +92,68 @@ pub fn describe(mesh: &Mesh, model: &FaceModel, program: &Program, spots: &[Spot
             let shape = shape(mesh, model, &faces);
             let on = sits_on(model, program, &faces);
             let text = words(model, spots, &of, &faces, shape.as_ref(), on.as_deref());
-            (of.iter().map(|&s| spots[s].area).sum(), Missing { kind: if sheets(spots, &of) { "sheet" } else { shape.map_or("unknown", |s| s.kind) }, spots: of, faces, on, text })
+            let (kind, size) = shape.map_or(("unknown", String::new()), |s| (s.kind, s.size));
+            (of.iter().map(|&s| spots[s].area).sum(), Missing { kind: if sheets(spots, &of) { "sheet" } else { kind }, spots: of, faces, on, text, size })
         })
         .collect();
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.into_iter().map(|x| x.1).collect()
+}
+
+/// Two areas this near, as a share of the larger, are those of alike places. Copies in an STL differ
+/// by their facets.
+const ALIKE: f64 = 0.005;
+
+/// The missing features of `found` that are alike, such as the copies of a pattern, each set by its
+/// places in `found`, the largest first: of one kind and size, off the same way, on as many faces of
+/// the same kinds and of one area. One that a feature was refused for has a name of its own.
+pub fn alike(model: &FaceModel, spots: &[Spot], found: &[Missing]) -> Vec<Vec<usize>> {
+    let area = |m: &Missing| m.spots.iter().map(|&s| spots[s].area).sum::<f64>();
+    let surfaces = |m: &Missing| {
+        let mut kinds: Vec<&str> = m.faces.iter().map(|&f| model.faces[f as usize].kind()).collect();
+        kinds.sort_unstable();
+        kinds
+    };
+    // The box of a part turned another way has a diagonal up to 1.73 times as long.
+    let across = |m: &Missing| {
+        let (lo, hi) = bounds(spots, &m.spots);
+        geom::norm(geom::sub(hi, lo))
+    };
+    let same = |a: &Missing, b: &Missing| {
+        let ((x, y), (d, e)) = ((area(a), area(b)), (across(a), across(b)));
+        a.kind == b.kind && a.size == b.size && spots[a.spots[0]].off == spots[b.spots[0]].off && (x - y).abs() <= ALIKE * x.max(y) && d.max(e) <= 1.75 * d.min(e) && surfaces(a) == surfaces(b)
+    };
+    let mut sets: Vec<Vec<usize>> = Vec::new();
+    for (i, m) in found.iter().enumerate().filter(|(_, m)| !m.spots.is_empty() && m.spots.iter().all(|&s| spots[s].feature.is_none())) {
+        match sets.iter_mut().find(|set| same(&found[set[0]], m)) {
+            Some(set) => set.push(i),
+            None => sets.push(vec![i]),
+        }
+    }
+    sets.retain(|set| set.len() > 1);
+    sets
+}
+
+/// The most places of alike ones that a text names.
+const NAMED: usize = 6;
+
+/// What a missing feature that is one of the `set` of alike ones says after its own text: how many
+/// there are, and where the others are.
+pub fn others(spots: &[Spot], found: &[Missing], set: &[usize], this: usize) -> String {
+    let at: Vec<String> = set.iter().filter(|&&i| i != this).map(|&i| format!("({})", middle(bounds(spots, &found[i].spots)))).collect();
+    let more = at.len().saturating_sub(NAMED);
+    let at = at[..at.len() - more].join(", ");
+    format!("one of {} alike, the other{} around {at}{}", set.len(), if set.len() > 2 { "s" } else { "" }, if more > 0 { format!(" and {more} more") } else { String::new() })
+}
+
+/// The box round the spots `of`.
+fn bounds(spots: &[Spot], of: &[usize]) -> (V3, V3) {
+    of.iter().fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), &s| ([0, 1, 2].map(|i| lo[i].min(spots[s].lo[i])), [0, 1, 2].map(|i| hi[i].max(spots[s].hi[i]))))
+}
+
+/// The middle of a box, in words.
+fn middle((lo, hi): (V3, V3)) -> String {
+    [0, 1, 2].map(|i| mm_bare(0.5 * (lo[i] + hi[i]))).join(", ")
 }
 
 /// A shape that the Program has, and that a later feature of it undoes.
@@ -172,7 +233,7 @@ impl Undone {
 
 /// The spots of one feature together: those it was refused for, those whose faces meet, and round
 /// ones about one axis that follow each other along it. A place too much is never joined to one
-/// too little.
+/// too little, nor a place to a cut that had nothing to take away.
 fn groups(model: &FaceModel, spots: &[Spot]) -> Vec<Vec<usize>> {
     let meet = |a: &Spot, b: &Spot| model.edges.iter().any(|e| (a.faces.contains(&e.faces[0]) && b.faces.contains(&e.faces[1])) || (a.faces.contains(&e.faces[1]) && b.faces.contains(&e.faces[0])));
     let round = |s: &Spot| s.faces.iter().filter_map(|&f| model.faces.get(f as usize)).filter_map(|f| Some((axis_of(f.surface.as_ref()?)?, f.area))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
@@ -189,6 +250,7 @@ fn groups(model: &FaceModel, spots: &[Spot]) -> Vec<Vec<usize>> {
             let opposed = matches!((a.off, b.off), (Some(x), Some(y)) if x != y);
             let one = match (&a.feature, &b.feature) {
                 (Some(x), Some(y)) => x == y,
+                _ if a.idle || b.idle => false,
                 (None, None) => meet(a, b) || follow(a, b),
                 // A refused feature takes in the scraps beside it, not a region much larger than it.
                 (Some(_), None) => b.area <= SCRAPS * a.area && meet(a, b),
@@ -527,10 +589,26 @@ fn side_name(d: V3) -> Option<&'static str> {
     (0..3).find(|&i| d[i].abs() >= ALONG).map(|i| NAMES[i][usize::from(d[i] < 0.0)])
 }
 
-fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: Option<&Shape>, on: Option<&str>) -> String {
-    let (lo, hi) = of.iter().fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), &s| ([0, 1, 2].map(|i| lo[i].min(spots[s].lo[i])), [0, 1, 2].map(|i| hi[i].max(spots[s].hi[i]))));
+/// What a place without a shape is, by the way the model is off there, when all of it is off one way.
+fn side_off(spots: &[Spot], group: &[usize]) -> Option<&'static str> {
+    let off = spots[*group.first()?].off?;
+    group.iter().all(|&s| spots[s].off == Some(off)).then_some(match off {
+        Off::Missing => "material that only the STL has",
+        Off::Extra => "material that only the model has",
+        Off::Mixed => "a surface that lies off the STL's, in some places over it and in others under it",
+        Off::Sheet => return None,
+    })
+}
+
+fn words(model: &FaceModel, spots: &[Spot], group: &[usize], faces: &[u32], shape: Option<&Shape>, on: Option<&str>) -> String {
+    let named = group.iter().find_map(|&s| spots[s].feature.as_deref());
+    let (lo, hi) = bounds(spots, group);
+    // A refused feature that is known by no face, such as a draft: it has no place to tell.
+    if let (Some(f), true, true) = (named, faces.is_empty(), geom::norm(geom::sub(hi, lo)) == 0.0) {
+        return format!("{f}, which could not be built");
+    }
     let what = match shape {
-        _ if sheets(spots, of) => format!("a face of no thickness within {} mm, which the STL lacks", [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
+        _ if sheets(spots, group) => format!("a face of no thickness within {} mm, which the STL lacks", [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
         Some(s) => s.size.clone(),
         None => {
             let mut kinds: Vec<&str> = faces.iter().map(|&f| model.faces[f as usize].kind()).collect();
@@ -538,7 +616,8 @@ fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: 
             kinds.dedup();
             let of = if faces.is_empty() { String::new() } else { format!(": {} face(s) of the STL ({})", faces.len(), kinds.join(", ")) };
             let size = [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ");
-            format!("something the plugin can't name{of} within {size} mm{}", largest(model, faces))
+            let what = side_off(spots, group).unwrap_or("something the plugin can't name");
+            format!("{what}{of} within {size} mm{}", largest(model, faces))
         }
     };
     let side = shape.and_then(|s| s.towards).and_then(side_name);
@@ -550,8 +629,8 @@ fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: 
         (None, Some(f)) => format!(", {by} {f}"),
         (None, None) => String::new(),
     };
-    let at = [0, 1, 2].map(|i| mm_bare(0.5 * (lo[i] + hi[i]))).join(", ");
-    let named = of.iter().find_map(|&s| spots[s].feature.as_deref()).map(|f| format!("{f}, ")).unwrap_or_default();
+    let at = middle((lo, hi));
+    let named = named.map(|f| format!("{f}, ")).unwrap_or_default();
     format!("{named}{what}{place}, around ({at})")
 }
 
@@ -622,6 +701,19 @@ mod tests {
         describe(&mesh, &model, &based(&model, &spots), &spots)
     }
 
+    #[test]
+    fn a_place_without_a_shape_says_which_way_it_is_off() {
+        let (mesh, model) = load("block-pocket");
+        let text = |spot: Spot| describe(&mesh, &model, &based(&model, &[]), &[spot])[0].text.clone();
+        let place = |off| Spot { off, lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 21.0], area: 1.0, ..Spot::default() };
+        assert_eq!(text(place(Some(Off::Missing))), "material that only the STL has within 4 x 2 x 1 mm, around (3, 3, 20.5)");
+        assert_eq!(text(place(Some(Off::Extra))), "material that only the model has within 4 x 2 x 1 mm, around (3, 3, 20.5)");
+        assert!(text(place(Some(Off::Mixed))).starts_with("a surface that lies off the STL's, in some places over it"));
+        assert!(text(place(None)).starts_with("something the plugin can't name within"));
+        // A draft that SolidCraft refused has no faces and no place.
+        assert_eq!(text(Spot { feature: Some("Boss 3 draft".to_string()), ..Spot::default() }), "Boss 3 draft, which could not be built");
+    }
+
     /// Off the side walls of the fixtures' plates.
     fn inner(s: &Side) -> bool {
         s.middle[0] > 5.0 && s.middle[0] < 75.0 && s.middle[1] > 5.0 && s.middle[1] < 45.0
@@ -669,6 +761,28 @@ mod tests {
     }
 
     #[test]
+    fn alike_places_say_where_the_others_are() {
+        let (mesh, model) = load("plate-holes");
+        let hole = |x: f64, y: f64| spot(&mesh, &model, pick(&mesh, &model, |s| inner(s) && (s.middle[2] - 5.0).abs() < 0.1 && geom::norm([s.middle[0] - x, s.middle[1] - y, 0.0]) < 1.0));
+        let place = |x: f64, dy: f64, area: f64, off: Off| Spot { off: Some(off), lo: [x, 0.0, 10.0], hi: [x + 4.0, dy, 11.0], area, ..Spot::default() };
+        // Two holes, three places too much and turned to each other, one of another area, one too
+        // little and one much longer.
+        let spots = [hole(10.0, 10.0), hole(70.0, 10.0), place(20.0, 3.0, 8.0, Off::Extra), place(30.0, 1.0, 8.02, Off::Extra), place(40.0, 3.0, 8.01, Off::Extra), place(50.0, 3.0, 8.1, Off::Extra), place(20.0, 3.0, 8.0, Off::Missing), place(60.0, 20.0, 8.0, Off::Extra)];
+        let found = describe(&mesh, &model, &Program::new("part"), &spots);
+        let sets = alike(&model, &spots, &found);
+        let mut of: Vec<Vec<usize>> = sets.iter().map(|set| set.iter().flat_map(|&i| found[i].spots.iter().copied()).collect()).collect();
+        of.iter_mut().for_each(|s| s.sort_unstable());
+        of.sort();
+        assert_eq!(of, [vec![0, 1], vec![2, 3, 4]]);
+        let first = |s: usize| found.iter().position(|m| m.spots == [s]).expect("told");
+        assert_eq!(others(&spots, &found, &[first(0), first(1)], first(0)), "one of 2 alike, the other around (70, 10, 5)");
+        assert_eq!(others(&spots, &found, &[first(2), first(3), first(4)], first(3)), "one of 3 alike, the others around (22, 1.5, 10.5), (42, 1.5, 10.5)");
+        // A refused feature has a name of its own.
+        let refused = [Spot { feature: Some("Hole 1".to_string()), ..hole(10.0, 10.0) }, hole(70.0, 10.0)];
+        assert!(alike(&model, &refused, &describe(&mesh, &model, &Program::new("part"), &refused)).is_empty());
+    }
+
+    #[test]
     fn too_much_and_too_little_are_never_one_and_a_refused_feature_is_named() {
         let (mesh, model) = load("block-pocket");
         let at = |z: f64| spot(&mesh, &model, pick(&mesh, &model, |s| (s.middle[2] - z).abs() < 0.1));
@@ -688,6 +802,16 @@ mod tests {
         let found = describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Hole 1".to_string()), ..floor }, rest]);
         assert_eq!(found.len(), 2);
         assert!(!found[0].text.contains("Hole 1") && found[1].text.starts_with("Hole 1, "), "{found:?}");
+    }
+
+    #[test]
+    fn a_cut_that_found_nothing_to_cut_names_only_its_own_faces() {
+        let (mesh, model) = load("block-pocket");
+        let at = |z: f64| spot(&mesh, &model, pick(&mesh, &model, |s| (s.middle[2] - z).abs() < 0.1));
+        let told = |idle: bool| describe(&mesh, &model, &Program::new("part"), &[Spot { feature: Some("Step 7".to_string()), idle, ..at(16.0) }, at(12.0)]);
+        assert_eq!(told(false).len(), 1);
+        let found = told(true);
+        assert_eq!(found.iter().map(|m| m.text.starts_with("Step 7, ")).collect::<Vec<_>>(), [true, false], "{found:?}");
     }
 
     #[test]

@@ -90,10 +90,15 @@ fn scatter(items: impl Iterator<Item = (V3, f64)>, c: V3) -> [[f64; 3]; 3] {
     m
 }
 
-/// The largest distance from `points` to `s`.
+/// The largest distance from `points` to `s`, and no less than a number as large as its radii can
+/// tell: a torus 1e16 mm across is 0 from everything (decision 9-p16b.2).
 pub fn max_residual(s: &Surface, points: &[V3]) -> f64 {
     WORK.with(|w| w.set(w.get() + points.len() as u64));
-    let mut worst = 0.0f64;
+    let mut worst = match s {
+        Surface::Torus { major, minor, .. } => major.abs().max(minor.abs()) * f64::EPSILON,
+        Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => radius.abs() * f64::EPSILON,
+        _ => 0.0,
+    };
     s.distances(points, |d| worst = worst.max(d));
     worst
 }
@@ -740,6 +745,12 @@ mod tests {
             Some((Surface::Torus { major, minor, .. }, _)) => assert!((major - 20.0).abs() < 1e-4 && (minor - 4.0).abs() < 1e-4, "{major} {minor}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_torus_too_large_for_its_numbers_fits_nothing() {
+        let far = Surface::Torus { centre: O, axis: A, major: 7.5e16, minor: 7.5e16 };
+        assert!(max_residual(&far, &[[1.0, 2.0, 3.0], [40.0, -7.0, 9.0]]) > 1.0);
     }
 
     #[test]
