@@ -403,6 +403,19 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                 if sharp.is_empty() {
                     continue;
                 }
+                // A side that a channel cuts in two borders the chamfer twice, with the channel's
+                // floor between: the size is the side's, though the floor may be the longer
+                // (decision 9-p20.3).
+                let split = around.iter().enumerate().filter(|(_, (g, t))| !t.tangent && *g != s1 && *g != s2).find_map(|(k, (g, t))| {
+                    let Some(Surface::Plane { point, normal }) = &model.faces[*g as usize].surface else { return None };
+                    let one = |g: u32| matches!(&model.faces[g as usize].surface, Some(Surface::Plane { point: q, normal: m }) if geom::dot(*normal, *m).abs() > 1.0 - 1e-6 && geom::dot(geom::sub(*q, *point), *normal).abs() <= smallest);
+                    let more: f64 = around[k + 1..].iter().filter(|(g, t)| !t.tangent && one(*g)).map(|(_, t)| t.length).sum();
+                    (matches!((&a, &b), (Surface::Plane { .. }, Surface::Plane { .. })) && !one(s1) && !one(s2) && more > 0.0 && t.length + more > e2.length).then(|| (model.faces[*g as usize].surface.clone(), t))
+                });
+                let (b, e2) = match split {
+                    Some((Some(side), t)) => (side, t),
+                    _ => (b, e2),
+                };
                 // Each size: how far the chamfer's edge on that support is from the sharp edge.
                 let d = |pts: &[V3]| -> Option<f64> {
                     let mut ds: Vec<f64> = pts.iter().filter_map(|p| on_both(&a, &b, *p).map(|q| geom::norm(geom::sub(*p, q)))).collect();
