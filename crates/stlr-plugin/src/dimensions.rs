@@ -3,7 +3,8 @@
 //! points are typed ([`profile::typed`]): a slanted line's length, or a line up to an arc. Two
 //! things help:
 //! - a long dimension takes its typed value, as a person types over it ([`type_long`]);
-//! - where some stay long, what is round already is dimensioned first ([`round_first`]).
+//! - where some stay long, what is round already is dimensioned first ([`round_first`]), after the
+//!   relations that auto-constrain doesn't look for ([`relations`]).
 use serde_json::{Value, json};
 use stlr_core::profile::{self, P2};
 
@@ -30,27 +31,39 @@ struct Constrained {
 /// how many closed profiles it has. `tol` is the STL's tolerance. `still`: no point may move, so a
 /// dimension that stays long keeps its value.
 ///
-/// Auto-constrain's own choice stands when it leaves nothing long, or when dimensioning what is
-/// round first leaves no less.
+/// Auto-constrain's own choice stands when it leaves nothing long. Else what is round is dimensioned
+/// first, then that with the sketch's relations: each is kept only if it leaves fewer long ones.
 pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), String> {
     let checkpoint = || -> Result<Value, String> { Ok(step("edit.checkpoint", json!({}))?["checkpoint"].clone()) };
     let restore = |c: &Value, forget: bool| step("edit.restore_checkpoint", if forget { json!({"checkpoint": c, "forget": true}) } else { json!({"checkpoint": c}) });
-    let start = checkpoint()?;
-    let mut kept = constrained(sketch, tol, false)?;
-    if kept.long == 0 {
-        restore(&start, true)?;
-        return Ok((kept.dof, kept.profiles));
-    }
-    restore(&start, false)?;
-    let start = checkpoint()?;
-    let round = constrained(sketch, tol, true)?;
-    if round.long < kept.long && round.dof == kept.dof && round.profiles == kept.profiles {
-        restore(&start, true)?;
-        kept = round;
-    } else {
-        // Auto-constrain's choice, made again (it is the same each time).
+    let drawn = places(&step("sketch.inspect", json!({}))?);
+    let mut start = checkpoint()?;
+    let mut kept = constrained(sketch, tol, None)?;
+    // The choice kept, and the one the sketch has now.
+    let (mut best, mut made) = (None, None);
+    let tries: &[bool] = if still { &[false] } else { &[false, true] };
+    for &related in tries {
+        if kept.long == 0 {
+            break;
+        }
         restore(&start, false)?;
-        kept = constrained(sketch, tol, false)?;
+        start = checkpoint()?;
+        made = Some(related);
+        let round = constrained(sketch, tol, made)?;
+        let mut better = round.long < kept.long && round.dof == kept.dof && round.profiles == kept.profiles;
+        if better && related {
+            better = keeps_places(&drawn, &places(&step("sketch.inspect", json!({"sketch": sketch}))?));
+        }
+        if better {
+            (kept, best) = (round, made);
+        }
+    }
+    if best == made {
+        restore(&start, true)?;
+    } else {
+        // The choice kept, made again (it is the same each time).
+        restore(&start, false)?;
+        kept = constrained(sketch, tol, best)?;
     }
     // A point may move 0.2 of the tolerance: less than typing the outline may, as the faces it
     // meets are drawn already.
@@ -60,9 +73,10 @@ pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), Strin
     Ok((kept.dof, kept.profiles))
 }
 
-fn constrained(sketch: &Value, tol: f64, round: bool) -> Result<Constrained, String> {
-    if round {
-        round_first()?;
+/// `round`: what is round is dimensioned first, after the sketch's own relations when it is true.
+fn constrained(sketch: &Value, tol: f64, round: Option<bool>) -> Result<Constrained, String> {
+    if let Some(related) = round {
+        round_first(related)?;
     }
     let dof = step("sketch.auto_constrain_from_datum", json!({}))?["dof"].as_i64().unwrap_or(-1);
     let profiles = step("sketch.finish", json!({}))?["profiles"].as_u64().unwrap_or(0);
@@ -70,50 +84,175 @@ fn constrained(sketch: &Value, tol: f64, round: bool) -> Result<Constrained, Str
     Ok(Constrained { dof, profiles, long })
 }
 
-/// Dimensions what is round in the open sketch, after its relations (parallel, tangent): the radii,
-/// the centres' places, the run and rise of slanted lines, then the corners' places. One that
-/// others already fix is taken out again.
-fn round_first() -> Result<(), String> {
+/// Dimensions what is round in the open sketch, after its relations (parallel, tangent, and with
+/// `related` those of [`relations`]): the radii, the centres' places, the run and rise of slanted
+/// lines, their distance from the origin and their angle, then the corners' places. One that others
+/// already fix is taken out again.
+fn round_first(related: bool) -> Result<(), String> {
     let mut dof = step("sketch.auto_constrain_from_datum", json!({"dimensions": false}))?["dof"].as_i64().unwrap_or(0);
-    for (entities, kind) in round_sizes(&step("sketch.inspect", json!({}))?) {
+    if related {
+        for (kind, between) in relations(&step("sketch.inspect", json!({}))?) {
+            dof = relate(kind, between)?.unwrap_or(dof);
+        }
+    }
+    for size in round_sizes(&step("sketch.inspect", json!({}))?, related) {
         if dof <= 0 {
             break;
         }
-        let made = step("sketch.dimension", json!({"entities": entities, "type": kind, "if_redundant": "driven", "scale_sketch": false}))?;
+        // Made as measured: where others fix it a few millionths off its round value, SolidCraft
+        // refuses that value, and a refused command ends the run.
+        let args = json!({"entities": size.between, "type": size.kind, "if_redundant": "driven", "scale_sketch": false});
+        let made = step("sketch.dimension", args)?;
         if made["driven"].as_bool() == Some(true) {
             step("sketch.delete", json!({"entities": made["created"]["dimensions"]}))?;
-        } else {
-            dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
+            continue;
+        }
+        dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
+        if let (Some(v), Some(name)) = (size.value.filter(|_| related), made["param"].as_str())
+            && made["measured"].as_f64().is_none_or(|m| (m - v).abs() > 1e-9)
+        {
+            let changes = serde_json::Map::from_iter([(name.to_string(), json!(v))]);
+            step("parameters.change", json!({"changes": changes}))?;
         }
     }
     Ok(())
 }
 
-/// The sizes of the inspected sketch that are round, in the order [`round_first`] gives them: what
-/// each dimension is between, and its type.
-fn round_sizes(inspected: &Value) -> Vec<(Vec<String>, &'static str)> {
-    let p2 = |v: &Value| -> Option<P2> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
-    let round = |v: f64| v.abs() > 1e-6 && is_typed(v);
+/// Gives the open sketch a relation, or takes it out again where others fix it already (decision
+/// 255-p1.2): the degrees of freedom left. (SolidCraft can refuse such a one itself, but a refused
+/// command ends the run.)
+fn relate(kind: &str, between: Value) -> Result<Option<i64>, String> {
+    let made = step(&format!("sketch.constraint.{kind}"), between)?;
+    if let Some(ids) = unneeded(&made) {
+        step("sketch.delete", json!({"entities": ids}))?;
+    }
+    Ok(made["sketch"]["dof"].as_i64())
+}
+
+/// The constraints a command made that only say what others fix already.
+fn unneeded(made: &Value) -> Option<Value> {
+    (made["redundant"].as_bool() == Some(true)).then(|| made["created"]["constraints"].clone())
+}
+
+/// How far a drawn point can be from its place: it is drawn to 1e-6 mm, and the solver moves it by
+/// as much again.
+const DRAWN: f64 = 3e-6;
+
+/// A straight curve of an inspected sketch: its id and its two ends.
+type Line = (String, P2, P2);
+
+fn p2(v: &Value) -> Option<P2> {
+    Some([v[0].as_f64()?, v[1].as_f64()?])
+}
+
+/// The inspected sketch's drawn lines (no construction lines).
+fn lines(inspected: &Value) -> Vec<Line> {
+    let drawn = |c: &&Value| c["type"].as_str() == Some("line") && c["construction"].as_bool() != Some(true);
+    inspected["curves"].as_array().into_iter().flatten().filter(drawn).filter_map(|c| Some((c["id"].as_str()?.to_string(), p2(&c["start_at"])?, p2(&c["end_at"])?))).collect()
+}
+
+fn slanted(a: P2, b: P2) -> bool {
+    (0..2).all(|k| (a[k] - b[k]).abs() > 2.0 * DRAWN)
+}
+
+/// How far the line passes from the origin, and how far off that can be: a short line far from the
+/// origin points past it by its ends' noise many times over.
+fn reach(a: P2, b: P2) -> (f64, f64) {
+    let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-12);
+    let far = a[0].hypot(a[1]).max(b[0].hypot(b[1]));
+    ((a[0] * b[1] - a[1] * b[0]).abs() / len, DRAWN * (1.0 + far / len))
+}
+
+/// The relations a person gives a sketch that auto-constrain doesn't look for, each a constraint's
+/// kind and what it is between (decision 255-p1.1): a slanted line square or parallel to one drawn
+/// before it, one that runs through the origin, and a centre straight above or beside the origin.
+fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
+    let lines = lines(inspected);
+    let mut out = Vec::new();
+    for (j, (id, a, b)) in lines.iter().enumerate().filter(|(_, l)| slanted(l.1, l.2)) {
+        let first = lines[..j].iter().filter(|l| slanted(l.1, l.2)).find_map(|(other, c, d)| {
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let (l, m) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+            let within = 2.0 * DRAWN * (1.0 / l + 1.0 / m);
+            let kind = if (u[0] * v[1] - u[1] * v[0]).abs() <= within * l * m {
+                "parallel"
+            } else if (u[0] * v[0] + u[1] * v[1]).abs() <= within * l * m {
+                "perpendicular"
+            } else {
+                return None;
+            };
+            Some((kind, json!({"a": other, "b": id})))
+        });
+        out.extend(first);
+        let ends_there = [a, b].iter().any(|p| p[0].hypot(p[1]) <= 2.0 * DRAWN);
+        let (off, noise) = reach(*a, *b);
+        if off <= noise && !ends_there {
+            out.push(("coincident", json!({"a": "origin", "b": id})));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for c in inspected["curves"].as_array().into_iter().flatten() {
+        let (Some(at), Some(centre)) = (p2(&c["center_at"]), c["center"].as_str()) else { continue };
+        if seen.contains(&centre) {
+            continue;
+        }
+        seen.push(centre);
+        let on = at.map(|v| v.abs() <= DRAWN);
+        if on[0] != on[1] {
+            out.push((if on[0] { "vertical" } else { "horizontal" }, json!({"points": ["origin", centre]})));
+        }
+    }
+    out
+}
+
+/// A dimension to give: what it is between, its type, and its value where it is typed (an angle is
+/// measured: which of the two between a pair of lines it is, SolidCraft picks).
+#[derive(Debug, PartialEq)]
+struct Size {
+    between: Vec<String>,
+    kind: &'static str,
+    value: Option<f64>,
+}
+
+/// The sizes of the inspected sketch that are round, in the order [`round_first`] gives them. With
+/// `related`, a slanted line whose run and rise aren't round is placed by its distance from the
+/// origin and its angle.
+fn round_sizes(inspected: &Value, related: bool) -> Vec<Size> {
+    let near = if related { DRAWN } else { 1e-6 };
+    let round = |v: f64| v.abs() > near && (v - profile::typed(v, profile::TYPED)).abs() <= near;
+    let size = |between: &[&str], kind: &'static str, v: f64| Size { between: between.iter().map(|s| s.to_string()).collect(), kind, value: Some(profile::typed(v.abs(), profile::TYPED)) };
     let axes = ["distance_x", "distance_y"];
-    let (mut radii, mut centres, mut slants, mut corners) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut radii, mut centres, mut slants, mut turned, mut lone, mut corners) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for c in inspected["curves"].as_array().into_iter().flatten() {
         let Some(id) = c["id"].as_str() else { continue };
         if let (Some(r), Some(q), Some(centre)) = (c["radius"].as_f64(), p2(&c["center_at"]), c["center"].as_str()) {
-            let (size, kind) = if c["type"].as_str() == Some("circle") { (2.0 * r, "diameter") } else { (r, "radius") };
-            if round(size) {
-                radii.push((vec![id.to_string()], kind));
+            let (v, kind) = if c["type"].as_str() == Some("circle") { (2.0 * r, "diameter") } else { (r, "radius") };
+            if round(v) {
+                radii.push(size(&[id], kind, v));
             }
-            centres.extend((0..2).filter(|&k| round(q[k])).map(|k| (vec!["origin".to_string(), centre.to_string()], axes[k])));
+            centres.extend((0..2).filter(|&k| round(q[k])).map(|k| size(&["origin", centre], axes[k], q[k])));
         }
         if let (Some(a), Some(b), Some(start), Some(end)) = (p2(&c["start_at"]), p2(&c["end_at"]), c["start"].as_str(), c["end"].as_str()) {
-            let slanted = c["type"].as_str() == Some("line") && (0..2).all(|k| (a[k] - b[k]).abs() > 1e-6);
-            if slanted {
-                slants.extend((0..2).filter(|&k| round(a[k] - b[k])).map(|k| (vec![start.to_string(), end.to_string()], axes[k])));
+            if c["type"].as_str() == Some("line") && slanted(a, b) {
+                let along: Vec<usize> = (0..2).filter(|&k| round(a[k] - b[k])).collect();
+                if related && along.len() < 2 && c["construction"].as_bool() != Some(true) {
+                    let (off, noise) = reach(a, b);
+                    if (off - profile::typed(off, profile::TYPED)).abs() <= noise && off > noise {
+                        turned.push(size(&["origin", id], "distance", off));
+                    }
+                    let angle = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+                    if (2.0 * angle - (2.0 * angle).round()).abs() <= 2e-3 {
+                        turned.push(Size { between: vec!["x".to_string(), id.to_string()], kind: "angle", value: None });
+                    }
+                }
+                // One of the two alone says less than the distance and the angle.
+                let to = if related && along.len() < 2 { &mut lone } else { &mut slants };
+                to.extend(along.into_iter().map(|k| size(&[start, end], axes[k], a[k] - b[k])));
             }
-            corners.extend((0..2).filter(|&k| round(a[k])).map(|k| (vec!["origin".to_string(), start.to_string()], axes[k])));
+            corners.extend((0..2).filter(|&k| round(a[k])).map(|k| size(&["origin", start], axes[k], a[k])));
         }
     }
-    radii.into_iter().chain(centres).chain(slants).chain(corners).collect()
+    radii.into_iter().chain(centres).chain(slants).chain(turned).chain(lone).chain(corners).collect()
 }
 
 /// Types the long dimensions of the finished `sketch`, as many as it takes. A group that conflicts
@@ -161,16 +300,29 @@ fn taken(sketch: &Value, group: &[Long], drawn: &[P2], limit: f64) -> Result<boo
     Ok(near)
 }
 
-fn is_typed(v: f64) -> bool {
-    (v / profile::TYPED - (v / profile::TYPED).round()).abs() * profile::TYPED <= 1e-6
+fn is_typed(v: f64, near: f64) -> bool {
+    (v / profile::TYPED - (v / profile::TYPED).round()).abs() * profile::TYPED <= near
 }
 
 /// Whether the points `now` still are the drawing: none more than `limit` from where it was drawn,
 /// and no coordinate that was typed moved off its number. A gusset's slanted edge at 42.43 for
-/// 42.4264 put its corner at 40.005 for 40, and a dome's centre off the axis it turns about.
+/// 42.4264 put its corner at 40.005 for 40, and a dome's centre off the axis it turns about. One that
+/// only follows from others can be 0.00001 off its number, and counts as typed too: net-cup's floor
+/// at 1.599995 went to 1.605.
 fn holds(drawn: &[P2], now: &[P2], limit: f64) -> bool {
     now.len() == drawn.len()
-        && now.iter().zip(drawn).all(|(n, d)| (n[0] - d[0]).hypot(n[1] - d[1]) <= limit && (0..2).all(|k| !is_typed(d[k]) || is_typed(n[k])))
+        && now.iter().zip(drawn).all(|(n, d)| (n[0] - d[0]).hypot(n[1] - d[1]) <= limit && (0..2).all(|k| [1e-6, 1e-5].iter().all(|&near| !is_typed(d[k], near) || is_typed(n[k], near))))
+}
+
+/// The points of an inspected sketch by their ids.
+fn places(inspected: &Value) -> Vec<(String, P2)> {
+    inspected["points"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p2(&p["at"])?))).collect()
+}
+
+/// Whether every coordinate `drawn` on a typed number is still on it, to the noise of drawing it
+/// (decision 255-p1.4).
+fn keeps_places(drawn: &[(String, P2)], now: &[(String, P2)]) -> bool {
+    drawn.iter().all(|(id, at)| now.iter().any(|(other, p)| other == id && (0..2).all(|k| !is_typed(at[k], 1e-6) || (p[k] - at[k]).abs() <= DRAWN)))
 }
 
 fn points(inspected: &Value) -> Vec<P2> {
@@ -206,6 +358,27 @@ mod tests {
         assert!(!holds(&drawn, &[[5.0, 35.005], [35.0, 5.0], [5.77, 2.0]], 0.01));
         assert!(!holds(&drawn, &[[5.0, 35.0], [35.0, 5.0], [5.75, 2.0]], 0.01), "too far");
         assert!(!holds(&drawn, &drawn[..2], 0.01), "a point gone");
+        // A place that follows from others is a few millionths off its number.
+        assert!(!holds(&[[20.605541, 1.599995]], &[[20.605541, 1.605172]], 0.01));
+        assert!(holds(&[[20.605541, 1.599995]], &[[20.61, 1.599995]], 0.01));
+    }
+
+    #[test]
+    fn a_relation_that_others_fix_is_taken_out() {
+        let made = |redundant: bool| json!({"constraint": "k5", "created": {"constraints": ["k5"], "curves": [], "dimensions": []}, "redundant": redundant});
+        assert_eq!(unneeded(&made(true)), Some(json!(["k5"])));
+        assert_eq!(unneeded(&made(false)), None);
+        assert_eq!(unneeded(&json!({"constraint": "k5", "created": {"constraints": ["k5"]}})), None);
+    }
+
+    #[test]
+    fn a_floor_that_would_only_follow_from_other_sizes_keeps_its_own() {
+        let at = |y: f64| vec![("l5.end".to_string(), [4.0, y])];
+        assert!(!keeps_places(&at(1.6), &at(1.599995)));
+        assert!(keeps_places(&at(1.6), &at(1.600001)));
+        // Not a typed place: it may be off by more.
+        assert!(keeps_places(&at(1.605172), &at(1.60519)));
+        assert!(!keeps_places(&at(1.6), &[]), "a point gone");
     }
 
     #[test]
@@ -215,10 +388,47 @@ mod tests {
             {"type": "line", "id": "l1", "start": "l1.start", "end": "l1.end", "start_at": [35.0, 5.0], "end_at": [5.0, 35.0]},
             {"type": "arc", "id": "a1", "center": "a1.center", "center_at": [0.0, 12.5], "radius": 8.0, "start": "l1.end", "end": "a1.end", "start_at": [5.0, 35.0], "end_at": [7.7312, 9.1]},
         ]});
-        let sizes: Vec<(String, &str)> = round_sizes(&sketch).into_iter().map(|(e, k)| (e.join(" "), k)).collect();
+        let sizes: Vec<(String, &str)> = round_sizes(&sketch, false).into_iter().map(|s| (s.between.join(" "), s.kind)).collect();
         let want = [("a1", "radius"), ("origin a1.center", "distance_y"), ("l1.start l1.end", "distance_x"), ("l1.start l1.end", "distance_y"),
                     ("origin l1.start", "distance_x"), ("origin l1.start", "distance_y"), ("origin l1.end", "distance_x"), ("origin l1.end", "distance_y")];
         assert_eq!(sizes, want.map(|(e, k)| (e.to_string(), k)));
+    }
+
+    fn line(id: &str, a: P2, b: P2) -> Value {
+        json!({"type": "line", "id": id, "start": format!("{id}.start"), "end": format!("{id}.end"), "start_at": a, "end_at": b})
+    }
+
+    fn arc(id: &str, c: P2, r: f64, a: P2, b: P2) -> Value {
+        json!({"type": "arc", "id": id, "center": format!("{id}.center"), "center_at": c, "radius": r, "start": format!("{id}.start"), "end": format!("{id}.end"), "start_at": a, "end_at": b})
+    }
+
+    #[test]
+    fn a_lug_turned_round_the_axis_is_held_by_its_width_and_its_angle() {
+        // 16 wide, from 25.8 out to R28.3, its middle at 60 degrees below the axis.
+        let sketch = json!({"curves": [
+            line("l1", [-5.971797, -26.343455], [-6.644657, -27.508881]),
+            arc("a1", [0.0, 0.0], 28.3, [-6.644657, -27.508881], [-20.501063, -19.50888]),
+            line("l2", [-20.501063, -19.50888], [-19.828205, -18.343455]),
+            line("l3", [-19.828205, -18.343455], [-5.971797, -26.343455]),
+        ]});
+        let found = relations(&sketch);
+        assert_eq!(found, vec![("parallel", json!({"a": "l1", "b": "l2"})), ("perpendicular", json!({"a": "l1", "b": "l3"}))]);
+        let sizes: Vec<(String, &str, Option<f64>)> = round_sizes(&sketch, true).into_iter().map(|s| (s.between.join(" "), s.kind, s.value)).collect();
+        for want in [("a1", "radius", Some(28.3)), ("origin l1", "distance", Some(8.0)), ("x l1", "angle", None), ("origin l3", "distance", Some(25.8))] {
+            assert!(sizes.contains(&(want.0.to_string(), want.1, want.2)), "{want:?} in {sizes:?}");
+        }
+    }
+
+    #[test]
+    fn a_side_through_the_axis_and_a_centre_above_it_are_said() {
+        // A slot's end at 45 degrees, and a knuckle whose centre is straight above the origin.
+        let sketch = json!({"curves": [
+            line("l1", [19.304026, 19.304005], [18.243365, 18.243344]),
+            line("l2", [0.0, 0.0], [3.0, 4.0]),
+            line("l3", [3.872983, 3.0], [4.5, 3.2]),
+            arc("a1", [0.0, 4.0], 4.0, [3.872983, 3.0], [0.0, 0.0]),
+        ]});
+        assert_eq!(relations(&sketch), vec![("coincident", json!({"a": "origin", "b": "l1"})), ("vertical", json!({"points": ["origin", "a1.center"]}))]);
     }
 
     #[test]
