@@ -536,7 +536,7 @@ mod tests {
         let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Tower");
         let ids: Vec<&str> = t.program.features.iter().map(|f| f.id.as_str()).collect();
         assert!(off < 0.02, "{off} {ids:?}");
-        assert_eq!((&ids[..5], ids.len()), (&["Base", "Boss 1", "Boss 2", "Boss 3", "Pocket 1"][..], 9), "and a cut for each doorway: {ids:?}");
+        assert_eq!(ids, ["Base", "Boss 1", "Boss 2", "Boss 3", "Pocket 1", "Step 1", "Step 1 pattern"], "and one doorway, four times");
     }
 
     #[test]

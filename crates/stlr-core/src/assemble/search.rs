@@ -55,6 +55,9 @@ pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tr
     if nearer < off - FITS { (joined, nearer, used) } else { (tree, off, used) }
 }
 
+/// The share of [`WORK`] that [`cut_free`] may spend on each tree it is given, past the search's own.
+const FREEING: u64 = 4;
+
 /// [`search`] once: with `crossing`, solid prisms that run into each other along the base's axis join.
 fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, crossing: bool) -> (Tree, f64, u64) {
     let n = part.model.faces.len();
@@ -98,6 +101,9 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     rank(&mut ctx, all, &mut beam);
     beam.truncate(WIDTH);
     let mut best = beam.first().cloned();
+    // The nearest tree met from each base: another base's can be the nearest once it is cut free.
+    let mut nearest: Vec<(Vec<usize>, f64)> = Vec::new();
+    keep_nearest(&mut nearest, &beam);
     // Steps since the best tree last came nearer.
     let mut idle = 0;
     for _ in 0..DEPTH {
@@ -139,6 +145,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
             break;
         }
         rank(&mut ctx, all, &mut next);
+        keep_nearest(&mut nearest, &next);
         next.truncate(WIDTH);
         if best.as_ref().is_none_or(|b| next[0].1 < b.1 - FITS) {
             best = next.first().cloned();
@@ -159,6 +166,24 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
         best = best.map(|b| finish(&mut ctx, all, b, BRANCH, &score, &|| prefixes.borrow().work() < last && !ended()));
     }
     best = best.map(|b| without_idle(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last && !ended()));
+    if let Some(b) = best.take() {
+        nearest.retain(|(c, _)| c.first() != b.0.first());
+        nearest.sort_by(|x, y| x.1.total_cmp(&y.1));
+        nearest.truncate(WIDTH - 1);
+        let mut nearer = b;
+        for (k, tree) in std::iter::once(nearer.clone()).chain(nearest).enumerate() {
+            // Another base's tree is worth the work only where it is nearly as near.
+            if k > 0 && (nearer.1 <= FITS || tree.1 > 2.0 * nearer.1) {
+                continue;
+            }
+            let end = prefixes.borrow().work().saturating_add(work / FREEING);
+            let freed = cut_free(&mut ctx, all, tree, &score, &|| prefixes.borrow().work() < end && !ended());
+            if k == 0 || freed.1 < nearer.1 - FITS {
+                nearer = freed;
+            }
+        }
+        best = Some(nearer);
+    }
     let used = prefixes.borrow().work();
     let bare = |chosen: &[usize]| -> f64 {
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
@@ -271,6 +296,54 @@ fn without_idle(ctx: &mut Ctx, all: &[Candidate], best: (Vec<usize>, f64), score
     // Every proposal is tried: the idle bodies come first by what they explain.
     let nearer = finish(ctx, all, (left, best.1), usize::MAX, score, more);
     if nearer.1 < best.1 - FITS { nearer } else { best }
+}
+
+/// `nearest` with those of `trees` that are the nearest met from their base.
+fn keep_nearest(nearest: &mut Vec<(Vec<usize>, f64)>, trees: &[(Vec<usize>, f64)]) {
+    for t in trees {
+        match nearest.iter_mut().find(|n| n.0.first() == t.0.first()) {
+            Some(n) if t.1 < n.1 => *n = t.clone(),
+            Some(_) => {}
+            None => nearest.push(t.clone()),
+        }
+    }
+}
+
+/// The tree with each cut that brings it nearer though it explains nothing new. A body can explain
+/// a wall's round top while another body of the tree fills the corners beside that round. The cuts
+/// of those corners then have no face left to explain, so no other step of the search tries them
+/// (decision 9-p16i.1).
+fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: &dyn Fn(&[usize]) -> f64, more: &dyn Fn() -> bool) -> (Vec<usize>, f64) {
+    let from = best.0.first().and_then(|&b| axis_of(&all[b]));
+    let cuts = best.0.clone();
+    for i in (0..all.len()).filter(|&i| all[i].kind == Kind::Step && !all[i].adds()) {
+        if best.1 <= FITS || !more() {
+            break;
+        }
+        let cover = cover_of(ctx, all, &best.0);
+        if !addable(ctx, all, &best.0, &cover, i, from) || gain(ctx, &cover, &all[i]) > super::least(ctx, all, &all[i]) {
+            continue;
+        }
+        let grown: Vec<usize> = best.0.iter().copied().chain([i]).collect();
+        if !valid(ctx, all, &grown) {
+            continue;
+        }
+        let off = score(&grown);
+        if off < best.1 - 0.1 * FITS {
+            best = (grown, off);
+        }
+    }
+    // A cut whose place such a cut has taken whole: it removes nothing, and explains nothing alone.
+    if best.0.len() > cuts.len() {
+        for i in cuts.into_iter().skip(1).filter(|&i| all[i].kind == Kind::Step && !all[i].adds()) {
+            let less: Vec<usize> = best.0.iter().copied().filter(|&k| k != i).collect();
+            let cover = cover_of(ctx, all, &less);
+            if more() && gain(ctx, &cover, &all[i]) <= super::least(ctx, all, &all[i]) && valid(ctx, all, &less) && score(&less) <= best.1 + 0.1 * FITS {
+                best.0 = less;
+            }
+        }
+    }
+    best
 }
 
 /// Nearest first; within the tester's resolution, the tree that explains more of the part's faces
@@ -464,6 +537,33 @@ mod tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_round_top_that_another_body_explains_is_still_cut_free() {
+        // The wall as a square block, and its own section with the round top inside that block.
+        let mesh = crate::mesh::Mesh::weld(&crate::recognise::full_round::tests::wall(), 1e-9);
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let all = crate::recognise::candidates(&part, 6);
+        let wanted = vec![true; model.faces.len()];
+        let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
+        let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
+        let typed = std::cell::RefCell::new(super::super::Typed::default());
+        let score = |chosen: &[usize]| {
+            let tree = build_with(&part, &all, "Wall", chosen.to_vec(), &mut typed.borrow_mut());
+            crate::evaluate::score(&tree.program, &mesh, 0.05).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        };
+        let along = |k: usize| all.iter().position(|c| c.adds() && axis_of(c).is_some_and(|d| d[k].abs() > 0.99)).expect("a body");
+        let tree = vec![along(2), along(1)];
+        let off = score(&tree);
+        assert!(off > FITS, "{off}");
+        assert_eq!(grown_by_one(&mut ctx, &all, &tree, usize::MAX), Vec::<Vec<usize>>::new(), "nothing is left to explain");
+        assert_eq!(cut_free(&mut ctx, &all, (tree.clone(), off), &score, &|| false), (tree.clone(), off), "no work left");
+        let (freed, nearer) = cut_free(&mut ctx, &all, (tree, off), &score, &|| true);
+        assert!(freed.len() == 4 && nearer < 0.2 * off, "{freed:?} {off} {nearer}");
     }
 
     #[test]
