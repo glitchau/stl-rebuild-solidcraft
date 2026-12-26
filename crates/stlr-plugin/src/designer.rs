@@ -969,11 +969,11 @@ fn given_is_none(built: &Program, proposed: &Program) -> bool {
     built.features == proposed.features
 }
 
-/// The most bodies of one STL that get a tree: SolidCraft gives a run 30 seconds of its own time.
+/// The most bodies of one STL that get a tree: each can take the search its whole budget (decision 9-p16g.1).
 const MAX_TREES: usize = 10;
 
 /// An STL of several bodies (issue #128): a tree for each, the largest first, in one design. They
-/// share the search's work, and what one leaves goes to the next.
+/// each get the whole of the search's work budget, and what one leaves goes to the next.
 fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, mesh: &Mesh, found: &[stlr_core::mesh::Body]) -> Result<Value, PluginError> {
     if chosen_option(params)?.is_some() {
         return Err(host::invalid("choices", format!("this STL holds {} separate bodies, and each is built its own way: there is no option to choose", found.len())));
@@ -981,7 +981,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     let count = found.len().min(MAX_TREES);
     let first = first_place(&settings.body_name, count, &taken(source)?);
     let reference = rebuild::reference_mesh(params, source, file, &settings.body_name, mesh)?;
-    let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK);
+    let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK * count as u64);
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
