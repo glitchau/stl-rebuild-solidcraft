@@ -254,6 +254,19 @@ pub fn one_size(a: [f64; 2], b: [f64; 2]) -> bool {
     (near(a[0], b[0]) && near(a[1], b[1])) || (near(a[0], b[1]) && near(a[1], b[0]))
 }
 
+/// How far from its axis, in radii, the corner a round replaces may be: a turn of 151 degrees.
+const FARTHEST_CORNER: f64 = 4.0;
+
+/// Whether a round between two flat sides is the end of a shape that narrows, as a tapered leg's
+/// is: the sides would meet far beyond it, in a point nobody drew (decision 235-p19.1).
+fn round_end(round: &Surface, a: &Surface, b: &Surface, sharp: &[V3]) -> bool {
+    let (Surface::Cylinder { origin, axis, radius }, Surface::Plane { .. }, Surface::Plane { .. }) = (round, a, b) else { return false };
+    sharp.iter().all(|p| {
+        let w = geom::sub(*p, *origin);
+        geom::norm(geom::sub(w, geom::scale(*axis, geom::dot(w, *axis)))) > FARTHEST_CORNER * radius
+    })
+}
+
 /// The blends of a face model.
 pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     // Each face's neighbours.
@@ -407,7 +420,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     continue;
                 }
                 let sharp = sharp_edge(&a, &b, &tangent[0].1.points);
-                if sharp.is_empty() {
+                if sharp.is_empty() || round_end(surface, &a, &b, &sharp) {
                     continue;
                 }
                 blend_of.insert(f as u32, out.blends.len());
@@ -909,5 +922,23 @@ mod tests {
         assert_eq!(set_back(&rounds(2.0)).len(), 1);
         // No one ball touches the faces of a corner whose edges aren't even.
         assert_eq!(ball_ends(&[edge(1.0, 1.0), edge(-1.0, 0.2), edge(-0.3, 1.5), edge(1.0, -1.0)]), 1.0);
+    }
+
+    #[test]
+    fn the_round_end_of_a_leg_that_narrows_is_no_fillet() {
+        // A leg from 30 wide at x 0 to a round end of radius 9 about x 38, and one from 60 wide, whose
+        // sides turn far enough for the round between them to be a fillet's.
+        for (half, fillet) in [(15.0f64, false), (60.0, true)] {
+            // The sides touch the round where its radius is square to them.
+            let turn = (half / 38.0).atan() - (9.0 / half.hypot(38.0)).asin();
+            let touch = std::f64::consts::FRAC_PI_2 - turn;
+            let mut edge: Vec<[f64; 2]> = vec![[0.0, half]];
+            edge.extend((0..=16).map(|i| touch * (1.0 - i as f64 / 16.0)).map(|t| [38.0 + 9.0 * t.cos(), 9.0 * t.sin()]));
+            let quads: Vec<[[f64; 2]; 4]> = edge.windows(2).map(|w| [[w[0][0], -w[0][1]], [w[1][0], -w[1][1]], w[1], w[0]]).collect();
+            let mesh = crate::recognise::tests::extruded(&quads, 4.0);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let found = blends(&mesh, &crate::faces::faces(&mesh));
+            assert_eq!(!found.blends.is_empty(), fillet, "{half}: {:?}", found.blends);
+        }
     }
 }

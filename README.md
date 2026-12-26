@@ -18,7 +18,7 @@ It is meant for single parts exported from CAD (clean, exact facets), not for sc
 
 ## Using it
 
-There is no ready-made download yet: build the package first (see "Building"), then install `dist/stl-rebuild-<version>.zip` in SolidCraft. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", so the install asks you to allow it. It adds:
+There is no ready-made download yet: build the package first (see "Building"), then install `dist/stl-rebuild-<version>.zip` in SolidCraft. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", so the install asks you to allow it. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
 
 | Entry | Where | What it does |
 |---|---|---|

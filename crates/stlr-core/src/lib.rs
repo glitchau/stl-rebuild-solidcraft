@@ -31,6 +31,7 @@ pub mod slice;
 pub mod stl;
 pub mod surface;
 pub mod thread;
+pub mod time_up;
 pub mod turn_faces;
 pub mod union;
 pub mod walls;

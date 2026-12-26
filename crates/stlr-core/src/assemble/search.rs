@@ -13,6 +13,7 @@
 use super::{Ctx, FITS, TESTED_STARTS, Tree, addable, axis_of, build_with, choose, clean_up, cover_of, gain, starts, valid};
 use crate::program::Op;
 use crate::recognise::{Candidate, Kind, Part};
+use crate::time_up::{Stage, is_up};
 
 /// The trees kept from one step to the next.
 pub const WIDTH: usize = 3;
@@ -46,7 +47,7 @@ const CROSSING: u64 = 4;
 /// the two is kept: a tree that fits without them stays as it is.
 pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tree, f64, u64) {
     let (tree, off, used) = search_with(part, all, body_name, work, false);
-    if off <= FITS || !super::any_cross(all) {
+    if off <= FITS || !super::any_cross(all) || is_up(Stage::Search) {
         return (tree, off, used);
     }
     let (joined, nearer, more) = search_with(part, all, body_name, work.saturating_sub(used).max(work / CROSSING), true);
@@ -69,8 +70,10 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
         crate::evaluate::off(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut())
     };
-    // The budget is spent: no more trees are scored.
-    let spent = || prefixes.borrow().work() >= work;
+    // The budget is spent, or the caller's time is up: the search ends. What follows it has time
+    // of its own, so the nearest tree is still finished (decision 315-p2.1).
+    let spent = || prefixes.borrow().work() >= work || is_up(Stage::Search);
+    let ended = || is_up(Stage::Finish);
     // Trees met already, as sorted sets: one reached in two orders is grown once.
     let mut seen: Vec<Vec<usize>> = Vec::new();
     let mut key = |chosen: &[usize]| {
@@ -88,7 +91,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     let mut first = starts(&mut ctx, all);
     first.extend(choose(&mut ctx, all, false).into_iter().take(TESTED_STARTS));
     first.extend(choose(&mut ctx, all, true).into_iter().take(GROWN));
-    let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| !spent() && key(s)).map(|s| {
+    let mut beam: Vec<(Vec<usize>, f64)> = first.into_iter().filter(|s| prefixes.borrow().work() < work && !ended() && key(s)).map(|s| {
         let off = score(&s);
         (s, off)
     }).collect();
@@ -153,9 +156,9 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     }
     let last = work.saturating_add(work / FINISH);
     if spent() {
-        best = best.map(|b| finish(&mut ctx, all, b, BRANCH, &score, &|| prefixes.borrow().work() < last));
+        best = best.map(|b| finish(&mut ctx, all, b, BRANCH, &score, &|| prefixes.borrow().work() < last && !ended()));
     }
-    best = best.map(|b| without_idle(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last));
+    best = best.map(|b| without_idle(&mut ctx, all, b, &score, &|| prefixes.borrow().work() < last && !ended()));
     let used = prefixes.borrow().work();
     let bare = |chosen: &[usize]| -> f64 {
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
@@ -189,7 +192,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
 /// where a later prism holds all of it; that prism is then the base.
 fn leaner(ctx: &mut Ctx, all: &[Candidate], mut tree: Tree, mut off: f64, build: &mut dyn FnMut(Vec<usize>) -> (Tree, f64)) -> (Tree, f64) {
     for k in (0..tree.chosen.len()).rev() {
-        if !all[tree.chosen[k]].adds() || tree.chosen.iter().filter(|&&i| all[i].adds()).count() < 2 {
+        if is_up(Stage::Finish) || !all[tree.chosen[k]].adds() || tree.chosen.iter().filter(|&&i| all[i].adds()).count() < 2 {
             continue;
         }
         let mut less = tree.chosen.clone();
@@ -296,7 +299,7 @@ fn behind_blends(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), 
     let mut sharp = None;
     for i in (0..all.len()).filter(|&i| all[i].adds()) {
         let cover = cover_of(ctx, all, &best.0);
-        if best.0.contains(&i) || !addable(ctx, all, &best.0, &cover, i, from) || gain(ctx, &cover, &all[i]) <= floor {
+        if is_up(Stage::Finish) || best.0.contains(&i) || !addable(ctx, all, &best.0, &cover, i, from) || gain(ctx, &cover, &all[i]) <= floor {
             continue;
         }
         let grown: Vec<usize> = best.0.iter().copied().chain([i]).collect();
@@ -350,6 +353,30 @@ mod tests {
         let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
         let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
         assert!(off <= FITS && tree.gaps.is_empty() && made.len() == 3, "{off}, {made:?}");
+    }
+
+    #[test]
+    fn when_time_is_up_there_is_still_a_tree() {
+        use crate::time_up::ask_with;
+        let mesh = lever();
+        let whole = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        ask_with(Some(|s| s == Stage::Search));
+        let (tree, off, used) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        assert!(!tree.program.features.is_empty() && off <= whole.1 + FITS, "the nearest start is finished: {off}");
+        assert!(used <= whole.2);
+        ask_with(Some(|s| s != Stage::Faces));
+        let (tree, _, used) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Lever");
+        ask_with(None);
+        assert!(!tree.program.features.is_empty());
+        assert_eq!(used, 0, "no tree is scored for the search");
+
+        // A face model that ends early still has a face for every triangle.
+        ask_with(Some(|s| s == Stage::Faces));
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        ask_with(None);
+        assert!(!model.complete);
+        assert!(model.of.iter().all(|&f| (f as usize) < model.faces.len()));
+        assert!(crate::faces::faces_within(&mesh, u64::MAX).complete);
     }
 
     #[test]

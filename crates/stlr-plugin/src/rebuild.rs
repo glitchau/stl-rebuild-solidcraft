@@ -289,7 +289,8 @@ fn says_design(mut reply: Value) -> Value {
 /// The designer tree where it is usable, else the better of both pipelines (decisions 208 and
 /// 160-p1.1): a usable tree is kept with its gaps, however near the routes would come, for a
 /// person or an agent to finish. Without one, the route-based rebuild runs too (0.8.0's turned,
-/// extrusion, sides and sections routes), and the solid nearer the STL is kept.
+/// extrusion, sides and sections routes), and the solid nearer the STL is kept. Both are built
+/// once: the designer tree waits behind a checkpoint (decision 315-p1.1).
 fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
     let start = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
     let designer = crate::designer::rebuild(params, source)?;
@@ -307,31 +308,40 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let why = unusable(&designer);
     let length = |r: &Value| r["features"].as_array().map_or(0, Vec::len);
     let long = length(&designer);
-    if why.is_none() && long > SHORT {
+    // The routes read the STL again: not when the plugin's time runs out and there is a design.
+    let late = !designer["body"].is_null() && host::is_late(stlr_core::time_up::Stage::Search);
+    if why.is_none() && long > SHORT || late {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
-        return Ok(with_route(designer, "designer", d, None));
+        let mut reply = with_route(designer, "designer", d, None);
+        if let (Some(cut), Some(notes)) = (host::cut_short().filter(|_| late).map(Value::from), reply["notes"].as_array_mut())
+            && !notes.contains(&cut)
+        {
+            notes.push(cut);
+        }
+        return Ok(reply);
     }
-    features::step("edit.restore_checkpoint", json!({"checkpoint": start})).map_err(PluginError::Unsupported)?;
-    let before_routes = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let tree = crate::designer::checkpoint()?;
+    crate::designer::go_back(&start, true)?;
     let routes = run(params, intent, source);
     let r = routes.as_ref().map_or(1.0, off_share);
     match routes {
         Ok(mut reply) if if why.is_none() { reply["verdict"] == "within tolerance" && length(&reply) <= long } else { r < d - 0.001 } => {
             reply["bodies"] = designer["bodies"].clone();
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
+            crate::designer::forget(&tree)?;
+            crate::designer::forget(&start)?;
             let mut reply = with_route(reply, "routes", d, Some(r));
             name_places(&mut reply, params, source)?;
             Ok(reply)
         }
         _ => {
-            // The designer tree was nearer: made again (it is the same each time).
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes})).map_err(PluginError::Unsupported)?;
-            let again = crate::designer::rebuild(params, source)?;
-            let mut again = with_route(again, "designer", d, why.is_some().then_some(r));
-            if let (Some(why), Some(notes)) = (why, again["notes"].as_array_mut()) {
+            // The designer tree was nearer: back to it, as it was built.
+            crate::designer::go_back(&tree, false)?;
+            crate::designer::forget(&start)?;
+            let mut kept = with_route(designer, "designer", d, why.is_some().then_some(r));
+            if let (Some(why), Some(notes)) = (why, kept["notes"].as_array_mut()) {
                 notes.insert(0, json!(format!("no usable design was found for this STL: {why}. What there is was kept, because the older routes came no nearer")));
             }
-            Ok(again)
+            Ok(kept)
         }
     }
 }

@@ -333,12 +333,24 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     faces_within(mesh, u64::MAX)
 }
 
+/// The fitting work between two looks at the time, in residuals: under a second.
+const ASK_EVERY: u64 = 1_000_000;
+
 /// [`faces`] with a work budget, in residual evaluations of the fits ([`fit3d::work`]): once it is
 /// spent, the curved patches not yet split are left as freeform faces and `FaceModel::complete`
-/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright.
+/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright. The same
+/// happens when the caller's time is up ([`crate::time_up`]).
 pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     let start = fit3d::work();
-    let spent = || fit3d::work().saturating_sub(start) > budget;
+    let (asked, late) = (std::cell::Cell::new(None), std::cell::Cell::new(false));
+    let spent = || {
+        let work = fit3d::work();
+        if !late.get() && asked.get().is_none_or(|a| work.saturating_sub(a) >= ASK_EVERY) {
+            asked.set(Some(work));
+            late.set(crate::time_up::is_up(crate::time_up::Stage::Faces));
+        }
+        late.get() || work.saturating_sub(start) > budget
+    };
     let ctx = Ctx::new(mesh);
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     // Largest first: their axes are then known when the small patches round them are fitted
@@ -355,12 +367,10 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             push(&mut model, &ctx, None, members);
             continue;
         }
-        // A flat patch: one plane face.
-        if let Some(s @ Surface::Plane { .. }) = ctx.fit(&members) {
-            push(&mut model, &ctx, Some(s), members);
-            continue;
+        match one_surface(&ctx, &members) {
+            Some(s) => push(&mut model, &ctx, Some(s), members),
+            None => grow_patch(&ctx, &members, &mut model, &spent),
         }
-        grow_patch(&ctx, &members, &mut model, &spent);
     }
     if spent() {
         // The tidying passes refit too: skipped, with what was found so far reported as is.
@@ -1349,6 +1359,18 @@ fn push(model: &mut FaceModel, ctx: &Ctx, surface: Option<Surface>, tris: Vec<u3
     model.faces.push(Face { surface, triangles: tris, area });
 }
 
+/// The fewest triangles of a curved patch that is taken as one face: many surfaces go through few.
+const ONE_SURFACE: usize = 32;
+
+/// The one surface through a whole patch, flat or round. Grown from a facet instead, a small cone
+/// can end in scraps: its first facets fit many surfaces, and once a freeform part has filled the
+/// list of known axes its own axis isn't kept (decision 235-p15.1).
+fn one_surface(ctx: &Ctx, members: &[u32]) -> Option<Surface> {
+    let s = ctx.fit(members).filter(|s| matches!(s, Surface::Plane { .. }) || members.len() >= ONE_SURFACE)?;
+    ctx.note_axis(&s);
+    Some(s)
+}
+
 /// Splits one curved patch into faces.
 /// `spent`: the work budget is used up; what is still free in the patch is then left as one
 /// freeform face (golden block-setback-corners: one smooth patch of setback corners and the rounds
@@ -2014,6 +2036,42 @@ mod tests {
             let Some(Surface::Cone { apex, axis, half_angle }) = f.surface else { panic!("{:?}", f.surface) };
             assert!(axis[2].abs() > 1.0 - 1e-6 && geom::norm(geom::sub(apex, [0.0, 0.0, 20.0])) < 1e-3 && (half_angle - 60f64.to_radians()).abs() < 1e-4, "{:?}", f.surface);
         }
+    }
+
+    /// A countersink's cone, 9 to 4.5 mm across at 45°, in rings of staggered facets, as float32.
+    fn countersink() -> Soup {
+        let at = |ring: usize, k: usize| {
+            let (r, t) = (4.5 - 0.375 * ring as f64, std::f64::consts::TAU * (k as f64 + 0.5 * (ring % 2) as f64) / 48.0);
+            [r * t.cos(), 5.0 - 0.375 * ring as f64, 50.0 + r * t.sin()].map(|v| f64::from(v as f32))
+        };
+        let mut soup = Soup::default();
+        for ring in 0..6 {
+            for k in 0..48 {
+                let (near, next) = if ring % 2 == 0 { (k, k + 1) } else { (k + 1, k + 1) };
+                soup.triangles.push([at(ring, k), at(ring, k + 1), at(ring + 1, near)]);
+                soup.triangles.push([at(ring + 1, near), at(ring, if ring % 2 == 0 { k + 1 } else { k }), at(ring + 1, if ring % 2 == 0 { next } else { k })]);
+            }
+        }
+        soup
+    }
+
+    #[test]
+    fn a_whole_cone_is_one_face_with_the_list_of_axes_full() {
+        let mesh = Mesh::weld(&countersink(), 1e-9);
+        let ctx = Ctx::new(&mesh);
+        // A freeform arm's scraps came first: 64 axes that have nothing to do with the cone.
+        for k in 0..64 {
+            let t = 0.1 * k as f64;
+            ctx.note_axis(&Surface::Cylinder { origin: [40.0 + k as f64, 0.0, 0.0], axis: geom::unit([t.cos(), t.sin(), 1.0]).expect("an axis"), radius: 5.0 });
+        }
+        let members: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
+        let mut grown = FaceModel { of: vec![u32::MAX; members.len()], ..FaceModel::default() };
+        grow_patch(&ctx, &members, &mut grown, &|| false);
+        assert!(grown.faces.len() > 1, "grown from facets it is scraps");
+        let s = one_surface(&ctx, &members);
+        assert!(matches!(s, Some(Surface::Cone { half_angle, .. }) if (half_angle - 45f64.to_radians()).abs() < 1e-3), "{s:?}");
+        // A few of its facets alone aren't: many surfaces go through them.
+        assert!(one_surface(&ctx, &members[..12]).is_none());
     }
 
     /// A cylinder of radius 20 about Z: rows of points at three heights, and `off` more, spread
