@@ -24,7 +24,7 @@ pub struct Edge {
     /// The crest's radius, and the round's.
     pub crest: f64,
     pub round: f64,
-    /// How far the slope turns, degrees.
+    /// How far the slope turns until the wall's sides are at the post's top, degrees.
     pub turn: f64,
     /// The post's top: the post comes before the cuts.
     pub cap: u32,

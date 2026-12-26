@@ -221,7 +221,9 @@ pub fn posts(part: &Part, bodies: &[Candidate]) -> Vec<Candidate> {
         let Some(post) = post(part, &s, *minor, across, end) else { continue };
         out.push(post);
         out.extend(trims(part, &s, body, p, *minor, across, end));
-        let (tol, turn) = (part.tol.max(1e-3), (1.0 - (s.to - s.from).min(s.radius) / s.radius).acos().to_degrees());
+        // To where the wall's sides, a round's width below the crest, reach the post's top: past the
+        // crest's own end, whose corners would stay as two teeth there (decision 9-p16j.1).
+        let (tol, turn) = (part.tol.max(1e-3), ((s.radius - (s.to - s.from).min(s.radius)) / (s.radius + minor)).acos().to_degrees());
         let edge = slope_round::Edge { centre: s.centre, axis: s.axis, down: geom::scale(s.up, -1.0), along: s.way, crest: profile::snap(s.radius, tol), round: profile::snap(*minor, tol), turn, cap: s.cap };
         out.extend(slope_round::rounds(part, f, &edge));
     }
@@ -354,10 +356,11 @@ mod tests {
             confidence: 1.0,
         };
         let found = posts(&part, std::slice::from_ref(&wall));
-        // The post, and one cut that rounds both edges of its slope: 62 degrees, to the post's top.
+        // The post, and one cut that rounds both edges of its slope, until its sides are at the post's top: 66 degrees, the
+        // crest itself 62.
         assert_eq!(found.len(), 2);
         let Shape::Revolve(r) = &found[1].shape else { panic!("a turned cut") };
-        assert!(!r.adds && r.loops.len() == 2 && (r.angle.unwrap() - 62.18).abs() < 0.02, "{r:?}");
+        assert!(!r.adds && r.loops.len() == 2 && (r.angle.unwrap() - 65.68).abs() < 0.12, "{r:?}");
         assert!(slope_round::rounded(&found[1]).eq([0, 0]) && slope_round::rounded(&found[0]).next().is_none());
         // Each loop is the corner outside a quarter round of 2.
         assert!(r.loops[0].contains([15.1, -1.9]) && r.loops[1].contains([15.1, 1.9]) && !r.loops.iter().any(|l| l.contains([16.0, 0.0])), "{:?}", r.loops);
