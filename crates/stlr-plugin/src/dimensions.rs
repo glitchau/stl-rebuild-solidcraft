@@ -123,7 +123,8 @@ fn round_first(related: bool) -> Result<(), String> {
 /// command ends the run.)
 fn relate(kind: &str, between: Value) -> Result<Option<i64>, String> {
     let made = step(&format!("sketch.constraint.{kind}"), between)?;
-    if let Some(ids) = unneeded(&made) {
+    // A polygon's constraints are several, and some may always follow.
+    if let Some(ids) = unneeded(&made).filter(|_| kind != "polygon") {
         step("sketch.delete", json!({"entities": ids}))?;
     }
     Ok(made["sketch"]["dof"].as_i64())
@@ -163,13 +164,66 @@ fn reach(a: P2, b: P2) -> (f64, f64) {
     ((a[0] * b[1] - a[1] * b[0]).abs() / len, DRAWN * (1.0 + far / len))
 }
 
+/// The regular polygons among the lines, each its lines' places in order: closed chains of five or
+/// more drawn one after the other, all equally long and turning equally. (A square's sides have
+/// their relations already.)
+fn polygons(lines: &[Line]) -> Vec<Vec<usize>> {
+    let apart = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < lines.len() {
+        let mut to = from + 1;
+        while to < lines.len() && apart(lines[to - 1].2, lines[to].1) <= 2.0 * DRAWN {
+            to += 1;
+        }
+        let chain = &lines[from..to];
+        let n = chain.len();
+        let sides: Vec<P2> = chain.iter().map(|l| [l.2[0] - l.1[0], l.2[1] - l.1[1]]).collect();
+        let length = |s: P2| s[0].hypot(s[1]);
+        // Both products of neighbouring sides are the same all round.
+        let turn = |i: usize| -> P2 {
+            let (u, v) = (sides[i], sides[(i + 1) % n]);
+            [u[0] * v[0] + u[1] * v[1], u[0] * v[1] - u[1] * v[0]]
+        };
+        let near = 4.0 * DRAWN;
+        let regular = n >= 5
+            && apart(chain[n - 1].2, chain[0].1) <= 2.0 * DRAWN
+            && sides.iter().all(|s| (length(*s) - length(sides[0])).abs() <= near)
+            && (1..n).all(|i| apart(turn(i), turn(0)) <= 4.0 * near * length(sides[0]));
+        if regular {
+            out.push((from..to).collect());
+        }
+        from = to;
+    }
+    out
+}
+
+/// The regular polygons of an inspected sketch whose neighbouring sides share their corner's point:
+/// SolidCraft refuses the constraint where two points only lie on each other, and a refused command
+/// ends the run.
+fn joined_polygons(inspected: &Value, lines: &[Line]) -> Vec<Vec<usize>> {
+    let end = |i: usize, which: &str| inspected["curves"].as_array()?.iter().find(|c| c["id"].as_str() == Some(lines[i].0.as_str()))?[which].as_str();
+    let mut out = polygons(lines);
+    out.retain(|p| p.iter().zip(p.iter().cycle().skip(1)).all(|(&i, &j)| end(i, "end").is_some_and(|e| end(j, "start") == Some(e))));
+    out
+}
+
+/// Whether the polyline `run` is a regular polygon, its last point its first again: it is drawn
+/// closed then, so that its corners are shared ([`joined_polygons`]).
+pub fn is_regular(run: &[P2]) -> bool {
+    let sides: Vec<Line> = run.windows(2).map(|w| (String::new(), w[0], w[1])).collect();
+    polygons(&sides).first().is_some_and(|p| p.len() == sides.len())
+}
+
 /// The relations a person gives a sketch that auto-constrain doesn't look for, each a constraint's
 /// kind and what it is between (decision 255-p1.1): a slanted line square or parallel to one drawn
-/// before it, one that runs through the origin, and a centre straight above or beside the origin.
+/// before it, one that runs through the origin, a regular polygon (decision 255-p2.1), and a centre straight above or beside the origin.
 fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
     let lines = lines(inspected);
-    let mut out = Vec::new();
-    for (j, (id, a, b)) in lines.iter().enumerate().filter(|(_, l)| slanted(l.1, l.2)) {
+    let polygons = joined_polygons(inspected, &lines);
+    let mut out: Vec<(&str, Value)> = polygons.iter().map(|p| ("polygon", json!({"lines": p.iter().map(|&i| &lines[i].0).collect::<Vec<_>>()}))).collect();
+    let in_one = |i: usize| polygons.iter().any(|p| p.contains(&i));
+    for (j, (id, a, b)) in lines.iter().enumerate().filter(|(j, l)| slanted(l.1, l.2) && !in_one(*j)) {
         let first = lines[..j].iter().filter(|l| slanted(l.1, l.2)).find_map(|(other, c, d)| {
             let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
             let (l, m) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
@@ -222,6 +276,13 @@ fn round_sizes(inspected: &Value, related: bool) -> Vec<Size> {
     let round = |v: f64| v.abs() > near && (v - profile::typed(v, profile::TYPED)).abs() <= near;
     let size = |between: &[&str], kind: &'static str, v: f64| Size { between: between.iter().map(|s| s.to_string()).collect(), kind, value: Some(profile::typed(v.abs(), profile::TYPED)) };
     let axes = ["distance_x", "distance_y"];
+    // A regular polygon is sized across its flats: three sides' distances fix it and its place.
+    let lines = lines(inspected);
+    let polygons = if related { joined_polygons(inspected, &lines) } else { Vec::new() };
+    let flats = polygons.iter().flat_map(|p| p.iter().take(3)).map(|&i| &lines[i]).filter_map(|(id, a, b)| {
+        let (off, noise) = reach(*a, *b);
+        (off > noise && (off - profile::typed(off, profile::TYPED)).abs() <= noise).then(|| size(&["origin", id], "distance", off))
+    });
     let (mut radii, mut centres, mut slants, mut turned, mut lone, mut corners) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for c in inspected["curves"].as_array().into_iter().flatten() {
         let Some(id) = c["id"].as_str() else { continue };
@@ -252,7 +313,7 @@ fn round_sizes(inspected: &Value, related: bool) -> Vec<Size> {
             corners.extend((0..2).filter(|&k| round(a[k])).map(|k| size(&["origin", start], axes[k], a[k])));
         }
     }
-    radii.into_iter().chain(centres).chain(slants).chain(turned).chain(lone).chain(corners).collect()
+    flats.chain(radii).chain(centres).chain(slants).chain(turned).chain(lone).chain(corners).collect()
 }
 
 /// Types the long dimensions of the finished `sketch`, as many as it takes. A group that conflicts
@@ -417,6 +478,40 @@ mod tests {
         for want in [("a1", "radius", Some(28.3)), ("origin l1", "distance", Some(8.0)), ("x l1", "angle", None), ("origin l3", "distance", Some(25.8))] {
             assert!(sizes.contains(&(want.0.to_string(), want.1, want.2)), "{want:?} in {sizes:?}");
         }
+    }
+
+    #[test]
+    fn a_hexagon_is_regular_and_sized_across_its_flats() {
+        let ring = |r: f64, n: usize| -> Vec<Value> {
+            let at = |k: usize| -> P2 {
+                let (s, c) = (k as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
+                [c, s].map(|v| (v * r * 1e6).round() / 1e6)
+            };
+            let side = |k: usize| {
+                let mut l = line(&format!("l{}", k + 1), at(k), at(k + 1));
+                l["end"] = json!(format!("l{}.start", (k + 1) % n + 1));
+                l
+            };
+            (0..n).map(side).collect()
+        };
+        // 10 across flats, centred on the origin.
+        let hexagon = json!({"curves": ring(10.0 / 3f64.sqrt(), 6)});
+        assert_eq!(relations(&hexagon), vec![("polygon", json!({"lines": ["l1", "l2", "l3", "l4", "l5", "l6"]}))]);
+        let first: Vec<Size> = round_sizes(&hexagon, true).into_iter().take(3).collect();
+        assert!(first.iter().all(|s| s.kind == "distance" && s.value == Some(5.0)), "{first:?}");
+        // Its last side only lies on the first one's start: SolidCraft would refuse the constraint.
+        let mut open = ring(10.0 / 3f64.sqrt(), 6);
+        open[5]["end"] = json!("l6.end");
+        assert!(relations(&json!({"curves": open})).iter().all(|r| r.0 != "polygon"));
+        let corners: Vec<P2> = (0..7).map(|k| (k as f64 / 6.0 * std::f64::consts::TAU).sin_cos()).map(|(s, c)| [5.0 * c, 5.0 * s]).collect();
+        assert!(is_regular(&corners) && !is_regular(&corners[..6]), "drawn closed only with its first point again");
+        // One corner moved a hundredth: no longer regular.
+        let mut bent = ring(10.0 / 3f64.sqrt(), 6);
+        bent[0]["end_at"][0] = json!(bent[0]["end_at"][0].as_f64().expect("a number") + 0.01);
+        bent[1]["start_at"] = bent[0]["end_at"].clone();
+        assert!(relations(&json!({"curves": bent})).iter().all(|r| r.0 != "polygon"));
+        // A square has its relations from auto-constrain.
+        assert!(polygons(&lines(&json!({"curves": ring(10.0, 4)}))).is_empty());
     }
 
     #[test]
