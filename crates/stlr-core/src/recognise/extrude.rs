@@ -18,6 +18,7 @@ use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
 use crate::profile::{Loop, P2, Seg};
 use crate::sharp::SharpLoop;
+use crate::surface::Surface;
 
 use super::trace::{Run, Trace, trace_loop};
 use super::full_round::{corners, full_round};
@@ -39,9 +40,32 @@ pub fn inside_point(part: &Part, f: u32) -> Option<V3> {
     Some(geom::scale(geom::add(geom::add(c[0], c[1]), c[2]), 1.0 / 3.0))
 }
 
-/// Whether face `f` lies inside `lp` seen along the frame (its inside point does).
+/// Whether face `f` lies inside `lp` seen along the frame (its inside point does), or in a corner of
+/// it that a round fills.
 fn within(part: &Part, frame: &Frame, f: u32, lp: &Loop) -> bool {
-    inside_point(part, f).is_some_and(|p| lp.contains(frame.to2(p)))
+    inside_point(part, f).map(|p| frame.to2(p)).is_some_and(|q| lp.contains(q) || filled_corner(part, frame, lp, q))
+}
+
+/// Whether `q` lies in what a round in an inside corner of `lp`, along the frame's normal, fills: the
+/// outline has the corner sharp, and the caps go on over the round (decision 9-p22.7).
+fn filled_corner(part: &Part, frame: &Frame, lp: &Loop, q: P2) -> bool {
+    part.blends.blends.iter().filter(|b| !b.convex).any(|b| {
+        let (Some(Surface::Cylinder { origin, axis, radius }), Some(at)) = (part.surface(b.face), b.sharp_edge.first()) else { return false };
+        let (c, v) = (frame.to2(*origin), frame.to2(*at));
+        if geom::dot(*axis, frame.normal).abs() < super::CAP_COS || lp.boundary_distance(v) > part.tol {
+            return false;
+        }
+        // Along the way from the round's middle to the corner, and across it.
+        let (cv, cq) = ([v[0] - c[0], v[1] - c[1]], [q[0] - c[0], q[1] - c[1]]);
+        let far = cv[0].hypot(cv[1]);
+        let (along, across) = ((cv[0] * cq[0] + cv[1] * cq[1]) / far, (cv[0] * cq[1] - cv[1] * cq[0]).abs() / far);
+        // The walls touch the circle at an angle from that way whose cosine is radius / far: `q` is
+        // outside the circle, between the two touching points, and inside both walls.
+        let cos = radius / far;
+        let sin = (1.0 - cos * cos).max(0.0).sqrt();
+        let d = along.hypot(across);
+        d >= radius - part.tol && along >= d * cos && along * cos + across * sin <= radius + part.tol
+    })
 }
 
 /// Whether most of face `f` lies inside `lp` seen along the frame, by its facets' middles. A

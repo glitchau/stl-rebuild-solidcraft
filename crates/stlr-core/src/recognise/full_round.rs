@@ -121,6 +121,14 @@ fn corner_cut(part: &Part, f: u32, round: &FullRound, e: V3, s: f64) -> Option<C
     stops.extend([lo, hi]);
     stops.sort_by(f64::total_cmp);
     let (lo, hi) = stops.windows(2).map(|w| (w[0], w[1])).max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))?;
+    // A round in an inside corner of the plate starts where the flat side ends: the cut stops there,
+    // though the sharp corner lies further on (decision 9-p22.7).
+    let flat = part.sharp.neighbours(f).into_iter().map(|x| x.0).find(|&g| part.cap_side(g, e) == Some(s));
+    let (lo, hi) = part.blends.blends.iter().filter(|b| !b.convex && flat.is_some_and(|g| b.supports.contains(&g))).fold((lo, hi), |(lo, hi), b| {
+        let (Some(at), Some(g)) = (b.sharp_edge.first(), flat) else { return (lo, hi) };
+        let (from, to) = part.span(g, frame.normal);
+        if frame.level(*at) > 0.5 * (from + to) { (lo, hi.min(to)) } else { (lo.max(from), hi) }
+    });
     if hi - lo < 2.0 * r {
         return None;
     }
@@ -255,5 +263,77 @@ mod tests {
         let mut ends: Vec<Option<f64>> = all.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { (!p.adds && p.outer.segs.len() == 5).then_some(p.to) } else { None }).collect();
         ends.sort_by(|a, b| a.partial_cmp(b).unwrap());
         assert!(ends.len() == 2 && ends[0].is_none() && ends[1].is_some_and(|y| (y - 25.0).abs() < 0.01), "{ends:?}");
+    }
+
+    /// An L of wall 4 thick and 12 high, its top a full round of 2: one side of it a sharp corner,
+    /// the other a round of 12 about the origin.
+    fn bent_wall() -> Mesh {
+        const N: usize = 24;
+        const STEPS: usize = 5;
+        let quarter = |k: usize| std::f64::consts::FRAC_PI_2 * k as f64 / N as f64;
+        // Each leg in steps of 8, from its end at 40 to where the round starts.
+        let leg = |f: &dyn Fn(f64) -> P2| -> Vec<P2> { (0..STEPS).map(|k| f(40.0 - 8.0 * k as f64)).collect() };
+        let joined = |first: Vec<P2>, middle: Vec<P2>, last: Vec<P2>| -> Vec<P2> { first.into_iter().chain(middle).chain(last.into_iter().rev()).collect() };
+        // The two sides, `o` in from the wall's own.
+        let round = |o: f64| joined(leg(&|l| [-l, -12.0 - o]), (0..=N).map(|k| [(12.0 + o) * quarter(k).sin(), -(12.0 + o) * quarter(k).cos()]).collect(), leg(&|l| [12.0 + o, l]));
+        let sharp = |o: f64| joined(leg(&|l| [-l, -16.0 + o]), vec![[0.0, -16.0 + o], [16.0 - o, -16.0 + o], [16.0 - o, 0.0]], leg(&|l| [16.0 - o, l]));
+        // (Inset, height) up each side.
+        let up: Vec<(f64, f64)> = std::iter::once((0.0, 0.0)).chain((0..=N).map(|k| (2.0 - 2.0 * quarter(k).cos(), 10.0 + 2.0 * quarter(k).sin()))).collect();
+        let at = |q: P2, z: f64| -> V3 { [q[0], q[1], z] };
+        let mut soup = crate::stl::Soup::default();
+        let mut push = |t: [V3; 3], flip: bool| soup.triangles.push(if flip { [t[0], t[2], t[1]] } else { t });
+        for (side, flip) in [(&round as &dyn Fn(f64) -> Vec<P2>, true), (&sharp, false)] {
+            for w in up.windows(2) {
+                let (a, b) = (side(w[0].0), side(w[1].0));
+                for k in 0..a.len() - 1 {
+                    push([at(a[k], w[0].1), at(a[k + 1], w[0].1), at(b[k + 1], w[1].1)], flip);
+                    push([at(a[k], w[0].1), at(b[k + 1], w[1].1), at(b[k], w[1].1)], flip);
+                }
+            }
+        }
+        // The flat between the two crests at the corner, and the bottom with its two legs.
+        for (o, z, flip) in [(2.0, 12.0, false), (0.0, 0.0, true)] {
+            let (a, l) = (round(o), sharp(o));
+            for w in a[STEPS..=STEPS + N].windows(2) {
+                push([at(l[STEPS + 1], z), at(w[1], z), at(w[0], z)], flip);
+            }
+            if z == 0.0 {
+                push([at(l[STEPS], z), at(l[STEPS + 1], z), at(a[STEPS], z)], flip);
+                push([at(l[STEPS + 1], z), at(l[STEPS + 2], z), at(a[STEPS + N], z)], flip);
+                for (i, j) in (0..STEPS).map(|k| (k, k)).chain((0..STEPS).map(|k| (STEPS + 2 + k, STEPS + N + k))) {
+                    push([at(l[i], z), at(l[i + 1], z), at(a[j + 1], z)], flip);
+                    push([at(l[i], z), at(a[j + 1], z), at(a[j], z)], flip);
+                }
+            }
+        }
+        // The two ends: a fan round the foot of the sharp side.
+        for (last, flip) in [(false, false), (true, true)] {
+            let end = |v: Vec<P2>| if last { v[v.len() - 1] } else { v[0] };
+            let rim: Vec<V3> = up.iter().map(|&(o, z)| at(end(sharp(o)), z)).chain(up.iter().rev().skip(1).map(|&(o, z)| at(end(round(o)), z))).collect();
+            for w in rim[1..].windows(2) {
+                push([rim[0], w[0], w[1]], flip);
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_walls_corner_is_rounded_before_its_top_is() {
+        let mesh = bent_wall();
+        assert!(mesh.stats().closed() && mesh.stats().volume > 0.0, "{:?}", mesh.stats());
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        // From its outline seen from above alone: its ends' own outline would give it too.
+        let mut all = crate::recognise::candidates(&part, 6);
+        all.retain(|c| matches!(&c.shape, Shape::Prism(p) if !p.adds || p.frame.normal[2].abs() > 0.99));
+        let ends: Vec<f64> = all.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { (!p.adds).then_some([Some(p.sketch), p.to]) } else { None }).flatten().flatten().filter(|l| l.abs() < 40.0).collect();
+        assert!(ends.iter().filter(|l| l.abs() < 1e-3).count() == 2, "the cuts beside the round stop where it starts: {ends:?}");
+        let tree = crate::assemble::assemble(&part, &all, "Wall");
+        let f = &tree.program.features;
+        let rounds: Vec<usize> = (0..f.len()).filter(|&i| matches!(f[i].op, crate::program::Op::Fillet(_))).collect();
+        assert_eq!((rounds, f.len()), (vec![1, 6], 7), "{:?}", f.iter().map(|x| &x.id).collect::<Vec<_>>());
+        assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} {:?}", tree.explained, tree.gaps);
     }
 }
