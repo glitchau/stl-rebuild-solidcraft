@@ -1761,6 +1761,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
     // What is off in each listed face or gap: the area lacking material, that with too much, the most in mm.
     let mut amounts = vec![[0.0_f64; 3]; still.len()];
+    // Where that is, with its area.
+    let mut spots: Vec<Vec<(f64, V3)>> = vec![Vec::new(); still.len()];
     let places = match listed {
         Listed::Faces(..) if !ok => {
             let limit = tolerance + sag;
@@ -1800,6 +1802,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                         let missing = beyond(middle(&stl_tris[t as usize]));
                         amounts[f][usize::from(!missing)] += area(t);
                         amounts[f][2] = amounts[f][2].max(by);
+                        spots[f].push((area(t), farthest(&stl_tris[t as usize], mesh.triangles[t as usize].map(|v| distances[v as usize].unwrap_or(0.0)), &exact)));
                     }
                     let mut listed = vec![false; stl_tris.len()];
                     for ((ts, of), still) in faces.iter().zip(&amounts).zip(&mut still) {
@@ -1845,7 +1848,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     };
     Ok(json!({
         "still": still,
-        "listed": amounts,
+        "listed": amounts.iter().zip(&spots).map(|([missing, extra, most], at)| json!([missing, extra, most, among(at).map(round3)])).collect::<Vec<_>>(),
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {
@@ -1895,6 +1898,22 @@ fn sag_bounds(mesh: &Mesh, beside: &[[Option<u32>; 3]]) -> Vec<(f64, f64)> {
         Some((bound, if bends.iter().any(|a| (smooth..2.0 * smooth).contains(a)) { f64::INFINITY } else { bound }))
     };
     (0..mesh.triangles.len()).map(|i| mesh.corners(i).and_then(|t| of(i, &t)).unwrap_or((0.0, f64::INFINITY))).collect()
+}
+
+/// Of a triangle's middle and corners, the point that is the most off: the middle unless a corner
+/// is farther. `corners`: how far those are off.
+fn farthest(t: &[V3; 3], corners: [f64; 3], exact: &impl Fn(V3) -> Option<f64>) -> V3 {
+    let mid = middle(t);
+    t.iter().zip(corners).fold((mid, exact(mid).unwrap_or(0.0)), |best, (p, d)| if d > best.1 { (*p, d) } else { best }).0
+}
+
+/// The one of some points that stands for them all: the nearest to their middle by area, which
+/// itself can lie in empty air.
+fn among(points: &[(f64, V3)]) -> Option<V3> {
+    let all = points.iter().map(|p| p.0).sum::<f64>().max(1e-12);
+    let centre = points.iter().fold([0.0; 3], |c, (a, p)| geom::add(c, geom::scale(*p, a / all)));
+    let far = |p: V3| geom::norm(geom::sub(p, centre));
+    points.iter().map(|p| p.1).min_by(|a, b| far(*a).total_cmp(&far(*b)))
 }
 
 fn middle(t: &[V3; 3]) -> V3 {
@@ -2188,6 +2207,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_gap_is_shown_at_a_point_that_is_off() {
+        // Of a triangle, its corner that is off; of several places, one of them and no point between.
+        let t = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.1)), t[1]);
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.5)), [1.0, 1.0, 0.0]);
+        assert_eq!(among(&[(1.0, [0.0; 3]), (1.0, [10.0, 0.0, 0.0]), (4.0, [9.0, 0.0, 0.0])]), Some([9.0, 0.0, 0.0]));
+        assert_eq!(among(&[]), None);
     }
 
     #[test]
