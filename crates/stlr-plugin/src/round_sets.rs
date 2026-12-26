@@ -111,8 +111,7 @@ pub fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program
         Some(format!("{} {what} {count}", feature.id))
     };
     for mut set in sets(&picks.iter().chain(&corners).cloned().collect::<Vec<_>>()) {
-        loop {
-            let Some(why) = add(built, &set, name("set"))? else { break };
+        while let Some(why) = add(built, &set, name("set"))? {
             // The edge it can't round with the others goes first, alone.
             if set.len() > 1 && let Some(k) = named(&why, &set) {
                 let one = set.remove(k);
