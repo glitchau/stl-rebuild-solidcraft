@@ -20,6 +20,7 @@ pub(crate) mod setback;
 mod ties;
 mod open_ends;
 mod reach;
+mod rims;
 mod turned;
 
 use crate::blends::BlendKind;
@@ -3200,7 +3201,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         } else {
             members.to_vec()
         };
-        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(middle(&blends[b].sharp_edge).map(round6))).collect();
+        let edges: Vec<EdgeRef> = picked.iter().flat_map(|&b| rims::picks(part, prog, &blends[b])).map(|p| EdgeRef::Point(p.map(round6))).collect();
         let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
         // Corner patches beside these blends go with them.
         for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {

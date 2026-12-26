@@ -52,9 +52,17 @@ impl Edge {
 
     /// How far the corner on the side `side` is open, degrees.
     fn reach(&self, part: &Part, side: f64, gap: f64) -> f64 {
-        let steps = (self.turn / STEP).floor() as u32;
+        let end = self.clear();
+        let steps = (end / STEP).floor() as u32;
         let open = (0..=steps).map(|k| f64::from(k) * STEP).take_while(|&t| self.open(part, side, t, gap)).count();
-        if open as u32 > steps { self.turn } else { STEP * (open.max(1) - 1) as f64 }
+        if open as u32 > steps { end } else { STEP * (open.max(1) - 1) as f64 }
+    }
+
+    /// The turn at which the whole corner is out over the post's top, degrees: it lies further from
+    /// the axis than the crest does, so it leaves the post later (decision 9-p22.15).
+    fn clear(&self) -> f64 {
+        let over = self.crest * self.turn.to_radians().cos() / (self.crest + self.round);
+        if over <= 0.0 { self.turn } else { over.acos().to_degrees() + STEP }
     }
 
     /// The corner on the side `side`: from the crest round to the wall's side, and out past both.
@@ -134,6 +142,8 @@ mod tests {
             })
             .collect();
         assert_eq!(found.len(), 2);
-        assert!(found[0] == (62.18, false) && found[1].1 && (found[1].0 - (6.0_f64 / 16.95).asin().to_degrees()).abs() < 0.2, "{found:?}");
+        // The other side runs on past the slope's own end, till the corner is out over the top.
+        let over = (15.0 * 62.18_f64.to_radians().cos() / 17.0).acos().to_degrees();
+        assert!((found[0].0 - over - STEP).abs() <= 0.01 && !found[0].1 && found[1].1 && (found[1].0 - (6.0_f64 / 16.95).asin().to_degrees()).abs() < 0.2, "{found:?}");
     }
 }
