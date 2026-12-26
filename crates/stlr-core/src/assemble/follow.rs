@@ -397,6 +397,175 @@ pub(super) fn slopes_hold(program: &mut Program) {
     }
 }
 
+/// A corner of a turned base: the curve that ends there, how far along the axis it is, and how far
+/// from the axis.
+struct Corner {
+    curve: usize,
+    level: f64,
+    r: f64,
+}
+
+/// What stands level with a corner of a turned base stays level with it (decision 131-p4l.1): a lug
+/// on a tube's inner ledge, a bore that ends at one. The base's own sizes move its corners along the
+/// axis (a wider tube makes a 45 degree shoulder higher), and no one size says where they are. So
+/// the base's sketch measures the corner, and the lug's or the bore's place is that measure.
+pub(super) fn levels_follow(program: &mut Program) {
+    let Some((base, rest)) = program.features.split_first_mut() else { return };
+    let key = key_of(base, "level");
+    let Op::Revolve { sketch, axis, angle: None, .. } = &mut base.op else { return };
+    let Some(along) = axial(sketch, axis) else { return };
+    let k = usize::from(along == program::SketchAxis::YAxis);
+    let place = |plane: &program::Plane, q: [f64; 2]| world_of(plane, q).map(|p| geom::dot(geom::sub(p, axis.origin), axis.dir));
+    // Along the axis a place is the sketch's own number: its origin is level with the axis's.
+    let own = |plane: &program::Plane, k: usize| place(plane, [0.0; 2]).is_some_and(|o| o.abs() <= 1e-9) && place(plane, if k == 0 { [1.0, 0.0] } else { [0.0, 1.0] }).is_some_and(|v| v > 0.0);
+    if !own(&sketch.plane, k) {
+        return;
+    }
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let corners: Vec<Corner> = curves.iter().enumerate().map(|(curve, c)| Corner { curve, level: c.end()[k], r: c.end()[1 - k].abs() }).filter(|c| c.level > SAME).collect();
+    // The corner at a level, the nearest to `r` from the axis.
+    let at = |v: f64, r: f64| corners.iter().filter(|c| (c.level - v).abs() <= SAME).min_by(|a, b| (a.r - r).abs().total_cmp(&(b.r - r).abs()));
+    // A line from the base's foot that a length names is that long: the length says where its end is.
+    let lengths: Vec<(f64, String)> = sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Length).filter_map(|d| match curves.get(d.curve)? {
+        Curve::Line([a, b]) if a[k].abs().min(b[k].abs()) <= SAME && (a[1 - k] - b[1 - k]).abs() <= SAME => Some((a[k].max(b[k]), d.name.clone())),
+        _ => None,
+    }).collect();
+    let mut made: Vec<(usize, f64, String)> = Vec::new();
+    let mut by = |c: &Corner| {
+        if let Some((_, n)) = lengths.iter().find(|l| (l.0 - c.level).abs() <= SAME) {
+            return n.clone();
+        }
+        if let Some((_, _, n)) = made.iter().find(|m| (m.1 - c.level).abs() <= SAME && m.0 == c.curve) {
+            return n.clone();
+        }
+        let name = if made.is_empty() { key.clone() } else { format!("{key}_{}", made.len() + 1) };
+        made.push((c.curve, c.level, name.clone()));
+        name
+    };
+    for f in rest {
+        match &mut f.op {
+            Op::Revolve { sketch: lug, axis: a, .. } if same_axis(axis.origin, axis.dir, a.origin, a.dir) => {
+                let Some(along) = axial(lug, a) else { continue };
+                let k = usize::from(along == program::SketchAxis::YAxis);
+                if !own(&lug.plane, k) {
+                    continue;
+                }
+                let ends: Vec<[f64; 2]> = lug.loops.iter().flatten().map(Curve::end).collect();
+                // Its corner that is level with one of the base's: the nearest to it.
+                let level = ends.iter().enumerate().filter_map(|(i, q)| at(q[k], q[1 - k].abs()).map(|c| (i, c, (c.r - q[1 - k].abs()).abs()))).min_by(|a, b| (a.2 / SAME).round().total_cmp(&(b.2 / SAME).round()));
+                let Some((i, c, _)) = level else { continue };
+                let places = |d: &Dimension| d.kind == DimensionKind::Distance && d.along == Some(along) && d.to.is_none();
+                if lug.dimensions.iter().any(|d| places(d) && !program::words(&d.name).is_empty()) {
+                    continue;
+                }
+                let n = by(c);
+                // Its other heights keep how far they are from that corner.
+                let mut held = false;
+                for d in lug.dimensions.iter_mut().filter(|d| places(d)) {
+                    let Some(q) = ends.get(d.curve) else { continue };
+                    let off = q[k] - c.level;
+                    d.name = if off.abs() <= SAME { n.clone() } else { format!("{n} {} {}", if off > 0.0 { "+" } else { "-" }, text(off.abs())) };
+                    held = true;
+                }
+                if !held {
+                    lug.dimensions.push(Dimension { name: n, kind: DimensionKind::Distance, curve: i, to: None, along: Some(along) });
+                }
+            }
+            Op::Extrude { sketch: cut, extent, .. } if cut.face.is_none() => {
+                let program::Plane::World { world, offset: Size::Number(v) } = &cut.plane else { continue };
+                let (n, v) = (world.axes().0, *v);
+                // From the base's own plane of zero, square to its axis and the same way.
+                if axis.origin != [0.0; 3] || geom::dot(n, axis.dir) < 1.0 - 1e-9 {
+                    continue;
+                }
+                let Some(r) = span(&cut.loops).map(|(lo, hi)| 0.5 * (hi[0] - lo[0])) else { continue };
+                let Some(from) = at(v, r) else { continue };
+                let far = match (&extent.distance, extent.direction) {
+                    (Some(Size::Number(d)), program::ExtentDirection::Positive) => at(v + d, r),
+                    (Some(Size::Number(d)), program::ExtentDirection::Negative) => at(v - d, r),
+                    _ => None,
+                };
+                let from = by(from);
+                if let Some(far) = far {
+                    let far = by(far);
+                    extent.distance = Some(Size::Expr(if extent.direction == program::ExtentDirection::Negative { format!("{from} - {far}") } else { format!("{far} - {from}") }));
+                }
+                cut.plane = program::Plane::World { world: *world, offset: Size::Expr(from) };
+            }
+            _ => {}
+        }
+    }
+    for (end, value, name) in made {
+        sketch.constraints.push(Constraint::Measured { end, along, name: name.clone() });
+        program.parameters.push(Parameter { name, value: tidy(value), role: program::MEASURED.into(), comment: String::new(), unit: Unit::Mm });
+    }
+}
+
+/// The corners that a plate's full round leaves to be cut away go with the plate's thickness
+/// (decision 131-p4l.2): the cut's arcs are half as thick as the plate, and touch its end where they
+/// did. Drawn by numbers, a thicker plate kept a ledge above its round end.
+pub(super) fn round_ends_follow(program: &mut Program) {
+    let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+    let value = |e: &str| crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok();
+    let Some((base, rest)) = program.features.split_first_mut() else { return };
+    let Op::Extrude { sketch, extent, .. } = &base.op else { return };
+    let (program::Plane::World { world, offset: Size::Number(o) }, Some(Size::Expr(by)), program::ExtentDirection::Positive) = (&sketch.plane, &extent.distance, extent.direction) else { return };
+    let Some(h) = value(by).filter(|h| o.abs() <= 1e-9 && *h > SAME) else { return };
+    let by = if program::words(by).len() == 1 { by.clone() } else { format!("({by})") };
+    let up = world.axes().0;
+    for f in rest {
+        let Op::Extrude { sketch: cut, operation: Operation::Cut, .. } = &mut f.op else { continue };
+        let program::Plane::World { world, .. } = &cut.plane else { continue };
+        let (_, x, y) = world.axes();
+        let Some(k) = [x, y].iter().position(|a| geom::dot(*a, up) > 1.0 - 1e-9) else { continue };
+        if !cut.dimensions.is_empty() {
+            continue;
+        }
+        if let Some(dims) = round_end(&cut.loops, k, h, &by) {
+            cut.dimensions = dims;
+        }
+    }
+}
+
+/// The dimensions of a cut that rounds an end of a plate `h` thick ([`round_ends_follow`]), its
+/// thickness along the sketch's coordinate `k`. `None`: an arc of it is no half of such a round.
+fn round_end(loops: &[Vec<Curve>], k: usize, h: f64, by: &str) -> Option<Vec<Dimension>> {
+    let curves: Vec<&Curve> = loops.iter().flatten().collect();
+    let axes = [program::SketchAxis::XAxis, program::SketchAxis::YAxis];
+    let near = |a: f64, b: f64| (a - b).abs() <= SAME;
+    let mut out: Vec<Dimension> = Vec::new();
+    let mut hold = |q: [f64; 2], j: usize, name: String| {
+        // One dimension for a point that two of the curves end in.
+        if let Some(curve) = curves.iter().position(|c| near(c.end()[0], q[0]) && near(c.end()[1], q[1]))
+            && !out.iter().any(|d| d.curve == curve && d.along == Some(axes[j]))
+        {
+            out.push(Dimension { name, kind: DimensionKind::Distance, curve, to: None, along: Some(axes[j]) });
+        }
+    };
+    let mut radii: Vec<Dimension> = Vec::new();
+    for (i, c) in curves.iter().enumerate() {
+        let Curve::Arc { center, start, end, radius, .. } = c else { continue };
+        if !near(*radius, 0.5 * h) || !near(center[k], 0.5 * h) {
+            return None;
+        }
+        // A quarter: from the plate's end, half way up, to one of its flat sides.
+        let (tip, side) = if near(start[k], 0.5 * h) { (*start, *end) } else { (*end, *start) };
+        let (t, s) = (tip[1 - k], side[1 - k]);
+        if !near(tip[k], 0.5 * h) || !(near(side[k], h) || near(side[k], 0.0)) || t * s <= 0.0 || t.abs() <= SAME {
+            return None;
+        }
+        radii.push(Dimension { name: format!("{by} / 2"), kind: DimensionKind::Radius, curve: i, to: None, along: None });
+        hold(tip, k, format!("{by} / 2"));
+        hold(tip, 1 - k, text(t.abs()));
+        hold(side, 1 - k, format!("{} {} {by} / 2", text(t.abs()), if s.abs() > t.abs() { "+" } else { "-" }));
+        if near(side[k], h) {
+            hold(side, k, by.to_string());
+        }
+    }
+    radii.extend(out);
+    (!radii.is_empty()).then_some(radii)
+}
+
 /// A feature's size measured from a wall: `lug_1_depth`.
 fn key_of(f: &Feature, size: &str) -> String {
     format!("{}_{size}", f.id.to_lowercase().replace(' ', "_"))
@@ -1171,6 +1340,74 @@ mod tests {
     }
 
     const PART: &str = r#", "angle": 30"#;
+
+    #[test]
+    fn what_is_level_with_a_bases_corner_follows_the_corner() {
+        // The owner's bayonet parts: a 45 degree shoulder up to a wider tube, with an inner ledge at
+        // 20, a lug on the ledge and a bore down to it. A wider tube makes the shoulder higher.
+        let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "tube", "parameters": [{"name": "d", "value": 60}, {"name": "wall", "value": 3}, {"name": "l", "value": 5}], "features": [
+            {"id": "Base", "kind": "revolve", "operation": "new", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]},
+              "sketch": {"plane": {"world": "XY", "offset": 0},
+                "loops": [[{"line": [[20, 0], [20, 5]]}, {"line": [[20, 5], [30, 15]]}, {"line": [[30, 15], [30, 40]]}, {"line": [[30, 40], [27, 40]]}, {"line": [[27, 40], [27, 20]]}, {"line": [[27, 20], [15, 20]]}, {"line": [[15, 20], [15, 0]]}, {"line": [[15, 0], [20, 0]]}]],
+                "dimensions": [{"name": "d / 2", "type": "distance", "curve": 2}, {"name": "wall", "type": "distance", "curve": 4, "to": 2}, {"name": "l", "type": "length", "curve": 0}]}},
+            {"id": "Lug 1", "kind": "revolve", "operation": "join", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "angle": 20,
+              "sketch": {"plane": {"world": "XY", "offset": 0},
+                "loops": [[{"line": [[27, 20], [27, 22]]}, {"line": [[27, 22], [25, 22]]}, {"line": [[25, 22], [25, 20]]}, {"line": [[25, 20], [27, 20]]}]]}},
+            {"id": "Hook", "kind": "revolve", "operation": "join", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "angle": 20,
+              "sketch": {"plane": {"world": "XY", "offset": 0},
+                "loops": [[{"line": [[27, 40], [27, 32]]}, {"line": [[27, 32], [25, 34]]}, {"line": [[25, 34], [25, 40]]}, {"line": [[25, 40], [27, 40]]}]],
+                "dimensions": [{"name": "40", "type": "distance", "curve": 3, "along": "y_axis"}, {"name": "34", "type": "distance", "curve": 1, "along": "y_axis"}]}},
+            {"id": "Foot", "kind": "revolve", "operation": "join", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "angle": 20,
+              "sketch": {"plane": {"world": "XY", "offset": 0},
+                "loops": [[{"line": [[20, 5], [22, 5]]}, {"line": [[22, 5], [22, 7]]}, {"line": [[22, 7], [20, 5]]}]]}},
+            {"id": "Bore", "kind": "extrude", "operation": "cut", "extent": {"direction": "negative", "distance": 20},
+              "sketch": {"plane": {"world": "XZ", "offset": 40}, "loops": [[{"circle": {"center": [0, 0], "radius": 27}}]]}}]}"#;
+        let mut p = Program::from_json(json).unwrap();
+        levels_follow(&mut p);
+        assert_eq!(p.check(), Ok(()));
+        let sketch = |k: usize| match &p.features[k].op {
+            Op::Revolve { sketch, .. } | Op::Extrude { sketch, .. } => sketch,
+            _ => panic!(),
+        };
+        let names = |k: usize| sketch(k).dimensions.iter().map(|d| d.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names(1), ["base_level"]);
+        assert_eq!(names(2), ["base_level_2", "base_level_2 - 6"]);
+        // A length of the base's own says where that corner is.
+        assert_eq!(names(3), ["l"]);
+        let Op::Extrude { extent, .. } = &p.features[4].op else { panic!() };
+        assert_eq!((&sketch(4).plane, &extent.distance), (&program::Plane::World { world: program::WorldPlane::XZ, offset: Size::Expr("base_level_2".into()) }, &Some(Size::Expr("base_level_2 - base_level".into()))));
+        // The base measures the two, and nobody can change them.
+        let measured: Vec<_> = sketch(0).constraints.iter().filter_map(|c| if let Constraint::Measured { end, name, .. } = c { Some((*end, name.as_str())) } else { None }).collect();
+        assert_eq!(measured, [(4, "base_level"), (3, "base_level_2")]);
+        let sizes: Vec<_> = p.parameters.iter().filter(|q| q.role == program::MEASURED).map(|q| q.value).collect();
+        assert_eq!(sizes, [20.0, 40.0]);
+        // A run's own names reach the measures too.
+        p.of_run(2);
+        assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_plates_round_end_is_half_as_thick_as_the_plate() {
+        // The owner's perno stond: 8 thick, its end at 54.35 rounded over the whole thickness.
+        let json = |h: f64| format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "plate", "parameters": [{{"name": "h", "value": {h}}}], "features": [
+            {{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"direction": "positive", "distance": "h"}},
+              "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "loops": [[{{"line": [[60, 54.35], [80, 54.35]]}}, {{"line": [[80, 54.35], [80, 90]]}}, {{"line": [[80, 90], [60, 90]]}}, {{"line": [[60, 90], [60, 54.35]]}}]]}}}},
+            {{"id": "Step 1", "kind": "extrude", "operation": "cut", "extent": {{"direction": "positive"}},
+              "sketch": {{"plane": {{"world": "YZ", "offset": 60}}, "loops": [
+                [{{"line": [[58.35, 8], [58.35, 10]]}}, {{"line": [[58.35, 10], [50.35, 10]]}}, {{"line": [[50.35, 10], [50.35, 4]]}}, {{"line": [[50.35, 4], [54.35, 4]]}}, {{"arc": {{"ccw": false, "center": [58.35, 4], "start": [54.35, 4], "end": [58.35, 8], "radius": 4}}}}],
+                [{{"line": [[58.35, 0], [58.35, -2]]}}, {{"line": [[58.35, -2], [50.35, -2]]}}, {{"line": [[50.35, -2], [50.35, 4]]}}, {{"line": [[50.35, 4], [54.35, 4]]}}, {{"arc": {{"ccw": true, "center": [58.35, 4], "start": [54.35, 4], "end": [58.35, 0], "radius": 4}}}}]]}}}}]}}"#);
+        let dims = |h: f64| {
+            let mut p = Program::from_json(&json(h)).unwrap();
+            round_ends_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { sketch, .. } = &p.features[1].op else { panic!() };
+            sketch.dimensions.iter().map(|d| (d.curve, d.name.clone())).collect::<Vec<_>>()
+        };
+        let want = [(4, "h / 2"), (9, "h / 2"), (3, "h / 2"), (3, "54.35"), (4, "54.35 + h / 2"), (4, "h"), (9, "54.35 + h / 2")];
+        assert_eq!(dims(8.0), want.map(|(i, n)| (i, n.to_string())));
+        // A thicker plate's step of that size is no round of its whole end.
+        assert_eq!(dims(12.0), []);
+    }
 
     #[test]
     fn a_lug_is_measured_from_its_tubes_wall() {

@@ -510,7 +510,13 @@ pub enum Constraint {
     Collinear([usize; 2]),
     /// Two curves' ends at one place along one of the sketch's axes (decision 131-p4.1).
     Level { ends: [usize; 2], along: SketchAxis },
+    /// Where a curve's end is along one of the sketch's axes, measured: a read-only size (a driven
+    /// dimension with a name) that later features are placed by (decision 131-p4l.1).
+    Measured { end: usize, along: SketchAxis, name: String },
 }
+
+/// The role of a parameter that a sketch measures ([`Constraint::Measured`]): nobody can change it.
+pub const MEASURED: &str = "sketch.measured";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -831,6 +837,11 @@ impl Program {
                 for d in &mut s.dimensions {
                     // A turned profile's is half a diameter: `d / 2`, no name alone.
                     d.name = again(&d.name);
+                }
+                for c in &mut s.constraints {
+                    if let Constraint::Measured { name, .. } = c {
+                        *name = again(name);
+                    }
                 }
             }
         }
@@ -1176,6 +1187,12 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
         let used: Vec<usize> = match c {
             Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
             Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
+            Constraint::Measured { end, name, .. } => {
+                if !names.contains(&name.as_str()) {
+                    bad.push(format!("{at}: it measures {name:?}, which is no parameter"));
+                }
+                vec![*end]
+            }
         };
         if used.iter().any(|&u| u >= count) {
             bad.push(format!("{at}: a constraint's curve is past the sketch's {count}"));

@@ -1881,6 +1881,7 @@ fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2
         Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
         Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
         Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
+        Constraint::Measured { end, along, name } => Constraint::Measured { end: moved(end), along, name },
     }));
     sk.loops[l] = own.loops.remove(0);
 }
@@ -3886,6 +3887,8 @@ impl Reading {
         follow::slopes_hold(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
+        follow::levels_follow(&mut t.program);
+        follow::round_ends_follow(&mut t.program);
         if let Some(k) = &self.knurl {
             knurl_gap(t, k, self.mesh.stats().area);
         }
