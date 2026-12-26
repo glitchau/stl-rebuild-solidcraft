@@ -188,6 +188,14 @@ pub struct Comparison {
     pub volume_share: f64,
 }
 
+impl Comparison {
+    /// The STL's area (mm²) and volume (mm³) the solid gets wrong. Unlike the shares, neither moves
+    /// when a point the solid gets right becomes unknown (decision 129-p19.2).
+    pub fn wrong(&self) -> (f64, f64) {
+        (self.surface_missing + self.surface_extra, self.volume_missing + self.volume_extra)
+    }
+}
+
 pub fn compare(points: &[Point], held: &[Option<Held>], stl_volume: f64) -> Comparison {
     let mut c = Comparison::default();
     let mut surface_total = 0.0;
@@ -263,6 +271,19 @@ mod tests {
         // A tighter budget still holds it back.
         let pts = points(&m, 0.05, 0, 1000, 10.0 * 12.0);
         assert!(volume(&pts) <= 60, "{}", volume(&pts));
+    }
+
+    #[test]
+    fn a_right_point_that_becomes_unknown_leaves_the_area_wrong_as_it_was() {
+        let pts = points(&cube(), 0.05, 400, 300, 1e9);
+        let mut held: Vec<_> = pts.iter().map(|p| Some(if p.inside { Held::Inside } else { Held::Outside })).collect();
+        let on: Vec<usize> = (0..pts.len()).filter(|&i| pts[i].band == Band::Surface).collect();
+        held[on[0]] = Some(Held::On);
+        let before = compare(&pts, &held, 1000.0);
+        held[on[1]] = None;
+        let after = compare(&pts, &held, 1000.0);
+        assert!(before.wrong().0 > 0.0 && after.surface_share > before.surface_share);
+        assert_eq!(after.wrong(), before.wrong());
     }
 
     #[test]
