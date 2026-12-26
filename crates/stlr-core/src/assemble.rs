@@ -21,6 +21,7 @@ mod ties;
 mod open_ends;
 mod reach;
 mod rims;
+mod slope_ends;
 mod turned;
 
 use crate::blends::BlendKind;
@@ -3815,6 +3816,7 @@ impl Reading {
                 }
             }
         }
+        slope_ends::meet_corners(&mut t.program);
         letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
