@@ -18,6 +18,7 @@ use stlr_core::profile::Seg;
 use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
+use stlr_core::time_up::Stage;
 
 use crate::builder::{self, Outcome, Params};
 use crate::choices;
@@ -543,7 +544,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let mut tree = read.tree.clone();
     let mut notes: Vec<String> = Vec::new();
     if !read.reading.model.complete {
-        notes.push("the face model stopped at its work budget: the curved regions it left unfitted are reported as gaps".to_string());
+        notes.push("the face model stopped before its end: the curved regions it left unfitted are reported as gaps".to_string());
     }
     let is_given = given.is_some();
     let mut program = given.unwrap_or_else(|| tree.program.clone());
@@ -585,7 +586,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // Features refused, or one built differently: the tree read again without what the first was
     // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
     let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
-    if proposed && !read.settled && !wrong.is_empty() {
+    if proposed && !read.settled && !wrong.is_empty() && !host::is_late(Stage::Search) {
         host::progress(0.5, "Reading the features SolidCraft refused another way");
         let next = read.reading.again(&tree, &wrong, read.work, &settings.body_name, &mut Vec::new());
         if let Some((next, used)) = next.filter(|(next, _)| read.reading.off(next, &[]) < done.off) {
@@ -617,6 +618,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
     notes.extend(read.reread.clone());
+    notes.extend(host::cut_short());
     // By the STL's own triangles: the check, and where a gap is, go by those.
     let on_stl = read.reading.model_on_stl();
     let model = on_stl.as_ref().unwrap_or(&read.reading.model);
@@ -1000,6 +1002,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     let (mut trees, mut left): (Vec<Value>, u64) = (Vec::new(), SEARCH_WORK * count as u64);
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
+        host::next_body(count - k);
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
         let mut tree = run(params, &Source::Part(part), None)?;
         // What its search did not use.
@@ -1021,6 +1024,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     if found.len() > count {
         notes.push(format!("the {} smallest bodies were not built: a run builds at most {MAX_TREES}. Give them as an STL of their own", found.len() - count));
     }
+    notes.extend(host::cut_short());
     // What is far off comes first.
     let far = trees.iter().filter_map(|t| Some(format!("Unfinished, {}: {}", t["body"].as_str().unwrap_or("one of the bodies"), rebuild::far_off(t)?)));
     notes.splice(0..0, far);

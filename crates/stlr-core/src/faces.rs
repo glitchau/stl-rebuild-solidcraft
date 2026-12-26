@@ -333,12 +333,24 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     faces_within(mesh, u64::MAX)
 }
 
+/// The fitting work between two looks at the time, in residuals: under a second.
+const ASK_EVERY: u64 = 1_000_000;
+
 /// [`faces`] with a work budget, in residual evaluations of the fits ([`fit3d::work`]): once it is
 /// spent, the curved patches not yet split are left as freeform faces and `FaceModel::complete`
-/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright.
+/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright. The same
+/// happens when the caller's time is up ([`crate::time_up`]).
 pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     let start = fit3d::work();
-    let spent = || fit3d::work().saturating_sub(start) > budget;
+    let (asked, late) = (std::cell::Cell::new(None), std::cell::Cell::new(false));
+    let spent = || {
+        let work = fit3d::work();
+        if !late.get() && asked.get().is_none_or(|a| work.saturating_sub(a) >= ASK_EVERY) {
+            asked.set(Some(work));
+            late.set(crate::time_up::is_up(crate::time_up::Stage::Faces));
+        }
+        late.get() || work.saturating_sub(start) > budget
+    };
     let ctx = Ctx::new(mesh);
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     // Largest first: their axes are then known when the small patches round them are fitted
