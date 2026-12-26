@@ -7,6 +7,8 @@
 //! faces it stood for join the gaps. The legacy routes (`rebuild.rs`) run only when asked for
 //! with `legacy_routes: true` (decision 173), never as a fallback.
 
+use std::collections::VecDeque;
+
 use serde_json::{Value, json};
 use stlr_core::assemble::{self, Gap};
 use stlr_core::evaluate::Tri;
@@ -15,7 +17,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 use stlr_core::missing;
 use stlr_core::profile::Seg;
-use stlr_core::program::{EdgeRef, Feature, Op, Operation, Program};
+use stlr_core::program::{Feature, Op, Operation, Program};
 use stlr_core::recognise::{Candidate, Shape};
 use stlr_core::sample::{self, Held};
 use stlr_core::time_up::Stage;
@@ -23,6 +25,7 @@ use stlr_core::time_up::Stage;
 use crate::builder::{self, Outcome, Params};
 use crate::choices;
 use crate::craft::plugin::types::PluginError;
+use crate::edge_sets;
 use crate::entries;
 use crate::features;
 use crate::host;
@@ -1106,8 +1109,6 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
     }
 }
 
-/// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried edge by
-/// edge (the edges that take it are kept, as one feature each).
 /// [`make`]; a cut that leaves no body (one taking a small base away whole, the user's wall
 /// mount: its slot cut, decision 241), or one that removes nothing (decision 7-p3c.2), is undone
 /// and left out, as SolidCraft's refusals are. So is a join that ends as a body of its own, loose
@@ -1172,33 +1173,40 @@ fn volumes() -> Result<Vec<(String, f64)>, PluginError> {
     Ok(measured["bodies"].as_array().into_iter().flatten().filter_map(|b| Some((b["name"].as_str().or(b["body"].as_str())?.to_string(), b["volume_mm3"].as_f64()?))).collect())
 }
 
+/// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried on each set
+/// of edges that meet, and edge by edge on a set refused too ([`edge_sets`]). What is made is kept,
+/// as one feature each.
 fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
     if let Some(outcome) = crate::round_sets::make(built, body, feature, program, notes)? {
         return Ok(outcome);
     }
     let declared = program.parameters.clone();
     let outcome = builder::run(built, body, feature.clone(), declared.clone()).map_err(PluginError::Unsupported)?;
-    let edges: Vec<EdgeRef> = match &feature.op {
-        Op::Fillet(f) => f.edges.clone(),
-        Op::Chamfer(c) => c.edges.clone(),
+    let edges = match &feature.op {
+        Op::Fillet(f) => f.edges.len(),
+        Op::Chamfer(c) => c.edges.len(),
         _ => return Ok(outcome),
     };
-    if matches!(outcome, Outcome::Made(_)) || edges.len() < 2 {
+    if matches!(outcome, Outcome::Made(_)) || edges < 2 {
         return Ok(outcome);
     }
-    let mut all: Vec<Value> = Vec::new();
-    let mut refused = 0;
-    for (k, e) in edges.iter().enumerate() {
-        let mut one = feature.clone();
-        one.id = format!("{} edge {}", feature.id, k + 1);
-        one.name = Some(one.id.clone());
-        match &mut one.op {
-            Op::Fillet(f) => f.edges = vec![e.clone()],
-            Op::Chamfer(c) => c.edges = vec![e.clone()],
-            _ => {}
-        }
-        match builder::run(built, body, one, declared.clone()).map_err(PluginError::Unsupported)? {
-            Outcome::Made(d) => all.extend(d.features),
+    // The edges that meet are made together, and one by one only where SolidCraft refuses them so.
+    let (mut all, mut refused, mut parts): (Vec<Value>, usize, usize) = (Vec::new(), 0, 0);
+    let mut sets: VecDeque<Vec<usize>> = edge_sets::sets(feature, program).into();
+    if sets.len() == 1 {
+        sets = (0..edges).map(|k| vec![k]).collect();
+    }
+    while let Some(set) = sets.pop_front() {
+        let id = match set[..] {
+            [k] => format!("{} edge {}", feature.id, k + 1),
+            _ => format!("{} part {}", feature.id, parts + 1),
+        };
+        match builder::run(built, body, edge_sets::only(feature, &set, id), declared.clone()).map_err(PluginError::Unsupported)? {
+            Outcome::Made(d) => {
+                parts += usize::from(set.len() > 1);
+                all.extend(d.features);
+            }
+            _ if set.len() > 1 => set.iter().rev().for_each(|&k| sets.push_front(vec![k])),
             _ => refused += 1,
         }
     }
@@ -1206,7 +1214,7 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
         return Ok(outcome);
     }
     if refused > 0 {
-        notes.push(format!("{}: SolidCraft refused {refused} of its {} edges, which are left sharp", feature.id, edges.len()));
+        notes.push(format!("{}: SolidCraft refused {refused} of its {edges} edges, which are left sharp", feature.id));
     }
     Ok(Outcome::Made(builder::Done { features: all, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
