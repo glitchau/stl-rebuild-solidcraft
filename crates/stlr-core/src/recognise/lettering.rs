@@ -108,7 +108,7 @@ fn square(part: &Part, f: u32, e: geom::V3) -> bool {
 #[derive(Debug, Clone)]
 pub struct Lettering {
     pub letters: Vec<Prism>,
-    /// The letters' floors and sides.
+    /// The letters' floors and sides, and the tops of the islands in them.
     pub faces: Vec<u32>,
 }
 
@@ -139,7 +139,7 @@ pub fn lettering(part: &Part, found: &mut Vec<Candidate>) -> Vec<Lettering> {
         }
     }
     let out: Vec<Lettering> = on.into_iter().filter(|g| g.1).map(|(g, _)| {
-        let mut faces: Vec<u32> = g.iter().flat_map(|l| l.sides.iter().copied().chain([l.floor])).collect();
+        let mut faces: Vec<u32> = g.iter().flat_map(|l| l.sides.iter().chain(&l.tops).copied().chain([l.floor])).collect();
         faces.sort_unstable();
         faces.dedup();
         Lettering { letters: g.into_iter().map(|l| l.cut).collect(), faces }
@@ -151,6 +151,8 @@ pub fn lettering(part: &Part, found: &mut Vec<Candidate>) -> Vec<Lettering> {
 struct Letter {
     floor: u32,
     sides: Vec<u32>,
+    /// The tops of its islands, as in an "O": the cut leaves them standing (decision 9-p22.12).
+    tops: Vec<u32>,
     /// The flat it is cut into.
     flat: u32,
     /// Whether a side of it is no plane and no cylinder.
@@ -190,14 +192,16 @@ fn letter(part: &Part, f: u32) -> Option<Letter> {
         sides.push(w);
     }
     let hm = mouth?;
-    let flat = (0..part.model.faces.len() as u32)
-        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same)
-        .find(|&g| part.model.loops[g as usize].iter().flat_map(|l| &l.edges).any(|x| sides.contains(&x.other)))?;
+    let beside = |g: u32| part.model.loops[g as usize].iter().flat_map(|l| &l.edges).map(|x| sides.contains(&x.other));
+    let (tops, flats): (Vec<u32>, Vec<u32>) = (0..part.model.faces.len() as u32)
+        .filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - hm).abs() <= same && beside(g).any(|x| x))
+        .partition(|&g| beside(g).all(|x| x));
+    let flat = *flats.first()?;
     let outline = |l: &crate::faces::BoundaryLoop| drawn(&l.edges.iter().flat_map(|x| x.points.iter().map(|p| frame.to2(*p))).collect::<Vec<_>>(), part.tol.max(1e-3));
     let outer = outline(loops.iter().find(|l| l.outer)?)?;
     let islands = loops.iter().filter(|l| !l.outer).map(outline).collect::<Option<Vec<Loop>>>()?;
     let cut = Prism { frame, outer, islands, sketch: hm, to: Some(h), towards: -s, adds: false, face_point: inside_point(part, flat), taper: 0.0, draft: None };
-    Some(Letter { floor: f, sides, flat, curved, cut })
+    Some(Letter { floor: f, sides, tops, flat, curved, cut })
 }
 
 #[cfg(test)]
@@ -261,6 +265,9 @@ mod tests {
         assert!(tree.program.parameters.iter().any(|p| p.name == "lettering_depth" && (p.value - 2.0).abs() < 1e-6), "{:?}", tree.program.parameters);
         assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{:?} {}", tree.gaps, tree.explained);
         assert!(tree.program.leftovers.is_empty());
+        // The island's top, 94 mm2, is the cut's as well as the floor (125) and the sides (181).
+        let area = tree.program.features.last().and_then(|f| f.explains.as_ref()).map_or(0.0, |e| e.area_mm2);
+        assert!((395.0..405.0).contains(&area), "{area}");
     }
 
     #[test]
