@@ -37,9 +37,10 @@ pub fn traces(c: &Candidate, rails: &[Candidate], tol: f64) -> bool {
     })
 }
 
-/// Adds to the walls of extrude `c` the pieces the bars cut them into: a rail across the top of a
-/// wall leaves that top as several faces, and the outline that draws one draws them all.
-pub fn split_walls(part: &Part, c: &mut Candidate, rails: &[Candidate]) {
+/// Adds to the walls of extrude `c` the pieces that the features with the faces `by` cut them into:
+/// a rail across the top of a wall, or a slot across a ridge, leaves that top as several faces, and
+/// the outline that draws one draws them all.
+pub fn split_walls(part: &Part, c: &mut Candidate, by: &[u32]) {
     let Shape::Prism(p) = &c.shape else { return };
     let Some(to) = p.to.filter(|_| p.adds && p.taper == 0.0 && p.draft.is_none()) else { return };
     let (d, lo, hi) = (p.frame.normal, p.sketch.min(to), p.sketch.max(to));
@@ -54,7 +55,7 @@ pub fn split_walls(part: &Part, c: &mut Candidate, rails: &[Candidate]) {
         })
     };
     let mut more: Vec<WallSpan> = Vec::new();
-    for g in rails.iter().flat_map(|r| &r.faces).flat_map(|&f| part.sharp.neighbours(f)).map(|x| x.0) {
+    for g in by.iter().flat_map(|&f| part.sharp.neighbours(f)).map(|x| x.0) {
         let known = c.faces.contains(&g) || c.walls.iter().chain(&more).any(|w| w.face == g);
         let faces_as = |w: u32| part.one_surface(w, g) && geom::dot(part.outward[w as usize], part.outward[g as usize]) > 0.0;
         if known || !part.sharp.kept(g) || !part.is_wall(g, d) || !c.walls.iter().any(|w| faces_as(w.face)) || !part.verts[g as usize].iter().all(drawn) {
