@@ -3900,6 +3900,7 @@ impl Reading {
         follow::feet_follow(&mut t.program);
         follow::planes_follow(&mut t.program);
         follow::slopes_hold(&mut t.program);
+        follow::levels_hold(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
         if let Some(k) = &self.knurl {
