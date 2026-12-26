@@ -94,6 +94,13 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
             steps.push((r, s, &d.name));
         }
     }
+    // The length of a line across the axis: the floor between a tube's bore and its spigot.
+    for d in sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Length && !program::words(&d.name).is_empty()) {
+        let (Some(c @ Curve::Line(_)), Some(v)) = (curves.get(d.curve), value(&d.name)) else { continue };
+        if let Some((r, s)) = radius(c.start()).zip(radius(c.end())).filter(|(r, s)| ((r - s).abs() - v).abs() <= 1e-6) {
+            steps.push((r, s, &d.name));
+        }
+    }
     loop {
         let known = |r: f64| own.iter().find(|w| (w.2 - r).abs() <= 1e-6).map(|w| w.3.clone());
         let next = steps.iter().flat_map(|(r, s, n)| [(*r, *s, *n), (*s, *r, *n)]).find_map(|(r, from, n)| known(from).filter(|_| known(r).is_none()).map(|by| stepped(&by, r > from, n)).map(|by| (value(&by).unwrap_or(r), by)));
@@ -219,8 +226,10 @@ pub(super) fn from_walls(program: &mut Program) {
                     .collect();
                 let (lo, hi) = own.iter().fold((f64::INFINITY, 0.0_f64), |(l, h), o| (l.min(o.1), h.max(o.1)));
                 let shallow = |w: &Wall| (w.r - lo).max(hi - w.r) <= 0.2 * w.r;
+                // As far as its outline goes: a lug's only diameter may be its outside, clear of the wall.
+                let (near, far) = points.iter().fold((lo, hi), |(l, h), r| (l.min(*r), h.max(*r)));
                 let stands_on = match operation {
-                    Operation::Join | Operation::Cut if angle.is_some() => wall_of(&walls, axis, lo, hi),
+                    Operation::Join | Operation::Cut if angle.is_some() => wall_of(&walls, axis, lo, hi).or_else(|| wall_of(&walls, axis, near, far).filter(|_| !own.is_empty())),
                     Operation::Cut => wall_of(&walls, axis, lo, hi).filter(shallow),
                     // A spigot that a slope joins to the wall: a corner of it on the wall, which
                     // none of its diameters is.
@@ -238,6 +247,12 @@ pub(super) fn from_walls(program: &mut Program) {
                         gone.push((k, parameter, sketch.dimensions[i].name.clone()));
                     }
                 }
+                if angle.is_some() {
+                    gone.extend(sides_on_walls(sketch, axis, &walls).into_iter().map(|(n, by)| (k, n, by)));
+                    if sketch.dimensions.is_empty() {
+                        sketch.dimensions = held_from_wall(sketch, axis, &walls);
+                    }
+                }
             }
             Op::Extrude { sketch, operation: Operation::Join, .. } => {
                 let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
@@ -247,7 +262,14 @@ pub(super) fn from_walls(program: &mut Program) {
                     (center[0].hypot(center[1]) <= 1e-6).then(|| Wall { origin: [0.0; 3], dir: [0.0; 3], r: *radius, by: d.name.clone(), ends: None })
                 });
                 let Some(w) = wall else { walls.push(Vec::new()); continue };
-                let mut sides = Vec::new();
+                let mut sides: Vec<Dimension> = Vec::new();
+                // A rib between two walls: its ends keep their distance from the axis too.
+                let between = sketch.dimensions.iter().filter(|d| {
+                    d.kind == DimensionKind::Radius && !program::words(&d.name).is_empty() && matches!(curves.get(d.curve), Some(Curve::Arc { center, .. }) if center[0].hypot(center[1]) <= 1e-6)
+                });
+                if between.count() > 1 {
+                    sides = curves.iter().enumerate().filter_map(|(i, c)| held(i, c)).filter(|s| !sketch.dimensions.iter().any(|d| d.curve == s.curve)).collect();
+                }
                 // The other side of a thin rib, held at its number by `ends_follow`, goes with the
                 // wall; its ends then keep their distance from the axis, as a cut's do.
                 for d in sketch.dimensions.iter_mut().filter(|d| d.kind == DimensionKind::Radius && program::words(&d.name).is_empty()) {
@@ -951,6 +973,69 @@ fn wall_of(walls: &[Vec<Wall>], axis: &Axis, lo: f64, hi: f64) -> Option<Wall> {
     first(&|w| at(w, lo) || at(w, hi)).or_else(|| first(&|w| w.r > lo && w.r < hi))
 }
 
+/// The named wall that the line from `a` to `b` of a sketch on `plane`, along `axis`, lies on, beside
+/// it along the axis.
+fn wall_under(plane: &program::Plane, axis: &Axis, [a, b]: [[f64; 2]; 2], walls: &[Vec<Wall>]) -> Option<Wall> {
+    let (p, q) = (world_of(plane, a)?, world_of(plane, b)?);
+    let (r, s) = (off_axis(p, (axis.origin, axis.dir)), off_axis(q, (axis.origin, axis.dir)));
+    let along = |e: [V3; 2]| {
+        let t = e.map(|v| geom::dot(v, axis.dir));
+        (t[0].min(t[1]), t[0].max(t[1]))
+    };
+    let (lo, hi) = along([p, q]);
+    let beside = |w: &Wall| w.ends.is_none_or(|e| along(e).1.min(hi) - along(e).0.max(lo) > 1e-3);
+    ((r - s).abs() <= 1e-6 && hi - lo > 1e-3).then_some(())?;
+    walls.iter().flatten().find(|w| named(w) && same_axis(w.origin, w.dir, axis.origin, axis.dir) && (w.r - r).abs() <= SAME && beside(w)).cloned()
+}
+
+/// A lug's or slot's side that lies on a wall is on that wall, not a thickness from its other side
+/// (decision 131-p4e.1): both sides of a lug in a groove go with the groove. The sizes given up,
+/// each with what took its place.
+fn sides_on_walls(sketch: &mut program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<(String, String)> {
+    let curves: Vec<Curve> = sketch.loops.iter().flatten().cloned().collect();
+    let mut gone = Vec::new();
+    for d in sketch.dimensions.iter_mut().filter(|d| d.kind == DimensionKind::Distance && d.to.is_some() && !program::words(&d.name).is_empty()) {
+        let Some(Curve::Line(ends)) = curves.get(d.curve) else { continue };
+        let Some(w) = wall_under(&sketch.plane, axis, *ends, walls) else { continue };
+        gone.push((std::mem::replace(&mut d.name, w.by.clone()), w.by));
+        (d.to, d.along) = (None, None);
+    }
+    gone
+}
+
+/// The dimensions of a lug or slot whose outline no size names (one with arcs, a snap's hook): its
+/// side on a named wall by that wall, and its other corners by how far they are from that side, so
+/// that the whole outline goes with the wall. A corner between two arcs is held by its place along
+/// the axis instead: both arcs run nearly along it there, so a rounded distance from the wall would
+/// move it far. None where no side of it lies on one.
+fn held_from_wall(sketch: &program::Sketch, axis: &Axis, walls: &[Vec<Wall>]) -> Vec<Dimension> {
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let Some((side, w)) = curves.iter().enumerate().find_map(|(i, c)| if let Curve::Line(ends) = c { Some((i, wall_under(&sketch.plane, axis, *ends, walls)?)) } else { None }) else {
+        return Vec::new();
+    };
+    let across = |q: [f64; 2]| world_of(&sketch.plane, [0.0; 2]).zip(world_of(&sketch.plane, q)).is_some_and(|(o, q)| geom::dot(geom::sub(q, o), axis.dir).abs() < 1e-6);
+    let (along, up) = if across([1.0, 0.0]) { (program::SketchAxis::XAxis, 1) } else { (program::SketchAxis::YAxis, 0) };
+    let next = |i: usize| curves.iter().position(|n| n.start() == curves[i].end());
+    let off = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(0.0, |p| off_axis(p, (axis.origin, axis.dir)));
+    let mut out = vec![Dimension { name: w.by.clone(), kind: DimensionKind::Distance, curve: side, to: None, along: None }];
+    for (i, c) in curves.iter().enumerate() {
+        if let Curve::Arc { radius, .. } = c {
+            out.push(Dimension { name: text(*radius), kind: DimensionKind::Radius, curve: i, to: None, along: None });
+        }
+        if matches!(c, Curve::Arc { .. }) && next(i).is_some_and(|n| matches!(curves[n], Curve::Arc { .. })) {
+            let other = if up == 1 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis };
+            out.push(Dimension { name: text(c.end()[up].abs()), kind: DimensionKind::Distance, curve: i, to: None, along: Some(other) });
+            continue;
+        }
+        // A corner on the wall is there already, and a line along the axis carries its start's distance on.
+        let (from, r) = (off(c.start()), off(c.end()));
+        if (r - w.r).abs() > SAME && !(matches!(c, Curve::Line(_)) && (from - r).abs() <= 1e-6) {
+            out.push(Dimension { name: text((r - w.r).abs()), kind: DimensionKind::Distance, curve: i, to: Some(side), along: Some(along) });
+        }
+    }
+    out
+}
+
 /// How far the whole line that `c` is a piece of is from the sketch's origin.
 fn off_line(c: &Curve) -> Option<f64> {
     let Curve::Line([a, b]) = c else { return None };
@@ -1055,6 +1140,57 @@ mod tests {
         assert_eq!(followed(on_tube(r#", {"name": "a", "value": 40}, {"name": "b", "value": 44}"#, &clear), 1).0, ["b / 2", "a / 2"]);
     }
 
+    /// [`ring`] from 27.5 to 30, its outside by `d / 2` and its inside by `t` from it.
+    fn thick(id: &str, operation: &str, (lo, hi): (f64, f64), by: &str) -> String {
+        ring(id, operation, PART, (lo, hi), ("a", "b"))
+            .replace(r#"{"name": "b / 2", "type": "distance", "curve": 1}"#, &format!(r#"{{"name": "{by}", "type": "distance", "curve": 1}}"#))
+            .replace(r#"{"name": "a / 2", "type": "distance", "curve": 3}"#, r#"{"name": "t", "type": "distance", "curve": 3, "to": 1, "along": "x_axis"}"#)
+    }
+
+    #[test]
+    fn a_lugs_side_on_a_wall_is_on_it_and_not_a_thickness_from_the_other() {
+        // Both sides on walls: the thickness goes.
+        let (dims, params) = followed(on_tube(r#", {"name": "t", "value": 2.5}"#, &thick("Lug 1", "join", (27.5, 30.0), "d / 2")), 1);
+        assert_eq!(dims, ["d / 2", "d / 2 - wall"]);
+        assert_eq!(params.len(), 2);
+        // A lug on the outside, whose only diameter is its own outside.
+        let (dims, params) = followed(on_tube(r#", {"name": "t", "value": 2}, {"name": "b", "value": 64}"#, &thick("Lug 1", "join", (30.0, 32.0), "b / 2")), 1);
+        assert_eq!(dims, ["d / 2 + lug_1_depth", "d / 2"]);
+        assert_eq!(params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["d", "wall", "lug_1_depth"]);
+        // Past the wall's end along the axis it is on no wall.
+        let past = thick("Lug 1", "join", (27.5, 30.0), "d / 2").replace(", 40]", ", 60]").replace(", 44]", ", 64]");
+        assert_eq!(followed(on_tube(r#", {"name": "t", "value": 2.5}"#, &past), 1).0, ["d / 2", "t"]);
+    }
+
+    #[test]
+    fn a_hook_with_arcs_goes_with_the_wall_it_stands_on() {
+        // A hook on the tube's inside at 27.5, its nose round, with no size of its own.
+        let hook = |wall: f64| {
+            format!(
+                r#", {{"id": "Lug 1", "kind": "revolve", "operation": "join", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}}, "angle": 20,
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                    "loops": [[{{"line": [[25.5, 10], [{wall}, 10]]}}, {{"line": [[{wall}, 10], [{wall}, 13]]}}, {{"line": [[{wall}, 13], [26, 13]]}},
+                      {{"arc": {{"center": [26, 12.5], "radius": 0.5, "start": [26, 13], "end": [25.5, 12.5], "ccw": true}}}}, {{"line": [[25.5, 12.5], [25.5, 10]]}}]]}}}}"#
+            )
+        };
+        assert_eq!(followed(on_tube("", &hook(27.5)), 1).0, ["d / 2 - wall", "1.5", "0.5", "2"]);
+        assert!(followed(on_tube("", &hook(27.0)), 1).0.is_empty(), "off the wall");
+        // Two arcs that meet do so at a place along the axis: here 12.5 up.
+        let two = hook(27.5)
+            .replace(r#"{"line": [[25.5, 12.5], [25.5, 10]]}"#, r#"{"arc": {"center": [35.468627, 11.25], "radius": 10.046708, "start": [25.5, 12.5], "end": [25.5, 10], "ccw": true}}"#);
+        assert_eq!(followed(on_tube("", &two), 1).0, ["d / 2 - wall", "1.5", "0.5", "12.5", "10.046708", "2"]);
+    }
+
+    #[test]
+    fn a_floors_length_gives_the_bore_inside_its_wall() {
+        // The tube's wall as the length of its end, in place of a distance between its sides.
+        let mut p = on_tube("", &ring("Lug 1", "join", PART, (26.0, 27.5), ("a", "b")));
+        p.parameters.extend([("a", 52.0), ("b", 55.0)].map(|(n, value)| Parameter { name: n.to_string(), value, role: String::new(), comment: String::new(), unit: Unit::Mm }));
+        let Op::Revolve { sketch, .. } = &mut p.features[0].op else { panic!() };
+        sketch.dimensions[1] = Dimension { name: "wall".to_string(), kind: DimensionKind::Length, curve: 1, to: None, along: None };
+        assert_eq!(followed(p, 1).0, ["d / 2 - wall", "d / 2 - wall - lug_1_depth"]);
+    }
+
     #[test]
     fn a_shallow_groove_is_measured_from_the_wall_it_crosses() {
         // Drawn as far out of the wall as it goes in: one depth.
@@ -1122,10 +1258,10 @@ mod tests {
         let (to_axis, other) = (side([b, a], [d, c]), side([c, 12.0], [a, 10.0]));
         assert_eq!((to_axis.kind, to_axis.name.as_str(), to_axis.along), (DimensionKind::Angle, "36.869898", Some(program::SketchAxis::YAxis)));
         assert_eq!(other.kind, DimensionKind::Distance);
-        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name, other.name]);
+        assert_eq!(dims, ["d / 2".to_string(), "d / 2 + boss_1_depth".to_string(), to_axis.name.clone(), other.name.clone()]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 2.0)));
-        // One a size gives already stays with it.
-        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2", "d / 2 + wall"]);
+        // One a size gives already stays with it, and the rib's ends are held between the two walls.
+        assert_eq!(followed(on_tube("", &rib("d / 2 + wall")), 1).0, ["d / 2".to_string(), "d / 2 + wall".to_string(), to_axis.name, other.name]);
     }
 
     /// A slot 8 to each side, cut 9 up from the end about Y: its floor `floor` from the axis, its
