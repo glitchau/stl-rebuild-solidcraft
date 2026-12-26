@@ -258,6 +258,7 @@ mod tests {
         let (sketches, tree) = found(&zero(0.0));
         let [sk] = &sketches[..] else { panic!("{} sketches", sketches.len()) };
         assert_eq!(sk.regions.len(), 1);
+        assert!(sk.group);
         let [outer, island] = &sk.loops[..] else { panic!("{} loops", sk.loops.len()) };
         assert!(outer.len() <= 16 && island.len() <= 16, "{} and {}", outer.len(), island.len());
         // One cut, the last, 2 deep; nothing left over.

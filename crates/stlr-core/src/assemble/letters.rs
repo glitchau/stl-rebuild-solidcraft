@@ -35,6 +35,7 @@ pub(super) fn cut_last(part: &Part, t: &mut Tree, lettering: &[Lettering]) {
         let loops = cuts.iter().flat_map(|p| std::iter::once(&p.outer).chain(&p.islands)).map(curves).collect();
         let mut sk = Sketch::new(plane(first.frame.normal, first.frame.x, first.frame.y, first.sketch), loops);
         sk.name = Some(format!("{label} sketch"));
+        sk.group = true;
         sk.face = first.face_point.map(|q| face_pick(q, first.frame.normal, first.sketch, move_tol));
         sk.regions = cuts.iter().filter_map(|p| p.outer.region_point(&p.islands)).map(|q| q.map(round6)).collect();
         if sk.regions.len() < cuts.len() {
