@@ -338,6 +338,7 @@ fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
             out.push(("coincident", json!({"a": "origin", "b": id})));
         }
     }
+    out.extend(mirrored(&lines).into_iter().filter(|(i, j)| !in_one(*i) && !in_one(*j)).map(|(i, j)| ("equal", json!({"curves": [lines[i].0, lines[j].0]}))));
     let mut seen: Vec<&str> = Vec::new();
     for c in inspected["curves"].as_array().into_iter().flatten() {
         let (Some(at), Some(centre)) = (p2(&c["center_at"]), c["center"].as_str()) else { continue };
@@ -349,6 +350,65 @@ fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
         if on[0] != on[1] {
             out.push((if on[0] { "vertical" } else { "horizontal" }, json!({"points": ["origin", centre]})));
         }
+    }
+    out
+}
+
+/// Pairs of slanted lines that mirror each other about one of the origin's axes, each line in one
+/// pair at most: a point's two flanks (decision 255-p6.2).
+fn mirrored(lines: &[Line]) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (j, (_, a, b)) in lines.iter().enumerate().filter(|(_, l)| slanted(l.1, l.2)) {
+        let twin = |l: &Line| {
+            [[-1.0, 1.0], [1.0, -1.0]].iter().any(|m| {
+                let [p, q] = [l.1, l.2].map(|p| [p[0] * m[0], p[1] * m[1]]);
+                (apart(p, *a).max(apart(q, *b))).min(apart(p, *b).max(apart(q, *a))) <= 2.0 * DRAWN
+            })
+        };
+        let free = |i: usize| out.iter().all(|(m, n)| *m != i && *n != i);
+        if let Some(i) = (0..j).find(|&i| free(i) && slanted(lines[i].1, lines[i].2) && twin(&lines[i])) {
+            out.push((i, j));
+        }
+    }
+    out
+}
+
+/// How far a thickness can be from its round value: the STL's noise at both of its sides. Chance
+/// puts one number in fifty this near to two decimals.
+const NEARLY: f64 = 1e-4;
+
+/// The round distances between slanted lines that are parallel, and from an arc's centre to a
+/// straight line, where the line's own place isn't round (decision 255-p6.1). None is given its
+/// round number here: [`type_long`] types it, if the drawing allows.
+fn thicknesses(inspected: &Value, lines: &[Line]) -> Vec<Size> {
+    let round = |v: f64, near: f64| v > near && (v - profile::typed(v, profile::TYPED)).abs() <= near;
+    // The distance of a point from a line.
+    let off = |p: P2, l: &Line| reach([l.1[0] - p[0], l.1[1] - p[1]], [l.2[0] - p[0], l.2[1] - p[1]]);
+    let placed = |l: &Line| {
+        let (d, noise) = off([0.0; 2], l);
+        d <= noise || round(d, noise)
+    };
+    let size = |a: &str, b: &str| Size { between: vec![a.to_string(), b.to_string()], kind: "distance", value: None };
+    let loose: Vec<&Line> = lines.iter().filter(|l| !placed(l)).collect();
+    let mut out = Vec::new();
+    for (j, l) in loose.iter().enumerate().filter(|(_, l)| slanted(l.1, l.2)) {
+        let v = [l.2[0] - l.1[0], l.2[1] - l.1[1]];
+        let across = loose[..j].iter().filter(|k| slanted(k.1, k.2)).find(|k| {
+            let u = [k.2[0] - k.1[0], k.2[1] - k.1[1]];
+            let within = 2.0 * DRAWN * (u[0].hypot(u[1]) + v[0].hypot(v[1]));
+            let middle = [0.5 * (l.1[0] + l.2[0]), 0.5 * (l.1[1] + l.2[1])];
+            (u[0] * v[1] - u[1] * v[0]).abs() <= within && round(off(middle, k).0, NEARLY)
+        });
+        out.extend(across.map(|k| size(&k.0, &l.0)));
+    }
+    let mut seen: Vec<P2> = Vec::new();
+    for c in inspected["curves"].as_array().into_iter().flatten() {
+        let (Some(at), Some(centre)) = (p2(&c["center_at"]), c["center"].as_str()) else { continue };
+        if at[0].hypot(at[1]) <= DRAWN || seen.iter().any(|s| apart(*s, at) <= 2.0 * DRAWN) {
+            continue;
+        }
+        seen.push(at);
+        out.extend(loose.iter().filter(|l| round(off(at, l).0, NEARLY)).map(|l| size(centre, &l.0)));
     }
     out
 }
@@ -407,7 +467,8 @@ fn round_sizes(inspected: &Value, related: bool) -> Vec<Size> {
             corners.extend((0..2).filter(|&k| round(a[k])).map(|k| size(&["origin", start], axes[k], a[k])));
         }
     }
-    flats.chain(radii).chain(centres).chain(slants).chain(turned).chain(lone).chain(corners).collect()
+    let thick = if related { thicknesses(inspected, &lines) } else { Vec::new() };
+    flats.chain(radii).chain(centres).chain(slants).chain(turned).chain(thick).chain(lone).chain(corners).collect()
 }
 
 /// Types the long dimensions of the finished `sketch`, as many as it takes. A group that conflicts
@@ -611,6 +672,34 @@ mod tests {
         assert!(relations(&json!({"curves": bent})).iter().all(|r| r.0 != "polygon"));
         // A square has its relations from auto-constrain.
         assert!(polygons(&lines(&json!({"curves": ring(10.0, 4)}))).is_empty());
+    }
+
+    #[test]
+    fn a_wall_is_held_by_its_thickness_where_its_place_is_not_round() {
+        // Two flanks at 45 degrees, 1 apart, and a slit 2 wide about an arc's centre.
+        let r = 0.5f64.sqrt();
+        let sketch = json!({"curves": [
+            line("l1", [10.1234, 3.0], [14.1234, 7.0]),
+            line("l2", [14.1234 + r, 7.0 - r], [10.1234 + r, 3.0 - r]),
+            line("l3", [41.33871, 40.2], [41.33871, 42.2]),
+            line("l4", [43.33877, 42.2], [43.33877, 40.2]),
+            arc("a1", [42.33874, 49.16415], 9.0, [41.33871, 40.219885], [30.0, 49.0]),
+            arc("a2", [42.33874, 49.16415], 7.0, [41.33871, 42.235955], [43.33877, 42.235955]),
+        ]});
+        let found: Vec<String> = thicknesses(&sketch, &lines(&sketch)).into_iter().map(|s| s.between.join(" ")).collect();
+        assert_eq!(found, ["l1 l2", "a1.center l3", "a1.center l4"]);
+        // A line at a round place has a size of its own already.
+        let placed = json!({"curves": [line("l3", [41.34, 40.2], [41.34, 42.2]), arc("a1", [42.34, 49.0], 9.0, [41.34, 40.2], [30.0, 49.0])]});
+        assert_eq!(thicknesses(&placed, &lines(&placed)), vec![]);
+    }
+
+    #[test]
+    fn a_points_two_flanks_are_equal() {
+        let (left, right) = (line("l1", [-3.246933, 22.54554], [0.0, 25.0]), line("l2", [0.0, 25.0], [3.246933, 22.54554]));
+        let equal = ("equal", json!({"curves": ["l1", "l2"]}));
+        assert!(relations(&json!({"curves": [left, right]})).contains(&equal));
+        let off = line("l2", [0.0, 25.0], [3.25, 22.54554]);
+        assert!(!relations(&json!({"curves": [left, off]})).contains(&equal));
     }
 
     #[test]
