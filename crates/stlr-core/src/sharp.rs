@@ -79,7 +79,15 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
         let chamfer_face = |f: u32| blends.blends.iter().find(|x| x.face == f && matches!(x.kind, BlendKind::Chamfer { .. }));
         if let BlendKind::Chamfer { d1, d2 } = b.kind {
             let joins_chamfer = b.supports.iter().any(|&s| chamfer_face(s).is_some() && area(s) <= area(b.face));
-            let wide = [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            let wide = |b: &crate::blends::Blend, d1: f64, d2: f64| [(b.supports[0], d1), (b.supports[1], d2)].iter().any(|&(s, d)| width(model, s, &b.sharp_edge).is_some_and(|w| d >= 0.9 * w));
+            // One side of a rim whose other sides are chamfered as much, into wider faces, is a
+            // chamfer too (decision 9-p21.8).
+            let rim = |b: &crate::blends::Blend| blends.blends.iter().any(|x| {
+                let BlendKind::Chamfer { d1: a1, d2: a2 } = x.kind else { return false };
+                let near = |p: f64, q: f64| (p - q).abs() <= tol;
+                x.face != b.face && x.convex == b.convex && x.supports.iter().any(|s| b.supports.contains(s)) && (near(a1, d1) && near(a2, d2) || near(a1, d2) && near(a2, d1)) && !wide(x, a1, a2)
+            });
+            let wide = wide(b, d1, d2) && !rim(b);
             if joins_chamfer || wide {
                 continue;
             }
@@ -306,6 +314,26 @@ mod tests {
             push([at(a, 0.0), at(b, 10.0), at(a, 10.0)], out);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A slab 40 wide and 5 thick over a foot (x 0 to 20), 30 long, its two top edges chamfered by
+    /// 3: beside the left one a wall 17 high, beside the right one only 2.
+    #[test]
+    fn a_chamfer_into_a_low_wall_is_one_when_the_other_side_of_its_top_has_it_too() {
+        let quads = [
+            [[0.0, 0.0], [3.0, 0.0], [3.0, 15.0], [0.0, 15.0]],
+            [[3.0, 0.0], [20.0, 0.0], [20.0, 15.0], [3.0, 15.0]],
+            [[0.0, 15.0], [3.0, 15.0], [3.0, 20.0], [0.0, 17.0]],
+            [[3.0, 15.0], [20.0, 15.0], [20.0, 20.0], [3.0, 20.0]],
+            [[20.0, 15.0], [37.0, 15.0], [37.0, 20.0], [20.0, 20.0]],
+            [[37.0, 15.0], [40.0, 15.0], [40.0, 17.0], [37.0, 20.0]],
+        ];
+        let mesh = crate::recognise::tests::extruded(&quads, 30.0);
+        crate::recognise::tests::seen(&mesh, |part| {
+            let slanted: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| part.outward[f as usize][0].abs() > 0.1 && part.outward[f as usize][1] > 0.1).collect();
+            assert_eq!(slanted.len(), 2);
+            assert!(slanted.iter().all(|&f| !part.sharp.kept(f)), "{slanted:?}");
+        });
     }
 
     #[test]
