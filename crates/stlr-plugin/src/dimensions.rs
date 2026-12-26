@@ -85,10 +85,15 @@ fn constrained(sketch: &Value, tol: f64, round: Option<bool>) -> Result<Constrai
 }
 
 /// Dimensions what is round in the open sketch, after its relations (parallel, tangent, and with
-/// `related` those of [`relations`]): the radii, the centres' places, the run and rise of slanted
+/// `related` a star's circles and those of [`relations`]): the radii, the centres' places, the run and rise of slanted
 /// lines, their distance from the origin and their angle, then the corners' places. One that others
 /// already fix is taken out again.
 fn round_first(related: bool) -> Result<(), String> {
+    if related {
+        for star in stars(&lines(&step("sketch.inspect", json!({}))?)) {
+            draw_star(&star)?;
+        }
+    }
     let mut dof = step("sketch.auto_constrain_from_datum", json!({"dimensions": false}))?["dof"].as_i64().unwrap_or(0);
     if related {
         for (kind, between) in relations(&step("sketch.inspect", json!({}))?) {
@@ -164,11 +169,12 @@ fn reach(a: P2, b: P2) -> (f64, f64) {
     ((a[0] * b[1] - a[1] * b[0]).abs() / len, DRAWN * (1.0 + far / len))
 }
 
-/// The regular polygons among the lines, each its lines' places in order: closed chains of five or
-/// more drawn one after the other, all equally long and turning equally. (A square's sides have
-/// their relations already.)
-fn polygons(lines: &[Line]) -> Vec<Vec<usize>> {
-    let apart = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]);
+fn apart(p: P2, q: P2) -> f64 {
+    (p[0] - q[0]).hypot(p[1] - q[1])
+}
+
+/// The closed chains of lines drawn one after the other.
+fn closed(lines: &[Line]) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     let mut from = 0;
     while from < lines.len() {
@@ -176,7 +182,82 @@ fn polygons(lines: &[Line]) -> Vec<Vec<usize>> {
         while to < lines.len() && apart(lines[to - 1].2, lines[to].1) <= 2.0 * DRAWN {
             to += 1;
         }
-        let chain = &lines[from..to];
+        if apart(lines[to - 1].2, lines[from].1) <= 2.0 * DRAWN {
+            out.push(from..to);
+        }
+        from = to;
+    }
+    out
+}
+
+/// A star: its lines, equally long, and the two circles its corners lie on by turns, the first
+/// line's start on the first.
+#[derive(Debug, PartialEq)]
+struct Star {
+    lines: Vec<String>,
+    centre: P2,
+    radii: [f64; 2],
+    /// A corner straight above or beside the centre: which, and the relation.
+    level: Option<(usize, &'static str)>,
+}
+
+/// The stars among the lines whose two circles have a round diameter (decision 255-p3.1).
+fn stars(lines: &[Line]) -> Vec<Star> {
+    let near = 2.0 * DRAWN;
+    let star = |chain: &[Line]| -> Option<Star> {
+        let n = chain.len();
+        if n < 6 || n % 2 == 1 {
+            return None;
+        }
+        let centre: P2 = std::array::from_fn(|k| chain.iter().map(|l| l.1[k]).sum::<f64>() / n as f64);
+        let centre = if centre.iter().all(|v| v.abs() <= DRAWN) { [0.0; 2] } else { centre };
+        let radii = [apart(chain[0].1, centre), apart(chain[1].1, centre)].map(|r| 0.5 * profile::typed(2.0 * r, profile::TYPED));
+        let side = apart(chain[0].1, chain[0].2);
+        // Each side goes on round the centre the same way.
+        let about = |l: &Line| (l.1[0] - centre[0]) * (l.2[1] - centre[1]) - (l.1[1] - centre[1]) * (l.2[0] - centre[0]);
+        let fits = (radii[0] - radii[1]).abs() > profile::TYPED
+            && chain.iter().enumerate().all(|(i, l)| (apart(l.1, centre) - radii[i % 2]).abs() <= near && (apart(l.1, l.2) - side).abs() <= 2.0 * near)
+            && chain.iter().all(|l| about(l) * about(&chain[0]) > 0.0);
+        let level = chain.iter().enumerate().find_map(|(i, l)| match [0, 1].map(|k| (l.1[k] - centre[k]).abs() <= DRAWN) {
+            [true, false] => Some((i, "vertical")),
+            [false, true] => Some((i, "horizontal")),
+            _ => None,
+        });
+        fits.then(|| Star { lines: chain.iter().map(|l| l.0.clone()).collect(), centre, radii, level })
+    };
+    closed(lines).into_iter().filter_map(|c| star(&lines[c])).collect()
+}
+
+/// Draws a star's two construction circles in the open sketch and puts its corners on them, its
+/// sides equal.
+fn draw_star(star: &Star) -> Result<(), String> {
+    let mut centre = if star.centre == [0.0; 2] { json!("origin") } else { json!(star.centre) };
+    let mut circles = Vec::new();
+    for r in star.radii {
+        let made = step("sketch.circle.center", json!({"center": centre, "radius": r, "construction": true}))?;
+        let id = made["curves"][0].as_str().ok_or("a circle without an id")?.to_string();
+        if star.centre != [0.0; 2] {
+            centre = json!(format!("{id}.center"));
+        }
+        circles.push(id);
+    }
+    for (line, circle) in star.lines.iter().zip(circles.iter().cycle()) {
+        relate("coincident", json!({"a": format!("{line}.start"), "b": circle}))?;
+    }
+    step("sketch.constraint.equal", json!({"curves": star.lines}))?;
+    if let Some((i, kind)) = star.level {
+        let corner = star.lines.get(i).map(|l| format!("{l}.start"));
+        relate(kind, json!({"points": [format!("{}.center", circles[0]), corner]}))?;
+    }
+    Ok(())
+}
+
+/// The regular polygons among the lines, each its lines' places in order: closed chains of five or
+/// more, all equally long and turning equally. (A square's sides have their relations already.)
+fn polygons(lines: &[Line]) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for range in closed(lines) {
+        let chain = &lines[range.clone()];
         let n = chain.len();
         let sides: Vec<P2> = chain.iter().map(|l| [l.2[0] - l.1[0], l.2[1] - l.1[1]]).collect();
         let length = |s: P2| s[0].hypot(s[1]);
@@ -187,13 +268,11 @@ fn polygons(lines: &[Line]) -> Vec<Vec<usize>> {
         };
         let near = 4.0 * DRAWN;
         let regular = n >= 5
-            && apart(chain[n - 1].2, chain[0].1) <= 2.0 * DRAWN
             && sides.iter().all(|s| (length(*s) - length(sides[0])).abs() <= near)
             && (1..n).all(|i| apart(turn(i), turn(0)) <= 4.0 * near * length(sides[0]));
         if regular {
-            out.push((from..to).collect());
+            out.push(range.collect());
         }
-        from = to;
     }
     out
 }
@@ -217,12 +296,14 @@ pub fn is_regular(run: &[P2]) -> bool {
 
 /// The relations a person gives a sketch that auto-constrain doesn't look for, each a constraint's
 /// kind and what it is between (decision 255-p1.1): a slanted line square or parallel to one drawn
-/// before it, one that runs through the origin, a regular polygon (decision 255-p2.1), and a centre straight above or beside the origin.
+/// before it, one that runs through the origin, a regular polygon (decision 255-p2.1), and a centre
+/// straight above or beside the origin. A star's sides have theirs already ([`draw_star`]).
 fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
     let lines = lines(inspected);
     let polygons = joined_polygons(inspected, &lines);
     let mut out: Vec<(&str, Value)> = polygons.iter().map(|p| ("polygon", json!({"lines": p.iter().map(|&i| &lines[i].0).collect::<Vec<_>>()}))).collect();
-    let in_one = |i: usize| polygons.iter().any(|p| p.contains(&i));
+    let stars = stars(&lines);
+    let in_one = |i: usize| polygons.iter().any(|p| p.contains(&i)) || stars.iter().any(|s| s.lines.contains(&lines[i].0));
     for (j, (id, a, b)) in lines.iter().enumerate().filter(|(j, l)| slanted(l.1, l.2) && !in_one(*j)) {
         let first = lines[..j].iter().filter(|l| slanted(l.1, l.2)).find_map(|(other, c, d)| {
             let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
@@ -512,6 +593,31 @@ mod tests {
         assert!(relations(&json!({"curves": bent})).iter().all(|r| r.0 != "polygon"));
         // A square has its relations from auto-constrain.
         assert!(polygons(&lines(&json!({"curves": ring(10.0, 4)}))).is_empty());
+    }
+
+    #[test]
+    fn a_star_is_two_circles_and_equal_sides() {
+        let ring = |c: P2, r: [f64; 2]| -> Vec<Value> {
+            let at = |k: usize| -> P2 {
+                let (s, co) = ((0.25 + k as f64 / 10.0) * std::f64::consts::TAU).sin_cos();
+                [c[0] + co * r[k % 2], c[1] + s * r[k % 2]].map(|v| (v * 1e6).round() / 1e6)
+            };
+            (0..10).map(|k| line(&format!("l{}", k + 1), at(k), at((k + 1) % 10))).collect()
+        };
+        let found = |curves: Vec<Value>| stars(&lines(&json!({"curves": curves})));
+        let star = found(ring([0.0, 0.0], [30.0, 15.0]));
+        assert_eq!(star.len(), 1);
+        assert_eq!((star[0].centre, star[0].radii, star[0].level, star[0].lines.len()), ([0.0, 0.0], [30.0, 15.0], Some((0, "vertical")), 10));
+        assert!(relations(&json!({"curves": ring([0.0, 0.0], [30.0, 15.0])})).is_empty());
+        let beside = found(ring([40.0, 25.5], [30.0, 15.0]));
+        assert!(beside.len() == 1 && apart(beside[0].centre, [40.0, 25.5]) < DRAWN, "{beside:?}");
+        // Not a star: a regular ten-sided ring, circles whose sizes aren't round, a corner moved.
+        assert!(found(ring([0.0, 0.0], [30.0, 30.0])).is_empty());
+        assert!(found(ring([0.0, 0.0], [30.0, 15.0033])).is_empty());
+        let mut bent = ring([0.0, 0.0], [30.0, 15.0]);
+        bent[3]["end_at"] = json!([bent[3]["end_at"][0].as_f64().expect("a number") + 0.01, bent[3]["end_at"][1]]);
+        bent[4]["start_at"] = bent[3]["end_at"].clone();
+        assert!(found(bent).is_empty());
     }
 
     #[test]
