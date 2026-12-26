@@ -8,6 +8,7 @@ mod builder;
 mod choices;
 mod designer;
 mod dimensions;
+mod edge_sets;
 mod entries;
 mod features;
 mod group;
