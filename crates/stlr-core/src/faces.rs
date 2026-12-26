@@ -388,6 +388,7 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     merge(&ctx, &mut model);
     // Once each torus is whole: its wide facets start as flat faces, and `swallow` hands them over.
     give_back(&ctx, &mut model);
+    two_rows(&ctx, &mut model);
     merge(&ctx, &mut model);
     simplify(&ctx, &mut model);
     merge(&ctx, &mut model);
@@ -912,6 +913,87 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
     if changed {
         drop_empty(ctx, model);
     }
+}
+
+/// How sharply both rims of a torus of two rows must meet the faces beyond them (degrees), and how
+/// much wider one row must be than the other, for [`two_rows`].
+const SHARP_RIM_DEG: f64 = 30.0;
+const UNEVEN_ROWS: f64 = 1.1;
+
+/// Takes apart each torus that is only two rows of facets, one much wider than the other, between
+/// two sharp edges (decision 9-p17.11). Three rings of points about an axis always lie on one torus,
+/// so it is no evidence of a round: a hole's wall and the flare at its mouth make one (the 3-Way
+/// module). A round runs on into a face beside it, and an arc's rows are equally wide.
+fn two_rows(ctx: &Ctx, model: &mut FaceModel) {
+    for id in 0..model.faces.len() {
+        let Some(Surface::Torus { centre, axis, .. }) = model.faces[id].surface else { continue };
+        let tris = model.faces[id].triangles.clone();
+        let Some(rows) = rows_apart(ctx, &tris, centre, axis) else { continue };
+        let simple = |row: &Vec<u32>| {
+            let taken = ctx.take(row);
+            let found = fit3d::about_axis_kinds(&taken.sample(), centre, axis, ctx.eps, 3).into_iter().map(|(s, _)| s).min_by_key(rank)?;
+            row.iter().all(|&t| ctx.on(&found, t)).then_some(found)
+        };
+        let [Some(a), Some(b)] = rows.each_ref().map(simple) else { continue };
+        let [first, second] = rows;
+        let area = |ts: &[u32]| ts.iter().filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|f| f.2).sum::<f64>();
+        model.faces[id] = Face { surface: Some(a), area: area(&first), triangles: first };
+        push(model, ctx, Some(b), second);
+    }
+}
+
+/// The two rows of `tris` about the axis, where they are what [`two_rows`] takes apart.
+fn rows_apart(ctx: &Ctx, tris: &[u32], centre: V3, axis: V3) -> Option<[Vec<u32>; 2]> {
+    let rh = |p: V3| {
+        let w = geom::sub(p, centre);
+        let h = geom::dot(w, axis);
+        [geom::norm(geom::sub(w, geom::scale(axis, h))), h]
+    };
+    let apart = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+    // The rings of points, and the ring each triangle's corners are on.
+    let mut rings: Vec<[f64; 2]> = Vec::new();
+    let mut of: Vec<[usize; 3]> = Vec::with_capacity(tris.len());
+    for &t in tris {
+        let mut on = [0; 3];
+        for (k, p) in ctx.mesh.corners(t as usize)?.into_iter().enumerate() {
+            let q = rh(p);
+            on[k] = match rings.iter().position(|r| apart(*r, q) <= 2.0 * ctx.eps) {
+                Some(i) => i,
+                None if rings.len() == 3 => return None,
+                None => {
+                    rings.push(q);
+                    rings.len() - 1
+                }
+            };
+        }
+        of.push(on);
+    }
+    // The middle one is on every triangle.
+    let middle = (0..3).find(|m| of.iter().all(|on| on.contains(m)))?;
+    let [first, second] = [(middle + 1) % 3, (middle + 2) % 3];
+    let (Some(m), Some(a), Some(b)) = (rings.get(middle), rings.get(first), rings.get(second)) else { return None };
+    let wide = [apart(*m, *a), apart(*m, *b)];
+    if wide[0].max(wide[1]) < UNEVEN_ROWS * wide[0].min(wide[1]) {
+        return None;
+    }
+    let mut rows = [Vec::new(), Vec::new()];
+    for (&t, on) in tris.iter().zip(&of) {
+        let row = usize::from(on.contains(&second));
+        if row == 1 && on.contains(&first) {
+            return None;
+        }
+        rows[row].push(t);
+        for k in 0..3 {
+            if on[k] != middle && on[k] == on[(k + 1) % 3] {
+                let (n, u) = (ctx.facets.get(t as usize).copied().flatten()?.1, ctx.neighbours[t as usize][k]?);
+                let bend = geom::dot(n, ctx.facets.get(u as usize).copied().flatten()?.1).clamp(-1.0, 1.0).acos().to_degrees();
+                if bend < SHARP_RIM_DEG {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(rows)
 }
 
 /// A cone this near straight (radians; 0.6 degrees) can be a cylinder pulled off its shape.
@@ -2272,6 +2354,23 @@ mod tests {
         give_back(&ctx, &mut model);
         assert_eq!((0..8).map(|b| model.of[b * 42]).collect::<Vec<u32>>(), [0, 0, 1, 1, 1, 1, 1, 1]);
         assert_eq!(model.faces.iter().map(Face::kind).collect::<Vec<_>>(), ["cylinder", "torus"]);
+    }
+
+    #[test]
+    fn a_wall_and_its_flare_between_sharp_edges_are_no_torus() {
+        // A hole 10 mm in radius through a floor, its last 2.75 mm flared to 11.
+        let kinds = |rows: &[(f64, f64)]| {
+            let mesh = Mesh::weld(&turned(rows, 96), 1e-9);
+            let mut kinds: Vec<&'static str> = faces(&mesh).faces.iter().map(Face::kind).collect();
+            kinds.sort_unstable();
+            kinds
+        };
+        let floor = |inside: &[(f64, f64)]| [&[(11.0, 0.0), (30.0, 0.0), (30.0, 4.4)][..], inside, &[(11.0, 0.0)]].concat();
+        assert_eq!(kinds(&floor(&[(10.0, 4.4), (10.0, 2.75)])), ["cone", "cylinder", "cylinder", "plane", "plane"]);
+        // Two equal rows of an arc between sharp edges stay a round.
+        let arc = |deg: f64| (6.0 + 5.0 * f64::cos(deg.to_radians()), 2.2 + 5.0 * f64::sin(deg.to_radians()));
+        let even = [(30.0, arc(-10.0).1), (30.0, arc(10.0).1), arc(10.0), arc(0.0), arc(-10.0), (30.0, arc(-10.0).1)];
+        assert_eq!(kinds(&even), ["cylinder", "plane", "plane", "torus"]);
     }
 
     #[test]
