@@ -23,7 +23,7 @@ pub fn grooves(part: &Part, known: &[Candidate]) -> Vec<Candidate> {
     for f in 0..part.model.faces.len() as u32 {
         for e in ways(part, f) {
             let Some(c) = groove(part, f, e) else { continue };
-            if !known.iter().chain(&out).any(|o| makes(o, &c)) {
+            if !known.iter().chain(&out).any(|o| makes(o, &c)) && !in_stretches(part, known, &c) {
                 out.push(c);
             }
         }
@@ -41,6 +41,27 @@ fn makes(o: &Candidate, c: &Candidate) -> bool {
         && c.walls.iter().all(|w| o.walls.iter().any(|x| x.face == w.face))
         && p.outer.area() >= 0.9 * q.outer.area()
         && long(p) >= 0.9 * long(q)
+}
+
+/// Whether the groove `c` is several, one behind the other, that cuts in `known` make one by one: two
+/// slits opposite each other through a collar lie on the same planes, and are still two of a ring.
+fn in_stretches(part: &Part, known: &[Candidate], c: &Candidate) -> bool {
+    let mut spans: Vec<&WallSpan> = c.walls.iter().collect();
+    spans.sort_by(|a, b| a.lo.total_cmp(&b.lo));
+    let mut stretches: Vec<(f64, Vec<u32>)> = Vec::new();
+    for w in spans {
+        match stretches.last_mut() {
+            Some((hi, faces)) if w.lo <= *hi + part.tol => {
+                *hi = hi.max(w.hi);
+                faces.push(w.face);
+            }
+            _ => stretches.push((w.hi, vec![w.face])),
+        }
+    }
+    let whole = |faces: &[u32]| {
+        known.iter().any(|o| matches!(&o.shape, Shape::Prism(p) if !p.adds) && faces.iter().all(|f| o.faces.contains(f) || o.walls.iter().any(|w| w.face == *f)))
+    };
+    stretches.len() > 1 && stretches.iter().all(|(_, faces)| whole(faces))
 }
 
 /// A hollow wall along `e`: a plane, or a cylinder the empty side of which its axis is on.
