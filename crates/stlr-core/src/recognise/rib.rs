@@ -36,6 +36,9 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
     let [outer] = part.sharp.loops.get(c as usize)?.as_slice() else { return None };
     let mut runs = Vec::new();
     let (mut own, mut met, mut posts) = (Vec::new(), Vec::new(), Vec::new());
+    // Whether it stands on nothing but its post, and every edge lies along the post or straight
+    // out from it: a lug, which is drawn on the post's round and goes with it (decision 131-p4k.1).
+    let mut lug = true;
     for x in &outer.edges {
         if x.other == u32::MAX || !part.sharp.kept(x.other) {
             return None;
@@ -54,6 +57,7 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
             None if part.is_wall(x.other, e) => Trace::of(part.surface(x.other)?, frame)?,
             None => return None,
         };
+        lug &= x.kind != EdgeKind::Concave || post.is_some();
         let list = if x.kind == EdgeKind::Concave { &mut met } else { &mut own };
         if !list.contains(&x.other) {
             list.push(x.other);
@@ -61,6 +65,16 @@ fn rib(part: &Part, frame: &Frame, c: u32) -> Option<Candidate> {
         runs.push(Run { trace, points, own: !x.restored, push: 0.0 });
     }
     if posts.is_empty() || own.is_empty() || own.iter().any(|w| met.contains(w)) {
+        return None;
+    }
+    let squared = |r: &Run| match (r.trace, posts[0]) {
+        (Trace::Line { t, .. }, Trace::Line { t: up, .. }) => {
+            let (along, out) = ((t[0] * up[0] + t[1] * up[1]).abs(), (t[0] * up[1] - t[1] * up[0]).abs());
+            along.min(out) <= WALL_SIN * t[0].hypot(t[1])
+        }
+        _ => false,
+    };
+    if lug && runs.iter().all(squared) {
         return None;
     }
     // The other side: it faces the other way and meets the same faces, or others on the same
@@ -205,6 +219,44 @@ mod tests {
         crate::mesh::Mesh::weld(&soup, 1e-9)
     }
 
+    /// A post 24 across and 36 high with three lugs 2 thick on its side, from z 10 up to z 16 and
+    /// out to 14 from the axis, their tops at z `slant` higher against the post.
+    fn lugged(slant: f64) -> crate::mesh::Mesh {
+        const N: usize = 36;
+        let third = std::f64::consts::TAU / 3.0;
+        let at = |j: usize, r: f64, z: f64| -> V3 {
+            let (q, k) = ((j / 12) as f64, j % 12);
+            let half = if r > 11.0 { (1.0 / r).asin() } else { (1.0f64 / 12.0).asin() };
+            let a = q * third + if k == 0 { -half } else { half + (third - 2.0 * half) * (k - 1) as f64 / 11.0 };
+            [r * a.cos(), r * a.sin(), z]
+        };
+        let top = 16.0 + slant;
+        let mut soup = crate::stl::Soup::default();
+        for j in 0..N {
+            let mut outline = vec![[0.0, 0.0], [12.0, 0.0], [12.0, 10.0]];
+            if j % 12 == 0 {
+                outline.extend([[14.0, 10.0], [14.0, 16.0]]);
+            }
+            outline.extend([[12.0, top], [12.0, 36.0], [0.0, 36.0]]);
+            for w in outline.windows(2) {
+                let (p, q) = (w[0], w[1]);
+                let (a, b, c, d) = (at(j % N, p[0], p[1]), at((j + 1) % N, p[0], p[1]), at((j + 1) % N, q[0], q[1]), at(j % N, q[0], q[1]));
+                if p[0] > 0.0 {
+                    soup.triangles.push([a, b, c]);
+                }
+                if q[0] > 0.0 {
+                    soup.triangles.push([a, c, d]);
+                }
+            }
+            if j % 12 == 0 {
+                let side = |j: usize| [at(j, 12.0, 10.0), at(j, 14.0, 10.0), at(j, 14.0, 16.0), at(j, 12.0, top)];
+                let ([a, b, c, d], [e, f, g, h]) = (side(j), side(j + 1));
+                soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
     /// A hinge's leaf: 30 long and 3 thick, its underside level with that of its knuckle 8 across.
     fn leaf() -> crate::mesh::Mesh {
         const N: usize = 48;
@@ -271,6 +323,15 @@ mod tests {
         // under the knuckle.
         let ribs = found(&leaf());
         assert!(ribs.is_empty(), "{ribs:?}");
+    }
+
+    #[test]
+    fn a_lug_on_a_posts_side_is_no_rib() {
+        // Golden end-cap-drain: one of the flange's twelve grips was read across, by its thickness,
+        // with numbers of its own, and a wider flange swallowed it.
+        assert!(found(&lugged(0.0)).is_empty(), "{:?}", found(&lugged(0.0)));
+        // A gusset, its top slanting down from the post, can only be read across.
+        assert_eq!(found(&lugged(3.0)).len(), 3);
     }
 
     #[test]
