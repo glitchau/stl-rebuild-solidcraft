@@ -1781,7 +1781,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
             }).collect();
             for t in most_area(lenient, ASKED) {
-                offs[t] = Some(limits[t]);
+                // As far as was measured, without the allowance: the gap's text gives this number.
+                offs[t] = rebuilt_tree.nearest(middle(&stl_tris[t])).map(|n| n.0);
             }
             let off_by = |t: usize| offs.get(t).copied().flatten();
             let listed = match listed {
