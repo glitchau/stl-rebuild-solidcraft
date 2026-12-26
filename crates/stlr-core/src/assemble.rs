@@ -558,6 +558,10 @@ fn outline_grid(lp: &Loop) -> Vec<[f64; 2]> {
 /// as a branch (decision 233).
 fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usize, branch_from: Option<V3>) -> bool {
     let c = &all[i];
+    // A swept arm that stands on a face joins once something explains that face (decision 235-p14.1).
+    if c.kind == Kind::Sweep && !c.needs.is_empty() {
+        return !chosen.contains(&i) && c.needs.iter().all(|&f| cover.explained(ctx, f));
+    }
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
@@ -712,7 +716,7 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     for (i, c) in all.iter().enumerate() {
         let branch = matches!(&c.shape, Shape::Revolve(r) if r.branch);
         // A loft that adds can be the base too (decision 9-p7c.1).
-        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep {
+        if (c.kind == Kind::Prism || c.kind == Kind::Loft) && c.adds() || c.kind == Kind::Revolve && !branch || c.kind == Kind::Sweep && c.needs.is_empty() {
             let g = gain(ctx, &empty, c);
             bases.push((i, g));
         }
