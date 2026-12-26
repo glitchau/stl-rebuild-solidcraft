@@ -4067,6 +4067,8 @@ fn ends_follow(program: &mut Program) {
     let value = |e: &str| crate::evaluate::expression(e, &values).ok();
     // Each radius a revolve's dimensions give: its axis, value and expression.
     let walls: Vec<Vec<(V3, V3, f64, String)>> = program.features.iter().map(|f| follow::turned_walls(f, &value)).collect();
+    // And those of an extruded circle, for what is drawn about the origin of its own sketch.
+    let round: Vec<Vec<(V3, V3, f64, String)>> = program.features.iter().map(|f| follow::round_walls(f, &value)).collect();
     // Joins out to the middle of a wall: their length's parameter, and what it is instead.
     let mut lengths: Vec<(usize, String, String)> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
@@ -4098,15 +4100,15 @@ fn ends_follow(program: &mut Program) {
     for (k, f) in program.features.iter_mut().enumerate() {
         let Op::Extrude { sketch, operation: Operation::Join, .. } = &mut f.op else { continue };
         // Its arcs about each axis: the curve, its radius and the size that gives it.
-        let arcs: Vec<(usize, f64, V3)> = sketch
+        let arcs: Vec<(usize, f64, V3, bool)> = sketch
             .loops
             .iter()
             .flatten()
             .enumerate()
-            .filter_map(|(i, c)| if let Curve::Arc { center, radius, .. } = c { Some((i, *radius, world_of(&sketch.plane, *center)?)) } else { None })
+            .filter_map(|(i, c)| if let Curve::Arc { center, radius, .. } = c { Some((i, *radius, world_of(&sketch.plane, *center)?, center[0].hypot(center[1]) <= 1e-6)) } else { None })
             .filter(|a| !sketch.dimensions.iter().any(|d| d.curve == a.0))
             .collect();
-        let sized = |a: &(usize, f64, V3)| walls[..k].iter().flatten().find(|w| same_axis(w.0, w.1, a.2, w.1) && (w.2 - a.1).abs() <= 1e-4).map(|w| w.3.clone());
+        let sized = |a: &(usize, f64, V3, bool)| walls[..k].iter().flatten().chain(round[..k].iter().flatten().filter(|_| a.3)).find(|w| same_axis(w.0, w.1, a.2, w.1) && (w.2 - a.1).abs() <= 1e-4).map(|w| w.3.clone());
         let named: Vec<Option<String>> = arcs.iter().map(sized).collect();
         if named.iter().all(Option::is_none) {
             continue;
