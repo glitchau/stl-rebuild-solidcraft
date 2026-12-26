@@ -85,6 +85,16 @@ fn split(lp: &Loop, solid: &dyn Fn([f64; 2]) -> bool, chamfered: &dyn Fn(&Seg) -
     Some(Split { solid: closed(outer)?, cavity: closed(inner)?, wall })
 }
 
+/// Whether a face with the corners `at` makes the line `s`: they are all beside its run, and some at
+/// each of its ends. Lugs flush with a rim's chamfer make one face with it, which goes on past the
+/// line's end.
+fn makes(s: &Seg, at: &[[f64; 2]], tol: f64) -> bool {
+    let (a, b) = (s.start(), s.end());
+    let [x, y] = [b[0] - a[0], b[1] - a[1]];
+    let beside = |q: &[f64; 2]| ((q[0] - a[0]) * y - (q[1] - a[1]) * x).abs() / x.hypot(y).max(EPS);
+    at.iter().all(|q| beside(q) <= tol) && [a, b].iter().all(|e| at.iter().any(|q| (q[0] - e[0]).hypot(q[1] - e[1]) <= tol))
+}
+
 /// Takes a rim's chamfer off the last end of the chain `c` when a chamfer feature makes it: its
 /// wall runs on to the rim. A narrow rim keeps its chamfer in the turned profile, so it would be
 /// made twice, the second time beside the first (decision 9-p17.16).
@@ -260,7 +270,7 @@ pub fn hollowed(part: &Part, all: &[Candidate]) -> Vec<Candidate> {
             let h = geom::dot(w, r.dir);
             [geom::norm(geom::sub(w, geom::scale(r.dir, h))), h]
         };
-        let on_all = |s: &Seg, f: u32| part.verts[f as usize].iter().all(|p| seg_distance(s, rh(*p)) <= 2.0 * tol);
+        let on_all = |s: &Seg, f: u32| makes(s, &part.verts[f as usize].iter().map(|p| rh(*p)).collect::<Vec<_>>(), 2.0 * tol);
         let chamfer = |f: u32| part.sharp.blend_of[f as usize].is_some_and(|b| matches!(part.blends.blends[b].kind, crate::blends::BlendKind::Chamfer { .. }));
         let chamfered = |s: &Seg| (0..part.model.faces.len() as u32).any(|f| chamfer(f) && on_all(s, f));
         let Some(split) = split(&super::revolve::mapped(lp, &|q| to_rh(r, q)), &solid, &chamfered) else { continue };
@@ -344,6 +354,17 @@ mod tests {
             assert!((area(&sharp.cavity) - 320.0).abs() < 1e-9, "{:?}", sharp.cavity);
             assert!((area(&sharp.solid) - 400.0).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn a_chamfer_with_lugs_flush_with_it_makes_its_line() {
+        let rim = Seg::Line { a: [55.3, 134.8], b: [57.0, 136.5] };
+        assert!(makes(&rim, &[[55.3, 134.8], [57.0, 136.5]], 0.1));
+        // The lugs' tops go on down its cone.
+        assert!(makes(&rim, &[[50.85, 130.35], [55.3, 134.8], [57.0, 136.5]], 0.1));
+        // Another cone, and a face that is on its run but not on it.
+        assert!(!makes(&rim, &[[55.3, 134.8], [57.0, 135.5]], 0.1));
+        assert!(!makes(&rim, &[[50.85, 130.35], [55.3, 134.8]], 0.1));
     }
 
     #[test]

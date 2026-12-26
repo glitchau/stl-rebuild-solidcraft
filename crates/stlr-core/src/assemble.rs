@@ -2409,6 +2409,22 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         };
         p.adds && m.iter().all(|&b| corner(b)) && order.iter().skip(1).any(|&i| added(i) && all[i].needs.iter().any(|f| ends.contains(f)))
     };
+    // And a rim's chamfer that lugs stand flush with: once they are there, its foot is on their
+    // edge, where SolidCraft makes none. It follows the last feature that makes its two faces
+    // (decision 9-p17.24).
+    let under_lugs = |m: &[usize]| -> Option<usize> {
+        let has = |i: usize, f: u32| all[i].faces.contains(&f) || all[i].walls.iter().any(|w| w.face == f);
+        let supports = |f: &u32| m.iter().any(|&b| blends[b].supports.contains(f));
+        let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).filter(|f| !supports(f)).collect();
+        let lug = |i: usize| matches!(&all[i].shape, Shape::Revolve(r) if r.adds && r.angle.is_some()) && beside.iter().any(|&f| has(i, f));
+        if !m.iter().all(|&b| blends[b].convex && matches!(blends[b].kind, BlendKind::Chamfer { .. })) {
+            return None;
+        }
+        let first = order.iter().position(|&i| lug(i))?;
+        let made = |f: u32| order.iter().position(|&i| has(i, f));
+        let last = m.iter().flat_map(|&b| blends[b].supports).map(made).collect::<Option<Vec<_>>>()?.into_iter().max()?;
+        (last < first).then(|| order[last])
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -2418,6 +2434,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             None
         } else if built_on(m) || under_a_crest(m) || corners_under(m) {
             order.first().copied()
+        } else if let Some(i) = under_lugs(m) {
+            Some(i)
         } else if split() {
             whole()
         } else {
