@@ -362,9 +362,7 @@ fn turned_json(rv: &stlr_core::recognise::revolve::RevolveShape) -> Value {
 /// recognisers read which side of each face the material is on.
 pub fn outward(mesh: &mut Mesh) {
     if mesh.stats().volume < 0.0 {
-        for t in &mut mesh.triangles {
-            t.swap(1, 2);
-        }
+        mesh.turn();
     }
 }
 
@@ -1021,7 +1019,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         let work = left / (count - k) as u64;
         host::next_body(count - k);
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
-        let mut tree = run(params, &Source::Part(part), None)?;
+        let mut tree = run(params, &Source::Part(Box::new(part)), None)?;
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
         tree["off_percent"] = json!(r2(100.0 * rebuild::off_share(&tree)));
