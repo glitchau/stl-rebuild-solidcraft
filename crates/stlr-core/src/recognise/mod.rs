@@ -22,6 +22,7 @@ pub mod rim;
 pub mod ring;
 pub mod room;
 pub mod shell;
+pub mod slope;
 pub mod sweep;
 pub mod tower;
 pub mod trace;
@@ -445,7 +446,10 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(troughs);
     out.extend(notch::notches(part));
     let rounds = full_round::full_rounds(part, &out);
+    let posts = slope::posts(part, &out);
+    out.retain(|c| !slope::without_slope(c, &posts, part.tol));
     out.extend(rounds);
+    out.extend(posts);
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
     let bars: Vec<u32> = rails.iter().flat_map(|r| r.faces.iter().copied()).collect();
