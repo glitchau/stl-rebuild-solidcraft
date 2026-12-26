@@ -57,7 +57,53 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     share(&mut out);
     let ramps: Vec<Candidate> = (0..part.model.faces.len() as u32).filter_map(|f| ramp(part, o, d, &out, f)).collect();
     out.extend(ramps);
+    for c in &mut out {
+        open(part, o, d, half, c);
+    }
     out
+}
+
+/// Draws the cut `c` on out of the body where its profile ends on the body's own round wall and
+/// nothing stands before it. Ending on that wall, it left a sheet of no thickness there, and closed
+/// over when the wall's radius was changed (decision 9-p17.22).
+fn open(part: &Part, o: V3, d: V3, half: &[Loop], c: &mut Candidate) {
+    let tol = part.tol.max(1e-3);
+    let Shape::Revolve(r) = &mut c.shape else { return };
+    let (Some(angle), [lp]) = (r.angle, &mut r.loops[..]) else { return };
+    let Some(inside) = lp.region_point(&[]) else { return };
+    let on = |q: P2| half.iter().any(|l| l.boundary_distance(q) <= tol);
+    let mouth = lp.segs.iter().position(|s| {
+        let (Seg::Line { .. }, [a, b]) = (s, [s.start(), s.end()]) else { return false };
+        (a[0] - b[0]).abs() <= tol && (a[1] - b[1]).abs() > tol && [a, [a[0], 0.5 * (a[1] + b[1])], b].into_iter().all(on)
+    });
+    let Some(i) = mouth else { return };
+    if lp.segs.iter().any(|s| !matches!(s, Seg::Line { .. })) {
+        return;
+    }
+    let (a, b) = (lp.segs[i].start(), lp.segs[i].end());
+    let way = (a[0] - inside[0]).signum();
+    let turn = |k: usize| {
+        let t = (k as f64 / 8.0 - 0.5) * 0.98 * angle.to_radians();
+        geom::add(geom::scale(r.radial, t.cos()), geom::scale(geom::cross(d, r.radial), t.sin()))
+    };
+    let dirs: Vec<V3> = (0..=8).map(turn).collect();
+    let free = |to: f64| {
+        (1..=8).flat_map(|j| [0.02, 0.25, 0.5, 0.75, 0.98].map(|h| [a[0] + (to - a[0]) * f64::from(j) / 8.0, a[1] + (b[1] - a[1]) * h])).all(|q| {
+            q[0] > 0.0 && !half.iter().any(|l| l.contains(q)) && dirs.iter().all(|e| !part.mesh.contains(geom::add(o, geom::add(geom::scale(*e, q[0]), geom::scale(d, q[1])))))
+        })
+    };
+    // Room for the wall to grow by a tenth, to a whole millimetre; less where something is near.
+    let Some(to) = [1.0, 0.5, 0.25].into_iter().map(|k| (way * (a[0] + way * k * (0.1 * a[0] + 1.0))).ceil() * way).find(|&to| way * (to - a[0]) > tol && free(to)) else { return };
+    let mut q: Vec<P2> = lp.segs.iter().map(Seg::start).collect();
+    q.splice(i + 1..i + 1, [[to, a[1]], [to, b[1]]]);
+    // Where the side beside it goes the same way, the two are one line.
+    let n = q.len();
+    let straight = |k: usize| {
+        let (p, m, s) = (q[(k + n - 1) % n], q[k], q[(k + 1) % n]);
+        ((m[0] - p[0]) * (s[1] - m[1]) - (m[1] - p[1]) * (s[0] - m[0])).abs() <= 1e-9
+    };
+    let q: Vec<P2> = (0..n).filter(|&k| !straight(k)).map(|k| q[k]).collect();
+    lp.segs = (0..q.len()).map(|k| Seg::Line { a: q[k], b: q[(k + 1) % q.len()] }).collect();
 }
 
 /// The cut down to the flat ramp `f` between a groove and a shallower one, over which one of `cuts`
@@ -499,7 +545,8 @@ mod tests {
         assert_eq!(cuts.len(), 2, "{cuts:?}");
         for ((angle, pts, faces), (want, low)) in cuts.iter().zip([(30.0, 0.0), (60.0, 3.0)]) {
             assert!((angle - want).abs() < 0.05, "{cuts:?}");
-            assert_eq!(pts, &vec![[12.0, low], [12.0, 6.0], [14.0, low], [14.0, 6.0]]);
+            // Drawn on out of the shaft, whose radius is 14.
+            assert_eq!(pts, &vec![[12.0, low], [12.0, 6.0], [17.0, low], [17.0, 6.0]]);
             assert!(!faces.is_empty());
         }
         // Their floor and the edge above it are the groove's, the wider one.
