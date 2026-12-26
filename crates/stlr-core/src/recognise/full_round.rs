@@ -44,6 +44,11 @@ pub fn full_round(part: &Part, f: u32, e: V3) -> Option<FullRound> {
     (on(1.0) && on(-1.0)).then_some(FullRound { origin: *origin, axis: *axis, radius: *radius, out })
 }
 
+/// Whether face `f` is a full round between two flats.
+pub fn is_full_round(part: &Part, f: u32) -> bool {
+    part.sharp.neighbours(f).iter().any(|(g, k)| *k == EdgeKind::Tangent && matches!(part.surface(*g), Some(Surface::Plane { .. })) && full_round(part, f, part.outward[*g as usize]).is_some())
+}
+
 impl FullRound {
     /// Its outermost line, seen along the frame's normal.
     pub fn trace(&self, frame: &Frame) -> Option<Trace> {
