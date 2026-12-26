@@ -17,13 +17,18 @@ const LARGE: f64 = 0.1;
 /// At least this much of the outline is on its large walls.
 const SHOWN: f64 = 0.6;
 
-/// The blocks along `d` on caps that nothing in `known` explains.
+/// The blocks along `d` on caps that nothing in `known` explains by itself. A body whose outline
+/// also goes round another part of the solid explains more than twice the block's own faces, and
+/// the block is then proposed beside it (decision 9-p19.13).
 pub fn blocks(part: &Part, d: V3, known: &[Candidate]) -> Vec<Candidate> {
     let frame = Frame::along(d);
     let whole: f64 = (0..part.model.faces.len() as u32).map(|f| part.area(f)).sum();
+    let size = |c: &Candidate| c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).map(|f| part.area(f)).sum::<f64>();
     (0..part.model.faces.len() as u32)
-        .filter(|&c| part.sharp.kept(c) && part.area(c) >= 0.005 * whole && !known.iter().any(|k| k.faces.contains(&c)))
-        .filter_map(|c| block(part, &frame, c))
+        .filter(|&c| part.sharp.kept(c) && part.area(c) >= 0.005 * whole && !known.iter().any(|k| k.faces.contains(&c) && !k.adds()))
+        .filter_map(|c| Some((c, block(part, &frame, c)?)))
+        .filter(|(c, b)| !known.iter().any(|k| k.faces.contains(c) && size(k) <= 2.0 * size(b)))
+        .map(|(_, b)| b)
         .collect()
 }
 
@@ -143,5 +148,23 @@ mod tests {
             assert!((p.outer.area() - 1200.0).abs() < 1.0 && p.outer.segs.len() == 4, "{:?}", p.outer);
             assert!(((p.to.unwrap() - p.sketch).abs() - 10.0).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_block_is_proposed_beside_a_body_that_goes_round_more_than_it() {
+        // A plate 60 long and 50 high, and a nose 30 x 20 x 10 on its front.
+        let mesh = cells([&[0.0, 15.0, 45.0, 60.0], &[0.0, 20.0, 40.0], &[0.0, 10.0, 50.0]], &|[i, j, k]| j == 1 || (i == 1 && k == 0), &|p| p);
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Part");
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+        let up = [0.0, 0.0, 1.0];
+        let nose = blocks(&part, up, &[]).into_iter().find(|c| matches!(&c.shape, Shape::Prism(p) if (p.outer.area() - 600.0).abs() < 1.0)).expect("the nose");
+        // The same body again, with the plate's faces as well.
+        let mut wide = nose.clone();
+        wide.faces = (0..model.faces.len() as u32).collect();
+        wide.walls.clear();
+        assert!(blocks(&part, up, &[wide]).iter().any(|c| c.faces == nose.faces));
+        assert!(blocks(&part, up, std::slice::from_ref(&nose)).iter().all(|c| c.faces != nose.faces));
     }
 }
