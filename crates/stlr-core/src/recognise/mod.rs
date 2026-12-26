@@ -14,6 +14,7 @@ pub mod extrude;
 pub mod flat;
 mod arm;
 pub mod full_round;
+pub mod groove;
 pub mod hole;
 pub mod lettering;
 pub mod level;
@@ -457,6 +458,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let troughs = trough::troughs(part, &out);
     out.extend(troughs);
     out.extend(notch::notches(part));
+    let grooves = groove::grooves(part, &out);
+    out.extend(grooves);
     let rounds = full_round::full_rounds(part, &out);
     let posts = slope::posts(part, &out);
     out.retain(|c| !slope::without_slope(c, &posts, part.tol));
