@@ -312,6 +312,7 @@ fn keep_nearest(nearest: &mut Vec<(Vec<usize>, f64)>, trees: &[(Vec<usize>, f64)
 /// (decision 9-p16i.1).
 fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: &dyn Fn(&[usize]) -> f64, more: &dyn Fn() -> bool) -> (Vec<usize>, f64) {
     let from = best.0.first().and_then(|&b| axis_of(&all[b]));
+    let cuts = best.0.clone();
     for i in (0..all.len()).filter(|&i| all[i].kind == Kind::Step && !all[i].adds()) {
         if best.1 <= FITS || !more() {
             break;
@@ -327,6 +328,16 @@ fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score
         let off = score(&grown);
         if off < best.1 - 0.1 * FITS {
             best = (grown, off);
+        }
+    }
+    // A cut whose place such a cut has taken whole: it removes nothing, and explains nothing alone.
+    if best.0.len() > cuts.len() {
+        for i in cuts.into_iter().skip(1).filter(|&i| all[i].kind == Kind::Step && !all[i].adds()) {
+            let less: Vec<usize> = best.0.iter().copied().filter(|&k| k != i).collect();
+            let cover = cover_of(ctx, all, &less);
+            if more() && gain(ctx, &cover, &all[i]) <= super::least(ctx, all, &all[i]) && valid(ctx, all, &less) && score(&less) <= best.1 + 0.1 * FITS {
+                best.0 = less;
+            }
         }
     }
     best
