@@ -311,6 +311,10 @@ pub(super) fn from_walls(program: &mut Program) {
                 if curves.iter().any(|c| facing(c).is_some_and(|r| (r - w.r).abs() > SAME)) {
                     let held_too: Vec<Dimension> = curves.iter().enumerate().filter(|(_, c)| slants(c) && facing(c).is_none()).filter_map(|(i, c)| held(i, c)).filter(|s| !sketch.dimensions.iter().chain(&sides).any(|d| d.curve == s.curve)).collect();
                     sides.extend(held_too);
+                    // And every side its direction, or auto-constrain gives the rib lengths that
+                    // conflict once it stands out further (decision 235-p23.1).
+                    let turned: Vec<Dimension> = curves.iter().enumerate().filter(|(_, c)| slants(c)).filter_map(|(i, c)| direction(i, c)).filter(|t| !sketch.dimensions.iter().chain(&sides).any(|d| d.curve == t.curve && d.kind == DimensionKind::Angle)).collect();
+                    sides.extend(turned);
                 }
                 sketch.dimensions.extend(sides);
             }
@@ -1147,7 +1151,13 @@ fn held(i: usize, c: &Curve) -> Option<Dimension> {
     if r > SAME {
         return Some(Dimension { name: text(r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
     }
-    // From x or y, whichever is nearer, as a turned profile's slopes are.
+    direction(i, c)
+}
+
+/// The direction of the line `c`, the sketch's curve `i`: its angle from x or y, whichever is nearer,
+/// as a turned profile's slopes are. None for one along either.
+fn direction(i: usize, c: &Curve) -> Option<Dimension> {
+    let Curve::Line([a, b]) = c else { return None };
     let turn = (b[1] - a[1]).abs().atan2((b[0] - a[0]).abs()).to_degrees();
     let (along, angle) = if turn <= 45.0 + SAME { (program::SketchAxis::XAxis, turn) } else { (program::SketchAxis::YAxis, 90.0 - turn) };
     (angle > 0.01).then(|| Dimension { name: text(angle), kind: DimensionKind::Angle, curve: i, to: None, along: Some(along) })
@@ -1361,8 +1371,8 @@ mod tests {
         let (dims, params) = rib(0.0, 0.0);
         assert_eq!(dims, ["d / 2", "d / 2 + boss_1_depth"]);
         assert_eq!(params.last(), Some(&("boss_1_depth".to_string(), 1.5)));
-        // At a slant its two sides are held as well.
-        assert_eq!(rib(75.0, 0.0).0, ["d / 2", "d / 2 + boss_1_depth", "1", "1"]);
+        // At a slant its two sides are held as well, and all three keep their direction.
+        assert_eq!(rib(75.0, 0.0).0, ["d / 2", "d / 2 + boss_1_depth", "1", "1", "15", "15", "15"]);
         // About a point that isn't the sketch's origin nothing would hold the rest of it.
         assert!(rib(0.0, 5.0).0.is_empty());
     }
