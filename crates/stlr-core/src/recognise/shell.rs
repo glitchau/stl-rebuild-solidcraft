@@ -48,8 +48,8 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
             if t <= 2.0 * tol {
                 return None;
             }
-            // `a` is on the outside: the whole part lies behind its plane.
-            if part.mesh.vertices.iter().any(|p| geom::dot(geom::sub(*p, *pa), na) > tol) {
+            // `a` is on the outside: the whole part lies behind its plane, but for feet that stand on it.
+            if part.mesh.vertices.iter().any(|p| geom::dot(geom::sub(*p, *pa), na) > tol) && !only_feet(part, a) {
                 return None;
             }
             // `b` lies over `a`: its vertices, seen along the normal, inside `a`'s box widened by `t`.
@@ -72,6 +72,30 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
         }
         _ => None,
     }
+}
+
+/// The most of a face that what stands on it may take up and still be feet.
+const FEET: f64 = 0.1;
+
+/// Whether only feet stand on the flat face `a` of the outside: they rise from inside its outline and
+/// take up little of it (decision 235-p21.1).
+fn only_feet(part: &Part, a: u32) -> bool {
+    let na = part.outward[a as usize];
+    let frame = super::Frame::along(na);
+    let Some(loops) = part.sharp.loops.get(a as usize) else { return false };
+    let mut taken = 0.0;
+    for l in loops {
+        let concave = l.edges.iter().filter(|e| e.kind == EdgeKind::Concave).count();
+        if concave == 0 {
+            continue;
+        }
+        if l.outer || concave < l.edges.len() {
+            return false;
+        }
+        let ps: Vec<[f64; 2]> = l.edges.iter().flat_map(|e| e.points.iter().map(|p| frame.to2(*p))).collect();
+        taken += 0.5 * (0..ps.len()).map(|i| ps[i][0] * ps[(i + 1) % ps.len()][1] - ps[(i + 1) % ps.len()][0] * ps[i][1]).sum::<f64>().abs();
+    }
+    taken > 0.0 && taken <= FEET * part.area(a)
 }
 
 /// Whether blend face `inner` is blend face `outer` offset in by `t`.
@@ -249,6 +273,22 @@ mod tests {
             let found = shell(&part).expect("a shell");
             let Shape::Shell(s) = found.shape else { panic!() };
             assert!((s.thickness - 2.0).abs() < 1e-6 && s.rims.len() == 1, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_tray_on_feet_is_a_shell() {
+        // A tray 60 x 40 x 20 with walls and a floor of 2, on two feet of 6 x 6. As wide as the tray,
+        // one foot is no foot: what the tray is hollowed out of is then another shape.
+        for (foot, tray) in [(1, true), (3, false)] {
+            let solid = |[i, j, k]: [usize; 3]| match k {
+                0 => (1..=foot).contains(&i) && (1..=3).contains(&j) && (foot == 3 || j != 2),
+                1 => true,
+                _ => i == 0 || i == 4 || j == 0 || j == 4,
+            };
+            let mesh = crate::mesh::tests::cells([&[0.0, 2.0, 8.0, 50.0, 58.0, 60.0], &[0.0, 2.0, 8.0, 32.0, 38.0, 40.0], &[-3.0, 0.0, 2.0, 20.0]], &solid, &|p| p);
+            let found = crate::recognise::tests::seen(&mesh, |part| shell(part).map(|c| match c.shape { Shape::Shell(s) => (s.thickness, s.outer.len()), _ => unreachable!() }));
+            assert_eq!(found.is_some_and(|(t, outer)| (t - 2.0).abs() < 1e-6 && outer == 5), tray, "{found:?}");
         }
     }
 }
