@@ -50,10 +50,10 @@ fn bores(lp: &[Curve]) -> Vec<Bore> {
 }
 
 /// Cuts each bore of `program`'s turned base again after the last join that fills it, where the STL
-/// has it open. Not where that would take away material the STL has, such as a web across the bore.
-/// `part`'s faces of the bore are what
-/// the cut explains, `tol` types its sizes.
-pub(super) fn cut_again(part: &Part, program: &mut Program, kinds: &mut Vec<(String, &'static str)>, asked: &mut Asked, tol: f64) {
+/// has it open. Not where that would take away material the STL has, such as a web across the bore,
+/// and not a bore with a face among `shelled`, those a proposed shell makes. `part`'s faces of the
+/// bore are what the cut explains, `tol` types its sizes.
+pub(super) fn cut_again(part: &Part, program: &mut Program, kinds: &mut Vec<(String, &'static str)>, asked: &mut Asked, shelled: &[u32], tol: f64) {
     let joins = |f: &Feature| matches!(f.op, Op::Extrude { operation: Operation::Join, .. } | Op::Revolve { operation: Operation::Join, .. });
     if !program.features.iter().skip(1).any(joins) {
         return;
@@ -70,6 +70,11 @@ pub(super) fn cut_again(part: &Part, program: &mut Program, kinds: &mut Vec<(Str
     let sizes = follow::turned_walls(base, &value);
     let faces = base.explains.as_ref().map(|e| e.faces.clone()).unwrap_or_default();
     for b in bores(lp) {
+        // The bore's own faces, which the base explains too.
+        let of: Vec<u32> = faces.iter().copied().filter(|&f| matches!(part.surface(f), Some(Surface::Cylinder { radius, .. }) if (radius - b.r).abs() <= part.tol)).collect();
+        if of.iter().any(|f| shelled.contains(f)) {
+            continue;
+        }
         let mut points: Vec<V3> = Vec::new();
         for (share, levels, round) in RINGS {
             for l in 0..levels {
@@ -116,8 +121,6 @@ pub(super) fn cut_again(part: &Part, program: &mut Program, kinds: &mut Vec<(Str
         sk.dimensions.push(Dimension { name, kind: DimensionKind::Diameter, curve: 0, to: None, along: None });
         // As long as the base has it, a number: longer, it would cut into what the bore ends at.
         let extent = Extent { distance: Some(Size::Number(profile::typed(b.hi - b.lo, tol))), direction: ExtentDirection::Negative, ..Default::default() };
-        // The bore's own faces, which the base explains too.
-        let of: Vec<u32> = faces.iter().copied().filter(|&f| matches!(part.surface(f), Some(Surface::Cylinder { radius, .. }) if (radius - b.r).abs() <= part.tol)).collect();
         let area = of.iter().map(|&f| part.area(f)).sum::<f64>();
         let explains = Some(Explains { faces: of, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() });
         kinds.push((label.clone(), "cut"));
@@ -165,11 +168,16 @@ mod tests {
     }
 
     /// The Program's features after the bores are cut again, for the STL `mesh`.
-    fn cut(mesh: &crate::mesh::Mesh, mut program: Program) -> (Program, Vec<String>) {
+    fn cut(mesh: &crate::mesh::Mesh, program: Program) -> (Program, Vec<String>) {
+        cut_beside_shell(mesh, program, &[])
+    }
+
+    /// The same, with a shell proposed that makes the faces `shelled`.
+    fn cut_beside_shell(mesh: &crate::mesh::Mesh, mut program: Program, shelled: &[u32]) -> (Program, Vec<String>) {
         let model = crate::faces::faces_within(mesh, u64::MAX);
         let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
-        cut_again(&Part::new(mesh, &model, &sharp, &blends, 0.05), &mut program, &mut Vec::new(), &mut Asked::new(), 0.01);
+        cut_again(&Part::new(mesh, &model, &sharp, &blends, 0.05), &mut program, &mut Vec::new(), &mut Asked::new(), shelled, 0.01);
         let ids = program.features.iter().map(|f| f.id.clone()).collect();
         (program, ids)
     }
@@ -185,6 +193,19 @@ mod tests {
         assert_eq!([[0.0, 0.0, 20.0], [9.9, 0.0, 20.0], [15.0, 0.0, 20.0], [11.0, 0.0, 30.0]].map(|p| tester.classify(p)), [Tri::Out, Tri::Out, Tri::In, Tri::In]);
         // It fills nothing now: it is not cut a second time.
         assert_eq!(cut(&mesh, program).1.len(), 4);
+    }
+
+    #[test]
+    fn a_shell_keeps_only_its_own_bore_from_being_cut_again() {
+        let mesh = turned(&[[10.0, 0.0], [12.0, 0.0], [12.0, 40.0], [10.0, 40.0]]);
+        let model = crate::faces::faces_within(&mesh, u64::MAX);
+        let (bore, others): (Vec<u32>, Vec<u32>) = (0..model.faces.len() as u32).partition(|&f| matches!(model.faces[f as usize].surface, Some(Surface::Cylinder { radius, .. }) if (radius - 10.0).abs() < 0.05));
+        assert!(!bore.is_empty() && !others.is_empty());
+        let mut program = tube_with_a_branch();
+        program.features[0].explains = Some(Explains { faces: (0..model.faces.len() as u32).collect(), area_mm2: 1.0, sharp_edges: Vec::new() });
+        // The shell of the branches alone (HYDRO_1), and one of the tube.
+        assert_eq!(cut_beside_shell(&mesh, program.clone(), &others).1, ["Base", "Branch 1", "Bore", "Rib 1"]);
+        assert_eq!(cut_beside_shell(&mesh, program, &bore).1, ["Base", "Branch 1", "Rib 1"]);
     }
 
     #[test]

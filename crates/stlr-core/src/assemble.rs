@@ -2780,10 +2780,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
     }
     prog.parameters = params;
-    // A part that a shell can read is hollow by its shell, which opens its branches too.
-    if !all.iter().any(|c| c.kind == Kind::Shell) {
-        bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, snap_tol);
-    }
+    // A bore that a shell can read is hollow by the shell, which opens its branches too.
+    let shelled: Vec<u32> = all.iter().filter(|c| c.kind == Kind::Shell).flat_map(|c| c.faces.iter().copied()).collect();
+    bores::cut_again(part, &mut prog, &mut kinds, &mut typed.asked, &shelled, snap_tol);
     // A blend a revolve draws is a face that revolve explains.
     for (f, i) in drawn {
         let own = |e: &&mut Explains| all[i].faces.first().is_some_and(|x| e.faces.contains(x));
