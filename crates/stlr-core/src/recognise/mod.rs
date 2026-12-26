@@ -7,6 +7,7 @@
 //! standing flush on it is explained in two parts).
 
 pub mod block;
+pub mod bore;
 pub mod cove;
 pub mod crest;
 pub mod extrude;
@@ -465,6 +466,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(hole::holes(part));
     let rims = rim::rim_holes(part, &out);
     out.extend(rims);
+    out.extend(bore::stepped_bores(part));
     out.extend(shell::shell(part));
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
