@@ -16,11 +16,16 @@ pub(super) const MIN_TURN_DEG: f64 = 330.0;
 /// How much of a turn face `f` covers round the axis through `o` along `a`: the largest gap
 /// between its vertices' angles, taken from a full turn.
 pub(super) fn turn(part: &Part, f: u32, o: V3, a: V3) -> f64 {
+    turn_of(part, &[f], o, a)
+}
+
+/// How much of a turn the faces `fs` cover together.
+fn turn_of(part: &Part, fs: &[u32], o: V3, a: V3) -> f64 {
     let (u, v) = geom::frame(a);
-    let mut angles: Vec<f64> = part.verts.get(f as usize).map(|vs| vs.iter().map(|p| {
+    let mut angles: Vec<f64> = fs.iter().filter_map(|&f| part.verts.get(f as usize)).flatten().map(|p| {
         let w = geom::sub(*p, o);
         geom::dot(w, v).atan2(geom::dot(w, u))
-    }).collect()).unwrap_or_default();
+    }).collect();
     if angles.len() < 3 {
         return 0.0;
     }
@@ -238,10 +243,15 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                 (Surface::Plane { .. }, EdgeKind::Concave) if coaxial(s, o, a, eps) => Kind2::Flat(g),
                 (Surface::Plane { .. }, EdgeKind::Convex) if coaxial(s, o, a, eps) => {
                     // A ring stepping out to a wider coaxial cylinder: a counterbore.
+                    // The wider wall goes round the hole, slits or not: jaws or lugs that stand round
+                    // it on the same circle leave wide openings between them (decision 235-p17.1).
                     let ring = part.sharp.neighbours(g);
-                    let wider = ring.iter().find(|(h, k)| {
-                        *k == EdgeKind::Concave && matches!(part.surface(*h), Some(c @ Surface::Cylinder { radius, .. }) if *radius > r + eps && coaxial(c, o, a, eps))
-                    });
+                    let of = |h: u32| match part.surface(h) {
+                        Some(c @ Surface::Cylinder { radius, .. }) if *radius > r + eps && coaxial(c, o, a, eps) => Some(*radius),
+                        _ => None,
+                    };
+                    let round = |rb: f64| turn_of(part, &ring.iter().filter(|(h, k)| *k == EdgeKind::Concave && of(*h).is_some_and(|x| (x - rb).abs() <= eps)).map(|x| x.0).collect::<Vec<_>>(), o, a) >= MIN_TURN_DEG;
+                    let wider = ring.iter().find(|(h, k)| *k == EdgeKind::Concave && of(*h).is_some_and(round));
                     if let Some(&(cb, _)) = wider
                         && let Some(Surface::Cylinder { radius: rb, .. }) = part.surface(cb)
                         && concave(part, cb, o, a)
@@ -432,5 +442,26 @@ mod tests {
         let t = read.tree(None, "Block", &[]).0;
         let wide = t.program.parameters.iter().find(|p| p.name == "hole_1_diameter").map(|p| p.value);
         assert!(wide.is_some_and(|d| (d - 7.0).abs() < 0.02), "{:?}", t.program.parameters);
+    }
+
+    #[test]
+    fn jaws_round_a_bores_mouth_are_no_counterbore() {
+        // A bore of 10 in a block, and round its mouth three jaws, each 30 degrees wide, whose inner
+        // sides are on one circle of 18.
+        let mesh = with_jaws(&[0.0, 120.0, 240.0], 30.0);
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let holes: Vec<&HoleShape> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some(h) } else { None }).collect();
+        assert!(holes.len() == 1 && holes[0].counterbore.is_none() && (holes[0].diameter - 10.0).abs() < 0.02 && (holes[0].at[2] - 20.0).abs() < 1e-6, "{holes:?}");
+    }
+
+    /// A round block of 40, 20 high, with a bore of 10 through it, and jaws 8 high on its top from a
+    /// radius of 9 out to its side, each `wide` degrees, their first sides at `at`.
+    fn with_jaws(at: &[f64], wide: f64) -> crate::mesh::Mesh {
+        let p = |j: usize, r: f64| { let t = (5.0 * j as f64).to_radians(); [r * t.cos(), r * t.sin()] };
+        let jaw = |j: usize| at.iter().any(|a| (0.0..wide).contains(&(5.0 * j as f64 + 2.5 - a)));
+        let cells = (0..72).flat_map(|j| [(5.0, 9.0, 20.0), (9.0, 20.0, if jaw(j) { 28.0 } else { 20.0 })].map(|(a, b, top)| ([p(j, a), p(j, b), p((j + 1) % 72, b), p((j + 1) % 72, a)], [0.0, top])));
+        let mesh = crate::recognise::tests::stepped(&cells.collect::<Vec<_>>());
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        mesh
     }
 }
