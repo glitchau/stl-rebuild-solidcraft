@@ -198,7 +198,8 @@ fn rims(part: &Part, f: u32, o: V3, d: V3, r: f64) -> Option<(V3, Vec<Rim>)> {
 }
 
 /// Where the face beside `rim` leaves the outline: the rim itself when it is on it, else on along
-/// the face to its first crossing, which the face must reach.
+/// the face to its first crossing, which the face must reach. It is looked for on the side the face
+/// goes on furthest, then on the other: a face can reach as far either way.
 fn mouth(part: &Part, o: V3, d: V3, lp: &Loop, rim: &Rim) -> Option<P2> {
     let tol = part.tol.max(1e-3);
     if lp.boundary_distance(rim.at) <= tol {
@@ -211,23 +212,28 @@ fn mouth(part: &Part, o: V3, d: V3, lp: &Loop, rim: &Rim) -> Option<P2> {
         let h = geom::dot(w, d);
         along([geom::norm(geom::sub(w, geom::scale(d, h))), h])
     });
-    let far = reach.max_by(|x, y| x.abs().total_cmp(&y.abs()))?;
-    let t = [t[0] * far.signum(), t[1] * far.signum()];
+    let (back, on) = reach.fold((0.0_f64, 0.0_f64), |(b, f), x| (b.max(-x), f.max(x)));
+    let sides = if back > on { [(-1.0, back), (1.0, on)] } else { [(1.0, on), (-1.0, back)] };
+    sides.into_iter().find_map(|(way, far)| crossing(lp, rim.at, [way * t[0], way * t[1]], far + tol, tol))
+}
+
+/// Where the line from `at` along `t` first crosses the loop, no further on than `far`.
+fn crossing(lp: &Loop, at: P2, t: P2, far: f64, tol: f64) -> Option<P2> {
     lp.segs
         .iter()
         .filter_map(|s| {
             let Seg::Line { a, b } = s else { return None };
-            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [a[0] - rim.at[0], a[1] - rim.at[1]]);
+            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [a[0] - at[0], a[1] - at[1]]);
             let det = u[0] * t[1] - u[1] * t[0];
             if det.abs() < 1e-9 {
                 return None;
             }
             let s = (u[0] * w[1] - u[1] * w[0]) / det;
-            let q = [rim.at[0] + s * t[0], rim.at[1] + s * t[1]];
+            let q = [at[0] + s * t[0], at[1] + s * t[1]];
             (s > tol && seg_distance(&Seg::Line { a: *a, b: *b }, q) <= tol).then_some((s, q))
         })
         .min_by(|x, y| x.0.total_cmp(&y.0))
-        .and_then(|(s, q)| (s <= far.abs() + tol).then_some(q))
+        .and_then(|(s, q)| (s <= far).then_some(q))
 }
 
 /// The closed region between the floor from `b` to `a`, the faces beside it and the outline, by
