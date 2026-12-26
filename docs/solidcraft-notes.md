@@ -17,6 +17,7 @@ Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on 
 - **Other limits:**
   - memory: 128 MiB;
   - compute: up to 10 minutes of the plugin's own time per job (host calls don't count);
+  - no run inside a run: `plugin.run` from a plugin is always refused, whatever is approved (0.73.0). A run that ends well can open a form of its own plugin, and OK there starts a new job (decision 383-p1.1);
   - no network.
 - **Files.**
   - Files are read only through grants.
