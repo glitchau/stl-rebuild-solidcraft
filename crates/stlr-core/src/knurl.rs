@@ -374,9 +374,6 @@ mod tests {
         // tools/make_knurled_knob.py: a head 30 by 12 with 36 grooves each way, on a hub 18 by 8.
         let soup = crate::stl::parse(include_bytes!("../../../stl-rebuild/tests/stl/knurled-knob.stl")).expect("an STL");
         let mesh = Mesh::weld(&soup, 1e-9);
-        let g = knurl(&mesh, 0.05).and_then(|k| k.grooves).expect("its grooves");
-        assert_eq!((g.hand, g.lead), (Hand::Both, 144.0), "{g:?}");
-        assert!(g.ends[0].left.is_some() && g.ends[1].left.is_some(), "{g:?}");
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Knob");
         assert!(off < 0.005 && tree.gaps.is_empty(), "{off} {:?} {:?}", tree.program.features, tree.gaps);
         let Some(crate::program::Op::Knurl(n)) = tree.program.features.last().map(|f| &f.op) else { panic!("{:?}", tree.program.features) };
@@ -412,6 +409,15 @@ mod tests {
         let (right, left) = (turn(g.ends[0].at), turn(g.ends[0].left.expect("two angles")));
         let whole = |v: f64| (v - v.round()).abs() < 0.02;
         assert!(whole(right) && whole(left + 4.0 / 24.0), "{right} {left} {g:?}");
+    }
+
+    #[test]
+    fn crossed_grooves_that_dont_meet_at_the_foot_are_read() {
+        // tools/make_knurled_knob.py: a head 30 by 12 with 36 grooves each way, on a hub 18 by 8.
+        let soup = crate::stl::parse(include_bytes!("../../../stl-rebuild/tests/stl/knurled-knob.stl")).expect("an STL");
+        let g = knurl(&Mesh::weld(&soup, 1e-9), 0.05).and_then(|k| k.grooves).expect("its grooves");
+        assert_eq!((g.hand, g.lead), (Hand::Both, 144.0), "{g:?}");
+        assert!(g.ends[0].left.is_some() && g.ends[1].left.is_some(), "{g:?}");
     }
 
     #[test]
