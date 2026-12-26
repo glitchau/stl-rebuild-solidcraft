@@ -35,6 +35,7 @@ pub mod shell;
 pub mod slanted;
 pub mod slope;
 pub mod slope_round;
+pub mod spoke;
 pub mod sweep;
 pub mod tower;
 pub mod trace;
@@ -491,6 +492,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(webs);
     let pins = pin::pins(part, &out);
     out.extend(pins);
+    let spokes = spoke::spokes(part, &out);
+    out.extend(spokes);
     let slots = region::ridge_slots(part, &out);
     let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
     for c in &mut out {
