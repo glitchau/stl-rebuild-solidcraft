@@ -1767,22 +1767,23 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = |t: usize| limits[t] + 3.0 * chord;
             let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limits[t]);
-            // How far each triangle of the STL is off, where it is off at all. Beside a face whose
-            // surface SolidCraft doesn't list, up to the mesh's chord is taken off what was measured:
-            // one that fits only by that is asked about too (decision 160-p4s.1).
+            // How far each triangle of the STL is off, where it is off at all. The measure allows for
+            // the chord of the model's whole mesh: one that fits only by that, and not by the mesh's
+            // own error there, is asked about too (decisions 160-p4s.1 and 160-p4t.1).
+            let here = |t: usize| surface::distance_here(middle(&stl_tris[t]), &rebuilt_tree, &surfaces);
             let mut lenient: Vec<(f64, usize)> = Vec::new();
             let mut offs: Vec<Option<f64>> = stl_tris.iter().enumerate().map(|(t, tri)| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
-                let (mid, listed) = surface::distance(middle(tri), &rebuilt_tree, &surfaces, chord).unwrap_or((0.0, true));
+                let mid = exact(middle(tri)).unwrap_or(0.0);
                 let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
-                if fits && !listed && rebuilt_tree.nearest(middle(tri)).is_some_and(|n| n.0 > limits[t]) {
+                if fits && here(t).is_some_and(|d| d > limits[t]) {
                     lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
                 }
                 (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
             }).collect();
             for t in most_area(lenient, ASKED) {
                 // As far as was measured, without the allowance: the gap's text gives this number.
-                offs[t] = rebuilt_tree.nearest(middle(&stl_tris[t])).map(|n| n.0);
+                offs[t] = here(t);
             }
             let off_by = |t: usize| offs.get(t).copied().flatten();
             let listed = match listed {
