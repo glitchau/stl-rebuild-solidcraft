@@ -99,7 +99,7 @@ pattern, and `text` says where the others are: add the feature once and pattern 
 | The gap has | What it means |
 |---|---|
 | `off` | The check found a place where the model and the STL differ. `extra`: the model has material that the STL lacks. A cut, pocket or hole is missing, or a later feature filled one. `missing`: the STL has material that the model lacks. A boss, rib or other added feature is missing, or a later cut took it away. `mixed`: the surface is off both ways, so a feature there probably has a wrong size or place. `sheet`: a face of no thickness is left over, and the feature named in `why` is probably wrong. |
-| `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
+| `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). `beyond` says how the model is off there: `off` as above, the area each way and the largest distance. |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
 **2. See whether the design already has it.** Then the order of the features is wrong, not their

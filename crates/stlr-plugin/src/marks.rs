@@ -26,7 +26,7 @@ fn text(gap: &Value, body: Option<&str>, area: f64) -> String {
     // A shape read from the STL is what the model lacks, also a hole, where it has too much material.
     let named = gap["kind"].as_str().is_some_and(|k| k != "unknown");
     // Which way it is off, where the check found it (decision 160-p1.2).
-    let word = match gap["off"].as_str() {
+    let word = match gap["off"].as_str().or_else(|| gap["beyond"]["off"].as_str().filter(|_| !named)) {
         Some("extra") if !named => "Too much material",
         Some("mixed") => "Off",
         Some("sheet") => "Wrong",
