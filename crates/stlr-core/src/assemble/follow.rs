@@ -233,12 +233,14 @@ pub(super) fn from_walls(program: &mut Program) {
             Op::Revolve { sketch, axis, angle, operation, .. } if k > 0 => {
                 let plane = &sketch.plane;
                 let points: Vec<f64> = sketch.loops.iter().flatten().filter_map(|c| Some(off_axis(world_of(plane, c.end())?, (axis.origin, axis.dir)))).collect();
-                // Its diameters: the dimension, the radius and the parameter.
+                // Its diameters: the dimension, the radius and the parameter. The tip of a lug that
+                // ends in a point is held by its run out from the axis (decision 235-p24.1).
+                let out = axial(sketch, axis).map(|a| if a == program::SketchAxis::XAxis { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis });
                 let own: Vec<(usize, f64, String)> = sketch
                     .dimensions
                     .iter()
                     .enumerate()
-                    .filter(|(_, d)| d.kind == DimensionKind::Distance && d.to.is_none() && d.along.is_none())
+                    .filter(|(_, d)| d.kind == DimensionKind::Distance && d.to.is_none() && (d.along.is_none() || angle.is_some() && d.along == out))
                     .filter_map(|(i, d)| Some((i, value(&d.name)?, d.name.strip_suffix(" / 2")?.to_string())))
                     .collect();
                 let (lo, hi) = own.iter().fold((f64::INFINITY, 0.0_f64), |(l, h), o| (l.min(o.1), h.max(o.1)));
@@ -1244,6 +1246,18 @@ mod tests {
         assert_eq!(followed(on_tube(named, &aside), 1).0, ["b / 2", "a / 2"]);
         let clear = ring("Lug 1", "join", PART, (20.0, 22.0), ("a", "b"));
         assert_eq!(followed(on_tube(r#", {"name": "a", "value": 40}, {"name": "b", "value": 44}"#, &clear), 1).0, ["b / 2", "a / 2"]);
+    }
+
+    #[test]
+    fn a_snap_ridges_tip_goes_with_the_wall() {
+        // A ridge on the tube's outside, 1.2 high, that comes to a point.
+        let ridge = r#", {"id": "Lug 1", "kind": "revolve", "operation": "join", "axis": {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "angle": 40,
+          "sketch": {"plane": {"world": "XY", "offset": 0},
+            "loops": [[{"line": [[31.2, 12], [30, 11]]}, {"line": [[30, 11], [30, 15]]}, {"line": [[30, 15], [31.2, 12]]}]],
+            "dimensions": [{"name": "d / 2", "type": "distance", "curve": 1}, {"name": "tip / 2", "type": "distance", "curve": 2, "along": "x_axis"}]}}"#;
+        let (dims, params) = followed(on_tube(r#", {"name": "tip", "value": 62.4}"#, ridge), 1);
+        assert_eq!(dims, ["d / 2", "d / 2 + lug_1_depth"]);
+        assert_eq!(params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["d", "wall", "lug_1_depth"]);
     }
 
     /// [`ring`] from 27.5 to 30, its outside by `d / 2` and its inside by `t` from it.
