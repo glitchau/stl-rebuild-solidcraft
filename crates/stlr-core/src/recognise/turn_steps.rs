@@ -161,7 +161,8 @@ fn rims(part: &Part, f: u32, o: V3, d: V3, r: f64) -> Option<(V3, Vec<Rim>)> {
 }
 
 /// Where the face beside `rim` leaves the outline: the rim itself when it is on it, else on along
-/// the face to its first crossing, which the face must reach.
+/// the face to its first crossing, which the face must reach. It is looked for on the side the face
+/// goes on furthest, then on the other: a face can reach as far either way.
 fn mouth(part: &Part, o: V3, d: V3, lp: &Loop, rim: &Rim) -> Option<P2> {
     let tol = part.tol.max(1e-3);
     if lp.boundary_distance(rim.at) <= tol {
@@ -174,23 +175,28 @@ fn mouth(part: &Part, o: V3, d: V3, lp: &Loop, rim: &Rim) -> Option<P2> {
         let h = geom::dot(w, d);
         along([geom::norm(geom::sub(w, geom::scale(d, h))), h])
     });
-    let far = reach.max_by(|x, y| x.abs().total_cmp(&y.abs()))?;
-    let t = [t[0] * far.signum(), t[1] * far.signum()];
+    let (back, on) = reach.fold((0.0_f64, 0.0_f64), |(b, f), x| (b.max(-x), f.max(x)));
+    let sides = if back > on { [(-1.0, back), (1.0, on)] } else { [(1.0, on), (-1.0, back)] };
+    sides.into_iter().find_map(|(way, far)| crossing(lp, rim.at, [way * t[0], way * t[1]], far + tol, tol))
+}
+
+/// Where the line from `at` along `t` first crosses the loop, no further on than `far`.
+fn crossing(lp: &Loop, at: P2, t: P2, far: f64, tol: f64) -> Option<P2> {
     lp.segs
         .iter()
         .filter_map(|s| {
             let Seg::Line { a, b } = s else { return None };
-            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [a[0] - rim.at[0], a[1] - rim.at[1]]);
+            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [a[0] - at[0], a[1] - at[1]]);
             let det = u[0] * t[1] - u[1] * t[0];
             if det.abs() < 1e-9 {
                 return None;
             }
             let s = (u[0] * w[1] - u[1] * w[0]) / det;
-            let q = [rim.at[0] + s * t[0], rim.at[1] + s * t[1]];
+            let q = [at[0] + s * t[0], at[1] + s * t[1]];
             (s > tol && seg_distance(&Seg::Line { a: *a, b: *b }, q) <= tol).then_some((s, q))
         })
         .min_by(|x, y| x.0.total_cmp(&y.0))
-        .and_then(|(s, q)| (s <= far.abs() + tol).then_some(q))
+        .and_then(|(s, q)| (s <= far).then_some(q))
 }
 
 /// The closed region between the floor from `b` to `a`, the faces beside it and the outline, by
@@ -291,6 +297,11 @@ mod tests {
     /// A shaft (radius 14, height 10, with a neck) whose side is cut as `radii` says at each of its 120
     /// steps, to a radius of [`RADII`].
     fn shaft(radii: fn(usize) -> [f64; 2]) -> crate::mesh::Mesh {
+        shaft_with(radii, 13.0)
+    }
+
+    /// The same with radius `r13` where `radii` says 13.
+    fn shaft_with(radii: fn(usize) -> [f64; 2], r13: f64) -> crate::mesh::Mesh {
         const RADII: [f64; 4] = [12.0, 12.5, 13.0, 14.0];
         let n = 120;
         let step = std::f64::consts::TAU / n as f64;
@@ -301,7 +312,10 @@ mod tests {
                 soup.triangles.push(if geom::dot(nrm, out) >= 0.0 { t } else { [t[0], t[2], t[1]] });
             }
         };
-        let at = |[r, z]: P2, i: usize| [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z];
+        let at = |[r, z]: P2, i: usize| {
+            let r = if r == 13.0 { r13 } else { r };
+            [r * (step * i as f64).cos(), r * (step * i as f64).sin(), z]
+        };
         let rings = |from: f64, to: f64| RADII.windows(2).map(|w| [w[0], w[1]]).filter(move |w| w[0] >= from && w[1] <= to);
         for i in 0..n {
             let t = step * (i as f64 + 0.5);
@@ -377,8 +391,11 @@ mod tests {
             31..=50 => [14.0, 13.0],
             _ => bayonet(i),
         };
-        let cuts = cuts(&shaft(stop));
-        let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
-        assert_eq!(turns, [(30.0, 12.0), (60.0, 12.0), (63.0, 13.0)], "{cuts:?}");
+        for r13 in [13.0, 13.0 - 1e-6, 13.0 + 1e-6] {
+            // The stop's end wall goes 1 mm on to both sides of its floor: neither way may be lost.
+            let cuts = cuts(&shaft_with(stop, r13));
+            let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
+            assert_eq!(turns, [(30.0, 12.0), (60.0, 12.0), (63.0, 13.0)], "{cuts:?}");
+        }
     }
 }
