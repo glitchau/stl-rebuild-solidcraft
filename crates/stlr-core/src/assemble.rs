@@ -20,6 +20,7 @@ pub(crate) mod setback;
 mod ties;
 mod open_ends;
 mod reach;
+mod rims;
 mod turned;
 
 use crate::blends::BlendKind;
@@ -738,7 +739,8 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     // (decision 9-p17.2).
     let hollow: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Hollow).map(|(i, _)| i).collect();
     let hollowed = hollow.split_first().map(|(&base, rest)| {
-        let branch = |bore: &usize| all.iter().position(|c| c.kind == Kind::Prism && crate::recognise::hollow::branch_walls(c) == all[*bore].needs);
+        // The last one: the branch as it stands in a solid base comes after the bores.
+        let branch = |bore: &usize| all.iter().rposition(|c| c.kind == Kind::Prism && crate::recognise::hollow::branch_walls(c) == all[*bore].needs);
         let branches = rest.iter().skip(1).filter_map(branch);
         std::iter::once(base).chain(branches).chain(rest.iter().copied()).collect::<Vec<usize>>()
     });
@@ -995,6 +997,12 @@ fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, 
     }
     params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
     unique
+}
+
+/// Whether a rectangle whose sides lean in by `taper` degrees closes, to a point or a ridge, `far`
+/// from where it is drawn (decision 9-p20.12).
+fn tapers_shut(outer: &Loop, taper: f64, far: f64, tol: f64) -> bool {
+    taper < -1e-6 && rectangle(outer).is_some_and(|(w, h)| (0.5 * w.min(h) / taper.to_radians().tan().abs() - far).abs() <= tol)
 }
 
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
@@ -1539,7 +1547,61 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         along.insert(0, longest);
     }
     settle(&mut uf, &mut pts, &mut out);
+    // A cone's wall has one angle on both its sides (decision 131-p4i.1). A length that ends on one
+    // of them waits for that side's angle, below. Named first, it left that side to follow from its
+    // two ends, and a changed angle turned the other side alone, out through it.
+    let cone = |i: usize| {
+        let at = |i: usize| {
+            let (a, b) = (rt(pts[i]), rt(pts[next(i)]));
+            let deg = slope(&pts, i).0;
+            let is_round = kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5;
+            is_round.then_some(if a.1 < b.1 { (a, b) } else { (b, a) })
+        };
+        let Some(((ra, ta), (rb, tb))) = at(i) else { return false };
+        // A shoulder, less than a fifth of its radius high, has its own rules (131-p4.1, 131-p4h.1).
+        if (rb - ra).abs() < 0.2 * ra.max(rb) {
+            return false;
+        }
+        let s = (rb - ra) / (tb - ta);
+        (0..n).filter(|&j| j != i).any(|j| {
+            let Some(((rc, tc), (rd, td))) = at(j) else { return false };
+            // As steep, side by side for most of their length, and a thin wall apart.
+            let wall = (rc + (ta - tc) * s - ra).abs();
+            let beside = tb.min(td) - ta.max(tc);
+            ((rd - rc) / (td - tc) - s).abs() <= 1e-3 && beside > 0.5 * (tb - ta) && wall > 1e-6 && wall < 0.2 * rb.max(rd)
+        })
+    };
+    let cones: Vec<usize> = (0..n).filter(|&i| cone(i)).collect();
+    let waits: Vec<usize> = along.iter().skip(1).map(|l| l.0).filter(|&i| cones.contains(&next(i)) || cones.contains(&((i + n - 1) % n))).collect();
     for (k, &(i, len)) in along.iter().enumerate() {
+        if waits.contains(&i) {
+            continue;
+        }
+        // Where this length would leave a 45° shoulder's height to follow from the lengths, the
+        // shoulder's step is named first (decision 131-p4j.1). The shoulder gave the spigot's
+        // radius then, so any length of the part moved the spigot's wall in or out.
+        let mut tried = uf.clone();
+        if tie(&mut tried, n + i, n + next(i)) {
+            let shoulder = (0..n).find(|&j| {
+                let (a, b) = (j, next(j));
+                let ((ra, ta), (rb, tb)) = (rt(pts[a]), rt(pts[b]));
+                let step = (ra - rb).abs();
+                kinds[j] == Piece::Slope
+                    && round(step)
+                    && (step - (ta - tb).abs()).abs() <= 1e-6
+                    && same(&mut uf, a, axis) != same(&mut uf, b, axis)
+                    && on_bore.contains(if same(&mut uf, a, axis) { &b } else { &a })
+                    && same(&mut tried, n + a, n + b)
+                    && !same(&mut uf, n + a, n + b)
+            });
+            if let Some(j) = shoulder {
+                tie(&mut uf, j, next(j));
+                let step = (rt(pts[j]).0 - rt(pts[next(j)]).0).abs();
+                let name = named(&out, "length");
+                out.push((name, DimensionKind::Distance, j, step, false, (Some((j + n - 1) % n), Some(across_axis))));
+                settle(&mut uf, &mut pts, &mut out);
+            }
+        }
         if tie(&mut uf, n + i, n + next(i)) {
             let name = named(&out, "length");
             out.push((name, DimensionKind::Length, i, len, false, (None, None)));
@@ -1654,6 +1716,14 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         tie(&mut uf, p, axis);
         let r = rt(pts[p]).0;
         out.push((format!("{}", (r * 1e9).round() / 1e9), DimensionKind::Distance, (p + n - 1) % n, r, false, (None, Some(across_axis))));
+    }
+    // The lengths that waited, where the cone's angle didn't give them.
+    for &(i, len) in along.iter().filter(|l| waits.contains(&l.0)) {
+        if tie(&mut uf, n + i, n + next(i)) {
+            let name = named(&out, "length");
+            out.push((name, DimensionKind::Length, i, len, false, (None, None)));
+            settle(&mut uf, &mut pts, &mut out);
+        }
     }
     // The profile through the points as they now are (arcs never move).
     let segs = (0..n).map(|i| match segs[i] {
@@ -1819,6 +1889,7 @@ fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2
         Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
         Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
         Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
+        Constraint::Measured { end, along, name } => Constraint::Measured { end: moved(end), along, name },
     }));
     sk.loops[l] = own.loops.remove(0);
 }
@@ -1955,7 +2026,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
     // its band, and fewer known points can look like a better fit: the user's 18 DP).
     let Ok((now, mut unknown)) = crate::evaluate::score_with(&tree.program, pts, volume, part.tol, prefixes) else { return (tree, off) };
     let mut surface = now.surface_share;
-    'again: while tries < CLEAN_UP_TRIES {
+    'again: while tries < CLEAN_UP_TRIES && !crate::time_up::is_up(crate::time_up::Stage::Finish) {
         let features = &tree.program.features;
         for idx in (1..features.len()).rev() {
             if matches!(features[idx].op, Op::Fillet(_) | Op::Chamfer(_)) {
@@ -1965,6 +2036,9 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
             let (without, drop) = leave_out(&tree.program, &[features[idx].id.clone()]);
             if without.check().is_err() {
                 continue;
+            }
+            if crate::time_up::is_up(crate::time_up::Stage::Finish) {
+                break 'again;
             }
             tries += 1;
             let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
@@ -2337,6 +2411,22 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         };
         p.adds && m.iter().all(|&b| corner(b)) && order.iter().skip(1).any(|&i| added(i) && all[i].needs.iter().any(|f| ends.contains(f)))
     };
+    // And a rim's chamfer that lugs stand flush with: once they are there, its foot is on their
+    // edge, where SolidCraft makes none. It follows the last feature that makes its two faces
+    // (decision 9-p17.24).
+    let under_lugs = |m: &[usize]| -> Option<usize> {
+        let has = |i: usize, f: u32| all[i].faces.contains(&f) || all[i].walls.iter().any(|w| w.face == f);
+        let supports = |f: &u32| m.iter().any(|&b| blends[b].supports.contains(f));
+        let beside: Vec<u32> = m.iter().filter_map(|&b| part.model.loops.get(blends[b].face as usize)).flatten().flat_map(|l| l.edges.iter().map(|e| e.other)).filter(|f| !supports(f)).collect();
+        let lug = |i: usize| matches!(&all[i].shape, Shape::Revolve(r) if r.adds && r.angle.is_some()) && beside.iter().any(|&f| has(i, f));
+        if !m.iter().all(|&b| blends[b].convex && matches!(blends[b].kind, BlendKind::Chamfer { .. })) {
+            return None;
+        }
+        let first = order.iter().position(|&i| lug(i))?;
+        let made = |f: u32| order.iter().position(|&i| has(i, f));
+        let last = m.iter().flat_map(|&b| blends[b].supports).map(made).collect::<Option<Vec<_>>>()?.into_iter().max()?;
+        (last < first).then(|| order[last])
+    };
     let split_rim = |m: &[usize]| -> Option<usize> {
         let split = || m.iter().enumerate().any(|(k, &a)| m[..k].iter().any(|&b| one_rim(part, &blends[a], &blends[b])));
         // Not the last feature: nothing after it cuts.
@@ -2346,6 +2436,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             None
         } else if built_on(m) || under_a_crest(m) || corners_under(m) {
             order.first().copied()
+        } else if let Some(i) = under_lugs(m) {
+            Some(i)
         } else if split() {
             whole()
         } else {
@@ -2521,7 +2613,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
                 name_sizes(&mut sk, &p.outer, &key, up, &mut params, snap_tol);
+                // A rectangle that tapers to its point or ridge has no height of its own.
+                let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
                 let mut extent = match p.to {
+                    Some(t) if to_tip => Extent { distance: None, direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
                         let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
@@ -2534,6 +2629,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if p.taper.abs() > 1e-6 {
                     let a = profile::snap_steps(p.taper.abs(), 0.05, &[1.0, 0.5, 0.25]);
                     let name = add_param(&mut params, format!("{key}_draft_angle"), a, "extent.taper", Unit::Deg);
+                    if to_tip && let [.., l, w] = &sk.dimensions[..] {
+                        extent.distance = Some(Size::Expr(format!("min({}, {}) / 2 / tan({name})", l.name, w.name)));
+                    }
                     extent.taper = Some(Size::Expr(if p.taper > 0.0 { name } else { format!("-{name}") }));
                 }
                 let operation = if first {
@@ -3103,7 +3201,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         } else {
             members.to_vec()
         };
-        let edges: Vec<EdgeRef> = picked.iter().map(|&b| EdgeRef::Point(middle(&blends[b].sharp_edge).map(round6))).collect();
+        let edges: Vec<EdgeRef> = picked.iter().flat_map(|&b| rims::picks(part, prog, &blends[b])).map(|p| EdgeRef::Point(p.map(round6))).collect();
         let mut faces: Vec<u32> = members.iter().map(|&b| blends[b].face).collect();
         // Corner patches beside these blends go with them.
         for (f, &patch) in part.sharp.corner_patch.iter().enumerate() {
@@ -3706,13 +3804,29 @@ pub struct Reading {
 impl Reading {
     /// `budget`: the face model's work.
     pub fn new(mesh: &crate::mesh::Mesh, tol: f64, budget: u64) -> Reading {
+        Reading::with(mesh, tol, budget, true)
+    }
+
+    /// The same STL read with its knurl left out, for when SolidCraft refused to cut it; `None` where
+    /// this reading has no knurl to cut (decision 9-p20.13).
+    pub fn without_knurl(&self, mesh: &crate::mesh::Mesh, budget: u64) -> Option<Reading> {
+        self.knurl.as_ref()?.grooves.as_ref()?;
+        Some(Reading::with(mesh, self.tol, budget, false))
+    }
+
+    /// `cut`: whether a knurl whose grooves are read is a feature.
+    fn with(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, cut: bool) -> Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let threads = crate::thread::threads(mesh, tol);
         let whole = mesh.triangles.len();
         let (mesh, of) = if threads.is_empty() { (mesh.clone(), Vec::new()) } else { crate::thread::nominal(mesh, &threads, tol) };
-        // A knurl too, to its root (decision 9-p12.1): it is a gap, not a feature.
-        let knurl = crate::knurl::knurl(&mesh, tol);
+        // A knurl too: to the cylinder it is cut into where its grooves are read (decision
+        // 9-p20.13), else to its root, as a gap and not a feature (decision 9-p12.1).
+        let mut knurl = crate::knurl::knurl(&mesh, tol);
+        if let Some(k) = knurl.as_mut().filter(|_| !cut) {
+            k.grooves = None;
+        }
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
         let model = crate::faces::faces_within(&mesh, budget);
         let blends = crate::blends::blends(&mesh, &model);
@@ -3749,10 +3863,10 @@ impl Reading {
         Some(model)
     }
 
-    /// Which of the STL's triangles are the knurl's: its teeth, and those of the ends that reach out
-    /// to them. Empty without one.
+    /// Which of the STL's triangles are those of a knurl left out: its teeth, and those of the ends
+    /// that reach out to them. Empty without one.
     pub fn knurl_on_stl(&self) -> Vec<bool> {
-        let Some(k) = &self.knurl else { return Vec::new() };
+        let Some(k) = self.knurl.as_ref().filter(|k| k.grooves.is_none()) else { return Vec::new() };
         let (of, whole) = &self.pieces;
         let mut on = vec![false; *whole];
         for t in k.touching(&self.mesh) {
@@ -3822,10 +3936,16 @@ impl Reading {
         follow::feet_follow(&mut t.program);
         follow::planes_follow(&mut t.program);
         follow::slopes_hold(&mut t.program);
+        follow::levels_hold(&mut t.program);
         thread_features(t, &self.threads);
         follow::threads_hold(&mut t.program);
+        follow::levels_follow(&mut t.program);
+        follow::round_ends_follow(&mut t.program);
         if let Some(k) = &self.knurl {
-            knurl_gap(t, k, self.mesh.stats().area);
+            match &k.grooves {
+                Some(g) => knurl_feature(t, k, g),
+                None => knurl_gap(t, k, self.mesh.stats().area),
+            }
         }
     }
 
@@ -3881,6 +4001,40 @@ fn knurl_gap(t: &mut Tree, k: &crate::knurl::Knurl, plain: f64) {
     t.explained *= (1.0 - k.area / plain.max(k.area)).max(0.0);
     t.program.leftovers.push(Leftover { region: t.gaps.len() as u32, kind: format!("knurl, {} teeth", k.teeth), area_mm2: area, faces: Vec::new(), centre: Some(centre.map(round6)) });
     t.gaps.push(Gap { faces: Vec::new(), area: k.area, kinds: vec!["knurl".to_string()], centre, min: k.min, max: k.max, why: Some(k.describe()) });
+}
+
+/// Adds the knurl `k` to `t`, its grooves `g` cut into the round outside: last, so that it can be
+/// suppressed while the rest is edited. It follows that outside's own diameter and length where the
+/// tree names them.
+fn knurl_feature(t: &mut Tree, k: &crate::knurl::Knurl, g: &crate::knurl::Grooves) {
+    if t.program.features.is_empty() {
+        return;
+    }
+    let held = follow::knurled(&t.program, k, g);
+    let params = &mut t.program.parameters;
+    let (diameter, across) = held.diameter.unwrap_or_else(|| {
+        let v = profile::typed(k.crest, 0.05);
+        (add_param(params, "knurl_diameter".to_string(), v, "knurl.diameter", Unit::Mm), v)
+    });
+    let depth = add_param(params, "knurl_depth".to_string(), profile::typed(0.5 * (across - k.root), 0.05), "knurl.depth", Unit::Mm);
+    let lead = add_param(params, "knurl_lead".to_string(), g.lead, "knurl.lead", Unit::Mm);
+    // Drawn at the end that stays where it is when the length changes.
+    let (end, dir) = if held.turned { (&g.ends[1], geom::scale(k.dir, -1.0)) } else { (&g.ends[0], k.dir) };
+    let id = "Knurl 1".to_string();
+    let op = Op::Knurl(program::Knurled {
+        from: end.from.map(round6),
+        dir,
+        length: held.length.unwrap_or_else(|| Size::Number(round6(g.length))),
+        groove: end.at,
+        left_groove: end.left,
+        teeth: k.teeth as u32,
+        diameter: Size::Expr(diameter),
+        depth: Size::Expr(depth),
+        lead: Size::Expr(lead),
+        hand: g.hand,
+    });
+    t.program.features.push(Feature { id: id.clone(), name: Some(id.clone()), after: Vec::new(), op, explains: None, confidence: 1.0 });
+    t.kinds.push((id, "knurl"));
 }
 
 /// Adds `threads` to `t`, each cut into its cylinder.
@@ -5254,6 +5408,27 @@ mod tests {
         assert_eq!(names(30.0)[..3], [n("diameter", 64.0, None), n("wall", 2.0, Some(0)), n("diameter_2", 6.0, None)]);
         // A 4 mm rim takes 10% more.
         assert_eq!(names(28.0)[..3], [n("diameter", 64.0, None), n("diameter_2", 56.0, None), n("diameter_3", 6.0, None)]);
+    }
+
+    #[test]
+    fn a_cones_wall_has_its_angle_on_both_sides() {
+        // The owner's HYDRO_4: a tube with a spigot, and a cone at 40° inside it, down to a 24 mm pipe.
+        let (tan, y) = (40f64.to_radians().tan(), 32.730960905);
+        let p = poly(&[[37.5, 54.25], [35.0, 51.75], [35.0, 37.0], [32.0, 37.0], [32.0, 34.0], [66.0 - y, y], [10.0, y - (56.0 - y) / tan], [10.0, 0.0], [12.0, 0.0], [12.0, 31.311345285 - 22.688654715 / tan],
+                       [34.688654715, 31.311345285], [35.0, 31.0], [35.0, 14.25], [29.75, 9.0], [29.75, 0.0], [34.75, 0.0], [34.75, 4.0], [32.25, 6.5], [32.25, 9.0], [37.5, 14.25]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        let of = |i: usize| sizes.iter().filter(|s| s.2 == i).map(|s| s.0.as_str()).collect::<Vec<_>>();
+        assert!(of(5).contains(&"angle_2") && of(9).contains(&"angle_2"), "{:?}", sized(&sizes));
+        // The pipe inside then ends where the cone does: 5 mm long, and no size.
+        assert!(!sizes.iter().any(|s| s.2 == 6 && s.1 == DimensionKind::Length), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_spigot_keeps_its_step_when_every_length_is_round() {
+        // The owner's 3-Way: a 115 tube 120 long, a 106 spigot 12 long, a 45° shoulder of 4.5.
+        let p = poly(&[[53.0, 0.0], [53.0, -12.0], [57.5, -16.5], [57.5, -136.5], [0.0, -136.5], [0.0, 0.0]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert_eq!(sized(&sizes), vec![("diameter", 2, 115.0, None), ("length", 4, 136.5, None), ("length_2", 0, 12.0, None), ("length_3", 1, 4.5, Some(SketchAxis::XAxis)), ("angle", 1, 45.0, Some(SketchAxis::YAxis))]);
     }
 
     #[test]

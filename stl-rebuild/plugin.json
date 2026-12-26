@@ -42,7 +42,11 @@
       "sketch.delete",
       "sketch.constraint.coincident",
       "sketch.constraint.collinear",
+      "sketch.constraint.equal",
       "sketch.constraint.horizontal",
+      "sketch.constraint.parallel",
+      "sketch.constraint.perpendicular",
+      "sketch.constraint.polygon",
       "sketch.constraint.symmetry",
       "sketch.constraint.vertical",
       "sketch.dimension",
@@ -51,6 +55,7 @@
       "sketch.group.make",
       "sketch.inspect",
       "sketch.line",
+      "sketch.pattern.circular",
       "sketch.point",
       "solid.chamfer",
       "solid.coil",
@@ -432,6 +437,7 @@
       }
     ],
     "permissions": {
+      "clock": true,
       "files": [
         {
           "name": "stl",

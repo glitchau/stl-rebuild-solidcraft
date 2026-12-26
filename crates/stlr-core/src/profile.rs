@@ -140,16 +140,97 @@ fn polygon_contains(poly: &[P2], p: P2) -> bool {
 
 /// Distance from `p` to the closed polygon `poly`'s sides.
 fn polygon_distance(poly: &[P2], p: P2) -> f64 {
-    let n = poly.len();
-    (0..n)
-        .filter_map(|i| Some((*poly.get(i)?, *poly.get((i + 1) % n)?)))
-        .map(|(a, b)| {
-            let d = sub(b, a);
-            let l2 = dot(d, d);
-            let t = if l2 > 0.0 { (dot(sub(p, a), d) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            dist(p, add(a, mul(d, t)))
-        })
-        .fold(f64::INFINITY, f64::min)
+    sides(poly).map(|(a, b)| side_distance(a, b, p)).fold(f64::INFINITY, f64::min)
+}
+
+/// The closed polygon `poly`'s sides.
+fn sides(poly: &[P2]) -> impl Iterator<Item = (P2, P2)> + '_ {
+    poly.iter().zip(poly.iter().cycle().skip(1)).map(|(a, b)| (*a, *b))
+}
+
+/// The point of the side from `a` to `b` nearest to `p`.
+fn on_side(a: P2, b: P2, p: P2) -> P2 {
+    let d = sub(b, a);
+    let l2 = dot(d, d);
+    let t = if l2 > 0.0 { (dot(sub(p, a), d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    add(a, mul(d, t))
+}
+
+fn side_distance(a: P2, b: P2, p: P2) -> f64 {
+    dist(p, on_side(a, b, p))
+}
+
+/// The sides a box is drawn round ([`Polygon`]).
+const RUN: usize = 8;
+
+/// A closed polygon with a box round every [`RUN`] sides: a point's place and distance are read
+/// from the few sides that matter, to the last digit as from all of them (decision 315-p3.1).
+#[derive(Clone, Debug)]
+pub struct Polygon {
+    corners: Vec<P2>,
+    boxes: Vec<(P2, P2)>,
+}
+
+impl Polygon {
+    fn new(corners: Vec<P2>) -> Polygon {
+        let ends: Vec<(P2, P2)> = sides(&corners).collect();
+        let boxes = ends
+            .chunks(RUN)
+            .map(|run| {
+                // A little wider, for the rounding of a point on a side.
+                let (lo, hi) = corner_box(run.iter().flat_map(|(a, b)| [a, b]));
+                (lo.map(|v| v - 1e-9 * (1.0 + v.abs())), hi.map(|v| v + 1e-9 * (1.0 + v.abs())))
+            })
+            .collect();
+        Polygon { corners, boxes }
+    }
+
+    /// The sides of the box at `k`.
+    fn run(&self, k: usize) -> impl Iterator<Item = (P2, P2)> + '_ {
+        let n = self.corners.len();
+        (k * RUN..((k + 1) * RUN).min(n)).map(move |i| (self.corners[i], self.corners[if i + 1 == n { 0 } else { i + 1 }]))
+    }
+
+    /// As [`polygon_contains`].
+    fn contains(&self, p: P2) -> bool {
+        let mut inside = false;
+        for (k, (lo, hi)) in self.boxes.iter().enumerate() {
+            // No side of it crosses the line to the right of `p`.
+            if p[1] < lo[1] || p[1] >= hi[1] {
+                continue;
+            }
+            for (a, b) in self.run(k) {
+                if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// As [`polygon_distance`]; where that is further than `limit`, it is more than `limit` too.
+    fn distance(&self, p: P2, limit: f64) -> f64 {
+        // The square of the distance: the root of the least square is the least distance.
+        let mut best = f64::INFINITY;
+        let limit = limit * limit * (1.0 + 1e-9);
+        for (k, (lo, hi)) in self.boxes.iter().enumerate() {
+            let off = |i: usize| (lo[i] - p[i]).max(p[i] - hi[i]).max(0.0);
+            let (x, y) = (off(0), off(1));
+            if x * x + y * y > best.min(limit) {
+                continue;
+            }
+            for (a, b) in self.run(k) {
+                let v = sub(p, on_side(a, b, p));
+                best = best.min(dot(v, v));
+            }
+        }
+        best.sqrt()
+    }
+}
+
+/// The box round some points.
+fn corner_box<'a>(points: impl Iterator<Item = &'a P2>) -> (P2, P2) {
+    points.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
 }
 
 /// A loop's polygons, drawn once ([`Loop::outline`]): a circle as itself.
@@ -157,7 +238,7 @@ fn polygon_distance(poly: &[P2], p: P2) -> f64 {
 pub enum Outline {
     Circle(P2, f64),
     /// The polygon [`Loop::contains`] tests, and the finer one [`Loop::boundary_distance`] measures.
-    Polygons { coarse: Vec<P2>, fine: Vec<P2> },
+    Polygons { coarse: Polygon, fine: Polygon },
 }
 
 impl Outline {
@@ -165,15 +246,15 @@ impl Outline {
     pub fn contains(&self, p: P2) -> bool {
         match self {
             Outline::Circle(c, r) => dist(p, *c) < *r,
-            Outline::Polygons { coarse, .. } => polygon_contains(coarse, p),
+            Outline::Polygons { coarse, .. } => coarse.contains(p),
         }
     }
 
-    /// As [`Loop::boundary_distance`].
-    pub fn boundary_distance(&self, p: P2) -> f64 {
+    /// As [`Loop::boundary_distance`]; where that is further than `limit`, some number more than `limit`.
+    pub fn boundary_distance(&self, p: P2, limit: f64) -> f64 {
         match self {
             Outline::Circle(c, r) => (dist(p, *c) - r).abs(),
-            Outline::Polygons { fine, .. } => polygon_distance(fine, p),
+            Outline::Polygons { fine, .. } => fine.distance(p, limit),
         }
     }
 
@@ -181,7 +262,7 @@ impl Outline {
     pub fn bounds(&self) -> (P2, P2) {
         match self {
             Outline::Circle(c, r) => ([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]),
-            Outline::Polygons { coarse, fine } => coarse.iter().chain(fine).fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])),
+            Outline::Polygons { coarse, fine } => corner_box(coarse.corners.iter().chain(&fine.corners)),
         }
     }
 
@@ -189,7 +270,7 @@ impl Outline {
     pub fn corners(&self) -> usize {
         match self {
             Outline::Circle(..) => 1,
-            Outline::Polygons { coarse, fine } => coarse.len() + fine.len(),
+            Outline::Polygons { coarse, fine } => coarse.corners.len() + fine.corners.len(),
         }
     }
 }
@@ -255,7 +336,7 @@ impl Loop {
     pub fn outline(&self) -> Outline {
         match self.circle() {
             Some((c, r)) => Outline::Circle(c, r),
-            None => Outline::Polygons { coarse: self.polygon(), fine: self.fine_polygon() },
+            None => Outline::Polygons { coarse: Polygon::new(self.polygon()), fine: Polygon::new(self.fine_polygon()) },
         }
     }
 
@@ -808,6 +889,8 @@ pub fn typed(v: f64, tol: f64) -> f64 {
 /// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
 /// another line: parallel, square to it, or equally long.
 pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
+    let clean = through_origin(&without_noise(&whole_lines(lp), tol));
+    let lp = &clean;
     if let Some((c, r)) = lp.circle() {
         return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
     }
@@ -845,6 +928,90 @@ pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
         }
     }
     round(&|axis, v| if from[axis].is_finite() { typed(typed(from[axis], tol) + typed(v - from[axis], tol), tol) } else { typed(v, tol) }).unwrap_or_else(|| lp.clone())
+}
+
+/// The most an STL's 32-bit numbers and the fits on them put a coordinate off a typed number, in mm.
+const NOISE: f64 = 1e-5;
+
+/// The loop with every coordinate and radius that only the STL's noise keeps off a typed number put
+/// on it, corners between slanted lines too (decision 255-p5.1): 35.900002 is 35.9. The others keep
+/// their values. Unchanged where that would undo what its lines have with each other.
+fn without_noise(lp: &Loop, tol: f64) -> Loop {
+    if tol < 0.5 * TYPED {
+        return lp.clone();
+    }
+    let value = |v: f64| Some(typed(v, tol)).filter(|t| (t - v).abs() <= NOISE).unwrap_or(v);
+    snap_loop_with(lp, &value, 2.0 * NOISE, true).filter(|out| keeps_relations(lp, out)).unwrap_or_else(|| lp.clone())
+}
+
+/// The loop with every slanted side between two arcs about the origin put on the origin, where only
+/// the STL's noise keeps it off (decision 255-p7.1): a short side far from the origin points past it
+/// by its ends' noise many times over. Its ends turn along their arcs, so no radius changes.
+fn through_origin(lp: &Loop) -> Loop {
+    let n = lp.segs.len();
+    let about = |s: Option<&Seg>| matches!(s, Some(Seg::Arc { c, .. }) if dist(*c, [0.0, 0.0]) <= 1e-9);
+    let mut out = lp.clone();
+    for i in 0..n {
+        let (before, after) = ((i + n - 1) % n, (i + 1) % n);
+        let Some(Seg::Line { a, b }) = lp.segs.get(i).cloned() else { continue };
+        if before == after || axis_line(a, b).is_some() || !about(lp.segs.get(before)) || !about(lp.segs.get(after)) {
+            continue;
+        }
+        let Some(u) = unit(sub(b, a)) else { continue };
+        let off = (u[0] * a[1] - u[1] * a[0]).abs();
+        let reach = dist(a, [0.0, 0.0]).max(dist(b, [0.0, 0.0]));
+        // On one side of the origin, and past it by no more than its ends' noise can point it.
+        if off <= 1e-9 || dot(u, a) * dot(u, b) <= 0.0 || off > NOISE * (reach / dist(a, b)).max(1.0) || off > 10.0 * NOISE {
+            continue;
+        }
+        let on = |p: P2| {
+            let r = dist(p, [0.0, 0.0]).copysign(dot(u, p));
+            [r * u[0], r * u[1]]
+        };
+        let (a, b) = (on(a), on(b));
+        if let Some(s) = out.segs.get_mut(i) {
+            *s = Seg::Line { a, b };
+        }
+        if let Some(Seg::Arc { b: end, .. }) = out.segs.get_mut(before) {
+            *end = a;
+        }
+        if let Some(Seg::Arc { a: start, .. }) = out.segs.get_mut(after) {
+            *start = b;
+        }
+    }
+    out
+}
+
+/// The loop with a straight side drawn as one line where it was read in pieces: a joint within
+/// [`NOISE`] of the line past it is no corner. Two parallel lines have no crossing to put such a
+/// joint on, so it kept the whole outline from being typed, and it gave each piece a length.
+fn whole_lines(lp: &Loop) -> Loop {
+    let mut segs = lp.segs.clone();
+    let mut i = 0;
+    while segs.len() > 3 && i < segs.len() {
+        let j = (i + 1) % segs.len();
+        let (Some(Seg::Line { a, b }), Some(Seg::Line { b: end, .. })) = (segs.get(i).cloned(), segs.get(j).cloned()) else {
+            i += 1;
+            continue;
+        };
+        let along = unit(sub(end, a));
+        let straight = along.is_some_and(|u| {
+            let v = sub(b, a);
+            (u[0] * v[1] - u[1] * v[0]).abs() <= NOISE && dot(u, v) > 0.0 && dot(u, sub(end, b)) > 0.0
+        });
+        if !straight {
+            i += 1;
+            continue;
+        }
+        if let Some(s) = segs.get_mut(i) {
+            *s = Seg::Line { a, b: end };
+        }
+        segs.remove(j);
+        if j < i {
+            break;
+        }
+    }
+    Loop { segs }
 }
 
 /// Whether `new` (the same segments as `old`, moved a little) keeps what a designer sees in the
@@ -1177,6 +1344,25 @@ mod tests {
     }
 
     #[test]
+    fn a_polygon_in_runs_answers_as_all_its_sides() {
+        // A plate with a round end and a notch: arcs of many sides beside long lines.
+        let arc = Seg::Arc { c: [30.0, 5.0], r: 5.0, a: [30.0, 0.0], b: [30.0, 10.0], ccw: true };
+        let line = |a: P2, b: P2| Seg::Line { a, b };
+        let l = Loop { segs: vec![line([0.0, 0.0], [30.0, 0.0]), arc, line([30.0, 10.0], [12.0, 10.0]), line([12.0, 10.0], [10.0, 4.0]), line([10.0, 4.0], [8.0, 10.0]), line([8.0, 10.0], [0.0, 10.0]), line([0.0, 10.0], [0.0, 0.0])] };
+        let outline = l.outline();
+        for i in 0..90 {
+            for j in 0..40 {
+                let p = [-4.0 + 0.5 * f64::from(i), -4.0 + 0.5 * f64::from(j) + 1e-3 * f64::from(i)];
+                assert_eq!(outline.contains(p), l.contains(p), "{p:?}");
+                let d = l.boundary_distance(p);
+                assert_eq!(outline.boundary_distance(p, f64::INFINITY).to_bits(), d.to_bits(), "{p:?}");
+                let near = outline.boundary_distance(p, 0.7);
+                assert!(if d <= 0.7 { near.to_bits() == d.to_bits() } else { near > 0.7 }, "{p:?}: {near}, {d}");
+            }
+        }
+    }
+
+    #[test]
     fn a_region_point_is_inside_the_region() {
         // An L whose centroid lies in its missing corner.
         let l = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 1.0], [1.0, 1.0], [1.0, 10.0], [0.0, 10.0]]);
@@ -1395,6 +1581,55 @@ mod tests {
         assert_eq!(arcs, vec![([74.52, 58.35], 4.0), ([71.72, 77.55], 6.8), ([68.92, 58.35], 4.0)]);
         let Seg::Line { a, b } = out.segs[2] else { panic!("a line") };
         assert!(dist(a, [78.52, 58.35]) < 1e-9 && dist(b, [78.52, 77.55]) < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn a_corner_loses_the_stls_noise_though_its_other_place_is_not_round() {
+        // A slot 4 wide with a point at each end at 55 degrees, as read from an STL.
+        let slot = polygon(&[[5.77e-6, 39.606294], [2.0, 36.750001], [2.0, 26.749999], [5.77e-6, 23.893703], [-2.0, 26.749999], [-2.0, 36.750001]]);
+        let ends: Vec<P2> = typed_loop(&slot, 0.01, 0.025).segs.iter().map(Seg::end).collect();
+        for want in [[2.0, 36.75], [2.0, 26.75], [0.0, 23.893703], [-2.0, 26.75], [-2.0, 36.75], [0.0, 39.606294]] {
+            assert!(ends.iter().any(|p| dist(*p, want) < 1e-9), "{want:?} in {ends:?}");
+        }
+        // Half a micron from round is a size of its own.
+        assert_eq!(without_noise(&polygon(&[[0.0, 0.0], [7.5005, 0.0], [3.0, 4.0]]), 0.01).segs[0].end(), [7.5005, 0.0]);
+    }
+
+    #[test]
+    fn a_slots_end_at_45_degrees_runs_through_the_axis() {
+        // The golden elbow-90-bayonet's slot: its end misses the tube's axis by 0.000015 mm.
+        let slot = |off: f64| {
+            let end = |r: f64| [r * 0.5f64.sqrt() + off, r * 0.5f64.sqrt() - off];
+            let arc = |a: P2, b: P2, r: f64, ccw: bool| Seg::Arc { c: [0.0, 0.0], r, a, b, ccw };
+            let line = |a: P2, b: P2| Seg::Line { a, b };
+            let foot = [(27.3f64 * 27.3 - 64.0).sqrt(), 8.0];
+            Loop { segs: vec![line([25.8, 8.0], foot), arc(foot, end(27.3), 27.3, true), line(end(27.3), end(25.8)), arc(end(25.8), [25.8, 0.0], 25.8, false), line([25.8, 0.0], [25.8, 8.0])] }
+        };
+        let out = typed_loop(&slot(1.05e-5), 0.01, 0.025);
+        let (Seg::Line { a, b }, Seg::Arc { b: before, .. }, Seg::Arc { a: after, .. }) = (&out.segs[2], &out.segs[1], &out.segs[3]) else { panic!("{out:?}") };
+        assert!((a[0] - a[1]).abs() < 1e-9 && (b[0] - b[1]).abs() < 1e-9, "{out:?}");
+        assert!((dist(*a, [0.0, 0.0]) - 27.3).abs() < 1e-9 && (dist(*b, [0.0, 0.0]) - 25.8).abs() < 1e-9 && a == before && b == after, "{out:?}");
+        // A tenth of a hundredth beside the axis is a place of its own.
+        let out = typed_loop(&slot(1e-3), 0.01, 0.025);
+        assert!(matches!(&out.segs[2], Seg::Line { a, .. } if a[0] - a[1] > 1e-3), "{out:?}");
+    }
+
+    #[test]
+    fn a_straight_side_read_in_two_pieces_is_one_line() {
+        // A step's outline as read from an STL, a joint of no meaning on its long side.
+        let x = 35.900001526;
+        let step = [[x, -39.0], [40.900001526, -39.0], [40.900001526, -53.0], [x, -58.0], [x, -42.291286469]];
+        let want = [[35.9, -39.0], [40.9, -39.0], [40.9, -53.0], [35.9, -58.0]];
+        // Wherever the loop starts.
+        for k in 0..5 {
+            let mut from = step;
+            from.rotate_left(k);
+            let out = typed_loop(&polygon(&from), 0.01, 0.025);
+            assert_eq!(out.segs.len(), 4, "{out:?}");
+            assert!(want.iter().all(|w| out.segs.iter().any(|s| dist(s.end(), *w) < 1e-9)), "{out:?}");
+        }
+        // A corner of a hundredth is one.
+        assert_eq!(whole_lines(&polygon(&[[0.0, 0.0], [5.0, 0.01], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]])).segs.len(), 5);
     }
 
     #[test]

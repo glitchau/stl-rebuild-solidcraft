@@ -162,6 +162,39 @@ pub enum Op {
     Loft(Lofted),
     /// A profile swept along a path of lines and arcs (decision 9-p8a.1).
     Sweep(Swept),
+    /// A knurl cut into a round outside (decision 9-p20.13).
+    Knurl(Knurled),
+}
+
+/// A knurl: V grooves evenly round an axis, cut in one twisted sweep along it for each way they wind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Knurled {
+    /// The point of the axis the grooves are drawn at, the way they run and how far.
+    pub from: P3,
+    pub dir: P3,
+    pub length: Size,
+    /// From the axis at `from`, the way to the bottom of one groove.
+    pub groove: P3,
+    /// Of crossed grooves, the way to one that winds to the left, where that is another place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_groove: Option<P3>,
+    pub teeth: u32,
+    /// The diameter the teeth reach, how deep the grooves go, and how far along the axis one of
+    /// them goes in a turn (mm).
+    pub diameter: Size,
+    pub depth: Size,
+    pub lead: Size,
+    pub hand: Hand,
+}
+
+/// The way a knurl's grooves wind: `right` as a common screw's, `left`, or crossed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hand {
+    Right,
+    Left,
+    Both,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -510,7 +543,13 @@ pub enum Constraint {
     Collinear([usize; 2]),
     /// Two curves' ends at one place along one of the sketch's axes (decision 131-p4.1).
     Level { ends: [usize; 2], along: SketchAxis },
+    /// Where a curve's end is along one of the sketch's axes, measured: a read-only size (a driven
+    /// dimension with a name) that later features are placed by (decision 131-p4l.1).
+    Measured { end: usize, along: SketchAxis, name: String },
 }
+
+/// The role of a parameter that a sketch measures ([`Constraint::Measured`]): nobody can change it.
+pub const MEASURED: &str = "sketch.measured";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -719,6 +758,7 @@ impl Feature {
             Op::Shell(sh) => out.push(&mut sh.thickness),
             Op::Draft(d) => out.push(&mut d.angle),
             Op::Thread(_) => {}
+            Op::Knurl(n) => out.extend([&mut n.length, &mut n.diameter, &mut n.depth, &mut n.lead]),
             Op::Loft(l) => {
                 for sk in &mut l.sections {
                     out.extend(plane(&mut sk.plane));
@@ -831,6 +871,11 @@ impl Program {
                 for d in &mut s.dimensions {
                     // A turned profile's is half a diameter: `d / 2`, no name alone.
                     d.name = again(&d.name);
+                }
+                for c in &mut s.constraints {
+                    if let Constraint::Measured { name, .. } = c {
+                        *name = again(name);
+                    }
                 }
             }
         }
@@ -970,6 +1015,18 @@ impl Program {
                 }
                 Op::Shell(sh) => {
                     sizes.push(&sh.thickness);
+                    if k == 0 {
+                        bad.push(format!("{at}: the first feature must make the body"));
+                    }
+                }
+                Op::Knurl(n) => {
+                    sizes.extend([&n.length, &n.diameter, &n.depth, &n.lead]);
+                    if norm(n.dir) < 1e-9 || norm(n.groove) < 1e-9 {
+                        bad.push(format!("{at}: the knurl has no direction"));
+                    }
+                    if !(3..=500).contains(&n.teeth) {
+                        bad.push(format!("{at}: 3 to 500 teeth"));
+                    }
                     if k == 0 {
                         bad.push(format!("{at}: the first feature must make the body"));
                     }
@@ -1176,6 +1233,12 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
         let used: Vec<usize> = match c {
             Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
             Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
+            Constraint::Measured { end, name, .. } => {
+                if !names.contains(&name.as_str()) {
+                    bad.push(format!("{at}: it measures {name:?}, which is no parameter"));
+                }
+                vec![*end]
+            }
         };
         if used.iter().any(|&u| u >= count) {
             bad.push(format!("{at}: a constraint's curve is past the sketch's {count}"));
@@ -1406,7 +1469,7 @@ mod tests {
     #[test]
     fn unknown_fields_and_kinds_are_refused() {
         assert!(Program::from_json(&E14.replace("\"units\": \"mm\",", "\"units\": \"mm\", \"colour\": 1,")).is_err());
-        assert!(Program::from_json(&E14.replace("\"kind\": \"chamfer\"", "\"kind\": \"knurl\"")).is_err());
+        assert!(Program::from_json(&E14.replace("\"kind\": \"chamfer\"", "\"kind\": \"emboss\"")).is_err());
     }
 
     #[test]
@@ -1414,7 +1477,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep", "knurl"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");

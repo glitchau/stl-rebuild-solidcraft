@@ -14,12 +14,32 @@ use super::{Candidate, Frame, Kind, Part, Prism, Shape, WALL_SIN};
 /// How much of the boss has to lie in the part: a hole through the post may take some of it.
 const MOST: f64 = 0.9;
 
-/// The bosses that fill the part's fully rounded steps.
-pub fn coves(part: &Part) -> Vec<Candidate> {
-    (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)).filter_map(|f| cove(part, f)).collect()
+/// The bosses that fill the part's fully rounded steps, but not a step whose sharp corner one of
+/// `known` makes: that one is rounded by a fillet (decision 9-p21.23).
+pub fn coves(part: &Part, known: &[Candidate]) -> Vec<Candidate> {
+    (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)).filter_map(|f| cove(part, f, known)).collect()
 }
 
-fn cove(part: &Part, f: u32) -> Option<Candidate> {
+/// Whether the solid prism `c` has a side square to `on` through `q`: the wall a round took up.
+fn walls_at(c: &Candidate, q: V3, on: V3, tol: f64) -> bool {
+    let Shape::Prism(p) = &c.shape else { return false };
+    let Some(to) = p.to.filter(|_| p.adds) else { return false };
+    let level = p.frame.level(q);
+    if level < p.sketch.min(to) - tol || level > p.sketch.max(to) + tol {
+        return false;
+    }
+    let (at, tip) = (p.frame.to2(q), p.frame.to2(geom::add(q, on)));
+    let n = [tip[0] - at[0], tip[1] - at[1]];
+    p.outer.segs.iter().any(|s| {
+        let Seg::Line { a, b } = s else { return false };
+        let (d, w) = ([b[0] - a[0], b[1] - a[1]], [at[0] - a[0], at[1] - a[1]]);
+        let long = d[0].hypot(d[1]).max(1e-12);
+        let (t, off) = ((w[0] * d[0] + w[1] * d[1]) / long, (w[0] * d[1] - w[1] * d[0]) / long);
+        n[0].hypot(n[1]) >= super::CAP_COS && (n[0] * d[0] + n[1] * d[1]).abs() / long <= WALL_SIN && off.abs() <= tol && t >= -tol && t <= long + tol
+    })
+}
+
+fn cove(part: &Part, f: u32, known: &[Candidate]) -> Option<Candidate> {
     let tol = part.tol.max(1e-3);
     let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { return None };
     let frame = Frame::along(*axis);
@@ -56,6 +76,11 @@ fn cove(part: &Part, f: u32) -> Option<Candidate> {
         return None;
     }
     let at = |a: f64, b: f64| geom::add(*origin, geom::add(geom::scale(out, a * r), geom::scale(on, b * r)));
+    let sharp = at(-1.0, 1.0);
+    let sharp = geom::add(sharp, geom::scale(frame.normal, 0.5 * (lo + hi) - geom::dot(sharp, frame.normal)));
+    if part.blends.deep.iter().any(|b| b.face == f) && known.iter().any(|c| walls_at(c, sharp, on, tol)) {
+        return None;
+    }
     let solid = |more: f64| {
         let (mut held, mut all) = (0, 0);
         for level in [0.1, 0.3, 0.5, 0.7, 0.9] {
@@ -126,7 +151,7 @@ mod tests {
         let model = crate::faces::faces_within(mesh, u64::MAX);
         let blends = crate::blends::blends(mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
-        coves(&Part::new(mesh, &model, &sharp, &blends, 0.05))
+        coves(&Part::new(mesh, &model, &sharp, &blends, 0.05), &[])
     }
 
     #[test]

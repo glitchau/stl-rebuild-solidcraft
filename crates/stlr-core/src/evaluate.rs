@@ -18,7 +18,9 @@
 //! shell's walls within the band of the thickness, a loft's walls where the tester can't pair its
 //! sections as SolidCraft does, and lofts through sections that aren't parallel. SolidCraft verifies those (§4.7).
 
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::geom::{self, V3};
 use crate::profile::{Loop, Seg, P2};
@@ -78,52 +80,66 @@ impl Frame {
 /// A sketch's material: its loops by even-odd, or the regions holding its region points.
 #[derive(Clone)]
 struct Region {
-    loops: Vec<Loop>,
-    /// The loops' polygons, drawn once for every point tested (decision 7-p2b.1).
-    outlines: Vec<crate::profile::Outline>,
-    /// The box round each outline: a point further from it than matters is outside, without going
-    /// round the polygons (decision 9-p21.19).
-    boxes: Vec<(P2, P2)>,
+    drawn: Rc<Drawn>,
     /// Each chosen region by which loops hold it; empty: every region of material.
     picks: Vec<Vec<bool>>,
     /// Loose curves or a section: not known here.
     unknown: bool,
 }
 
+/// A sketch's loops, and what is drawn of them once for every tree with that sketch.
+struct Drawn {
+    loops: Vec<Loop>,
+    /// The loops' polygons, drawn once for every point tested (decision 7-p2b.1).
+    outlines: Vec<crate::profile::Outline>,
+    /// The box round each outline: a point further from it than matters is outside, without going
+    /// round the polygons (decision 9-p21.19).
+    boxes: Vec<(P2, P2)>,
+    /// A point inside the first loop, once asked for.
+    inner: OnceCell<Option<P2>>,
+}
+
+impl Drawn {
+    fn new(loops: Vec<Loop>) -> Drawn {
+        let outlines: Vec<_> = loops.iter().map(Loop::outline).collect();
+        let boxes = outlines.iter().map(crate::profile::Outline::bounds).collect();
+        Drawn { loops, outlines, boxes, inner: OnceCell::new() }
+    }
+}
+
 /// Without the outlines, which the loops make: a step's printed form keys `Prefixes`.
 impl std::fmt::Debug for Region {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Region").field("loops", &self.loops).field("picks", &self.picks).field("unknown", &self.unknown).finish()
+        f.debug_struct("Region").field("loops", &self.drawn.loops).field("picks", &self.picks).field("unknown", &self.unknown).finish()
     }
 }
 
 impl Region {
-    fn new(loops: Vec<Loop>, picks: Vec<Vec<bool>>, unknown: bool) -> Region {
-        let outlines: Vec<_> = loops.iter().map(Loop::outline).collect();
-        let boxes = outlines.iter().map(crate::profile::Outline::bounds).collect();
-        Region { loops, outlines, boxes, picks, unknown }
-    }
-
-    /// Whether the region holds `q`, how far `q` is from its edge (infinite where that is further
-    /// than `limit`), and the work it took: the corners gone round, one for an outline too far off.
+    /// Whether the region holds `q`, how far `q` is from its edge (more than `limit` where that is
+    /// further than `limit`), and the work it took: the corners gone round, one for an outline too
+    /// far off. The work is the count of all corners, also of those a box passes over: the
+    /// search's budget is in it, and with another count it would end at other trees.
     fn test(&self, q: P2, limit: f64) -> (bool, f64, u64) {
         let (mut edge, mut work) = (f64::INFINITY, 0);
-        let inside: Vec<bool> = self
-            .outlines
-            .iter()
-            .zip(&self.boxes)
-            .map(|(l, (lo, hi))| {
-                let off = |k: usize| (lo[k] - q[k]).max(q[k] - hi[k]).max(0.0);
-                if off(0).hypot(off(1)) > limit {
-                    work += 1;
-                    return false;
-                }
-                work += l.corners() as u64;
-                edge = edge.min(l.boundary_distance(q));
-                l.contains(q)
-            })
-            .collect();
-        let holds = if self.picks.is_empty() { inside.iter().filter(|b| **b).count() % 2 == 1 } else { self.picks.contains(&inside) };
+        let n = self.drawn.outlines.len();
+        let (mut few, mut many) = ([false; 32], Vec::new());
+        let inside = if n <= few.len() {
+            &mut few[..n]
+        } else {
+            many.resize(n, false);
+            &mut many[..]
+        };
+        for (inside, (l, (lo, hi))) in inside.iter_mut().zip(self.drawn.outlines.iter().zip(&self.drawn.boxes)) {
+            let off = |k: usize| (lo[k] - q[k]).max(q[k] - hi[k]).max(0.0);
+            if off(0).hypot(off(1)) > limit {
+                work += 1;
+                continue;
+            }
+            work += l.corners() as u64;
+            edge = edge.min(l.boundary_distance(q, limit));
+            *inside = l.contains(q);
+        }
+        let holds = if self.picks.is_empty() { inside.iter().filter(|b| **b).count() % 2 == 1 } else { self.picks.iter().any(|p| p == inside) };
         (holds, edge, work)
     }
 }
@@ -262,9 +278,12 @@ pub struct Tester {
     /// a sketch's polygons, each hole and each point of a band's edges it tests there (each copy's
     /// too). What the state before the step or a box settles counts as one. A caller's budget,
     /// since the plugin has no clock (decisions 7-p2b.1, 9-p21.19).
-    work: std::cell::Cell<u64>,
+    work: Cell<u64>,
     /// Whether a shell's thicker wall at an inner corner is looked for ([`Tester::with_corners`]).
     corners: bool,
+    /// Each step's number in `met`.
+    ids: Vec<u32>,
+    met: Rc<RefCell<Met>>,
 }
 
 /// The steps that matter in a small ball ([`Tester::near`]), after the state `from`: each a
@@ -272,6 +291,72 @@ pub struct Tester {
 struct Near {
     from: Tri,
     steps: Vec<(usize, usize, Option<Map>)>,
+}
+
+/// What testers have worked out before, for the next one with the same features in the same place
+/// (decision 315-p3.1). An answer kept is the answer that would be worked out again, and its work
+/// counts again, so a budget ends a search at the same tree as without it.
+#[derive(Default)]
+struct Met {
+    /// Each step met, by its printed form, numbered.
+    steps: HashMap<String, u32>,
+    drawn: HashMap<Key, Rc<Drawn>>,
+    /// What was read round an edge ([`Tester::read_once`]), and the work it took.
+    read: HashMap<Key, (u64, u64)>,
+}
+
+/// The most sketches and readings [`Met`] keeps: about 10 MB of each. Past it, no new one is kept.
+const DRAWN_KEPT: usize = 300;
+const READ_KEPT: usize = 200_000;
+
+impl Met {
+    fn number(&mut self, step: &Step) -> u32 {
+        let next = self.steps.len() as u32;
+        *self.steps.entry(format!("{step:?}")).or_insert(next)
+    }
+
+    fn drawn(&mut self, curves: &[Vec<Curve>]) -> Rc<Drawn> {
+        let loops: Vec<Loop> = curves.iter().map(|c| to_loop(c)).collect();
+        let mut key = Key::default();
+        for l in &loops {
+            key.add(l.segs.len() as u64);
+            for s in &l.segs {
+                match s {
+                    Seg::Line { a, b } => key.add(0).floats(a).floats(b),
+                    Seg::Arc { c, r, a, b, ccw } => key.add(1 + u64::from(*ccw)).floats(c).floats(&[*r]).floats(a).floats(b),
+                    Seg::Circle { c, r } => key.add(3).floats(c).floats(&[*r]),
+                };
+            }
+        }
+        if let Some(d) = self.drawn.get(&key) {
+            return d.clone();
+        }
+        let d = Rc::new(Drawn::new(loops));
+        if self.drawn.len() < DRAWN_KEPT {
+            self.drawn.insert(key, d.clone());
+        }
+        d
+    }
+}
+
+/// Numbers in order as one of 128 bits: two lists that differ have the same one by a chance of
+/// about 1 in 10^38.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Key(u128);
+
+impl Key {
+    fn add(&mut self, n: u64) -> &mut Key {
+        let k = (self.0 ^ u128::from(n) ^ 0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c834).wrapping_mul(0xda94_2042_e4dd_58b5_2545_f491_4f6c_dd1d);
+        self.0 = k ^ (k >> 61);
+        self
+    }
+
+    fn floats(&mut self, v: &[f64]) -> &mut Key {
+        for x in v {
+            self.add(x.to_bits());
+        }
+        self
+    }
 }
 
 /// The directions from a cube's centre to the points of a grid on its surface, `n` steps from the
@@ -293,6 +378,11 @@ fn directions(n: i32) -> Vec<V3> {
 impl Tester {
     /// Ready to test `program`'s solid, with `band` (mm) round what it can't place exactly.
     pub fn new(program: &Program, band: f64) -> Result<Tester, String> {
+        Tester::with(program, band, Rc::default())
+    }
+
+    /// [`Tester::new`], with what others of the same `band` have `met`.
+    fn with(program: &Program, band: f64, met: Rc<RefCell<Met>>) -> Result<Tester, String> {
         let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
         let size = |s: &Size| -> Result<f64, String> {
             match s {
@@ -300,11 +390,12 @@ impl Tester {
                 Size::Expr(e) => expression(e, &values),
             }
         };
-        let mut t = Tester { steps: Vec::new(), band, work: std::cell::Cell::new(0), corners: false };
+        let mut t = Tester { steps: Vec::new(), band, work: Cell::new(0), corners: false, ids: Vec::new(), met };
         let mut index: HashMap<&str, usize> = HashMap::new();
         for f in &program.features {
             let step = t.step(f, &size, &index)?;
             index.insert(f.id.as_str(), t.steps.len());
+            t.ids.push(t.met.borrow_mut().number(&step));
             t.steps.push(step);
         }
         Ok(t)
@@ -336,11 +427,11 @@ impl Tester {
         })
     }
 
-    fn region(sk: &crate::program::Sketch) -> Region {
-        let loops: Vec<Loop> = sk.loops.iter().map(|c| to_loop(c)).collect();
+    fn region(&self, sk: &crate::program::Sketch) -> Region {
+        let drawn = self.met.borrow_mut().drawn(&sk.loops);
         let unknown = sk.section || !sk.curves.is_empty();
-        let picks = sk.regions.iter().map(|q| loops.iter().map(|l| l.contains(*q)).collect()).collect();
-        Region::new(loops, picks, unknown)
+        let picks = sk.regions.iter().map(|q| drawn.outlines.iter().map(|l| l.contains(*q)).collect()).collect();
+        Region { drawn, picks, unknown }
     }
 
     fn step(&self, f: &Feature, size: &dyn Fn(&Size) -> Result<f64, String>, index: &HashMap<&str, usize>) -> Result<Step, String> {
@@ -365,17 +456,17 @@ impl Tester {
                     if extent.direction == ExtentDirection::Negative { hi = d2 } else { lo = -d2 }
                 }
                 let taper = extent.taper.as_ref().map(size).transpose()?.unwrap_or(0.0).to_radians().tan();
-                Step { tool: Tool::Extrude { frame, region: Self::region(sketch), lo, hi, taper }, op: *operation }
+                Step { tool: Tool::Extrude { frame, region: self.region(sketch), lo, hi, taper }, op: *operation }
             }
             Op::Revolve { sketch, axis, angle, symmetric, operation } => {
                 let frame = Self::frame(&sketch.plane, size)?;
-                let region = Self::region(sketch);
+                let region = self.region(sketch);
                 let d = geom::unit(axis.dir).ok_or("a revolve's axis is zero")?;
                 let (a0, _) = frame.local(axis.origin);
                 let ad = [geom::dot(d, frame.x), geom::dot(d, frame.y)];
                 let mut pd = [-ad[1], ad[0]];
                 // The profile's side of the axis.
-                if let Some(q) = region.loops.first().map(Loop::interior_point) {
+                if let Some(q) = *region.drawn.inner.get_or_init(|| region.drawn.loops.first().map(Loop::interior_point)) {
                     let side = (q[0] - a0[0]) * pd[0] + (q[1] - a0[1]) * pd[1];
                     if side < 0.0 {
                         pd = [-pd[0], -pd[1]];
@@ -418,7 +509,7 @@ impl Tester {
                 if geom::dot(t0, frame.n).abs() < 1.0 - 1e-6 || frame.local(p0).1.abs() > 1e-4 {
                     return Err(format!("{}: a sweep's profile is not square to its path at the path's start", f.id));
                 }
-                Step { tool: Tool::Sweep { frame, region: Self::region(&sw.sketch), pieces, b: pf.n, p0, n0: geom::cross(pf.n, t0) }, op: sw.operation }
+                Step { tool: Tool::Sweep { frame, region: self.region(&sw.sketch), pieces, b: pf.n, p0, n0: geom::cross(pf.n, t0) }, op: sw.operation }
             }
             Op::Hole(h) => {
                 let d = h.direction.and_then(geom::unit).ok_or_else(|| format!("{}: a hole without a direction", f.id))?;
@@ -489,8 +580,10 @@ impl Tester {
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
+            // The tree is read and tested on the plain round outside a knurl is cut into.
+            Op::Knurl(_) => Step { tool: Tool::Bands { edges: Vec::new(), reaches: Vec::new(), balls: Vec::new(), reach: 0.0 }, op: Operation::Intersect },
             Op::Thread(Threaded { groove: Some(g), pitch, left, .. }) => {
-                let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: Self::region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
+                let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: self.region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
                 Step { tool, op: Operation::Cut }
             }
             Op::Thread(t) => {
@@ -531,19 +624,23 @@ impl Tester {
         let (u, v) = geom::frame(t);
         let read = |rho: f64| -> Option<f64> {
             let near = self.near(m, rho);
-            let (mut inside, mut known) = (0, 0);
-            for i in 0..72 {
-                let th = (i as f64 * 5.0).to_radians();
-                let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
-                match self.at_near(&near, q) {
-                    Tri::In => {
-                        inside += 1;
-                        known += 1;
+            let found = self.read_once(&near, *Key::default().add(1).floats(&m).floats(&t).floats(&[rho]), || {
+                let (mut inside, mut known) = (0, 0);
+                for i in 0..72 {
+                    let th = (i as f64 * 5.0).to_radians();
+                    let q = geom::add(m, geom::add(geom::scale(u, rho * th.cos()), geom::scale(v, rho * th.sin())));
+                    match self.at_near(&near, q) {
+                        Tri::In => {
+                            inside += 1;
+                            known += 1;
+                        }
+                        Tri::Out => known += 1,
+                        Tri::Unknown => {}
                     }
-                    Tri::Out => known += 1,
-                    Tri::Unknown => {}
                 }
-            }
+                inside << 32 | known
+            });
+            let (inside, known) = (found >> 32, found & 0xffff_ffff);
             (known >= 36).then_some(360.0 * inside as f64 / known as f64)
         };
         let least = 4.0 * self.band;
@@ -647,12 +744,17 @@ impl Tester {
             let near = self.near(m, (0.5 * r).max(8.0 * self.band));
             let mixed = |rho: f64| self.round(&near, m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
             let least = 4.0 * self.band;
-            let some = std::iter::successors(Some((0.5 * r).max(least)), |rho| Some(0.5 * rho).filter(|q| *q >= least)).any(mixed);
-            // On a flat face half of a small circle is inside, within ten degrees.
-            some && self.round(&near, m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| {
-                let (full, bare) = (2 * inside > known + 4, 2 * inside + 4 < known);
-                known < 48 || hollow.map_or(full || bare, |h| if h { full } else { bare })
-            })
+            let said = hollow.map_or(0, |h| 1 + u64::from(h));
+            let at = *Key::default().add(2).floats(&m).floats(&d).floats(&[r]).add(said);
+            let found = || {
+                let some = std::iter::successors(Some((0.5 * r).max(least)), |rho| Some(0.5 * rho).filter(|q| *q >= least)).any(mixed);
+                // On a flat face half of a small circle is inside, within ten degrees.
+                some && self.round(&near, m, d, 8.0 * self.band, 72).is_none_or(|(inside, known)| {
+                    let (full, bare) = (2 * inside > known + 4, 2 * inside + 4 < known);
+                    known < 48 || hollow.map_or(full || bare, |h| if h { full } else { bare })
+                })
+            };
+            self.read_once(&near, at, || u64::from(found())) == 1
         };
         let mut kept = (Vec::new(), Vec::new());
         for (k, (edge, reach)) in edges.drain(..).zip(reaches.drain(..)).enumerate() {
@@ -755,6 +857,39 @@ impl Tester {
             }
         }
         near
+    }
+
+    /// What `read` finds among the steps `near` a place, which `at` and the steps say all about: as
+    /// it was found before, with the work it took then.
+    fn read_once(&self, near: &Near, mut at: Key, read: impl FnOnce() -> u64) -> u64 {
+        at.add(near.from as u64);
+        for &(i, k, map) in &near.steps {
+            at.add(u64::from(self.ids[i]));
+            match map {
+                // A shell is read from the whole body before it.
+                None if matches!(self.steps[i].tool, Tool::Shell { .. }) => {
+                    at.add(k as u64);
+                    for id in &self.ids[..k] {
+                        at.add(u64::from(*id));
+                    }
+                }
+                None => {}
+                Some(Map::Shift(s)) => _ = at.add(1).floats(&s),
+                Some(Map::Turn { o, d, angle }) => _ = at.add(2).floats(&o).floats(&d).floats(&[angle]),
+                Some(Map::Reflect { o, n }) => _ = at.add(3).floats(&o).floats(&n),
+            }
+        }
+        if let Some(&(found, work)) = self.met.borrow().read.get(&at) {
+            self.spend(work);
+            return found;
+        }
+        let before = self.work.get();
+        let found = read();
+        let mut met = self.met.borrow_mut();
+        if met.read.len() < READ_KEPT {
+            met.read.insert(at, (found, self.work.get() - before));
+        }
+        found
     }
 
     /// The sharp body so far at `p`, a point of the ball `near` was made for: the answer of
@@ -1153,8 +1288,7 @@ const PREFIXES_KEPT: usize = 1000;
 pub struct Prefixes {
     /// The points and the tolerance the answers are for (their count, and the tolerance's bits).
     of: Option<(usize, u64)>,
-    /// Each step met, by its printed form, numbered.
-    steps: HashMap<String, u32>,
+    met: Rc<RefCell<Met>>,
     /// Each prefix, by its steps' numbers, and the answers after it.
     kept: HashMap<Vec<u32>, Vec<Tri>>,
     /// The tester's work in every score made with these prefixes ([`Tester`]'s count).
@@ -1173,19 +1307,12 @@ impl Prefixes {
 /// keeping the beginnings it meets.
 pub fn score_with(program: &Program, points: &[crate::sample::Point], stl_volume: f64, tolerance: f64, prefixes: &mut Prefixes) -> Result<(crate::sample::Comparison, f64), String> {
     use crate::sample::{self, Held};
-    let tester = Tester::new(program, 0.5 * tolerance)?;
     let of = Some((points.len(), tolerance.to_bits()));
     if prefixes.of != of {
         *prefixes = Prefixes { of, work: prefixes.work, ..Prefixes::default() };
     }
-    let ids: Vec<u32> = tester
-        .steps
-        .iter()
-        .map(|s| {
-            let next = prefixes.steps.len() as u32;
-            *prefixes.steps.entry(format!("{s:?}")).or_insert(next)
-        })
-        .collect();
+    let tester = Tester::with(program, 0.5 * tolerance, prefixes.met.clone())?;
+    let ids = &tester.ids;
     // The longest prefix kept: its answers, and the first step still to apply.
     let (mut state, start) = match (1..=ids.len()).rev().find(|&k| prefixes.kept.contains_key(&ids[..k])) {
         Some(k) => (prefixes.kept[&ids[..k]].clone(), k),
@@ -1227,7 +1354,8 @@ pub fn off(program: &Program, points: &[crate::sample::Point], stl_volume: f64, 
 
 /// What `program`'s solid should be at each of `points`, and the place of the feature that last
 /// changed the answer there (`None`: no feature reaches the point). Compared with the body
-/// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7).
+/// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7). Among a knurl's
+/// teeth it is unknown: the tester has the plain round outside there.
 pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f64) -> Result<Vec<(Tri, Option<usize>)>, String> {
     let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
     let at = |p: V3| {
@@ -1240,7 +1368,47 @@ pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f
         }
         now
     };
-    Ok(points.iter().map(|p| at(p.p)).collect())
+    let teeth = knurled(program, tolerance)?;
+    Ok(points.iter().map(|p| if teeth.iter().any(|t| t.holds(p.p)) { (Tri::Unknown, None) } else { at(p.p) }).collect())
+}
+
+/// The ring a knurl's teeth stand in: its foot, its direction, its length and its two radii, all a
+/// tolerance wider.
+struct Teeth {
+    from: V3,
+    dir: V3,
+    along: [f64; 2],
+    out: [f64; 2],
+}
+
+impl Teeth {
+    fn holds(&self, p: V3) -> bool {
+        let v = geom::sub(p, self.from);
+        let up = geom::dot(v, self.dir);
+        let out = geom::norm(geom::sub(v, geom::scale(self.dir, up)));
+        (self.along[0]..=self.along[1]).contains(&up) && (self.out[0]..=self.out[1]).contains(&out)
+    }
+}
+
+/// The rings of `program`'s knurls.
+fn knurled(program: &Program, tolerance: f64) -> Result<Vec<Teeth>, String> {
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let size = |s: &Size| match s {
+        Size::Number(v) => Ok(*v),
+        Size::Expr(e) => expression(e, &values),
+    };
+    let mut rings = Vec::new();
+    for f in &program.features {
+        let Op::Knurl(n) = &f.op else { continue };
+        let crest = 0.5 * size(&n.diameter)?;
+        rings.push(Teeth {
+            from: n.from,
+            dir: geom::unit(n.dir).ok_or("a knurl's direction is zero")?,
+            along: [-tolerance, size(&n.length)? + tolerance],
+            out: [crest - size(&n.depth)? - tolerance, crest + tolerance],
+        });
+    }
+    Ok(rings)
 }
 
 /// How `program`'s features change the answer at each of `points`: the place of each feature that
@@ -1262,7 +1430,7 @@ pub fn changes(program: &Program, points: &[V3], tolerance: f64) -> Result<Vec<V
 }
 
 /// The value of a size expression: numbers (with an optional mm or deg), parameter names,
-/// + - * /, a leading minus and brackets.
+/// + - * /, a leading minus, brackets, and `tan(angle)` and `min(a, b)` (decision 9-p20.12).
 pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String> {
     fn tokens(t: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -1330,6 +1498,20 @@ pub fn expression(text: &str, values: &HashMap<&str, f64>) -> Result<f64, String
                     }
                     self.i += 1;
                     Ok(x)
+                }
+                Some(w @ ("tan" | "min")) if self.t.get(self.i + 1).is_some_and(|b| b == "(") => {
+                    let smallest = w == "min";
+                    self.i += 2;
+                    let mut x = self.sum()?;
+                    while smallest && self.peek() == Some(",") {
+                        self.i += 1;
+                        x = x.min(self.sum()?);
+                    }
+                    if self.peek() != Some(")") {
+                        return Err("a bracket is not closed".into());
+                    }
+                    self.i += 1;
+                    Ok(if smallest { x } else { x.to_radians().tan() })
                 }
                 Some(w) => {
                     let w = w.to_string();
@@ -1708,6 +1890,8 @@ mod tests {
         assert_eq!(expression("w / 5 + 1 mm", &v), Ok(3.0));
         assert_eq!(expression("(w - a) * 2", &v), Ok(14.0));
         assert_eq!(expression("30 deg", &v), Ok(30.0));
+        assert!((expression("min(w, a * 2) / 2 / tan(45 deg)", &v).unwrap() - 3.0).abs() < 1e-9);
+        assert!(expression("min(w, a", &v).is_err());
         assert!(expression("q", &v).is_err());
     }
 

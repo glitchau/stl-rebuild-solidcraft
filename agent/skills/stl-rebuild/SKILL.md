@@ -94,12 +94,12 @@ take the next.
 22 mm across and 30 mm long, in Base": its `kind`, its size and the feature it sits `on`. The size is
 read from the faces to 0.1 mm, so measure before you draw. Gaps with the same `part_of` are one
 missing feature. Those with the same `alike` are equal in kind and size, such as the copies of a
-pattern, and `text` says where the others are: add the feature once and pattern it. Where `text` says "something the plugin can't name", go by the sort of gap:
+pattern, and `text` says where the others are: add the feature once and pattern it. Where `kind` is `unknown`, go by the sort of gap:
 
 | The gap has | What it means |
 |---|---|
 | `off` | The check found a place where the model and the STL differ. `extra`: the model has material that the STL lacks. A cut, pocket or hole is missing, or a later feature filled one. `missing`: the STL has material that the model lacks. A boss, rib or other added feature is missing, or a later cut took it away. `mixed`: the surface is off both ways, so a feature there probably has a wrong size or place. `sheet`: a face of no thickness is left over, and the feature named in `why` is probably wrong. |
-| `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). |
+| `faces` and `surfaces`, no `feature` | The plugin read these faces of the STL and found no feature for them. `surfaces` says what they are (`plane`, `cylinder`, `cone`, `torus`, ...). `beyond` says how the model is off there: `off` as above, the area each way and the largest distance. |
 | `feature` | SolidCraft refused the feature with that id. `why` says what it said. |
 
 **2. See whether the design already has it.** Then the order of the features is wrong, not their

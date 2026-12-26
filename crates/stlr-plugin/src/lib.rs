@@ -3,11 +3,13 @@
 
 wit_bindgen::generate!({ path: "wit", world: "stl-rebuild" });
 
+mod amounts;
 mod blend_build;
 mod builder;
 mod choices;
 mod designer;
 mod dimensions;
+mod edge_sets;
 mod entries;
 mod features;
 mod group;
@@ -16,6 +18,7 @@ mod intent;
 mod marks;
 mod multi;
 mod rebuild;
+mod round_sets;
 mod rounds;
 mod turned;
 
@@ -28,6 +31,10 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: serde_json::Value =
             serde_json::from_str(&params).map_err(|e| host::invalid("params", e))?;
+        // `analyse` and `help` are no jobs: they have SolidCraft's short limit, and build nothing.
+        if !matches!(entry.as_str(), "help" | "analyse") {
+            host::start_job();
+        }
         let reply = match entry.as_str() {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,

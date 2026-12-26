@@ -18,6 +18,10 @@ pub struct Mesh {
     sharp_patches: std::sync::OnceLock<crate::segment::Patches>,
     /// The direction analysis's per-patch sums and candidate directions, made once.
     pub(crate) directions_cache: std::sync::OnceLock<crate::prism::Shared>,
+    /// [`Mesh::stats`], made once: the recognisers ask for the box and the size at every step.
+    stats: std::sync::OnceLock<Stats>,
+    /// What answers [`Mesh::contains`] without a look at every triangle, made once.
+    inside: std::sync::OnceLock<Option<crate::inside::Inside>>,
 }
 
 /// What a quick look at a mesh says about it.
@@ -123,7 +127,7 @@ impl Mesh {
             kept(k);
             triangles.push(ids);
         }
-        Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, sharp_patches: std::sync::OnceLock::new(), directions_cache: std::sync::OnceLock::new() }
+        Mesh { vertices, triangles, dropped_degenerate: dropped, weld: tol, ..Mesh::default() }
     }
 
     /// One of [`Mesh::bodies`] as a mesh of its own, with only its vertices.
@@ -150,10 +154,8 @@ impl Mesh {
         Mesh {
             vertices: self.vertices.clone(),
             triangles: triangles.iter().filter_map(|&t| self.triangles.get(t).copied()).collect(),
-            dropped_degenerate: 0,
             weld: self.weld,
-            sharp_patches: std::sync::OnceLock::new(),
-            directions_cache: std::sync::OnceLock::new(),
+            ..Mesh::default()
         }
     }
 
@@ -212,7 +214,23 @@ impl Mesh {
     /// Whether `p` is inside the closed mesh: its winding number, the triangles' solid angles
     /// seen from `p` summed (Van Oosterom and Strackee), is about one inside and zero outside.
     pub fn contains(&self, p: V3) -> bool {
-        self.winding(0..self.triangles.len(), p) > 0.5
+        let all = |q: V3| self.winding_of_all(q);
+        let inside = self.inside.get_or_init(|| crate::inside::Inside::new(self));
+        match inside.as_ref().and_then(|i| i.winding(self, p, &all)) {
+            Some(times) => times > 0,
+            None => all(p) > 0.5,
+        }
+    }
+
+    /// The winding number at `p`, every triangle summed.
+    pub(crate) fn winding_of_all(&self, p: V3) -> f64 {
+        self.winding(0..self.triangles.len(), p)
+    }
+
+    /// Every triangle faces the other way, and nothing cached stays.
+    pub fn turn(&mut self) {
+        let triangles = self.triangles.iter().map(|t| [t[0], t[2], t[1]]).collect();
+        *self = Mesh { vertices: std::mem::take(&mut self.vertices), triangles, dropped_degenerate: self.dropped_degenerate, weld: self.weld, ..Mesh::default() };
     }
 
     /// How many times the given triangles go round `p`.
@@ -286,6 +304,10 @@ impl Mesh {
     }
 
     pub fn stats(&self) -> Stats {
+        self.stats.get_or_init(|| self.count()).clone()
+    }
+
+    fn count(&self) -> Stats {
         let (bbox_min, bbox_max) = geom::bounds(self.vertices.iter().copied()).unwrap_or(([0.0; 3], [0.0; 3]));
         let mut area = 0.0;
         let mut volume = 0.0;

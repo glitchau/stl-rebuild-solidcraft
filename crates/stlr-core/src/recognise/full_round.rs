@@ -44,6 +44,11 @@ pub fn full_round(part: &Part, f: u32, e: V3) -> Option<FullRound> {
     (on(1.0) && on(-1.0)).then_some(FullRound { origin: *origin, axis: *axis, radius: *radius, out })
 }
 
+/// Whether face `f` is a full round between two flats.
+pub fn is_full_round(part: &Part, f: u32) -> bool {
+    part.sharp.neighbours(f).iter().any(|(g, k)| *k == EdgeKind::Tangent && matches!(part.surface(*g), Some(Surface::Plane { .. })) && full_round(part, f, part.outward[*g as usize]).is_some())
+}
+
 impl FullRound {
     /// Its outermost line, seen along the frame's normal.
     pub fn trace(&self, frame: &Frame) -> Option<Trace> {
@@ -172,7 +177,7 @@ fn corner_cut_past(part: &Part, f: u32, round: &FullRound, e: V3, s: f64, gap: [
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mesh::Mesh;
 
@@ -242,7 +247,7 @@ mod tests {
     }
 
     /// A wall 4 thick (x), 40 long (y) and 12 high, its top a full round of 2.
-    fn wall() -> crate::stl::Soup {
+    pub(crate) fn wall() -> crate::stl::Soup {
         const N: usize = 48;
         let arc = |k: usize| std::f64::consts::PI * k as f64 / N as f64;
         let mut section = vec![[-2.0, 0.0], [2.0, 0.0]];

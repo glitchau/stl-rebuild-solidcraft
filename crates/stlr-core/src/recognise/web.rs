@@ -132,4 +132,12 @@ mod tests {
             assert!(webs(part, &found).is_empty());
         });
     }
+
+    #[test]
+    fn a_step_with_a_web_for_its_wall_is_rounded_and_not_filled() {
+        seen(&webbed(), |part| {
+            assert_eq!(super::super::cove::coves(part, &[]).len(), 2, "without the web nothing has the step's wall");
+            assert!(super::super::cove::coves(part, &webs(part, &[])).is_empty());
+        });
+    }
 }

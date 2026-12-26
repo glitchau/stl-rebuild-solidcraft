@@ -113,7 +113,7 @@ fn on_both(a: &Surface, b: &Surface, p: V3) -> Option<V3> {
 
 /// Whether most of an edge (80% of its length: where the faces' boundary bends near a corner a
 /// little strays) falls on one point of a flat view along a line or circle, measured from its
-/// median. By length, not by points: a straight edge can have its two ends alone, with a few
+/// median, `within` that. By length, not by points: a straight edge can have its two ends alone, with a few
 /// stray points at the corners beside them (decision 129-p8.1).
 fn mostly_one_point(flat: &[[f64; 2]], weights: &[f64], within: f64) -> bool {
     let total: f64 = weights.iter().sum();
@@ -144,8 +144,8 @@ fn steady(edge: &Touch, d: f64, a: &Surface, b: &Surface) -> bool {
 /// Whether `t` runs along the round `surface`: a cylinder along lines parallel to its axis, a torus
 /// along circles about its axis. A fillet's supports meet it so. Other tangent neighbours meet it
 /// across its ends (a fillet run over it: golden round-top-plate's top round over its corner
-/// rounds), and are not supports.
-fn lengthwise(surface: &Surface, t: &Touch) -> bool {
+/// rounds), and are not supports. `eps` is the face model's own tolerance: an edge may stray by it.
+fn lengthwise(surface: &Surface, t: &Touch, eps: f64) -> bool {
     let mut within = 1e-3;
     let flat: Vec<[f64; 2]> = match surface {
         // Each point square to the axis, in a frame across it.
@@ -167,7 +167,7 @@ fn lengthwise(surface: &Surface, t: &Touch) -> bool {
             .collect(),
         _ => return !t.points.is_empty(),
     };
-    mostly_one_point(&flat, &t.weights, within)
+    mostly_one_point(&flat, &t.weights, within.max(eps))
 }
 
 /// Positive when the facets (each a point and its normal) face away from the round's centre (its
@@ -201,7 +201,7 @@ fn away(facets: &[(V3, V3)], surface: &Surface) -> f64 {
 fn deep_round(model: &FaceModel, f: usize, surface: &Surface, touch: &[HashMap<u32, Touch>], outside: &dyn Fn() -> bool) -> Option<Blend> {
     let Surface::Cylinder { origin, axis, radius } = surface else { return None };
     let plane = |g: u32| if let Some(Surface::Plane { point, normal }) = &model.faces[g as usize].surface { Some((*point, *normal)) } else { None };
-    let mut around: Vec<(&u32, &Touch)> = touch[f].iter().filter(|(_, t)| lengthwise(surface, t)).collect();
+    let mut around: Vec<(&u32, &Touch)> = touch[f].iter().filter(|(_, t)| lengthwise(surface, t, 0.0)).collect();
     around.sort_by_key(|(g, _)| **g);
     let mut sides = around.iter().filter(|(g, t)| t.tangent && plane(**g).is_some());
     let (Some((side, edge)), None) = (sides.next(), sides.next()) else { return None };
@@ -217,7 +217,7 @@ fn deep_round(model: &FaceModel, f: usize, surface: &Surface, touch: &[HashMap<u
         } else if t.tangent
             && let Some(s @ Surface::Cylinder { axis: other, .. }) = &model.faces[**g as usize].surface
             && geom::dot(*other, *axis).abs() > 0.99999
-            && let Some((h, _)) = touch[**g as usize].iter().find(|(h, t)| **h != f as u32 && t.tangent && lengthwise(s, t) && parallel(**h))
+            && let Some((h, _)) = touch[**g as usize].iter().find(|(h, t)| **h != f as u32 && t.tangent && lengthwise(s, t, 0.0) && parallel(**h))
             && outside()
         {
             (top, rim, convex) = (Some(*h), t.points.first(), true);
@@ -235,10 +235,36 @@ fn deep_round(model: &FaceModel, f: usize, surface: &Surface, touch: &[HashMap<u
     Some(Blend { face: f as u32, kind: BlendKind::Fillet { r: *radius }, supports: [**side, top?], sharp_edge, convex })
 }
 
+/// Whether a short chamfer with the neighbours `around` cuts the whole edge between its `supports`:
+/// at each end it meets a chamfer of its own `sizes` in a mitre, or a face that both supports end on
+/// (decision 9-p17.19).
+fn whole_edge<'a>(touch: &[HashMap<u32, Touch>], around: &[(u32, Touch)], supports: [u32; 2], sizes: [f64; 2], blend: &dyn Fn(u32) -> Option<&'a BlendKind>) -> bool {
+    let mut ends = around.iter().filter(|(g, _)| !supports.contains(g)).peekable();
+    ends.peek().is_some()
+        && ends.all(|(g, _)| match blend(*g) {
+            Some(BlendKind::Chamfer { d1, d2 }) => one_size(sizes, [*d1, *d2]),
+            Some(_) => false,
+            None => supports.iter().all(|s| touch[*g as usize].contains_key(s)),
+        })
+}
+
 /// Whether two chamfers have the same two sizes, either way round.
 pub fn one_size(a: [f64; 2], b: [f64; 2]) -> bool {
     let near = |x: f64, y: f64| (x - y).abs() <= 1e-3 * (1.0 + x.abs());
     (near(a[0], b[0]) && near(a[1], b[1])) || (near(a[0], b[1]) && near(a[1], b[0]))
+}
+
+/// How far from its axis, in radii, the corner a round replaces may be: a turn of 151 degrees.
+const FARTHEST_CORNER: f64 = 4.0;
+
+/// Whether a round between two flat sides is the end of a shape that narrows, as a tapered leg's
+/// is: the sides would meet far beyond it, in a point nobody drew (decision 235-p19.1).
+fn round_end(round: &Surface, a: &Surface, b: &Surface, sharp: &[V3]) -> bool {
+    let (Surface::Cylinder { origin, axis, radius }, Surface::Plane { .. }, Surface::Plane { .. }) = (round, a, b) else { return false };
+    sharp.iter().all(|p| {
+        let w = geom::sub(*p, *origin);
+        geom::norm(geom::sub(w, geom::scale(*axis, geom::dot(w, *axis)))) > FARTHEST_CORNER * radius
+    })
 }
 
 /// The blends of a face model.
@@ -276,13 +302,18 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
             .collect()
     };
     // The smallest chamfer believed: 0.05 mm, or twenty times the face model's ε on a big part.
-    let smallest = (20.0 * crate::faces::eps(mesh)).max(0.05);
+    let eps = crate::faces::eps(mesh);
+    let smallest = (20.0 * eps).max(0.05);
     let mut out = Blends::default();
     let mut blend_of: HashMap<u32, usize> = HashMap::new();
     // Cones last: whether one is a variable fillet depends on its neighbours being blends or not.
     let is_cone = |f: usize| matches!(model.faces[f].surface, Some(Surface::Cone { .. }));
-    let order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
-    for f in order {
+    let mut order: Vec<usize> = (0..model.faces.len()).filter(|&f| !is_cone(f)).chain((0..model.faces.len()).filter(|&f| is_cone(f))).collect();
+    // Short chamfers after all others: they are judged by the faces at their ends too.
+    let first = order.len();
+    let mut at = 0;
+    while let Some(&f) = order.get(at) {
+        at += 1;
         let face = &model.faces[f];
         // A round its rolling ball showed: its walls are known.
         if let Some(round) = model.rounds.iter().find(|x| x.face as usize == f) {
@@ -369,7 +400,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                         _ => false,
                     }
                 };
-                let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(s, t)| t.tangent && (lengthwise(surface, t) || rests(*s))).collect();
+                let tangent: Vec<&(u32, Touch)> = around.iter().filter(|(s, t)| t.tangent && (lengthwise(surface, t, eps) || rests(*s))).collect();
                 if tangent.len() < 2 {
                     continue;
                 }
@@ -389,7 +420,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     continue;
                 }
                 let sharp = sharp_edge(&a, &b, &tangent[0].1.points);
-                if sharp.is_empty() {
+                if sharp.is_empty() || round_end(surface, &a, &b, &sharp) {
                     continue;
                 }
                 blend_of.insert(f as u32, out.blends.len());
@@ -409,7 +440,8 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     _ => None,
                 });
                 let short = (e1.length + e2.length) < 0.6 * perimeter;
-                if short && before.is_none() {
+                if short && before.is_none() && at <= first {
+                    order.push(f);
                     continue;
                 }
                 // Each bend shallower than a right angle: a block's own faces meet at 90°.
@@ -451,7 +483,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     Some(ds[ds.len() / 2])
                 };
                 let (Some(d1), Some(d2)) = (d(&e1.points), d(&e2.points)) else { continue };
-                if short && !before.is_some_and(|x| one_size([d1, d2], x)) {
+                if short && !before.is_some_and(|x| one_size([d1, d2], x)) && !(at > first && whole_edge(&touch, &around, [s1, s2], [d1, d2], &|g| out.blends.get(*blend_of.get(&g)?).map(|b| &b.kind))) {
                     continue;
                 }
                 // A cone between two flat faces is a turned cut across their edge, not a chamfer, when
@@ -612,7 +644,9 @@ fn setbacks(blends: &[Blend], scraps: &HashSet<u32>, eps: f64) -> Vec<Setback> {
             let mut ds: Vec<f64> = at.iter().map(|x| x.1).collect();
             ds.sort_by(f64::total_cmp);
             let distance = ds[ds.len() / 2];
-            if distance <= 1.2 * x.1 {
+            // At a sharper corner than a square one the ball itself ends further away.
+            let along: Vec<V3> = at.iter().filter_map(|l| geom::unit(geom::sub(geom::add(blends[l.0].sharp_edge[0], *blends[l.0].sharp_edge.last()?), geom::scale(v, 2.0)))).collect();
+            if distance <= 1.2 * x.1 * ball_ends(&along) {
                 continue;
             }
             out.push(Setback { vertex: v, distance, blends: at.iter().map(|x| x.0).collect() });
@@ -668,6 +702,43 @@ fn sharp_edge(a: &Surface, b: &Surface, along: &[V3]) -> Vec<V3> {
         }
     }
     out
+}
+
+/// How far along the edges `along` (unit directions out of one corner) a ball that touches every
+/// face between them has its feet, in its own radii (their median): 1 at a square corner, more at
+/// a sharper one. 1 too where no one ball touches every face.
+fn ball_ends(along: &[V3]) -> f64 {
+    let Some(axis) = geom::unit(along.iter().fold([0.0; 3], |s, u| geom::add(s, *u))) else { return 1.0 };
+    // The edges in order round the corner: each two neighbours span a face.
+    let (x, y) = geom::frame(axis);
+    let mut round = along.to_vec();
+    round.sort_by(|a, b| geom::dot(*a, y).atan2(geom::dot(*a, x)).total_cmp(&geom::dot(*b, y).atan2(geom::dot(*b, x))));
+    // The faces' normals, away from the axis, on whose side the ball lies.
+    let normals: Option<Vec<V3>> = (0..round.len())
+        .map(|i| geom::unit(geom::cross(round[i], round[(i + 1) % round.len()])).map(|n| if geom::dot(n, axis) > 0.0 { geom::scale(n, -1.0) } else { n }))
+        .collect();
+    let Some(normals) = normals else { return 1.0 };
+    // The ball's centre from the corner: n . c = -1 for every face. The three that stand most
+    // apart give it, and the others must agree.
+    let mut best: Option<(f64, V3)> = None;
+    for (i, a) in normals.iter().enumerate() {
+        for (j, b) in normals.iter().enumerate().skip(i + 1) {
+            for c in &normals[j + 1..] {
+                let (ab, bc, ca) = (geom::cross(*a, *b), geom::cross(*b, *c), geom::cross(*c, *a));
+                let det = geom::dot(*a, bc);
+                if det.abs() > best.map_or(1e-3, |x| x.0) {
+                    best = Some((det.abs(), geom::scale(geom::add(geom::add(ab, bc), ca), -1.0 / det)));
+                }
+            }
+        }
+    }
+    let Some((_, centre)) = best else { return 1.0 };
+    if normals.iter().any(|n| (geom::dot(*n, centre) + 1.0).abs() > 0.02) {
+        return 1.0;
+    }
+    let mut ends: Vec<f64> = along.iter().map(|u| geom::dot(centre, *u)).collect();
+    ends.sort_by(f64::total_cmp);
+    ends[ends.len() / 2]
 }
 
 #[cfg(test)]
@@ -752,9 +823,26 @@ mod tests {
     fn an_edge_along_a_large_round_may_wander_by_a_thousandth_of_its_radius() {
         let along = |radius: f64| {
             let t = Touch { points: vec![[0.0, 0.0, 0.0], [0.03, 0.0, 10.0], [-0.03, 0.0, 20.0]], weights: vec![10.0; 3], tangent: true, ..Default::default() };
-            lengthwise(&Surface::Cylinder { origin: [radius, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius }, &t)
+            lengthwise(&Surface::Cylinder { origin: [radius, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius }, &t, 0.0)
         };
         assert!(along(100.0) && !along(3.0));
+    }
+
+    #[test]
+    fn a_long_edge_a_hair_askew_still_runs_along_its_round() {
+        // The round's lower edge, 200 mm long, ends 2 um higher than it starts, as in an export
+        // whose last row of facets ends at the vertex beside the corner. That is within the face
+        // model's own 4 um for a block this long, and it is still a fillet.
+        let mut soup = block("round");
+        for p in soup.triangles.iter_mut().flatten() {
+            p[0] *= 10.0;
+            if p[0] > 100.0 && p[1] == 0.0 && p[2] == 8.0 {
+                p[2] += 2e-3;
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let found = blends(&mesh, &faces::faces(&mesh));
+        assert!(found.blends.iter().any(|b| matches!(b.kind, BlendKind::Fillet { r } if (r - 2.0).abs() < 0.01)), "{:?}", found.blends);
     }
 
     /// A flat chamfer's edge stays at one distance from the sharp edge; a turned cut's does not.
@@ -777,6 +865,21 @@ mod tests {
         let BlendKind::Chamfer { d1, d2 } = b.blends[0].kind else { panic!("{b:?}") };
         let (lo, hi) = (d1.min(d2), d1.max(d2));
         assert!((lo - 2.0).abs() < 1e-6 && (hi - 3.0).abs() < 1e-6, "{d1} {d2}");
+    }
+
+    #[test]
+    fn a_short_chamfer_across_a_whole_edge_is_a_chamfer() {
+        // The block 4 long: the chamfer is 2.8 wide, so its two long sides are 58% of its boundary.
+        let mut soup = block("chamfer");
+        soup.triangles.iter_mut().flatten().for_each(|p| p[0] *= 0.2);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let b = blends(&mesh, &faces::faces(&mesh));
+        assert_eq!(b.blends.len(), 1, "{b:?}");
+        assert!(matches!(b.blends[0].kind, BlendKind::Chamfer { d1, d2 } if (d1 - 2.0).abs() < 1e-6 && (d2 - 2.0).abs() < 1e-6), "{b:?}");
+        // As wide as it is long, it is a sloped face.
+        soup.triangles.iter_mut().flatten().for_each(|p| p[0] *= 0.6);
+        let mesh = Mesh::weld(&soup, 1e-9);
+        assert!(blends(&mesh, &faces::faces(&mesh)).blends.is_empty());
     }
 
     #[test]
@@ -803,5 +906,39 @@ mod tests {
         assert_eq!(model.faces.len(), 10, "{:?}", model.faces.iter().map(|f| f.area).collect::<Vec<_>>());
         let b = blends(&mesh, &model);
         assert!(b.blends.is_empty(), "{b:?}");
+    }
+
+    /// The tip of the user's Nut3: the four edges of a pyramid, where a ball ends 1.24 r away.
+    #[test]
+    fn a_ball_ends_further_from_a_sharper_corner() {
+        assert!((ball_ends(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) - 1.0).abs() < 1e-9);
+        let edge = |x: f64, y: f64| geom::unit([0.7 * x, 0.7 * y, -1.0]).unwrap();
+        let tip = [edge(1.0, 1.0), edge(-1.0, -1.0), edge(-1.0, 1.0), edge(1.0, -1.0)];
+        assert!((ball_ends(&tip) - 1.239).abs() < 1e-3, "{}", ball_ends(&tip));
+        // Its rounds, of R1 and ending `d` from the tip: set back only beyond what the ball does.
+        let rounds = |d: f64| tip.map(|u| Blend { face: 0, kind: BlendKind::Fillet { r: 1.0 }, supports: [0, 1], sharp_edge: vec![geom::scale(u, d), geom::scale(u, 9.0)], convex: true });
+        let set_back = |b: &[Blend]| setbacks(b, &HashSet::new(), 1e-6);
+        assert!(set_back(&rounds(1.24)).is_empty());
+        assert_eq!(set_back(&rounds(2.0)).len(), 1);
+        // No one ball touches the faces of a corner whose edges aren't even.
+        assert_eq!(ball_ends(&[edge(1.0, 1.0), edge(-1.0, 0.2), edge(-0.3, 1.5), edge(1.0, -1.0)]), 1.0);
+    }
+
+    #[test]
+    fn the_round_end_of_a_leg_that_narrows_is_no_fillet() {
+        // A leg from 30 wide at x 0 to a round end of radius 9 about x 38, and one from 60 wide, whose
+        // sides turn far enough for the round between them to be a fillet's.
+        for (half, fillet) in [(15.0f64, false), (60.0, true)] {
+            // The sides touch the round where its radius is square to them.
+            let turn = (half / 38.0).atan() - (9.0 / half.hypot(38.0)).asin();
+            let touch = std::f64::consts::FRAC_PI_2 - turn;
+            let mut edge: Vec<[f64; 2]> = vec![[0.0, half]];
+            edge.extend((0..=16).map(|i| touch * (1.0 - i as f64 / 16.0)).map(|t| [38.0 + 9.0 * t.cos(), 9.0 * t.sin()]));
+            let quads: Vec<[[f64; 2]; 4]> = edge.windows(2).map(|w| [[w[0][0], -w[0][1]], [w[1][0], -w[1][1]], w[1], w[0]]).collect();
+            let mesh = crate::recognise::tests::extruded(&quads, 4.0);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let found = blends(&mesh, &crate::faces::faces(&mesh));
+            assert_eq!(!found.blends.is_empty(), fillet, "{half}: {:?}", found.blends);
+        }
     }
 }

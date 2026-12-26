@@ -21,6 +21,7 @@ use stlr_core::geom::{self, V3};
 use stlr_core::profile::{self, Loop, Seg};
 use stlr_core::program::{self, Axis, Curve, EdgeRef, ExtentDirection, Feature, Hole, Op, Operation, Parameter, Pattern, Plane, Program, Size, Unit};
 
+use crate::dimensions::Points;
 use crate::features::{Sketch, add_feature_checked, classified, classify, material_profiles, material_profiles_checked, on_body, onto_surface, param_name, step, unique_curves};
 use crate::rebuild::{round_len, round3};
 
@@ -56,11 +57,22 @@ pub struct Log {
     pub still: bool,
     /// The parameters of the features made: each one's name in the Program, and in SolidCraft.
     pub names: Vec<(String, String)>,
+    /// The sizes that sketches measure, as SolidCraft names them, and their values: read-only.
+    pub measured: Vec<(String, f64)>,
 }
 
 impl Log {
     pub fn new(body_name: &str, tolerance: f64) -> Log {
-        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, still: true, names: Vec::new() }
+        Log { program: Program::new(body_name), made: Vec::new(), tolerance, reference: String::new(), one_program: false, still: true, names: Vec::new(), measured: Vec::new() }
+    }
+
+    /// How far the next sketch's points may move.
+    fn points(&self) -> Points {
+        match (self.still, self.one_program) {
+            (false, _) => Points::Free,
+            (true, true) => Points::Placed,
+            (true, false) => Points::Still,
+        }
     }
 }
 
@@ -75,6 +87,7 @@ pub struct Mark {
     declared: usize,
     made: usize,
     names: usize,
+    measured: usize,
 }
 
 impl Params {
@@ -90,15 +103,16 @@ impl Params {
         // ends the run (a pocket label made from a tilted side, `(0.98, 0.00, 0.17) Pocket`, on
         // the user's HYDRO_6_1).
         let name = param_name(&name);
-        let mut unique = name.clone();
-        let mut k = 2;
-        while self.0.iter().any(|(n, _)| *n == unique) {
-            unique = format!("{name}_{k}");
-            k += 1;
-        }
+        let unique = self.unused(&name);
         step("parameters.add", json!({"name": unique, "expression": format!("{value} {}", unit.suffix())}))?;
         self.0.push((unique.clone(), value));
         Ok(unique)
+    }
+
+    /// `name`, or `name_2`, `name_3`… where a parameter or a measured size has that name.
+    fn unused(&self, name: &str) -> String {
+        let taken = |n: &str| self.0.iter().chain(&self.1.measured).any(|(t, _)| t == n);
+        std::iter::once(name.to_string()).chain((2..).map(|k| format!("{name}_{k}"))).find(|n| !taken(n)).unwrap_or_default()
     }
 
     /// Take back the parameter just added (its feature could not be made).
@@ -110,7 +124,7 @@ impl Params {
     }
 
     pub fn mark(&self) -> Mark {
-        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len(), names: self.1.names.len() }
+        Mark { parameters: self.0.len(), features: self.1.program.features.len(), declared: self.1.program.parameters.len(), made: self.1.made.len(), names: self.1.names.len(), measured: self.1.measured.len() }
     }
 
     /// Back to `mark`, once the design itself has gone back (`edit.restore_checkpoint`): the
@@ -121,6 +135,7 @@ impl Params {
         self.1.program.parameters.truncate(mark.declared);
         self.1.made.truncate(mark.made);
         self.1.names.truncate(mark.names);
+        self.1.measured.truncate(mark.measured);
     }
 }
 
@@ -167,7 +182,7 @@ pub fn run(params: &mut Params, body: &str, feature: Feature, declared: Vec<Para
 /// them (the separate rings a turned profile's revolve makes, joined by a bridge).
 pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declared: Vec<Parameter>) -> Result<Outcome, String> {
     let body = targets.first().map(String::as_str).ok_or_else(|| format!("{}: no body to make it on", feature.id))?;
-    let mut sizes = Sizes { declared, added: Vec::new() };
+    let mut sizes = Sizes { declared, added: Vec::new(), measured: Vec::new() };
     let name = feature.name.clone().unwrap_or_else(|| feature.id.clone());
     let outcome = match &feature.op {
         Op::Extrude { sketch, extent, operation } => extrude(params, targets, &feature, sketch, extent, *operation, &mut sizes)?,
@@ -332,6 +347,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             }
             tried(def, &name)?
         }
+        Op::Knurl(n) => knurl(params, body, &name, n, &mut sizes)?,
         Op::Mirror(m) => {
             let mut copied = Vec::new();
             for of in &m.features {
@@ -363,7 +379,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
 /// id of its own), and which SolidCraft features (`made`) and parameters (its own, and `extra`
 /// the builder added for it) came from it.
 fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Value>, extra: Vec<String>) {
-    params.1.names.extend(sizes.added.iter().cloned());
+    params.1.names.extend(sizes.added.iter().chain(&sizes.measured).cloned());
     let names = if params.1.one_program { &params.1.names } else { &sizes.added };
     for size in feature.sizes_mut() {
         if let Size::Expr(e) = size {
@@ -373,7 +389,7 @@ fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Va
         }
     }
     let log = &mut params.1;
-    for (from, to) in &sizes.added {
+    for (from, to) in sizes.added.iter().chain(&sizes.measured) {
         if let Some(p) = sizes.declared.iter().find(|p| p.name == *from) {
             log.program.parameters.push(Parameter { name: to.clone(), value: round_len(p.value), ..p.clone() });
         }
@@ -393,7 +409,7 @@ fn record(params: &mut Params, mut feature: Feature, sizes: &Sizes, made: Vec<Va
 /// parameter `offset` (far along the side, where the feature meets nothing). Its loose curves
 /// are drawn one by one. The sketch, its degrees of freedom and its closed profiles.
 pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offset: &str, along: V3) -> Result<(Value, i64, u64), String> {
-    let sizes = Sizes { declared: Vec::new(), added: Vec::new() };
+    let sizes = Sizes { declared: Vec::new(), added: Vec::new(), measured: Vec::new() };
     let (origin, x, y) = frame(params, &sizes, &sk.plane)?;
     let o = round3(origin);
     let moved: Vec<String> = (0..3).map(|i| format!("({}) + ({}) * {offset}", o[i], along[i])).collect();
@@ -407,7 +423,7 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
         sketch.draw_mapped(&to_loop(std::slice::from_ref(c)), &place)?;
     }
     // It meets faces that are there already: 0.01 mm off them, SolidCraft refuses the feature.
-    sketch.finish_counted(params.1.tolerance, true)
+    sketch.finish_counted(params.1.tolerance, Points::Still)
 }
 
 /// Makes `feature`, a symmetric join or cut whose sketch was drawn parked ([`sketch_parked`]),
@@ -419,7 +435,7 @@ pub fn sketch_parked(params: &Params, sk: &program::Sketch, feature: &str, offse
 pub fn extrude_parked(params: &mut Params, body: &str, feature: Feature, sketch: &Value, picked: Vec<Value>, offset: &str) -> Result<Outcome, String> {
     let name = feature.name.clone().unwrap_or_else(|| feature.id.clone());
     let Op::Extrude { extent, operation, .. } = &feature.op else { return Err(format!("{}: only an extrude is tried parked", feature.id)) };
-    let mut sizes = Sizes { declared: Vec::new(), added: Vec::new() };
+    let mut sizes = Sizes { declared: Vec::new(), added: Vec::new(), measured: Vec::new() };
     let distance = extent.distance.as_ref().map(|d| sizes.get(params, d)).transpose()?.unwrap_or(json!(0));
     let op = match operation {
         Operation::Join => "join",
@@ -484,6 +500,8 @@ struct Sizes {
     declared: Vec<Parameter>,
     /// Each parameter added: its name in the Program, and in SolidCraft.
     added: Vec<(String, String)>,
+    /// Each size its sketch measures, the same.
+    measured: Vec<(String, String)>,
 }
 
 impl Sizes {
@@ -499,6 +517,8 @@ impl Sizes {
             let to = match self.added.iter().chain(earlier).find(|(f, _)| f == w) {
                 Some((_, t)) => t.clone(),
                 None => match self.declared.iter().find(|p| p.name == w) {
+                    // Nothing measures it here (the base was made another way): its number.
+                    Some(p) if p.role == program::MEASURED => format!("{}", p.value),
                     Some(p) => {
                         let t = params.add(p.name.clone(), p.value, p.unit)?;
                         self.added.push((p.name.clone(), t.clone()));
@@ -521,7 +541,7 @@ impl Sizes {
             Size::Number(v) => Some(*v),
             Size::Expr(e) => {
                 // Its own go in last: they stand before one of that name added earlier.
-                let known = params.0.iter().map(|(n, v)| (n.as_str(), *v)).chain(self.declared.iter().map(|p| (p.name.as_str(), p.value)));
+                let known = params.0.iter().chain(&params.1.measured).map(|(n, v)| (n.as_str(), *v)).chain(self.declared.iter().map(|p| (p.name.as_str(), p.value)));
                 stlr_core::evaluate::expression(e, &known.collect()).ok()
             }
         }
@@ -594,7 +614,7 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
             hold_foot(&sketch, axis)?;
         }
     }
-    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.still)?;
+    let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.points())?;
     Ok((id, dof, profiles, same_way))
 }
 
@@ -771,6 +791,20 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         };
         let value = sizes.get(params, &Size::Expr(d.name.clone()))?;
         step("sketch.dimension", json!({"entities": entities, "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false}))?;
+    }
+    // Where a corner is, measured, for what is made level with it (decision 131-p4l.1).
+    for c in &sk.constraints {
+        let program::Constraint::Measured { end, along, name } = c else { continue };
+        if !same_axes || !params.1.one_program {
+            break;
+        }
+        let Some(value) = sizes.declared.iter().find(|p| p.name == *name).map(|p| p.value) else { continue };
+        let Some(point) = curves.get(*end).and_then(|c| point_of(c.end())) else { continue };
+        let kind = if *along == program::SketchAxis::XAxis { "horizontal" } else { "vertical" };
+        let unique = params.unused(name);
+        step("sketch.dimension", json!({"entities": ["origin", point], "type": kind, "driven": true, "name": unique}))?;
+        params.1.measured.push((unique.clone(), value));
+        sizes.measured.push((name.clone(), unique));
     }
     // Symmetry about the sketch's axes (a base centred on the origin), only where the drawn
     // sketch's axes are the Program's: on its plane, not moved onto a face's own axes.
@@ -1047,7 +1081,7 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     path.draw_mapped(&to_loop(&sw.path.curves), &place)?;
     // Each Program curve's ends in the sketch, to find its id among the drawn curves.
     let ends: Vec<([f64; 2], [f64; 2])> = sw.path.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
-    let (path_id, _, _) = path.finish_counted(params.1.tolerance, true)?;
+    let (path_id, _, _) = path.finish_counted(params.1.tolerance, Points::Still)?;
     let inspected = step("sketch.inspect", json!({"sketch": path_id}))?;
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
@@ -1082,6 +1116,66 @@ fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, size
     });
     let made = step("solid.sweep", args)?;
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
+}
+
+/// A knurl (decision 9-p20.13): one groove drawn from its sizes and patterned round the axis, inside
+/// a circle past the part's outside, and what lies between swept along the axis with a twist as one
+/// cut for each way the grooves wind. All of it is taken back when a cut is refused.
+fn knurl(params: &mut Params, body: &str, name: &str, n: &program::Knurled, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let mut size = |s: &Size| -> Result<String, String> {
+        Ok(match sizes.get(params, s)? {
+            Value::String(e) => format!("({e})"),
+            v => format!("({v} mm)"),
+        })
+    };
+    let (length, diameter, depth, lead) = (size(&n.length)?, size(&n.diameter)?, size(&n.depth)?, size(&n.lead)?);
+    let (from, dir) = (round3(n.from), geom::unit(n.dir).ok_or_else(|| format!("{name}: no direction"))?);
+    // Each corner of the groove, its bottom and the teeth beside it, follows the sizes.
+    let half = format!("180 deg / {}", n.teeth);
+    let tooth = |sign: &str| json!([format!("{diameter} / 2 * cos({half})"), format!("{sign}{diameter} / 2 * sin({half})")]);
+    let draw = |name: String, x: V3, y: V3, normal: V3| step("sketch.create", json!({"plane": {"origin": from, "normal": normal, "x_dir": x, "y_dir": y}, "name": name})).map(|m| m["sketch"].clone());
+    let grooves = |name: String, at: V3| -> Result<Value, String> {
+        let id = draw(name, at, geom::cross(dir, at), dir)?;
+        let drawn = step("sketch.line", json!({"points": [tooth("-"), [format!("{diameter} / 2 - {depth}"), "0"], tooth("")], "infer": false}))?;
+        step("sketch.pattern.circular", json!({"entities": drawn["created"]["curves"], "center": "origin", "count": n.teeth}))?;
+        step("sketch.circle.center", json!({"center": "origin", "diameter": format!("{diameter} * 1.1")}))?;
+        step("sketch.finish", json!({}))?;
+        Ok(id)
+    };
+    let first = grooves(format!("{name} sketch"), n.groove)?;
+    let mut sketches = vec![first.clone()];
+    let left = match n.left_groove {
+        Some(at) => {
+            let id = grooves(format!("{name} left sketch"), at)?;
+            sketches.push(id.clone());
+            id
+        }
+        None => first.clone(),
+    };
+    let path = draw(format!("{name} path"), n.groove, dir, geom::cross(n.groove, dir))?;
+    let line = step("sketch.line", json!({"points": [[0, 0], ["0", length]], "infer": false}))?["created"]["curves"].clone();
+    step("sketch.finish", json!({}))?;
+    sketches.push(path.clone());
+    let ways: &[(&str, &str, &Value)] = match n.hand {
+        program::Hand::Right => &[("", "", &first)],
+        program::Hand::Left => &[("", "-", &first)],
+        program::Hand::Both => &[("", "", &first), (" left", "-", &left)],
+    };
+    let mut made: Vec<Value> = Vec::new();
+    for (more, sign, sketch) in ways {
+        let name = format!("{name}{more}");
+        let def = json!({"type": "sweep", "name": name, "operation": "cut", "sketch": sketch, "path_sketch": path, "path": line, "twist": format!("{sign}360 deg * {length} / {lead}"),
+                         "profiles": {"type": "drawn_material_filled"}, "targets": [body], "whole_curves": true});
+        if let Err(why) = add_feature_checked(def)? {
+            for f in made.iter().rev().chain(sketches.iter().rev()) {
+                step("timeline.delete", json!({"feature": f}))?;
+            }
+            return Ok(Outcome::Refused(why));
+        }
+        made.push(json!(name));
+    }
+    let dof = sketches.iter().map(|s| step("sketch.inspect", json!({"sketch": s})).map(|r| r["dof"].as_i64().unwrap_or(0))).sum::<Result<i64, _>>()?;
+    Ok(Outcome::Made(Done { features: made, on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
 
 /// A thread whose groove is not its size's: the groove, wound round the axis as one cut (decision
@@ -1404,7 +1498,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
-        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, !params.1.one_program)?;
+        let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, if params.1.one_program { Points::Free } else { Points::Still })?;
         cmd["sketch"] = sketch_id;
         cmd["points"] = json!(ids);
         step("solid.hole", cmd)?
@@ -1494,7 +1588,7 @@ mod tests {
     #[test]
     fn every_hole_of_a_pattern_is_checked_where_the_pattern_puts_it() {
         let params = Params::new("Part", 0.01);
-        let sizes = Sizes { declared: vec![Parameter { name: "s".into(), value: 10.0, role: String::new(), comment: String::new(), unit: Unit::Mm }], added: Vec::new() };
+        let sizes = Sizes { declared: vec![Parameter { name: "s".into(), value: 10.0, role: String::new(), comment: String::new(), unit: Unit::Mm }], added: Vec::new(), measured: Vec::new() };
         let grid = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(2), spacing2: Some(4.0.into()) };
         let starts = every_start(&params, &sizes, &holes([0.0, 0.0, 5.0], grid));
         assert_eq!(starts.len(), 6);
@@ -1532,7 +1626,7 @@ mod tests {
         params.1.one_program = true;
         params.1.names.push(("hole_1_diameter".into(), "hole_1_diameter_2".into()));
         let declared = vec![Parameter { name: "hole_1_diameter".into(), value: 3.0, role: String::new(), comment: String::new(), unit: Unit::Mm }];
-        let mut sizes = Sizes { declared, added: Vec::new() };
+        let mut sizes = Sizes { declared, added: Vec::new(), measured: Vec::new() };
         // Nothing is added: the host (there is none in a test) isn't asked.
         assert_eq!(sizes.get(&mut params, &"hole_1_diameter / 2".into()), Ok(json!("hole_1_diameter_2 / 2")));
         assert!(sizes.added.is_empty() && params.0.is_empty(), "so a refused feature takes nothing away from the first");
@@ -1562,7 +1656,7 @@ mod tests {
         params.0.push(("d".into(), 10.0));
         params.0.push(("t".into(), 3.0));
         // The feature's own `d`, and `t` from an earlier one.
-        let sizes = Sizes { declared: vec![wall("d", 64.0)], added: Vec::new() };
+        let sizes = Sizes { declared: vec![wall("d", 64.0)], added: Vec::new(), measured: Vec::new() };
         let plane = |by: &str| Plane::World { world: WorldPlane::YZ, offset: by.into() };
         assert_eq!(frame(&params, &sizes, &plane("d / 2 - t - 1")).map(|f| f.0), Ok([28.0, 0.0, 0.0]));
         assert_eq!(frame(&params, &sizes, &plane("-(d / 2)")).map(|f| f.0), Ok([-32.0, 0.0, 0.0]));
@@ -1577,7 +1671,7 @@ mod tests {
     #[test]
     fn world_planes_through_the_origin_are_sketched_on_by_name() {
         let xz = Plane::World { world: WorldPlane::XZ, offset: 0.0.into() };
-        let (params, sizes) = (Params::new("Part", 0.01), Sizes { declared: Vec::new(), added: Vec::new() });
+        let (params, sizes) = (Params::new("Part", 0.01), Sizes { declared: Vec::new(), added: Vec::new(), measured: Vec::new() });
         let (o, x, y) = frame(&params, &sizes, &xz).expect("frame");
         assert_eq!(plane_value(&xz, o, x, y), json!("XZ"));
         assert_eq!((x, y), ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]));

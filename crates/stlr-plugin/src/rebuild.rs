@@ -262,7 +262,8 @@ fn complete(reply: &Value) -> String {
     }
     let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
     let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
-    format!("the design is complete: its mesh is coarser than the tolerance, so SolidCraft was asked about every place in doubt. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm")
+    // What a round of the STL lacks of its circle, between two of its corners, is no fault of the model.
+    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds")
 }
 
 /// A reply of `build` with what came of the Program given, by [`design`]'s rule, as a rebuild's
@@ -288,7 +289,8 @@ fn says_design(mut reply: Value) -> Value {
 /// The designer tree where it is usable, else the better of both pipelines (decisions 208 and
 /// 160-p1.1): a usable tree is kept with its gaps, however near the routes would come, for a
 /// person or an agent to finish. Without one, the route-based rebuild runs too (0.8.0's turned,
-/// extrusion, sides and sections routes), and the solid nearer the STL is kept.
+/// extrusion, sides and sections routes), and the solid nearer the STL is kept. Both are built
+/// once: the designer tree waits behind a checkpoint (decision 315-p1.1).
 fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
     let start = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
     let designer = crate::designer::rebuild(params, source)?;
@@ -306,31 +308,40 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let why = unusable(&designer);
     let length = |r: &Value| r["features"].as_array().map_or(0, Vec::len);
     let long = length(&designer);
-    if why.is_none() && long > SHORT {
+    // The routes read the STL again: not when the plugin's time runs out and there is a design.
+    let late = !designer["body"].is_null() && host::is_late(stlr_core::time_up::Stage::Search);
+    if why.is_none() && long > SHORT || late {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
-        return Ok(with_route(designer, "designer", d, None));
+        let mut reply = with_route(designer, "designer", d, None);
+        if let (Some(cut), Some(notes)) = (host::cut_short().filter(|_| late).map(Value::from), reply["notes"].as_array_mut())
+            && !notes.contains(&cut)
+        {
+            notes.push(cut);
+        }
+        return Ok(reply);
     }
-    features::step("edit.restore_checkpoint", json!({"checkpoint": start})).map_err(PluginError::Unsupported)?;
-    let before_routes = features::step("edit.checkpoint", json!({})).map_err(PluginError::Unsupported)?["checkpoint"].clone();
+    let tree = crate::designer::checkpoint()?;
+    crate::designer::go_back(&start, true)?;
     let routes = run(params, intent, source);
     let r = routes.as_ref().map_or(1.0, off_share);
     match routes {
         Ok(mut reply) if if why.is_none() { reply["verdict"] == "within tolerance" && length(&reply) <= long } else { r < d - 0.001 } => {
             reply["bodies"] = designer["bodies"].clone();
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes, "forget": true})).map_err(PluginError::Unsupported)?;
+            crate::designer::forget(&tree)?;
+            crate::designer::forget(&start)?;
             let mut reply = with_route(reply, "routes", d, Some(r));
             name_places(&mut reply, params, source)?;
             Ok(reply)
         }
         _ => {
-            // The designer tree was nearer: made again (it is the same each time).
-            features::step("edit.restore_checkpoint", json!({"checkpoint": before_routes})).map_err(PluginError::Unsupported)?;
-            let again = crate::designer::rebuild(params, source)?;
-            let mut again = with_route(again, "designer", d, why.is_some().then_some(r));
-            if let (Some(why), Some(notes)) = (why, again["notes"].as_array_mut()) {
+            // The designer tree was nearer: back to it, as it was built.
+            crate::designer::go_back(&tree, false)?;
+            crate::designer::forget(&start)?;
+            let mut kept = with_route(designer, "designer", d, why.is_some().then_some(r));
+            if let (Some(why), Some(notes)) = (why, kept["notes"].as_array_mut()) {
                 notes.insert(0, json!(format!("no usable design was found for this STL: {why}. What there is was kept, because the older routes came no nearer")));
             }
-            Ok(again)
+            Ok(kept)
         }
     }
 }
@@ -365,7 +376,7 @@ pub enum Source {
     File,
     Body(String),
     /// One of the STL's several bodies (issue #128), only for the designer tree.
-    Part(Part),
+    Part(Box<Part>),
 }
 
 /// One body of an STL that holds several.
@@ -1604,7 +1615,7 @@ pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) ->
 }
 
 /// As [`check_faces`], for whole gaps, each by the triangles of all its faces: `still` says which
-/// have anything off, and what is off in those is in no place.
+/// have anything off, `listed` how much ([`crate::amounts::put`]), and what is off in those is in no place.
 pub fn check_gaps(mesh: &Mesh, body: &str, tolerance: f64, gaps: &[&[u32]]) -> Result<Value, PluginError> {
     check_with(mesh, body, tolerance, true, Listed::Faces(gaps, 0.0))
 }
@@ -1684,32 +1695,15 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     // the bend to its smooth neighbours over 8 (a chord's sag on a circle): a flat facet has none.
     // Unbounded, one flat facet spanning a place the rebuild got wrong (the user's HYDRO_4, the
     // bottom ring 2% short) lifted the allowance to 2.5 mm and passed the rebuild.
-    let sag = if !full {
-        0.0
-    } else {
-        let neighbours = mesh.neighbours();
-        let smooth = SMOOTH_DEG.to_radians();
-        mesh.triangles
-            .iter()
-            .enumerate()
-            .zip(&stl_tris)
-            .filter(|((_, ids), _)| ids.iter().all(|v| within(*v)))
-            .filter_map(|((i, _), t)| {
-                let off = exact(geom::scale(geom::add(geom::add(t[0], t[1]), t[2]), 1.0 / 3.0))?;
-                let (n, _) = mesh.normal_area(i)?;
-                let bend = neighbours
-                    .get(i)?
-                    .iter()
-                    .flatten()
-                    .filter_map(|u| mesh.normal_area(*u as usize))
-                    .map(|(m, _)| geom::dot(n, m).clamp(-1.0, 1.0).acos())
-                    .filter(|a| *a < smooth)
-                    .fold(0.0, f64::max);
-                let long = [(0, 1), (1, 2), (2, 0)].iter().map(|&(a, b)| geom::norm(geom::sub(t[a], t[b]))).fold(0.0, f64::max);
-                Some(off.min(long * bend / 8.0 + 1e-6))
-            })
-            .fold(0.0, f64::max)
-    };
+    let beside = if full { mesh.neighbours() } else { Vec::new() };
+    let bounds = if full { sag_bounds(mesh, &beside) } else { Vec::new() };
+    let sag = mesh.triangles
+        .iter()
+        .zip(&bounds)
+        .zip(&stl_tris)
+        .filter(|((ids, _), _)| ids.iter().all(|v| within(*v)))
+        .filter_map(|((_, bound), t)| Some(exact(middle(t))?.min(bound.0)))
+        .fold(0.0, f64::max);
     // Measured from the rebuild's exact surfaces, not its facets: the mesh's chord then doesn't
     // count against it (HYDRO_5 went from 0.036 to 0.064 mm with a coarser mesh, decision 143).
     let rebuilt_points: Vec<V3> = deviation::vertices(&rebuilt_tris).into_iter().map(|p| surface::onto(p, &surfaces, chord)).collect();
@@ -1765,44 +1759,66 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let (mut small, mut within) = (0, tolerance);
     let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
+    // What is off in each listed face or gap: the area lacking material, that with too much, the most in mm.
+    let mut amounts = vec![[0.0_f64; 3]; still.len()];
+    // Where that is, with its area.
+    let mut spots: Vec<Vec<(f64, V3)>> = vec![Vec::new(); still.len()];
     let places = match listed {
         Listed::Faces(..) if !ok => {
             let limit = tolerance + sag;
+            // What each facet may be off: one long facet of a round lifts the allowance for itself,
+            // not for a flat face elsewhere (decision 160-p4q.1).
+            let limits: Vec<f64> = bounds.iter().map(|b| tolerance + sag.min(b.1)).collect();
             // Which side of the model a point of the STL lies on: outside it, the model lacks material.
             let beyond = |p: V3| {
                 rebuilt_tree.nearest_triangle(p).and_then(|(_, q, t)| rebuilt_tree.triangle(t).map(|[a, b, c]| geom::dot(geom::sub(p, q), geom::cross(geom::sub(*b, *a), geom::sub(*c, *a))) > 0.0)).unwrap_or(false)
             };
             // The model's mesh lies up to its chord off the model, a point put on the wrong surface
             // as far again: what is off by less than three is asked of SolidCraft.
-            let sure = limit + 3.0 * chord;
-            let beside = mesh.neighbours();
-            let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limit);
-            // How far a triangle of the STL is off, where it is off at all.
-            let off_by = |t: usize, tri: &[V3; 3]| {
+            let sure = |t: usize| limits[t] + 3.0 * chord;
+            let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limits[t]);
+            // How far each triangle of the STL is off, where it is off at all. The measure allows for
+            // the chord of the model's whole mesh: one that fits only by that, and not by the mesh's
+            // own error there, is asked about too (decisions 160-p4s.1 and 160-p4t.1).
+            let here = |t: usize| surface::distance_here(middle(&stl_tris[t]), &rebuilt_tree, &surfaces);
+            let mut lenient: Vec<(f64, usize)> = Vec::new();
+            let mut offs: Vec<Option<f64>> = stl_tris.iter().enumerate().map(|(t, tri)| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
                 let mid = exact(middle(tri)).unwrap_or(0.0);
-                let fits = corners.iter().filter(|d| **d > limit).count() < 2 && corners.iter().all(|d| *d <= sure) && mid <= limit;
+                let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
+                if fits && here(t).is_some_and(|d| d > limits[t]) {
+                    lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
+                }
                 (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
-            };
+            }).collect();
+            for t in most_area(lenient, ASKED) {
+                // As far as was measured, without the allowance: the gap's text gives this number.
+                offs[t] = here(t);
+            }
+            let off_by = |t: usize| offs.get(t).copied().flatten();
             let listed = match listed {
                 Listed::Nothing => Vec::new(),
                 Listed::Faces(faces, share) => {
                     let mut doubts = Doubts::default();
-                    let mut found: Vec<(usize, f64)> = Vec::new();
+                    let mut found: Vec<(usize, u32, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
-                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
-                        if by <= sure {
+                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize)?))) else { continue };
+                        if by <= sure(t as usize) {
                             doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
                         }
-                        found.push((f, area(t)));
+                        found.push((f, t, by));
                     }
                     let real = doubts.settle(body, found.len(), |p| mesh.contains(p))?;
-                    let mut lacking = vec![0.0; faces.len()];
-                    found.iter().zip(&real).filter(|(_, real)| **real).for_each(|((f, a), _)| lacking[*f] += a);
+                    for (&(f, t, by), _) in found.iter().zip(&real).filter(|(_, real)| **real) {
+                        let missing = beyond(middle(&stl_tris[t as usize]));
+                        amounts[f][usize::from(!missing)] += area(t);
+                        amounts[f][2] = amounts[f][2].max(by);
+                        spots[f].push((area(t), farthest(&stl_tris[t as usize], mesh.triangles[t as usize].map(|v| distances[v as usize].unwrap_or(0.0)), &exact)));
+                    }
                     let mut listed = vec![false; stl_tris.len()];
-                    for ((ts, lacks), still) in faces.iter().zip(&lacking).zip(&mut still) {
-                        *still = *lacks > share * ts.iter().map(|t| area(*t)).sum::<f64>();
+                    for ((ts, of), still) in faces.iter().zip(&amounts).zip(&mut still) {
+                        *still = of[0] + of[1] > share * ts.iter().map(|t| area(*t)).sum::<f64>();
                         ts.iter().filter(|t| *still && (**t as usize) < stl_tris.len()).for_each(|t| listed[*t as usize] = true);
                     }
                     listed
@@ -1813,9 +1829,9 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // Where each off triangle of the STL is in the list; a listed one is in no place.
             let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
             for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
-                let Some(by) = off_by(t, tri) else { continue };
+                let Some(by) = off_by(t) else { continue };
                 index[t] = Some(off.len());
-                if by <= sure {
+                if by <= sure(t) {
                     doubts.stand_off(off.len(), sides(t, middle(tri)));
                 }
                 off.push(residual::Off { corners: *tri, middle: middle(tri), missing: beyond(middle(tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
@@ -1824,8 +1840,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             let stl = Tree::new(stl_tris.clone());
             for tri in &rebuilt_tris {
                 let mid = surface::onto(middle(tri), &surfaces, chord);
-                let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limit) else { continue };
-                if d <= sure {
+                let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limits[n.2]) else { continue };
+                if d <= sure(t) {
                     doubts.on_model(off.len(), mid);
                     doubts.stand_off(off.len(), sides(t, q));
                 }
@@ -1844,6 +1860,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     };
     Ok(json!({
         "still": still,
+        "listed": amounts.iter().zip(&spots).map(|([missing, extra, most], at)| json!([missing, extra, most, among(at).map(round3)])).collect::<Vec<_>>(),
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {
@@ -1876,6 +1893,39 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
         "confirmed_within_mm": within,
         "verdict": if ok { "within tolerance" } else { "outside tolerance" },
     }))
+}
+
+/// How far each facet of the STL can sag from the surface it stands for: its length times the bend to
+/// its smooth neighbours over 8, a chord's sag on a circle. A flat facet has none. The second is for
+/// a facet's own allowance: without end where a neighbour bends by 30 to 60 degrees, which is an edge
+/// or a very coarse round, and nothing here tells the two apart.
+fn sag_bounds(mesh: &Mesh, beside: &[[Option<u32>; 3]]) -> Vec<(f64, f64)> {
+    let smooth = SMOOTH_DEG.to_radians();
+    let of = |i: usize, t: &[V3; 3]| {
+        let (n, _) = mesh.normal_area(i)?;
+        let bends: Vec<f64> = beside.get(i)?.iter().flatten().filter_map(|u| mesh.normal_area(*u as usize)).map(|(m, _)| geom::dot(n, m).clamp(-1.0, 1.0).acos()).collect();
+        let bend = bends.iter().copied().filter(|a| *a < smooth).fold(0.0, f64::max);
+        let long = [(0, 1), (1, 2), (2, 0)].iter().map(|&(a, b)| geom::norm(geom::sub(t[a], t[b]))).fold(0.0, f64::max);
+        let bound = long * bend / 8.0 + 1e-6;
+        Some((bound, if bends.iter().any(|a| (smooth..2.0 * smooth).contains(a)) { f64::INFINITY } else { bound }))
+    };
+    (0..mesh.triangles.len()).map(|i| mesh.corners(i).and_then(|t| of(i, &t)).unwrap_or((0.0, f64::INFINITY))).collect()
+}
+
+/// Of a triangle's middle and corners, the point that is the most off: the middle unless a corner
+/// is farther. `corners`: how far those are off.
+fn farthest(t: &[V3; 3], corners: [f64; 3], exact: &impl Fn(V3) -> Option<f64>) -> V3 {
+    let mid = middle(t);
+    t.iter().zip(corners).fold((mid, exact(mid).unwrap_or(0.0)), |best, (p, d)| if d > best.1 { (*p, d) } else { best }).0
+}
+
+/// The one of some points that stands for them all: the nearest to their middle by area, which
+/// itself can lie in empty air.
+fn among(points: &[(f64, V3)]) -> Option<V3> {
+    let all = points.iter().map(|p| p.0).sum::<f64>().max(1e-12);
+    let centre = points.iter().fold([0.0; 3], |c, (a, p)| geom::add(c, geom::scale(*p, a / all)));
+    let far = |p: V3| geom::norm(geom::sub(p, centre));
+    points.iter().map(|p| p.1).min_by(|a, b| far(*a).total_cmp(&far(*b)))
 }
 
 fn middle(t: &[V3; 3]) -> V3 {
@@ -1963,6 +2013,16 @@ impl Doubts {
         }
         real
     }
+}
+
+/// The most triangles that are asked about only because the model's mesh is coarse there: two to
+/// four points each, about as many as [`both_ways`] asks.
+const ASKED: usize = 4000;
+
+/// The `most` triangles of the largest area.
+fn most_area(mut of: Vec<(f64, usize)>, most: usize) -> Vec<usize> {
+    of.sort_by(|a, b| b.0.total_cmp(&a.0));
+    of.into_iter().take(most).map(|x| x.1).collect()
 }
 
 /// A place smaller than this many tolerances every way is a spot.
@@ -2141,6 +2201,46 @@ mod tests {
         ];
         let (beyond, all) = rebuilt_beyond(&tris, &[], 0.0, &tree, 0.05);
         assert!((beyond - 2.0).abs() < 1e-12 && (all - 3.0).abs() < 1e-12, "{beyond} of {all}");
+    }
+
+    #[test]
+    fn only_the_facets_of_a_round_may_sag() {
+        // A round bar of so many flat sides, 20 mm across and 5 mm high.
+        let bar = |sides: usize| {
+            let at = |i: usize, z: f64| { let a = std::f64::consts::TAU * (i % sides) as f64 / sides as f64; [10.0 * a.cos(), 10.0 * a.sin(), z] };
+            let triangles = (0..sides).flat_map(|i| [
+                [at(i, 0.0), at(i + 1, 0.0), at(i + 1, 5.0)], [at(i, 0.0), at(i + 1, 5.0), at(i, 5.0)],
+                [[0.0, 0.0, 5.0], at(i, 5.0), at(i + 1, 5.0)], [[0.0, 0.0, 0.0], at(i + 1, 0.0), at(i, 0.0)],
+            ]).collect();
+            Mesh::weld(&stlr_core::stl::Soup { triangles, ascii: false }, 1e-9)
+        };
+        for (sides, coarse) in [(24, false), (8, true)] {
+            let mesh = bar(sides);
+            let bounds = sag_bounds(&mesh, &mesh.neighbours());
+            for (t, (bound, own)) in bounds.iter().enumerate() {
+                if mesh.normal_area(t).is_some_and(|n| n.0[2].abs() > 0.9) {
+                    // The flat ends: the bar's side bends too much to be of one surface with them.
+                    assert!(*bound < 1e-5 && *own < 1e-5, "{sides} sides, end facet {t}: {bound} {own}");
+                } else if coarse {
+                    assert!(*bound < 1e-5 && own.is_infinite(), "{sides} sides, side facet {t}: {bound} {own}");
+                } else {
+                    // At least the chord's own sag, 10 (1 - cos 7.5 degrees).
+                    assert!(*bound > 0.0855 && bound == own, "{sides} sides, side facet {t}: {bound} {own}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_is_shown_at_a_point_that_is_off() {
+        // Of a triangle, its corner that is off; of several places, one of them and no point between.
+        let t = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.1)), t[1]);
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.5)), [1.0, 1.0, 0.0]);
+        assert_eq!(among(&[(1.0, [0.0; 3]), (1.0, [10.0, 0.0, 0.0]), (4.0, [9.0, 0.0, 0.0])]), Some([9.0, 0.0, 0.0]));
+        assert_eq!(among(&[]), None);
+        // Where too many are in doubt, the largest are asked about.
+        assert_eq!(most_area(vec![(1.0, 7), (3.0, 8), (2.0, 9)], 2), [8, 9]);
     }
 
     #[test]

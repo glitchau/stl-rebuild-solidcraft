@@ -333,12 +333,24 @@ pub fn faces(mesh: &Mesh) -> FaceModel {
     faces_within(mesh, u64::MAX)
 }
 
+/// The fitting work between two looks at the time, in residuals: under a second.
+const ASK_EVERY: u64 = 1_000_000;
+
 /// [`faces`] with a work budget, in residual evaluations of the fits ([`fit3d::work`]): once it is
 /// spent, the curved patches not yet split are left as freeform faces and `FaceModel::complete`
-/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright.
+/// is false. A plugin has a fixed fuel allowance, and a run that spends it fails outright. The same
+/// happens when the caller's time is up ([`crate::time_up`]).
 pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
     let start = fit3d::work();
-    let spent = || fit3d::work().saturating_sub(start) > budget;
+    let (asked, late) = (std::cell::Cell::new(None), std::cell::Cell::new(false));
+    let spent = || {
+        let work = fit3d::work();
+        if !late.get() && asked.get().is_none_or(|a| work.saturating_sub(a) >= ASK_EVERY) {
+            asked.set(Some(work));
+            late.set(crate::time_up::is_up(crate::time_up::Stage::Faces));
+        }
+        late.get() || work.saturating_sub(start) > budget
+    };
     let ctx = Ctx::new(mesh);
     let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], complete: true, ..FaceModel::default() };
     // Largest first: their axes are then known when the small patches round them are fitted
@@ -355,12 +367,10 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
             push(&mut model, &ctx, None, members);
             continue;
         }
-        // A flat patch: one plane face.
-        if let Some(s @ Surface::Plane { .. }) = ctx.fit(&members) {
-            push(&mut model, &ctx, Some(s), members);
-            continue;
+        match one_surface(&ctx, &members) {
+            Some(s) => push(&mut model, &ctx, Some(s), members),
+            None => grow_patch(&ctx, &members, &mut model, &spent),
         }
-        grow_patch(&ctx, &members, &mut model, &spent);
     }
     if spent() {
         // The tidying passes refit too: skipped, with what was found so far reported as is.
@@ -842,10 +852,11 @@ fn give_back(ctx: &Ctx, model: &mut FaceModel) {
         around.sort_unstable();
         around.dedup();
         let near: Vec<(u32, Surface)> = around.into_iter().filter(|&f| trusted(ctx, &model.faces[f as usize])).filter_map(|f| Some((f, model.faces[f as usize].surface.clone()?))).collect();
-        // What lies on no face beside it, when that is a flat (decision 129-p20.1).
+        // What lies on no face beside it, when that is a flat (decision 129-p20.1). One triangle is
+        // flat whatever it was cut from, so it shows nothing.
         let between = || {
             let rest: Vec<u32> = tris.iter().copied().filter(|&t| !near.iter().any(|(_, s)| ctx.on(s, t))).collect();
-            if rest.is_empty() || rest.len() == tris.len() {
+            if rest.len() < 2 || rest.len() == tris.len() {
                 return None;
             }
             let s = ctx.fit(&rest).filter(|s| rank(s) == 0 && rest.iter().all(|&t| ctx.on(s, t)))?;
@@ -1347,6 +1358,18 @@ fn push(model: &mut FaceModel, ctx: &Ctx, surface: Option<Surface>, tris: Vec<u3
         area += ctx.facets.get(t as usize).copied().flatten().map_or(0.0, |f| f.2);
     }
     model.faces.push(Face { surface, triangles: tris, area });
+}
+
+/// The fewest triangles of a curved patch that is taken as one face: many surfaces go through few.
+const ONE_SURFACE: usize = 32;
+
+/// The one surface through a whole patch, flat or round. Grown from a facet instead, a small cone
+/// can end in scraps: its first facets fit many surfaces, and once a freeform part has filled the
+/// list of known axes its own axis isn't kept (decision 235-p15.1).
+fn one_surface(ctx: &Ctx, members: &[u32]) -> Option<Surface> {
+    let s = ctx.fit(members).filter(|s| matches!(s, Surface::Plane { .. }) || members.len() >= ONE_SURFACE)?;
+    ctx.note_axis(&s);
+    Some(s)
 }
 
 /// Splits one curved patch into faces.
@@ -2016,6 +2039,42 @@ mod tests {
         }
     }
 
+    /// A countersink's cone, 9 to 4.5 mm across at 45°, in rings of staggered facets, as float32.
+    fn countersink() -> Soup {
+        let at = |ring: usize, k: usize| {
+            let (r, t) = (4.5 - 0.375 * ring as f64, std::f64::consts::TAU * (k as f64 + 0.5 * (ring % 2) as f64) / 48.0);
+            [r * t.cos(), 5.0 - 0.375 * ring as f64, 50.0 + r * t.sin()].map(|v| f64::from(v as f32))
+        };
+        let mut soup = Soup::default();
+        for ring in 0..6 {
+            for k in 0..48 {
+                let (near, next) = if ring % 2 == 0 { (k, k + 1) } else { (k + 1, k + 1) };
+                soup.triangles.push([at(ring, k), at(ring, k + 1), at(ring + 1, near)]);
+                soup.triangles.push([at(ring + 1, near), at(ring, if ring % 2 == 0 { k + 1 } else { k }), at(ring + 1, if ring % 2 == 0 { next } else { k })]);
+            }
+        }
+        soup
+    }
+
+    #[test]
+    fn a_whole_cone_is_one_face_with_the_list_of_axes_full() {
+        let mesh = Mesh::weld(&countersink(), 1e-9);
+        let ctx = Ctx::new(&mesh);
+        // A freeform arm's scraps came first: 64 axes that have nothing to do with the cone.
+        for k in 0..64 {
+            let t = 0.1 * k as f64;
+            ctx.note_axis(&Surface::Cylinder { origin: [40.0 + k as f64, 0.0, 0.0], axis: geom::unit([t.cos(), t.sin(), 1.0]).expect("an axis"), radius: 5.0 });
+        }
+        let members: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
+        let mut grown = FaceModel { of: vec![u32::MAX; members.len()], ..FaceModel::default() };
+        grow_patch(&ctx, &members, &mut grown, &|| false);
+        assert!(grown.faces.len() > 1, "grown from facets it is scraps");
+        let s = one_surface(&ctx, &members);
+        assert!(matches!(s, Some(Surface::Cone { half_angle, .. }) if (half_angle - 45f64.to_radians()).abs() < 1e-3), "{s:?}");
+        // A few of its facets alone aren't: many surfaces go through them.
+        assert!(one_surface(&ctx, &members[..12]).is_none());
+    }
+
     /// A cylinder of radius 20 about Z: rows of points at three heights, and `off` more, spread
     /// round the foot, as far outside it as `by` says.
     fn rows_and_strays(off: usize, by: impl Fn(usize) -> f64) -> Vec<V3> {
@@ -2276,10 +2335,11 @@ mod tests {
         assert_eq!((of, kinds), (vec![0, 1, 2, 2, 2, 2], vec!["cylinder", "plane", "torus"]));
     }
 
-    #[test]
-    fn a_cylinder_through_a_flat_and_a_row_of_the_round_either_side_is_the_flat() {
-        // The top of a rib, 1 mm wide between two 1.5 mm rounds in rows of 15° (golden u-channel on
-        // a coarse mesh). Its four edges lie on a cylinder of 3.5 mm.
+    /// The top of a rib, 1 mm wide between two 1.5 mm rounds in rows of 15° (golden u-channel on a
+    /// coarse mesh), after [`give_back`]. The flat's four edges and the first row of either round
+    /// lie on one cylinder of 3.5 mm. `flat`: how many of the flat's six triangles that face has;
+    /// the others are in no face.
+    fn rib_given_back(flat: usize) -> Vec<(&'static str, usize)> {
         let round = |deg: f64| [0.5 + 1.5 * deg.to_radians().sin(), 1.5 * deg.to_radians().cos()];
         let mut rows: Vec<[f64; 2]> = (0..=6).rev().map(|k| round(15.0 * k as f64)).map(|[x, z]| [-x, z]).collect();
         rows.extend((0..=6).map(|k| round(15.0 * k as f64)));
@@ -2293,13 +2353,27 @@ mod tests {
         let mesh = Mesh::weld(&soup, 1e-9);
         let ctx = Ctx::new(&mesh);
         let mut model = FaceModel { of: vec![u32::MAX; mesh.triangles.len()], ..FaceModel::default() };
+        let no_face = 36 + flat..42;
         for bands in [0..5, 5..8, 8..13] {
-            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 6))).collect();
+            let tris: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| bands.contains(&(*t as usize / 6)) && !no_face.contains(&(*t as usize))).collect();
             push(&mut model, &ctx, ctx.fit(&tris), tris);
         }
         assert_eq!(model.faces.iter().map(Face::kind).collect::<Vec<_>>(), ["cylinder"; 3]);
         give_back(&ctx, &mut model);
-        assert_eq!(model.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect::<Vec<_>>(), [("cylinder", 36), ("plane", 6), ("cylinder", 36)]);
+        model.faces.iter().map(|f| (f.kind(), f.triangles.len())).collect()
+    }
+
+    #[test]
+    fn a_cylinder_through_a_flat_and_a_row_of_the_round_either_side_is_the_flat() {
+        assert_eq!(rib_given_back(6), [("cylinder", 36), ("plane", 6), ("cylinder", 36)]);
+    }
+
+    #[test]
+    fn one_triangle_of_a_curved_face_is_no_flat() {
+        // Golden block-setback-corners on a coarse mesh: a corner's torus of five triangles, one of
+        // them on no face beside it.
+        assert_eq!(rib_given_back(1), [("cylinder", 30), ("cylinder", 13), ("cylinder", 30)]);
+        assert_eq!(rib_given_back(2)[1], ("plane", 2));
     }
 
     /// A neck 5 mm in radius and 2 mm high between two 0.5 mm rounds (golden turned-pin-blends).
