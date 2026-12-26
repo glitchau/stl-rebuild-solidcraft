@@ -1163,8 +1163,8 @@ pub fn unit_of(name: &str) -> &'static str {
 
 /// The flex test: each named parameter changed on its own (+10%), rebuilt in a copy of the
 /// design; a change that makes a feature fail is reported, or that breaks one SolidCraft still
-/// builds ([`broken`]). Every parameter is tried, a call's worth at a time, until the rebuilds have
-/// taken [`FLEX_MS`]; `untried` names the rest (#83).
+/// builds ([`broken`]). Every parameter is tried, as many at a time as [`FLEX_MS`] leaves room for;
+/// `untried` names the rest (#83).
 pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin::types::PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
@@ -1177,14 +1177,16 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
         })
         .collect();
     let mut replies: Vec<Value> = Vec::new();
-    let mut untried: Vec<&str> = Vec::new();
-    for (some, of) in variants.chunks(VARIANTS).zip(parameters.chunks(VARIANTS)) {
-        if spent(&replies) < FLEX_MS {
-            replies.push(host::run("inspect.parameter_variants", &json!({"variants": some}))?);
-        } else {
-            untried.extend(of.iter().map(|(name, _)| name.as_str()));
+    let mut tried = 0;
+    while tried < variants.len() {
+        let n = batch(tried, spent(&replies)).min(variants.len() - tried);
+        if n == 0 {
+            break;
         }
+        replies.push(host::run("inspect.parameter_variants", &json!({"variants": variants[tried..tried + n]}))?);
+        tried += n;
     }
+    let untried: Vec<&str> = parameters[tried..].iter().map(|(name, _)| name.as_str()).collect();
     let mut all = joined(replies);
     // The features whose change warned: what each warns of as built.
     let mut warned: Vec<u64> = all["results"].as_array().into_iter().flatten().flat_map(|r| r["diagnostics"]["warned"].as_array().into_iter().flatten()).filter_map(|w| w["feature"].as_u64()).collect();
@@ -1206,9 +1208,21 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
     Ok(all)
 }
 
-/// The time the flex test's rebuilds may take before no further batch is started, in ms (decision
-/// 83-p1.1).
+/// The time the flex test's rebuilds may take, in ms (decisions 83-p1.1 and 9-p17.18).
 const FLEX_MS: f64 = 60_000.0;
+
+/// How many variants the next call takes, after `tried` took `spent` ms: as many as fit in the rest
+/// of [`FLEX_MS`] at that pace, and none when no more do. The first call is a few, to learn it.
+fn batch(tried: usize, spent: f64) -> usize {
+    if tried == 0 {
+        return FIRST;
+    }
+    let each = (spent / tried as f64).max(1.0);
+    (((FLEX_MS - spent) / each).floor().max(0.0) as usize).min(VARIANTS)
+}
+
+/// The variants of the first call, whatever they take.
+const FIRST: usize = 4;
 
 /// The time the variants of `replies` took to rebuild, in ms.
 fn spent(replies: &[Value]) -> f64 {
@@ -1254,8 +1268,20 @@ fn joined(replies: Vec<Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{broken, joined, param_name, spent, tilted, unit_of};
+    use super::{FIRST, FLEX_MS, VARIANTS, batch, broken, joined, param_name, spent, tilted, unit_of};
     use serde_json::json;
+
+    #[test]
+    fn the_flex_test_keeps_to_its_time() {
+        assert_eq!(batch(0, 0.0), FIRST);
+        // A small part: every call is full. One of 13 s a change: no more than the minute holds.
+        assert_eq!(batch(FIRST, 40.0), VARIANTS);
+        assert_eq!(batch(4, 40_000.0), 2);
+        assert_eq!(batch(4, FLEX_MS), 0);
+        assert_eq!(batch(4, 90_000.0), 0);
+        // No times in the reply: every parameter is tried.
+        assert_eq!(batch(4, 0.0), VARIANTS);
+    }
 
     #[test]
     fn a_second_angle_is_an_angle_too() {
