@@ -43,7 +43,7 @@ pub struct RevolveShape {
 
 /// The axes things turn about: (a point on the axis nearest the world origin, its direction),
 /// by the area of the faces about them, largest first.
-fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
+pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
     let tol = part.tol.max(1e-3);
     let mut out: Vec<(V3, V3, f64)> = Vec::new();
     for (f, face) in part.model.faces.iter().enumerate() {
@@ -783,7 +783,7 @@ fn partials(part: &Part, o: V3, d: V3, full: &[u32]) -> Vec<Candidate> {
 
 /// The axes looked at for turned bodies, by the area about them: a body and three branches
 /// (decision 9-p17.4). Each must also turn a tenth of the part's surface.
-const MAX_AXES: usize = 4;
+pub(super) const MAX_AXES: usize = 4;
 
 /// The widest gap round the axis within one span of a path's faces, in radians: wider is
 /// between two spans (a lug or a slot each).
