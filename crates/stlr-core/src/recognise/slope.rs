@@ -354,10 +354,12 @@ mod tests {
             confidence: 1.0,
         };
         let found = posts(&part, std::slice::from_ref(&wall));
-        // The post, and one cut that rounds both edges of its slope: 62 degrees, to the post's top.
+        // The post, and one cut that rounds both edges of its slope: the slope's 62.18 degrees, and on
+        // till the corner, 17 from the axis, is out over the post's top too.
         assert_eq!(found.len(), 2);
         let Shape::Revolve(r) = &found[1].shape else { panic!("a turned cut") };
-        assert!(!r.adds && r.loops.len() == 2 && (r.angle.unwrap() - 62.18).abs() < 0.02, "{r:?}");
+        let over = (15.0 * 62.18_f64.to_radians().cos() / 17.0).acos().to_degrees() + 0.1;
+        assert!(!r.adds && r.loops.len() == 2 && (r.angle.unwrap() - over).abs() < 0.02, "{r:?}");
         assert!(slope_round::rounded(&found[1]).eq([0, 0]) && slope_round::rounded(&found[0]).next().is_none());
         // Each loop is the corner outside a quarter round of 2.
         assert!(r.loops[0].contains([15.1, -1.9]) && r.loops[1].contains([15.1, 1.9]) && !r.loops.iter().any(|l| l.contains([16.0, 0.0])), "{:?}", r.loops);
