@@ -1146,7 +1146,6 @@ fn off_line(c: &Curve) -> Option<f64> {
 /// its distance from the axis, or the direction of one that points at the axis. Auto-constrain gave
 /// such a line its length, and a changed wall or depth then conflicted.
 fn held(i: usize, c: &Curve) -> Option<Dimension> {
-    let Curve::Line([a, b]) = c else { return None };
     let r = off_line(c)?;
     if r > SAME {
         return Some(Dimension { name: text(r), kind: DimensionKind::Distance, curve: i, to: None, along: None });
