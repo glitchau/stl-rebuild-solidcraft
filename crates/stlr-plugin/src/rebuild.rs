@@ -375,7 +375,7 @@ pub enum Source {
     File,
     Body(String),
     /// One of the STL's several bodies (issue #128), only for the designer tree.
-    Part(Part),
+    Part(Box<Part>),
 }
 
 /// One body of an STL that holds several.

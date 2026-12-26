@@ -992,7 +992,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         let work = left / (count - k) as u64;
         host::next_body(count - k);
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
-        let mut tree = run(params, &Source::Part(part), None)?;
+        let mut tree = run(params, &Source::Part(Box::new(part)), None)?;
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
         tree["off_percent"] = json!(r2(100.0 * rebuild::off_share(&tree)));
