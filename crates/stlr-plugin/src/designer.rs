@@ -108,6 +108,8 @@ fn of_knurl(place: &Value, knurl: &[bool]) -> bool {
 /// Says in words what each gap is ([`missing::describe`]): `kind`, `on` and `text`, and `part_of`,
 /// the region of the largest gap of the same missing feature. The features of `program` are those
 /// the gaps can sit on, and one that has the shape already is named with what undoes it: `undone`.
+/// Of missing features that are alike each says where the others are, and `alike` is the region of
+/// the first of them.
 fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, tolerance: f64) {
     let whole = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|x| x as u32).collect() };
     let mut places: Vec<Vec<u32>> = Vec::new();
@@ -132,13 +134,16 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
                 Some(_) => Some(missing::Off::Mixed),
                 None => None,
             };
-            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
+            missing::Spot { off, feature: g["feature"].as_str().map(str::to_string), idle: g["why"].as_str().is_some_and(|w| w.ends_with(IDLE)), lo, hi, area: g["area_mm2"].as_f64().unwrap_or(0.0), faces }
         })
         .collect();
     // The features the solid has: one that SolidCraft refused undoes nothing.
     let mut built = program.clone();
     built.features.retain(|f| !spots.iter().any(|s| s.feature.as_deref() == Some(f.id.as_str())));
-    for m in missing::describe(mesh, model, program, &spots) {
+    let found = missing::describe(mesh, model, program, &spots);
+    let sets = missing::alike(model, &spots, &found);
+    for (i, m) in found.iter().enumerate() {
+        let set = sets.iter().find(|set| set.contains(&i));
         let Some(&first) = m.spots.first() else { continue };
         let undone = spots[first].off.and_then(|off| {
             let mut triangles: Vec<u32> = m.spots.iter().flat_map(|&s| places[s].iter().copied()).collect();
@@ -162,6 +167,10 @@ fn say(gaps: &mut [Value], mesh: &Mesh, model: &FaceModel, program: &Program, to
             if let Some((off, u)) = &undone {
                 gaps[s]["text"] = json!(format!("{}; {}", m.text, u.text(*off)));
                 gaps[s]["undone"] = json!({"feature": u.had, "by": u.by});
+            }
+            if let Some(set) = set {
+                gaps[s]["text"] = json!(format!("{}; {}", gaps[s]["text"].as_str().unwrap_or(&m.text), missing::others(&spots, &found, set, i)));
+                gaps[s]["alike"] = json!(found[set[0]].spots[0]);
             }
         }
     }
