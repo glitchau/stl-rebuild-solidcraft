@@ -14,6 +14,7 @@ pub mod flat;
 mod arm;
 pub mod full_round;
 pub mod hole;
+pub mod lettering;
 pub mod level;
 pub mod loft;
 pub mod notch;
