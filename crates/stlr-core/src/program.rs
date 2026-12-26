@@ -276,12 +276,16 @@ pub struct Fillet {
     /// Corners set back: each corner's vertex, and how far along its edges its patch starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setbacks: Vec<Setback>,
+    /// For each of its `Explains::sharp_edges`, whether it is in a hollow corner, which the round
+    /// fills. Empty: not known. For the tester only, and not in the JSON.
+    #[serde(skip)]
+    pub hollow: Vec<bool>,
 }
 
 impl Fillet {
     /// A round of one radius on `edges`, with SolidCraft's defaults.
     pub fn new(edges: Vec<EdgeRef>, radius: Size) -> Fillet {
-        Fillet { edges, radius, radius2: None, start: None, tangent_chain: true, corner: None, setbacks: Vec::new() }
+        Fillet { edges, radius, radius2: None, start: None, tangent_chain: true, corner: None, setbacks: Vec::new(), hollow: Vec::new() }
     }
 }
 
