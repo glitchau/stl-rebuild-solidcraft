@@ -397,7 +397,7 @@ pub(super) fn slopes_hold(program: &mut Program) {
     }
 }
 
-/// A turned profile with nothing on the sketch's axis is held along its turning axis where later
+/// A turned profile with no line level with the sketch's origin is held along its turning axis where later
 /// features stand on it (decision 235-p22.1). Auto-constrain held it at its first point: a funnel at
 /// the tip of its spout, so that every size moved its rim away from the tab there and the tab's hole.
 pub(super) fn levels_hold(program: &mut Program) {
@@ -408,8 +408,9 @@ pub(super) fn levels_hold(program: &mut Program) {
         let i = usize::from(along == program::SketchAxis::YAxis);
         let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
         let level = |c: &Curve| matches!(c, Curve::Line([a, b]) if (a[i] - b[i]).abs() <= SAME).then(|| c.end()[i]);
-        // One already held: a point of it is level with the origin, or a size gives its height.
-        if curves.iter().any(|c| c.end()[i].abs() <= SAME) || sketch.dimensions.iter().any(|d| d.kind == DimensionKind::Distance && d.to.is_none() && d.along == Some(along)) {
+        // One already held: a line across is level with the origin, or a size gives its height. A
+        // corner that happens to be level with the origin holds nothing.
+        if curves.iter().any(|c| level(c).is_some_and(|h| h.abs() <= SAME)) || sketch.dimensions.iter().any(|d| d.kind == DimensionKind::Distance && d.to.is_none() && d.along == Some(along)) {
             continue;
         }
         let height = |p: V3| geom::dot(p, axis.dir);
@@ -1500,8 +1501,8 @@ mod tests {
     #[test]
     fn a_turned_body_is_held_where_a_tab_stands_on_it() {
         // A cup from 5 to 40 along y, a tab from its far end inwards, and a hole in the tab.
-        let held = |lo: f64, tab: f64| {
-            let json = format!(
+        let cup = |lo: f64, tab: f64| {
+            format!(
                 r#"{{"schema": "stl-rebuild.program/1", "body_name": "cup", "parameters": [{{"name": "h", "value": 6}}], "features": [
                 {{"id": "Base", "kind": "revolve", "operation": "new", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}},
                   "sketch": {{"plane": {{"world": "XY", "offset": 0}},
@@ -1510,17 +1511,23 @@ mod tests {
                   "sketch": {{"plane": {{"origin": [0, {tab}, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, -1]}},
                     "loops": [[{{"line": [[28, -8], [45, -8]]}}, {{"line": [[45, -8], [45, 8]]}}, {{"line": [[45, 8], [28, 8]]}}, {{"line": [[28, 8], [28, -8]]}}]]}}}},
                 {{"id": "Hole 1", "kind": "hole", "at": [[38, {tab}, 0]], "direction": [0, -1, 0], "diameter": 5}}]}}"#
-            );
-            let mut p = Program::from_json(&json).unwrap();
+            )
+        };
+        let held_in = |json: &str| {
+            let mut p = Program::from_json(json).unwrap();
             levels_hold(&mut p);
             assert_eq!(p.check(), Ok(()));
             let Op::Revolve { sketch, .. } = &p.features[0].op else { panic!() };
             sketch.dimensions.iter().map(|d| (d.curve, d.name.clone(), d.along)).collect::<Vec<_>>()
         };
+        let held = |lo: f64, tab: f64| held_in(&cup(lo, tab));
         assert_eq!(held(5.0, 40.0), [(1, "40".to_string(), Some(program::SketchAxis::YAxis))]);
-        // Not where the tab stands on no end, nor where the profile is on the sketch's axis already.
+        // Not where the tab stands on no end, nor where a line of the profile is level with the origin.
         assert_eq!(held(5.0, 30.0), []);
         assert_eq!(held(0.0, 40.0), []);
+        // A corner alone at the origin's level holds nothing: the cup's end at a slant.
+        let slant = |json: String| json.replace("[27, 0]", "[27, -2]");
+        assert_eq!(held_in(&slant(cup(0.0, 40.0))), [(1, "40".to_string(), Some(program::SketchAxis::YAxis))]);
     }
 
     #[test]
