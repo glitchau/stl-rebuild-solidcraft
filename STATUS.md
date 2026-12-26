@@ -17,7 +17,7 @@ As of 2026-12-27 (plugin 0.32.0, SolidCraft 0.73.0). Only a release PR updates t
 - **A design comes back in time** (#315): the reading ends before SolidCraft's 600 s are up and the best design so far is built (#349), once (#348) and with less work (#352, #365).
 - **SolidCraft 0.73.0 is the default** (#382).
 - **Known:**
-  - The plugin's own geometry disagrees with SolidCraft about reducer-coupler: 1.7% of its surface off offline, though SolidCraft's comparison matches. It had none at 0.31.0.
+  - The plugin's own tester sees material at reducer-coupler's shoulder that SolidCraft doesn't have, so its offline score is 1.7% off. The model itself matches within 0.01 mm. The error was hidden until #250 (#385).
   - The size test stops after about a minute, so on large designs not every size is tried.
 - **Next:** what the five STLs still miss (#9), and reading and building as two jobs with 600 s each (#383).
 
@@ -180,7 +180,7 @@ By tier:
 
 **On hold for SolidCraft fixes:** none.
 
-**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.08% of the surface off (0.06% at 0.31.0), 110 fit both ways (under 0.1%; 111 at 0.31.0). The other four, reducer-coupler, sensor-lid, three-way-hub and tower-segment-ports, match in SolidCraft. reducer-coupler is new: 1.7% off, from none.
+**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.08% of the surface off (0.06% at 0.31.0), 110 fit both ways (under 0.1%; 111 at 0.31.0). The other four, reducer-coupler, sensor-lid, three-way-hub and tower-segment-ports, match in SolidCraft. reducer-coupler is new, at 1.7% off: an error of the tester that #250 brought to light (#385).
 
 **The tester against SolidCraft** (`golden/tester_check.py`): 99.994% of 418,199 points agree on 114 goldens. reducer-coupler is below 99.9%, at 99.4%.
 
