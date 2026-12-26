@@ -90,6 +90,17 @@ No new workaround is added.
 - **Loft** through three or more curved sections no longer changes shape with where it lies (PR #33721).
 - **Unchanged:** `timeline.add` still refuses a number for `extent.distance`, and `inspect.parameter_variants` still takes up to 12 sets.
 
+## New in 0.72.0 to 0.73.0 (their release notes, 2026-12-24 to 2026-12-26)
+
+- **Extrude with a taper:** a side no longer runs through the one across from it, which 0.71.0 could do without a message (PR #39182, PR #38211). A deep inward taper of a slot whose round end is several arcs comes out right too (PR #39874).
+- **Shell:**
+  - walls beside a ball, on lofts and on thin ducts build again as in 0.70.0 (PR #39070, PR #38766), and open boxes keep feet and pins thinner than the wall (PR #38087);
+  - a wall too thick for a small step beside the opening is refused, where it came out too thin at one corner before (#40622);
+  - a round bar with an open end can lose the wall round a cross hole that breaks through that end, without a message (#40796). The check finds that.
+- **Cuts:** one that would lose a whole piece is refused (PR #39469, PR #39477). A slot right across a turned block can still, rarely, leave out one of the pieces (#39048).
+- **Fillets** of opposite edges that run into each other are refused as too large (PR #37358). A face with hundreds of edges takes seconds instead of minutes (PR #38996).
+- **Chamfers:** a chamfer larger than the step beside its edge by less than 0.0004 mm can be refused (#40957).
+
 ## New in 0.71.0 (its release notes, 2026-12-24)
 
 - **Join** is refused when it would lose part of a body (PR #36166), and **a cut** when it would leave the body whole although its tool lies inside it (PR #38037). 0.70.0 made both without a message.
