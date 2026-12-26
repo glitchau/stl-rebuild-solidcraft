@@ -152,7 +152,7 @@ fn volume_points(mesh: &Mesh, count: usize) -> Vec<Point> {
 
 /// The heights where the vertical line through (x, y) crosses the facets, each with +1 where the
 /// facet faces up (the line leaves the solid going up) and -1 where it faces down.
-fn column_crossings(tris: &[[V3; 3]], x: f64, y: f64) -> Vec<(f64, i32)> {
+pub(crate) fn column_crossings(tris: &[[V3; 3]], x: f64, y: f64) -> Vec<(f64, i32)> {
     let mut out = Vec::new();
     for t in tris {
         let [a, b, c] = *t;
