@@ -480,6 +480,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
     let slots = obround::slots(part, &out);
+    obround::drop_steps(&mut out, &slots);
     out.extend(slots);
     let webs = web::webs(part, &out);
     out.extend(webs);
