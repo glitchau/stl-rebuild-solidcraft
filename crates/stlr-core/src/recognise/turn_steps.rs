@@ -55,7 +55,93 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     }
     meet(part, o, d, &mut out);
     share(&mut out);
+    let ramps: Vec<Candidate> = (0..part.model.faces.len() as u32).filter_map(|f| ramp(part, o, d, &out, f)).collect();
+    out.extend(ramps);
     out
+}
+
+/// The cut down to the flat ramp `f` between a groove and a shallower one, over which one of `cuts`
+/// is already widened: the ramp's own outline, cut from it up to that floor's radius, its sides
+/// leaning as the grooves' walls do (decision 9-p17.21).
+fn ramp(part: &Part, o: V3, d: V3, cuts: &[Candidate], f: u32) -> Option<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let (Surface::Plane { point, normal }, true) = (part.surface(f)?, part.sharp.kept(f)) else { return None };
+    let [a, b, c, e] = part.verts[f as usize][..] else { return None };
+    if cuts.is_empty() || geom::dot(*normal, d).abs() > 1e-3 {
+        return None;
+    }
+    let out = part.outward[f as usize];
+    let rh = |p: V3| {
+        let w = geom::sub(p, o);
+        let h = geom::dot(w, d);
+        (geom::norm(geom::sub(w, geom::scale(d, h))), h, geom::sub(w, geom::scale(d, h)))
+    };
+    // Two corners at each end, each end at one radius.
+    let mut at = [a, b, c, e].map(rh);
+    at.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let (low, high) = (at[0].0, at[3].0);
+    if at[1].0 - low > 0.1 * tol || high - at[2].0 > 0.1 * tol || high - low <= tol {
+        return None;
+    }
+    // A cut over the whole of it, down to its shallower end.
+    let over = cuts.iter().any(|c| {
+        let Shape::Revolve(r) = &c.shape else { return false };
+        let floor = r.loops.iter().flat_map(|l| &l.segs).map(|s| s.start()[0]).fold(f64::INFINITY, f64::min);
+        let half = r.angle.map_or(0.0, |a| 0.5 * a.to_radians());
+        (floor - high).abs() <= tol && at.iter().all(|x| geom::unit(x.2).is_some_and(|u| geom::dot(u, r.radial).clamp(-1.0, 1.0).acos() <= half + 1e-3))
+    });
+    if !over {
+        return None;
+    }
+    // The walls above and below it lean away from it alike.
+    let middle = geom::scale(geom::add(geom::add(a, b), geom::add(c, e)), 0.25);
+    let leans: Vec<f64> = part.sharp.neighbours(f).into_iter().filter_map(|(g, _)| {
+        let n = match part.surface(g)? {
+            Surface::Plane { .. } => part.outward[g as usize],
+            Surface::Cone { .. } => {
+                let near = part.verts[g as usize].iter().min_by(|p, q| geom::norm(geom::sub(**p, middle)).total_cmp(&geom::norm(geom::sub(**q, middle))))?;
+                let n = part.surface(g)?.normal(*near)?;
+                geom::scale(n, geom::dot(n, part.outward[g as usize]).signum())
+            }
+            _ => return None,
+        };
+        (geom::dot(n, d).abs() > 0.5).then(|| geom::dot(n, out).asin().to_degrees())
+    }).collect();
+    let lean = leans.iter().sum::<f64>() / leans.len().max(1) as f64;
+    if leans.len() < 2 || leans.iter().any(|x| (x - lean).abs() > 2.0) || !(-0.1..=60.0).contains(&lean) {
+        return None;
+    }
+    let frame = super::Frame::along(out);
+    let mut q = [a, b, c, e].map(|p| frame.to2(p));
+    let m = frame.to2(middle);
+    q.sort_by(|x, y| (x[1] - m[1]).atan2(x[0] - m[0]).total_cmp(&(y[1] - m[1]).atan2(y[0] - m[0])));
+    let way = geom::dot(frame.normal, out).signum();
+    let level = geom::dot(*point, frame.normal);
+    // To the shallower floor, and a little past it: that cut goes on from there.
+    let deep = (10.0 * (high - low) + 1.0).ceil() / 10.0;
+    if part.mesh.contains(geom::add(middle, geom::scale(out, 0.5 * (high - low)))) {
+        return None;
+    }
+    Some(Candidate {
+        kind: Kind::Pocket,
+        shape: Shape::Prism(super::Prism {
+            frame,
+            outer: Loop { segs: (0..4).map(|i| Seg::Line { a: q[i], b: q[(i + 1) % 4] }).collect() },
+            islands: Vec::new(),
+            sketch: level,
+            to: Some(level + way * deep),
+            towards: way,
+            adds: false,
+            face_point: None,
+            taper: if lean < 0.5 { 0.0 } else { lean },
+            draft: None,
+        }),
+        faces: vec![f],
+        walls: Vec::new(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.85,
+    })
 }
 
 /// The radius of the floor that the flat face `f` is a piece of: one strip of a mesh's round wall,
@@ -447,5 +533,37 @@ mod tests {
         let cuts = cuts(&shaft(catch));
         let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
         assert_eq!(turns, [(3.0, 12.0), (30.0, 12.0), (60.0, 12.0), (60.0, 13.0)], "{cuts:?}");
+    }
+
+    #[test]
+    fn a_ramp_up_to_a_shallower_floor_is_a_cut_of_its_own() {
+        // The groove's floor rises to the stop's over one step of the mesh.
+        let mut soup = crate::stl::Soup::default();
+        let stop = shaft(|i| match i {
+            30 => [14.0, 12.0],
+            31..=50 => [14.0, 13.0],
+            _ => bayonet(i),
+        });
+        let turn = std::f64::consts::TAU * 31.0 / 120.0;
+        for t in 0..stop.triangles.len() {
+            let c = stop.corners(t).expect("a triangle").map(|p| {
+                let r = p[0].hypot(p[1]);
+                let here = (p[1].atan2(p[0]) - turn).abs() < 1e-6 && (3.0..=6.0).contains(&p[2]) && (11.9..12.9).contains(&r);
+                if here { [13.0 * turn.cos(), 13.0 * turn.sin(), p[2]] } else { p }
+            });
+            if geom::norm(geom::cross(geom::sub(c[1], c[0]), geom::sub(c[2], c[0]))) > 1e-9 {
+                soup.triangles.push(c);
+            }
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let ramps: Vec<_> = read.candidates.iter().filter_map(|c| match &c.shape {
+            Shape::Prism(p) if !p.adds && c.faces.len() == 1 && p.frame.normal[2].abs() < 1e-6 => Some((p.outer.area(), p.taper, (p.to? - p.sketch).abs())),
+            _ => None,
+        }).collect();
+        // 3 high and as long as the step from radius 12 to 13.
+        let long = (13.0 * (turn / 31.0).cos() - 12.0).hypot(13.0 * (turn / 31.0).sin());
+        assert!(ramps.iter().any(|(area, taper, deep)| (area - 3.0 * long).abs() < 1e-6 && *taper == 0.0 && (deep - 1.1).abs() < 1e-6), "{ramps:?}");
     }
 }
