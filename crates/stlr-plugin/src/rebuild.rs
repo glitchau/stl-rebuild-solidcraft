@@ -376,7 +376,7 @@ pub enum Source {
     File,
     Body(String),
     /// One of the STL's several bodies (issue #128), only for the designer tree.
-    Part(Part),
+    Part(Box<Part>),
 }
 
 /// One body of an STL that holds several.
@@ -1761,6 +1761,8 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
     // What is off in each listed face or gap: the area lacking material, that with too much, the most in mm.
     let mut amounts = vec![[0.0_f64; 3]; still.len()];
+    // Where that is, with its area.
+    let mut spots: Vec<Vec<(f64, V3)>> = vec![Vec::new(); still.len()];
     let places = match listed {
         Listed::Faces(..) if !ok => {
             let limit = tolerance + sag;
@@ -1775,13 +1777,25 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = |t: usize| limits[t] + 3.0 * chord;
             let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limits[t]);
-            // How far a triangle of the STL is off, where it is off at all.
-            let off_by = |t: usize, tri: &[V3; 3]| {
+            // How far each triangle of the STL is off, where it is off at all. The measure allows for
+            // the chord of the model's whole mesh: one that fits only by that, and not by the mesh's
+            // own error there, is asked about too (decisions 160-p4s.1 and 160-p4t.1).
+            let here = |t: usize| surface::distance_here(middle(&stl_tris[t]), &rebuilt_tree, &surfaces);
+            let mut lenient: Vec<(f64, usize)> = Vec::new();
+            let mut offs: Vec<Option<f64>> = stl_tris.iter().enumerate().map(|(t, tri)| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
                 let mid = exact(middle(tri)).unwrap_or(0.0);
                 let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
+                if fits && here(t).is_some_and(|d| d > limits[t]) {
+                    lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
+                }
                 (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
-            };
+            }).collect();
+            for t in most_area(lenient, ASKED) {
+                // As far as was measured, without the allowance: the gap's text gives this number.
+                offs[t] = here(t);
+            }
+            let off_by = |t: usize| offs.get(t).copied().flatten();
             let listed = match listed {
                 Listed::Nothing => Vec::new(),
                 Listed::Faces(faces, share) => {
@@ -1789,7 +1803,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                     let mut found: Vec<(usize, u32, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
-                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize, tri)?))) else { continue };
+                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize)?))) else { continue };
                         if by <= sure(t as usize) {
                             doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
                         }
@@ -1800,6 +1814,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                         let missing = beyond(middle(&stl_tris[t as usize]));
                         amounts[f][usize::from(!missing)] += area(t);
                         amounts[f][2] = amounts[f][2].max(by);
+                        spots[f].push((area(t), farthest(&stl_tris[t as usize], mesh.triangles[t as usize].map(|v| distances[v as usize].unwrap_or(0.0)), &exact)));
                     }
                     let mut listed = vec![false; stl_tris.len()];
                     for ((ts, of), still) in faces.iter().zip(&amounts).zip(&mut still) {
@@ -1814,7 +1829,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // Where each off triangle of the STL is in the list; a listed one is in no place.
             let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
             for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
-                let Some(by) = off_by(t, tri) else { continue };
+                let Some(by) = off_by(t) else { continue };
                 index[t] = Some(off.len());
                 if by <= sure(t) {
                     doubts.stand_off(off.len(), sides(t, middle(tri)));
@@ -1845,7 +1860,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     };
     Ok(json!({
         "still": still,
-        "listed": amounts,
+        "listed": amounts.iter().zip(&spots).map(|([missing, extra, most], at)| json!([missing, extra, most, among(at).map(round3)])).collect::<Vec<_>>(),
         "both_ways": both_ways,
         "tolerance_mm": tolerance,
         "beyond_area": if full {
@@ -1895,6 +1910,22 @@ fn sag_bounds(mesh: &Mesh, beside: &[[Option<u32>; 3]]) -> Vec<(f64, f64)> {
         Some((bound, if bends.iter().any(|a| (smooth..2.0 * smooth).contains(a)) { f64::INFINITY } else { bound }))
     };
     (0..mesh.triangles.len()).map(|i| mesh.corners(i).and_then(|t| of(i, &t)).unwrap_or((0.0, f64::INFINITY))).collect()
+}
+
+/// Of a triangle's middle and corners, the point that is the most off: the middle unless a corner
+/// is farther. `corners`: how far those are off.
+fn farthest(t: &[V3; 3], corners: [f64; 3], exact: &impl Fn(V3) -> Option<f64>) -> V3 {
+    let mid = middle(t);
+    t.iter().zip(corners).fold((mid, exact(mid).unwrap_or(0.0)), |best, (p, d)| if d > best.1 { (*p, d) } else { best }).0
+}
+
+/// The one of some points that stands for them all: the nearest to their middle by area, which
+/// itself can lie in empty air.
+fn among(points: &[(f64, V3)]) -> Option<V3> {
+    let all = points.iter().map(|p| p.0).sum::<f64>().max(1e-12);
+    let centre = points.iter().fold([0.0; 3], |c, (a, p)| geom::add(c, geom::scale(*p, a / all)));
+    let far = |p: V3| geom::norm(geom::sub(p, centre));
+    points.iter().map(|p| p.1).min_by(|a, b| far(*a).total_cmp(&far(*b)))
 }
 
 fn middle(t: &[V3; 3]) -> V3 {
@@ -1982,6 +2013,16 @@ impl Doubts {
         }
         real
     }
+}
+
+/// The most triangles that are asked about only because the model's mesh is coarse there: two to
+/// four points each, about as many as [`both_ways`] asks.
+const ASKED: usize = 4000;
+
+/// The `most` triangles of the largest area.
+fn most_area(mut of: Vec<(f64, usize)>, most: usize) -> Vec<usize> {
+    of.sort_by(|a, b| b.0.total_cmp(&a.0));
+    of.into_iter().take(most).map(|x| x.1).collect()
 }
 
 /// A place smaller than this many tolerances every way is a spot.
@@ -2188,6 +2229,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_gap_is_shown_at_a_point_that_is_off() {
+        // Of a triangle, its corner that is off; of several places, one of them and no point between.
+        let t = [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.1)), t[1]);
+        assert_eq!(farthest(&t, [0.0, 0.4, 0.0], &|_| Some(0.5)), [1.0, 1.0, 0.0]);
+        assert_eq!(among(&[(1.0, [0.0; 3]), (1.0, [10.0, 0.0, 0.0]), (4.0, [9.0, 0.0, 0.0])]), Some([9.0, 0.0, 0.0]));
+        assert_eq!(among(&[]), None);
+        // Where too many are in doubt, the largest are asked about.
+        assert_eq!(most_area(vec![(1.0, 7), (3.0, 8), (2.0, 9)], 2), [8, 9]);
     }
 
     #[test]

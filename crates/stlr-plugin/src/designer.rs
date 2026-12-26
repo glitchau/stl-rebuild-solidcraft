@@ -362,9 +362,7 @@ fn turned_json(rv: &stlr_core::recognise::revolve::RevolveShape) -> Value {
 /// recognisers read which side of each face the material is on.
 pub fn outward(mesh: &mut Mesh) {
     if mesh.stats().volume < 0.0 {
-        for t in &mut mesh.triangles {
-            t.swap(1, 2);
-        }
+        mesh.turn();
     }
 }
 
@@ -574,7 +572,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
 
     // The features, one by one.
     host::progress(0.2, "Building the feature tree");
-    let before = checkpoint()?;
+    let mut before = checkpoint()?;
     let points = sample::points(&mesh, tolerance, 1500, 1000, 1.5e8);
     let volume = stats.volume.abs();
     let build = |p: &Program| -> Result<Built, PluginError> {
@@ -583,6 +581,23 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         Ok(b)
     };
     let mut done = build(&program)?;
+    // A knurl SolidCraft won't cut is left out: the part is plain at the diameter its teeth stand on,
+    // so that it holds nothing the STL lacks (decisions 9-p12.1 and 9-p20.13).
+    let no_knurl = program.features.iter().any(|f| matches!(f.op, Op::Knurl(_)) && done.not_made.iter().any(|n| n.0 == f.id));
+    if let Some(plain) = Some(no_knurl && proposed).filter(|x| *x).and_then(|_| read.reading.without_knurl(&mesh, FACE_WORK)) {
+        let (next, searched) = plain.tree(Some(read.work), &settings.body_name, &[]);
+        read.work = read.work.saturating_sub(searched.map_or(0, |s| s.1));
+        read.reading = plain;
+        tree = std::rc::Rc::new(next);
+        read.tree = tree.clone();
+        read.reread = Some("SolidCraft refused to cut the knurl, so the part is plain there".to_string());
+        program = tree.program.clone();
+        program.body_name = settings.body_name.clone();
+        features::step("edit.restore_checkpoint", json!({"checkpoint": before})).map_err(PluginError::Unsupported)?;
+        before = checkpoint()?;
+        nth = own_names(&mut program);
+        done = build(&program)?;
+    }
     // Features refused, or one built differently: the tree read again without what the first was
     // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
     let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
@@ -1004,7 +1019,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         let work = left / (count - k) as u64;
         host::next_body(count - k);
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
-        let mut tree = run(params, &Source::Part(part), None)?;
+        let mut tree = run(params, &Source::Part(Box::new(part)), None)?;
         // What its search did not use.
         left -= work - READ.with(|c| c.borrow_mut().take()).map_or(0, |(_, read)| read.work.min(work));
         tree["off_percent"] = json!(r2(100.0 * rebuild::off_share(&tree)));
@@ -1085,6 +1100,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Shell(_) => "shell",
         Op::Draft(_) => "draft",
         Op::Thread(_) => "thread",
+        Op::Knurl(_) => "knurl",
         Op::Loft(_) => "loft",
         Op::Sweep(_) => "sweep",
     }

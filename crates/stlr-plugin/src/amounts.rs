@@ -7,10 +7,21 @@ use serde_json::{json, Value};
 const MOST: f64 = 0.9;
 
 /// Keeps in `gap`, as `beyond`, what the check found off in it: `parts` are the check's entries, of
-/// the whole gap or of each of its faces, `[missing mm², extra mm², the most in mm]`.
+/// the whole gap or of each of its faces, `[missing mm², extra mm², the most in mm, a point that is off]`.
+/// The gap's `at`, where its note goes, is then such a point, of the entry with the most off.
 pub fn put<'a>(gap: &mut Value, parts: impl IntoIterator<Item = &'a Value>) {
     let one = |p: &Value, i: usize| p[i].as_f64().unwrap_or(0.0);
+    let mut place = (0.0, &Value::Null);
+    let parts = parts.into_iter().inspect(|p| {
+        let area = one(p, 0) + one(p, 1);
+        if area > place.0 && p[3].is_array() {
+            place = (area, &p[3]);
+        }
+    });
     let (missing, extra, most) = parts.into_iter().fold((0.0, 0.0, 0.0_f64), |(m, e, d), p| (m + one(p, 0), e + one(p, 1), d.max(one(p, 2))));
+    if place.1.is_array() {
+        gap["at"] = place.1.clone();
+    }
     if missing + extra > 0.0 {
         gap["beyond"] = json!({"off": way(missing, extra), "missing_mm2": crate::rebuild::round_len(missing), "extra_mm2": crate::rebuild::round_len(extra), "max_mm": crate::rebuild::round_len(most)});
     }
@@ -44,7 +55,10 @@ pub fn tell(gaps: &mut [Value]) {
                     "extra" => "the model has too much material here",
                     _ => "the model is off both ways here",
                 };
-                format!("{what}, by up to {most:.2} mm")
+                // Only a part of it is off: the rest is as it should be.
+                let whole: f64 = same.clone().filter_map(|x| x["area_mm2"].as_f64()).sum();
+                let part = if missing + extra < MOST * whole { format!(" on {:.1} of its {whole:.1} mm\u{b2}", missing + extra) } else { String::new() };
+                format!("{what}{part}, by up to {most:.2} mm")
             })
         })
         .collect();
@@ -67,15 +81,18 @@ mod tests {
             json!({"kind": "pocket", "text": "a pocket", "part_of": 2}),
             json!({"kind": "unknown", "text": "b", "part_of": 3, "off": "extra"}),
             json!({"kind": "unknown", "text": "c", "part_of": 4}),
+            json!({"kind": "unknown", "text": "d", "part_of": 5, "area_mm2": 1028.64}),
         ];
         put(&mut gaps[0], &[json!([0.0, 30.0, 1.5])]);
-        put(&mut gaps[1], &[json!([0.0, 5.0, 2.25]), json!([1.0, 9.0, 0.5])]);
+        put(&mut gaps[1], &[json!([0.0, 5.0, 2.25, [1, 2, 3]]), json!([1.0, 9.0, 0.5, [4, 5, 6]])]);
         put(&mut gaps[2], &[json!([0.0, 5.0, 2.0])]);
         put(&mut gaps[4], &[json!([0.0, 0.0, 0.0])]);
+        put(&mut gaps[5], &[json!([28.1, 0.0, 0.5])]);
+        assert_eq!((gaps[1]["at"].clone(), gaps[0]["at"].is_null()), (json!([4, 5, 6]), true));
         tell(&mut gaps);
         let texts: Vec<&str> = gaps.iter().filter_map(|g| g["text"].as_str()).collect();
         let far = "a; the model has too much material here, by up to 2.25 mm";
-        assert_eq!(texts, [far, far, "a pocket", "b", "c"]);
+        assert_eq!(texts, [far, far, "a pocket", "b", "c", "d; the model lacks material here on 28.1 of its 1028.6 mm\u{b2}, by up to 0.50 mm"]);
         assert_eq!((gaps[0]["beyond"]["off"].as_str(), gaps[4]["beyond"].is_null()), (Some("extra"), true));
         assert_eq!((way(9.5, 0.5), way(5.0, 5.0)), ("missing", "mixed"));
     }

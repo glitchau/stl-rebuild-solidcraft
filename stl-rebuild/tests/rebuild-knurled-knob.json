@@ -1,0 +1,29 @@
+{
+  "entry": "rebuild",
+  "description": "A diamond knurl whose grooves don't meet at its foot is one feature: two twisted sweeps that follow the head's sizes (issue #9 part 20). tools/make_knurled_knob.py makes the STL.",
+  "params": {
+    "file": "knurled-knob.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer"
+      }
+    },
+    "tolerance": 0.05
+  }
+}
