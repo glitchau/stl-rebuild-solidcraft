@@ -365,6 +365,15 @@ mod tests {
     }
 
     #[test]
+    fn crossed_grooves_that_dont_meet_at_the_foot_are_read() {
+        // tools/make_knurled_knob.py: a head 30 by 12 with 36 grooves each way, on a hub 18 by 8.
+        let soup = crate::stl::parse(include_bytes!("../../../stl-rebuild/tests/stl/knurled-knob.stl")).expect("an STL");
+        let g = knurl(&Mesh::weld(&soup, 1e-9), 0.05).and_then(|k| k.grooves).expect("its grooves");
+        assert_eq!((g.hand, g.lead), (Hand::Both, 144.0), "{g:?}");
+        assert!(g.ends[0].left.is_some() && g.ends[1].left.is_some(), "{g:?}");
+    }
+
+    #[test]
     fn a_knurled_ring_is_a_plain_ring_and_a_gap() {
         let mesh = ring(&diamond);
         let k = knurl(&mesh, 0.05).expect("a knurl");
