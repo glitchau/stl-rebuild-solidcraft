@@ -75,6 +75,29 @@ pub fn place_gaps(places: &[Value], count: usize) -> Result<Vec<(Value, String)>
     }).collect())
 }
 
+/// Takes out of a rebuild's `gaps` and `leftovers` the gaps where nothing is off, by the check's
+/// `still`, and says which faces they had. The others stay as they were, with all their faces, and
+/// so does one without faces, such as a knurl.
+fn drop_filled(gaps: &mut Vec<Value>, leftovers: &mut Vec<stlr_core::program::Leftover>, still: &Value) -> std::collections::BTreeSet<u32> {
+    let faces = |g: &Value| -> Vec<u32> { serde_json::from_value(g["faces"].clone()).unwrap_or_default() };
+    let mut fits = std::collections::BTreeSet::new();
+    let mut k = 0;
+    gaps.retain(|g| {
+        let of = faces(g);
+        let stays = of.is_empty() || still[k] == true;
+        k += 1;
+        if !stays {
+            fits.extend(of);
+        }
+        stays
+    });
+    for (k, gap) in gaps.iter_mut().enumerate() {
+        gap["region"] = json!(k);
+    }
+    leftovers.retain(|l| l.faces.is_empty() || !l.faces.iter().all(|f| fits.contains(f)));
+    fits
+}
+
 /// Whether a place is only the knurl's missing teeth, which have a gap of their own: `knurl` has the
 /// STL's triangles that are the knurl's.
 fn of_knurl(place: &Value, knurl: &[bool]) -> bool {
@@ -655,11 +678,17 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         }
         check
     } else {
-        let mut listed = vec![false; mesh.triangles.len()];
-        for f in gaps.iter().flat_map(|g| g["faces"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)) {
-            f.triangles.iter().for_each(|&t| listed[t as usize] = true);
+        // A gap where nothing is off goes, and the others stay as they were read, with all their
+        // faces: what is left of a region has no name of its own (decision 160-p4h.2).
+        let triangles = |g: &Value| -> Vec<u32> { g["faces"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)).flat_map(|f| f.triangles.iter().copied()).collect() };
+        let regions: Vec<Vec<u32>> = gaps.iter().map(triangles).collect();
+        let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        let fits = drop_filled(&mut gaps, &mut log.leftovers, &check["still"]);
+        if !fits.is_empty() {
+            let area: f64 = fits.iter().filter_map(|&f| model.faces.get(f as usize)).map(|f| f.area).sum();
+            notes.push(format!("no feature explains {} face(s) of the STL, {} mm\u{b2} in all, but the model fits the STL there, so they are no gap", fits.len(), r2(area)));
         }
-        rebuild::check_places(&mesh, &body, tolerance, &listed)?
+        check
     };
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
@@ -1172,6 +1201,25 @@ mod tests {
         let mut same = told.clone();
         unsaid(&mut same);
         assert_eq!(same, told);
+    }
+
+    #[test]
+    fn a_gap_stays_whole_while_anything_in_it_is_off() {
+        let gap = |k: u32, faces: &[u32], feature: Option<&str>| {
+            let mut gap = json!({"region": k, "area_mm2": 5.0, "faces": faces});
+            if let Some(id) = feature {
+                gap["feature"] = json!(id);
+            }
+            gap
+        };
+        let left = |k: u32, faces: &[u32]| stlr_core::program::Leftover { region: k, kind: "plane".to_string(), area_mm2: 5.0, faces: faces.to_vec(), centre: None };
+        let mut gaps = vec![gap(0, &[1, 2, 3], None), gap(1, &[4], None), gap(2, &[], None), gap(3, &[5, 6], Some("Fillet 1")), gap(4, &[7], Some("Chamfer 1"))];
+        let mut leftovers = vec![left(0, &[1, 2, 3]), left(1, &[4]), left(2, &[]), left(3, &[5, 6]), left(4, &[7])];
+        // Something is off in the first and the fillet; the check has nothing to say of a knurl.
+        let fits = drop_filled(&mut gaps, &mut leftovers, &json!([true, false, false, true, false]));
+        assert_eq!(gaps, [gap(0, &[1, 2, 3], None), gap(1, &[], None), gap(2, &[5, 6], Some("Fillet 1"))]);
+        assert_eq!(leftovers.iter().map(|l| l.region).collect::<Vec<_>>(), [0, 2, 3]);
+        assert_eq!(fits.into_iter().collect::<Vec<_>>(), [4, 7]);
     }
 
     #[test]
