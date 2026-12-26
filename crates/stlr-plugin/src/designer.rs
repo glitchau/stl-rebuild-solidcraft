@@ -362,9 +362,7 @@ fn turned_json(rv: &stlr_core::recognise::revolve::RevolveShape) -> Value {
 /// recognisers read which side of each face the material is on.
 pub fn outward(mesh: &mut Mesh) {
     if mesh.stats().volume < 0.0 {
-        for t in &mut mesh.triangles {
-            t.swap(1, 2);
-        }
+        mesh.turn();
     }
 }
 

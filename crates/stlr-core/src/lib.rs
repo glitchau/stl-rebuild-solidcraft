@@ -12,6 +12,7 @@ pub mod fit;
 pub mod fit3d;
 pub mod geom;
 pub mod index;
+mod inside;
 pub mod knurl;
 pub mod meets;
 pub mod mesh;
