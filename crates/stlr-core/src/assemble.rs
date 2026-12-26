@@ -2024,7 +2024,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
     // its band, and fewer known points can look like a better fit: the user's 18 DP).
     let Ok((now, mut unknown)) = crate::evaluate::score_with(&tree.program, pts, volume, part.tol, prefixes) else { return (tree, off) };
     let mut surface = now.surface_share;
-    'again: while tries < CLEAN_UP_TRIES {
+    'again: while tries < CLEAN_UP_TRIES && !crate::time_up::is_up(crate::time_up::Stage::Finish) {
         let features = &tree.program.features;
         for idx in (1..features.len()).rev() {
             if matches!(features[idx].op, Op::Fillet(_) | Op::Chamfer(_)) {
@@ -2034,6 +2034,9 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
             let (without, drop) = leave_out(&tree.program, &[features[idx].id.clone()]);
             if without.check().is_err() {
                 continue;
+            }
+            if crate::time_up::is_up(crate::time_up::Stage::Finish) {
+                break 'again;
             }
             tries += 1;
             let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
