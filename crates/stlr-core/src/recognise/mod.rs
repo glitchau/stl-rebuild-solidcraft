@@ -24,6 +24,7 @@ pub mod pin;
 pub mod rail;
 pub mod region;
 pub mod revolve;
+pub mod rib;
 pub mod hollow;
 pub mod rim;
 pub mod ring;
