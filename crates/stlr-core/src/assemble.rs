@@ -1570,6 +1570,31 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         if waits.contains(&i) {
             continue;
         }
+        // Where this length would leave a 45° shoulder's height to follow from the lengths, the
+        // shoulder's step is named first (decision 131-p4j.1). The shoulder gave the spigot's
+        // radius then, so any length of the part moved the spigot's wall in or out.
+        let mut tried = uf.clone();
+        if tie(&mut tried, n + i, n + next(i)) {
+            let shoulder = (0..n).find(|&j| {
+                let (a, b) = (j, next(j));
+                let ((ra, ta), (rb, tb)) = (rt(pts[a]), rt(pts[b]));
+                let step = (ra - rb).abs();
+                kinds[j] == Piece::Slope
+                    && round(step)
+                    && (step - (ta - tb).abs()).abs() <= 1e-6
+                    && same(&mut uf, a, axis) != same(&mut uf, b, axis)
+                    && on_bore.contains(if same(&mut uf, a, axis) { &b } else { &a })
+                    && same(&mut tried, n + a, n + b)
+                    && !same(&mut uf, n + a, n + b)
+            });
+            if let Some(j) = shoulder {
+                tie(&mut uf, j, next(j));
+                let step = (rt(pts[j]).0 - rt(pts[next(j)]).0).abs();
+                let name = named(&out, "length");
+                out.push((name, DimensionKind::Distance, j, step, false, (Some((j + n - 1) % n), Some(across_axis))));
+                settle(&mut uf, &mut pts, &mut out);
+            }
+        }
         if tie(&mut uf, n + i, n + next(i)) {
             let name = named(&out, "length");
             out.push((name, DimensionKind::Length, i, len, false, (None, None)));
@@ -5305,6 +5330,14 @@ mod tests {
         assert!(of(5).contains(&"angle_2") && of(9).contains(&"angle_2"), "{:?}", sized(&sizes));
         // The pipe inside then ends where the cone does: 5 mm long, and no size.
         assert!(!sizes.iter().any(|s| s.2 == 6 && s.1 == DimensionKind::Length), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_spigot_keeps_its_step_when_every_length_is_round() {
+        // The owner's 3-Way: a 115 tube 120 long, a 106 spigot 12 long, a 45° shoulder of 4.5.
+        let p = poly(&[[53.0, 0.0], [53.0, -12.0], [57.5, -16.5], [57.5, -136.5], [0.0, -136.5], [0.0, 0.0]]);
+        let sizes = turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap();
+        assert_eq!(sized(&sizes), vec![("diameter", 2, 115.0, None), ("length", 4, 136.5, None), ("length_2", 0, 12.0, None), ("length_3", 1, 4.5, Some(SketchAxis::XAxis)), ("angle", 1, 45.0, Some(SketchAxis::YAxis))]);
     }
 
     #[test]
