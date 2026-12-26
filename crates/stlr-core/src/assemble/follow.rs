@@ -247,7 +247,10 @@ pub(super) fn from_walls(program: &mut Program) {
                 let shallow = |w: &Wall| (w.r - lo).max(hi - w.r) <= 0.2 * w.r;
                 // As far as its outline goes: a lug's only diameter may be its outside, clear of the wall.
                 let (near, far) = points.iter().fold((lo, hi), |(l, h), r| (l.min(*r), h.max(*r)));
+                // A cut drawn on out of the body is measured from the wall it breaks through.
+                let mouths = if operation == &Operation::Cut && angle.is_some() { mouths(sketch, axis, lo, hi, &walls) } else { None };
                 let stands_on = match operation {
+                    _ if mouths.is_some() => None,
                     Operation::Join | Operation::Cut if angle.is_some() => wall_of(&walls, axis, lo, hi).or_else(|| wall_of(&walls, axis, near, far).filter(|_| !own.is_empty())),
                     Operation::Cut => wall_of(&walls, axis, lo, hi).filter(shallow),
                     // A spigot that a slope joins to the wall: a corner of it on the wall, which
@@ -255,7 +258,12 @@ pub(super) fn from_walls(program: &mut Program) {
                     Operation::Join => points.iter().find_map(|&r| wall_of(&walls, axis, r, r)).filter(|w| shallow(w) && own.iter().all(|o| (o.1 - w.r).abs() > SAME)),
                     _ => None,
                 };
-                if let Some(w) = stands_on {
+                if let Some(m) = mouths {
+                    for (i, r, parameter) in own {
+                        sketch.dimensions[i].name = m.size(r, &mut depths);
+                        gone.push((k, parameter, sketch.dimensions[i].name.clone()));
+                    }
+                } else if let Some(w) = stands_on {
                     if operation == &Operation::Join && angle.is_none() {
                         slope_keeps_its_run(sketch, axis, w.r);
                     }
@@ -1283,6 +1291,70 @@ fn wall_of(walls: &[Vec<Wall>], axis: &Axis, lo: f64, hi: f64) -> Option<Wall> {
     first(&|w| at(w, lo) || at(w, hi)).or_else(|| first(&|w| w.r > lo && w.r < hi))
 }
 
+/// The walls that a cut over part of a turn, drawn on out of the body, breaks through.
+struct Mouths {
+    /// The walls the cut's own sides lie on.
+    on: Vec<Wall>,
+    /// The wall on the side of the axis, and the one on the outside, where the cut ends in the air.
+    inner: Option<Wall>,
+    outer: Option<Wall>,
+}
+
+impl Mouths {
+    /// The size `r` from the axis: on a wall that wall's, in the air a number from the wall broken
+    /// through there, and in the body a depth from it.
+    fn size(&self, r: f64, depths: &mut Depths) -> String {
+        if let Some(w) = self.on.iter().filter(|w| (w.r - r).abs() <= SAME).min_by_key(|w| !named(w)) {
+            return w.by.clone();
+        }
+        let air = |w: &Wall, sign: &str| if named(w) { format!("{} {sign} {}", w.by, text((r - w.r).abs())) } else { text(r) };
+        match (&self.inner, &self.outer) {
+            (_, Some(w)) if r > w.r => air(w, "+"),
+            (Some(w), _) if r < w.r => air(w, "-"),
+            (Some(w), _) | (None, Some(w)) => depths.from(w, r),
+            (None, None) => text(r),
+        }
+    }
+}
+
+/// The walls a cut from radius `lo` to `hi` breaks through, or `None` where neither end is in the air
+/// (decision 9-p17.25). Only walls at the height of that side of the cut count: a wider part of the
+/// body further up that has the radius the cut was drawn on to is not where it ends. What is beyond
+/// an even number of walls is in the air.
+fn mouths(sketch: &program::Sketch, axis: &Axis, lo: f64, hi: f64, walls: &[Vec<Wall>]) -> Option<Mouths> {
+    let along = |p: V3| geom::dot(geom::sub(p, axis.origin), axis.dir);
+    let span = |a: V3, b: V3| (along(a).min(along(b)), along(a).max(along(b)));
+    let about: Vec<&Wall> = walls.iter().flatten().filter(|w| same_axis(w.origin, w.dir, axis.origin, axis.dir)).collect();
+    // The cut's sides along the axis: how far out, from where to where.
+    let sides: Vec<(f64, (f64, f64))> = sketch
+        .loops
+        .iter()
+        .flatten()
+        .filter_map(|c| {
+            let Curve::Line([a, b]) = c else { return None };
+            let (p, q) = (world_of(&sketch.plane, *a)?, world_of(&sketch.plane, *b)?);
+            let (r, e) = (off_axis(p, (axis.origin, axis.dir)), off_axis(q, (axis.origin, axis.dir)));
+            ((r - e).abs() <= SAME).then(|| (r, span(p, q)))
+        })
+        .collect();
+    let broken = |end: f64, out: bool| {
+        let middle = sides.iter().find(|s| (s.0 - end).abs() <= SAME).map(|s| 0.5 * (s.1.0 + s.1.1))?;
+        let mut beside: Vec<&Wall> = about.iter().copied().filter(|w| w.ends.is_none_or(|[a, b]| span(a, b).0 < middle && middle < span(a, b).1)).collect();
+        // One that a size gives before one of the same radius that only has its number.
+        beside.sort_by(|a, b| a.r.total_cmp(&b.r).then(named(b).cmp(&named(a))));
+        beside.dedup_by(|b, a| (a.r - b.r).abs() <= SAME);
+        if beside.iter().any(|w| (w.r - end).abs() <= SAME) || beside.iter().filter(|w| w.r > end).count() % 2 == 1 {
+            return None;
+        }
+        let mut crossed = beside.into_iter().filter(|w| w.r > lo + SAME && w.r < hi - SAME);
+        if out { crossed.next_back() } else { crossed.next() }.cloned()
+    };
+    let (inner, outer) = (broken(lo, false), broken(hi, true));
+    let touches = |w: &Wall| sides.iter().any(|(r, (l, h))| (w.r - r).abs() <= SAME && w.ends.is_none_or(|[a, b]| span(a, b).1.min(*h) - span(a, b).0.max(*l) > 1e-3));
+    let on = about.iter().filter(|w| touches(w)).map(|w| (*w).clone()).collect();
+    (outer.is_some() || inner.is_some()).then_some(Mouths { on, inner, outer })
+}
+
 /// The named wall that the line from `a` to `b` of a sketch on `plane`, along `axis`, lies on, beside
 /// it along the axis.
 fn wall_under(plane: &program::Plane, axis: &Axis, [a, b]: [[f64; 2]; 2], walls: &[Vec<Wall>]) -> Option<Wall> {
@@ -1527,6 +1599,39 @@ mod tests {
         assert_eq!(followed(on_tube(named, &aside), 1).0, ["b / 2", "a / 2"]);
         let clear = ring("Lug 1", "join", PART, (20.0, 22.0), ("a", "b"));
         assert_eq!(followed(on_tube(r#", {"name": "a", "value": 40}, {"name": "b", "value": 44}"#, &clear), 1).0, ["b / 2", "a / 2"]);
+    }
+
+    #[test]
+    fn a_cut_drawn_on_out_of_the_body_is_measured_from_the_wall_it_breaks() {
+        // A groove 1.5 deep in the tube's outside, drawn on to 34.
+        let named = r#", {"name": "a", "value": 57}, {"name": "b", "value": 68}"#;
+        let slot = ring("Slot 1", "cut", PART, (28.5, 34.0), ("a", "b"));
+        let (dims, params) = followed(on_tube(named, &slot), 1);
+        assert_eq!(dims, ["d / 2 + 4", "d / 2 - slot_1_depth"]);
+        assert_eq!(params, [("d".to_string(), 60.0), ("wall".to_string(), 2.5), ("slot_1_depth".to_string(), 1.5)]);
+        // A groove in the bore, drawn on towards the axis, and a window through the whole wall.
+        let slot = ring("Slot 1", "cut", PART, (24.0, 28.5), ("a", "b"));
+        assert_eq!(followed(on_tube(r#", {"name": "a", "value": 48}, {"name": "b", "value": 57}"#, &slot), 1).0, ["d / 2 - wall + slot_1_depth", "d / 2 - wall - 3.5"]);
+        let slot = ring("Slot 1", "cut", PART, (27.5, 34.0), ("a", "b"));
+        assert_eq!(followed(on_tube(r#", {"name": "a", "value": 55}, {"name": "b", "value": 68}"#, &slot), 1).0, ["d / 2 + 4", "d / 2 - wall"]);
+        // A groove with two floors in a spigot that is 30 wide up to 42 and 28.5 above it: the open
+        // side is measured from the wall beside it, the deeper floor is on the wall above.
+        let mut p = on_tube(named, &ring("Slot 1", "cut", PART, (28.5, 34.0), ("a", "b")));
+        let Op::Revolve { sketch, .. } = &mut p.features[0].op else { panic!() };
+        sketch.loops = vec![[[30.0, 0.0], [30.0, 42.0], [28.5, 42.0], [28.5, 50.0], [27.5, 50.0], [27.5, 0.0]].windows(2).map(|w| Curve::Line([w[0], w[1]])).chain([Curve::Line([[27.5, 0.0], [30.0, 0.0]])]).collect()];
+        sketch.dimensions[1].curve = 4;
+        let Op::Revolve { sketch, .. } = &mut p.features[1].op else { panic!() };
+        sketch.loops = vec![[[28.5, 40.0], [34.0, 40.0], [34.0, 41.5], [28.5, 41.5], [28.5, 45.0], [28.5, 40.0]].windows(2).map(|w| Curve::Line([w[0], w[1]])).collect()];
+        sketch.dimensions[1].curve = 4;
+        assert_eq!(followed(p, 1).0, ["d / 2 + 4", "28.5"]);
+        // A spigot (30) under a head of radius 34, as wide as the groove is drawn: the head's
+        // diameter is no size of the groove's, whose floor stayed 5.5 from it.
+        let mut p = on_tube(&format!(r#", {{"name": "head", "value": 68}}{named}"#), &ring("Slot 1", "cut", PART, (28.5, 34.0), ("a", "b")));
+        let Op::Revolve { sketch, .. } = &mut p.features[0].op else { panic!() };
+        sketch.loops = vec![[[30.0, 0.0], [30.0, 50.0], [34.0, 50.0], [34.0, 80.0], [27.5, 80.0], [27.5, 0.0]].windows(2).map(|w| Curve::Line([w[0], w[1]])).chain([Curve::Line([[27.5, 0.0], [30.0, 0.0]])]).collect()];
+        sketch.dimensions[1].curve = 4;
+        sketch.dimensions.push(Dimension { name: "head / 2".into(), kind: DimensionKind::Distance, curve: 2, to: None, along: None });
+        assert_eq!(followed(p, 1).0, ["d / 2 + 4", "d / 2 - slot_1_depth"]);
     }
 
     #[test]
