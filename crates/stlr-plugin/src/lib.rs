@@ -3,6 +3,7 @@
 
 wit_bindgen::generate!({ path: "wit", world: "stl-rebuild" });
 
+mod amounts;
 mod blend_build;
 mod builder;
 mod choices;
