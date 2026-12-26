@@ -226,6 +226,16 @@ pub fn distance(p: V3, tree: &Tree, surfaces: &[Surface], chord: f64) -> Option<
     Some(if exact.is_finite() && (exact <= by_mesh || listed()) { (exact, true) } else { (by_mesh, false) })
 }
 
+/// How far `p` is off the body as the mesh at that very place says: the distance to the mesh, less
+/// how far the mesh's nearest point is inside the surface its own facet stands for. [`distance`] is
+/// generous: it allows the chord of the whole mesh, and takes the body's other surfaces past their
+/// edges as far as that chord. What fits there and not here is in doubt (decision 160-p4t.1).
+pub fn distance_here(p: V3, tree: &Tree, surfaces: &[Surface]) -> Option<f64> {
+    let (d, q, facet) = tree.nearest_triangle(p)?;
+    let inside = tree.triangle(facet).and_then(|t| own_surface(t, surfaces)).map_or(0.0, |s| surfaces[s].distance(q));
+    Some((d - inside).max(0.0))
+}
+
 /// `p`, a point of a body's mesh made with chord tolerance `chord`, moved onto the nearest of
 /// the body's exact surfaces within that chord (itself when none is): a facet's middle lies
 /// inside a curved face by up to the chord, and measured as it is it makes the body look
@@ -384,6 +394,24 @@ mod tests {
         // With no known surface on the other side, the corner is where the chord has it.
         let one = rim(&split_on(&facets, &surfaces[1..], 4.0, 1000));
         assert!(one.iter().any(|d| *d > 0.1), "{one:?}");
+    }
+
+    #[test]
+    fn a_groove_shallower_than_the_mesh_is_coarse_is_seen() {
+        // A tube of radius 30 with a groove 0.5 mm deep, and a point where the wall would go on.
+        let wall = |radius: f64| Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius };
+        let at = |r: f64, deg: f64, z: f64| [r * deg.to_radians().cos(), r * deg.to_radians().sin(), z];
+        let strip = |r: f64, from: f64, to: f64| [[at(r, from, 0.0), at(r, to, 0.0), at(r, to, 9.0)], [at(r, from, 0.0), at(r, to, 9.0), at(r, from, 9.0)]];
+        let tree = Tree::new([strip(29.5, 0.0, 6.0), strip(30.0, 6.0, 18.0)].concat());
+        let surfaces = [wall(30.0), wall(29.5)];
+        let over = at(30.0, 3.0, 4.0);
+        assert!(distance(over, &tree, &surfaces, 0.6).is_some_and(|(d, listed)| d < 1e-9 && listed));
+        assert!(distance_here(over, &tree, &surfaces).is_some_and(|d| (d - 0.5).abs() < 0.05));
+        // On the wall itself the facet lies 0.16 mm inside it, which is no fault of the body.
+        let on = at(30.0, 12.0, 4.0);
+        assert!(tree.nearest(on).is_some_and(|(d, _)| d > 0.15) && distance_here(on, &tree, &surfaces).is_some_and(|d| d < 1e-3));
+        // Without the wall's surface nothing is allowed.
+        assert!(distance_here(on, &tree, &surfaces[1..]).is_some_and(|d| d > 0.15));
     }
 
     #[test]
