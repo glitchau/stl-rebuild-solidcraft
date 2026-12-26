@@ -1875,6 +1875,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         rest.sort_by_key(|&i| rank(all[i].kind));
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
+        // A hole that goes on from a wider one's drill point goes after it: SolidCraft would clear
+        // the narrow one's way in from outside, and leave the wide one nothing on its axis to start in
+        // (decision 9-p22.5).
         let mut pending = rest;
         // A tower's storey goes after the cuts it stands between, or they would cut it too, and
         // after the storey below, which has no cap to need. The other cuts wait for its storeys
@@ -1890,7 +1893,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
-                if waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j))) {
+                let deeper = |&j: &usize| matches!((&all[i].shape, &all[j].shape), (Shape::Hole(h), Shape::Hole(wide)) if h.goes_on_from(wide, part.tol));
+                if pending.iter().any(deeper) || waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j))) {
                     return false;
                 }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))
