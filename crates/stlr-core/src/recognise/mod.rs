@@ -30,6 +30,7 @@ pub mod rim;
 pub mod ring;
 pub mod room;
 pub mod shell;
+pub mod slanted;
 pub mod slope;
 pub mod sweep;
 pub mod tower;
