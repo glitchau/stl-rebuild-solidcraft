@@ -889,6 +889,8 @@ pub fn typed(v: f64, tol: f64) -> f64 {
 /// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
 /// another line: parallel, square to it, or equally long.
 pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
+    let clean = without_noise(&whole_lines(lp), tol);
+    let lp = &clean;
     if let Some((c, r)) = lp.circle() {
         return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
     }
@@ -926,6 +928,52 @@ pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
         }
     }
     round(&|axis, v| if from[axis].is_finite() { typed(typed(from[axis], tol) + typed(v - from[axis], tol), tol) } else { typed(v, tol) }).unwrap_or_else(|| lp.clone())
+}
+
+/// The most an STL's 32-bit numbers and the fits on them put a coordinate off a typed number, in mm.
+const NOISE: f64 = 1e-5;
+
+/// The loop with every coordinate and radius that only the STL's noise keeps off a typed number put
+/// on it, corners between slanted lines too (decision 255-p5.1): 35.900002 is 35.9. The others keep
+/// their values. Unchanged where that would undo what its lines have with each other.
+fn without_noise(lp: &Loop, tol: f64) -> Loop {
+    if tol < 0.5 * TYPED {
+        return lp.clone();
+    }
+    let value = |v: f64| Some(typed(v, tol)).filter(|t| (t - v).abs() <= NOISE).unwrap_or(v);
+    snap_loop_with(lp, &value, 2.0 * NOISE, true).filter(|out| keeps_relations(lp, out)).unwrap_or_else(|| lp.clone())
+}
+
+/// The loop with a straight side drawn as one line where it was read in pieces: a joint within
+/// [`NOISE`] of the line past it is no corner. Two parallel lines have no crossing to put such a
+/// joint on, so it kept the whole outline from being typed, and it gave each piece a length.
+fn whole_lines(lp: &Loop) -> Loop {
+    let mut segs = lp.segs.clone();
+    let mut i = 0;
+    while segs.len() > 3 && i < segs.len() {
+        let j = (i + 1) % segs.len();
+        let (Some(Seg::Line { a, b }), Some(Seg::Line { b: end, .. })) = (segs.get(i).cloned(), segs.get(j).cloned()) else {
+            i += 1;
+            continue;
+        };
+        let along = unit(sub(end, a));
+        let straight = along.is_some_and(|u| {
+            let v = sub(b, a);
+            (u[0] * v[1] - u[1] * v[0]).abs() <= NOISE && dot(u, v) > 0.0 && dot(u, sub(end, b)) > 0.0
+        });
+        if !straight {
+            i += 1;
+            continue;
+        }
+        if let Some(s) = segs.get_mut(i) {
+            *s = Seg::Line { a, b: end };
+        }
+        segs.remove(j);
+        if j < i {
+            break;
+        }
+    }
+    Loop { segs }
 }
 
 /// Whether `new` (the same segments as `old`, moved a little) keeps what a designer sees in the
@@ -1495,6 +1543,36 @@ mod tests {
         assert_eq!(arcs, vec![([74.52, 58.35], 4.0), ([71.72, 77.55], 6.8), ([68.92, 58.35], 4.0)]);
         let Seg::Line { a, b } = out.segs[2] else { panic!("a line") };
         assert!(dist(a, [78.52, 58.35]) < 1e-9 && dist(b, [78.52, 77.55]) < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn a_corner_loses_the_stls_noise_though_its_other_place_is_not_round() {
+        // A slot 4 wide with a point at each end at 55 degrees, as read from an STL.
+        let slot = polygon(&[[5.77e-6, 39.606294], [2.0, 36.750001], [2.0, 26.749999], [5.77e-6, 23.893703], [-2.0, 26.749999], [-2.0, 36.750001]]);
+        let ends: Vec<P2> = typed_loop(&slot, 0.01, 0.025).segs.iter().map(Seg::end).collect();
+        for want in [[2.0, 36.75], [2.0, 26.75], [0.0, 23.893703], [-2.0, 26.75], [-2.0, 36.75], [0.0, 39.606294]] {
+            assert!(ends.iter().any(|p| dist(*p, want) < 1e-9), "{want:?} in {ends:?}");
+        }
+        // Half a micron from round is a size of its own.
+        assert_eq!(without_noise(&polygon(&[[0.0, 0.0], [7.5005, 0.0], [3.0, 4.0]]), 0.01).segs[0].end(), [7.5005, 0.0]);
+    }
+
+    #[test]
+    fn a_straight_side_read_in_two_pieces_is_one_line() {
+        // A step's outline as read from an STL, a joint of no meaning on its long side.
+        let x = 35.900001526;
+        let step = [[x, -39.0], [40.900001526, -39.0], [40.900001526, -53.0], [x, -58.0], [x, -42.291286469]];
+        let want = [[35.9, -39.0], [40.9, -39.0], [40.9, -53.0], [35.9, -58.0]];
+        // Wherever the loop starts.
+        for k in 0..5 {
+            let mut from = step;
+            from.rotate_left(k);
+            let out = typed_loop(&polygon(&from), 0.01, 0.025);
+            assert_eq!(out.segs.len(), 4, "{out:?}");
+            assert!(want.iter().all(|w| out.segs.iter().any(|s| dist(s.end(), *w) < 1e-9)), "{out:?}");
+        }
+        // A corner of a hundredth is one.
+        assert_eq!(whole_lines(&polygon(&[[0.0, 0.0], [5.0, 0.01], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]])).segs.len(), 5);
     }
 
     #[test]
