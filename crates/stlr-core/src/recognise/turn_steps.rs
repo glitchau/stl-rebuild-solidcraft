@@ -15,6 +15,9 @@ use super::{Candidate, Kind, Part, Shape};
 
 type P2 = [f64; 2];
 
+/// Two cuts whose ends are no more than this apart, in radians, end at one place.
+const LAP: f64 = 1e-3;
+
 /// One edge of a floor at one height, over the turn from `from` to `to`.
 struct Rim {
     at: P2,
@@ -55,6 +58,7 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     }
     meet(part, o, d, &mut out);
     share(&mut out);
+    lap(&mut out, d, tol);
     let ramps: Vec<Candidate> = (0..part.model.faces.len() as u32).filter_map(|f| ramp(part, o, d, &out, f)).collect();
     out.extend(ramps);
     for c in &mut out {
@@ -276,6 +280,46 @@ fn meet(part: &Part, o: V3, d: V3, cuts: &mut [Candidate]) {
         }
         c.faces.sort_unstable();
         c.faces.dedup();
+    }
+}
+
+/// Runs a cut's end on into the cut that begins there, when that one takes all of its profile. Two
+/// cuts that end on one plane, each angle rounded by itself, left a wall of 0.00004 mm between them,
+/// and the chamfer of the edge there was made on the wall's foot (decision 9-p17.23).
+fn lap(cuts: &mut [Candidate], d: V3, tol: f64) {
+    let whole = std::f64::consts::TAU;
+    let x = geom::frame(d).0;
+    let y = geom::cross(d, x);
+    let read = |c: &Candidate| match &c.shape {
+        Shape::Revolve(r) => Some((geom::dot(r.radial, y).atan2(geom::dot(r.radial, x)), r.angle?.to_radians(), r.loops.first()?.clone())),
+        _ => None,
+    };
+    let all: Vec<_> = cuts.iter().map(read).collect();
+    let within = |a: &Loop, b: &Loop| a.segs.iter().all(|s| b.contains(s.start()) || b.boundary_distance(s.start()) <= tol);
+    for (i, c) in cuts.iter_mut().enumerate() {
+        let Some((m, angle, lp)) = &all[i] else { continue };
+        // How far each end can run on: half of the cut it runs into.
+        let room = [-1.0, 1.0].map(|way: f64| {
+            all.iter().enumerate().filter_map(|(j, other)| {
+                let (n, a, l) = other.as_ref()?;
+                let apart = (way * (n - way * 0.5 * a - m) - 0.5 * angle + 0.5 * whole).rem_euclid(whole) - 0.5 * whole;
+                (j != i && apart.abs() <= LAP && within(lp, l) && (i < j || !within(l, lp))).then_some(0.5 * a)
+            }).reduce(f64::max)
+        });
+        let ends = room.iter().flatten().count() as f64;
+        let Some(least) = room.iter().flatten().copied().reduce(f64::min) else { continue };
+        // To a whole angle, where there is room for it.
+        let more = |to: f64| (to - angle.to_degrees()) / ends;
+        let to = (0..3).map(|k| angle.to_degrees().ceil() + f64::from(k)).find(|&to| more(to) >= 0.25);
+        let by = to.map_or(least, |to| more(to).to_radians()).min(least);
+        let Shape::Revolve(r) = &mut c.shape else { continue };
+        r.angle = Some(profile::snap((angle + ends * by).to_degrees(), 1e-4));
+        let turn = 0.5 * by * (f64::from(u8::from(room[1].is_some())) - f64::from(u8::from(room[0].is_some())));
+        let middle = geom::add(geom::scale(x, (m + turn).cos()), geom::scale(y, (m + turn).sin()));
+        (r.x, r.radial) = (middle, middle);
+        if let Plane::Frame { x_dir, .. } = &mut r.plane {
+            *x_dir = middle;
+        }
     }
 }
 
@@ -535,7 +579,7 @@ mod tests {
     fn a_bayonets_entry_and_groove_are_a_cut_each() {
         let cuts = cuts(&shaft(bayonet));
         assert_eq!(cuts.len(), 2, "{cuts:?}");
-        for ((angle, pts, faces), (want, low)) in cuts.iter().zip([(30.0, 0.0), (60.0, 3.0)]) {
+        for ((angle, pts, faces), (want, low)) in cuts.iter().zip([(30.0, 0.0), (61.0, 3.0)]) {
             assert!((angle - want).abs() < 0.05, "{cuts:?}");
             // Drawn on out of the shaft, whose radius is 14.
             assert_eq!(pts, &vec![[12.0, low], [12.0, 6.0], [17.0, low], [17.0, 6.0]]);
@@ -555,7 +599,8 @@ mod tests {
         };
         let cuts = cuts(&shaft(stop));
         let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
-        assert_eq!(turns, [(30.0, 12.0), (60.0, 12.0), (63.0, 13.0)], "{cuts:?}");
+        // The stop runs on into the groove, and the groove into its entry, to a whole degree.
+        assert_eq!(turns, [(30.0, 12.0), (61.0, 12.0), (64.0, 13.0)], "{cuts:?}");
     }
 
     #[test]
@@ -568,7 +613,7 @@ mod tests {
         };
         let cuts = cuts(&shaft(catch));
         let turns: Vec<(f64, f64)> = cuts.iter().map(|(a, pts, _)| (a.round(), pts[0][0])).collect();
-        assert_eq!(turns, [(3.0, 12.0), (30.0, 12.0), (60.0, 12.0), (60.0, 13.0)], "{cuts:?}");
+        assert_eq!(turns, [(3.0, 12.0), (30.0, 12.0), (61.0, 12.0), (61.0, 13.0)], "{cuts:?}");
     }
 
     #[test]
