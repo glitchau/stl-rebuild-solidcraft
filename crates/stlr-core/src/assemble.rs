@@ -738,7 +738,8 @@ fn starts(ctx: &mut Ctx, all: &[Candidate]) -> Vec<Vec<usize>> {
     // (decision 9-p17.2).
     let hollow: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.kind == Kind::Hollow).map(|(i, _)| i).collect();
     let hollowed = hollow.split_first().map(|(&base, rest)| {
-        let branch = |bore: &usize| all.iter().position(|c| c.kind == Kind::Prism && crate::recognise::hollow::branch_walls(c) == all[*bore].needs);
+        // The last one: the branch as it stands in a solid base comes after the bores.
+        let branch = |bore: &usize| all.iter().rposition(|c| c.kind == Kind::Prism && crate::recognise::hollow::branch_walls(c) == all[*bore].needs);
         let branches = rest.iter().skip(1).filter_map(branch);
         std::iter::once(base).chain(branches).chain(rest.iter().copied()).collect::<Vec<usize>>()
     });
