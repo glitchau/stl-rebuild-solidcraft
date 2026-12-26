@@ -24,7 +24,7 @@ env:
   WASM_TOOLS: 1.263.0
   WASM_TOOLS_SHA256: 21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431
   # The Linux command line of the SolidCraft version build.sh names: changed together with it.
-  SOLIDCRAFT_CLI_SHA256: f0d35775bcb71321a9b9ea1978905bcc5fafa956afed0b1846c94b04cee793ff
+  SOLIDCRAFT_CLI_SHA256: 7ac0b38256450bc4579180b43885e1dad7d8a4d64adb0f0e459bbb84c2e9e168
 
 jobs:
   build:

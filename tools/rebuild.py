@@ -26,7 +26,7 @@ sys.path.insert(0, HERE)
 from bodies import one_reply  # noqa: E402
 
 DEFAULT_CLI = os.path.join(
-    ROOT, "..", "solidcraft-0.71.0", "cli", "solidcraft-cli-0.71.0-windows-x64", "solidcraft-cli.exe"
+    ROOT, "..", "solidcraft-0.73.0", "cli", "solidcraft-cli-0.73.0-windows-x64", "solidcraft-cli.exe"
 )
 
 
