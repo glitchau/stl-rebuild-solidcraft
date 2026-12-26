@@ -631,7 +631,9 @@ fn setbacks(blends: &[Blend], scraps: &HashSet<u32>, eps: f64) -> Vec<Setback> {
             let mut ds: Vec<f64> = at.iter().map(|x| x.1).collect();
             ds.sort_by(f64::total_cmp);
             let distance = ds[ds.len() / 2];
-            if distance <= 1.2 * x.1 {
+            // At a sharper corner than a square one the ball itself ends further away.
+            let along: Vec<V3> = at.iter().filter_map(|l| geom::unit(geom::sub(geom::add(blends[l.0].sharp_edge[0], *blends[l.0].sharp_edge.last()?), geom::scale(v, 2.0)))).collect();
+            if distance <= 1.2 * x.1 * ball_ends(&along) {
                 continue;
             }
             out.push(Setback { vertex: v, distance, blends: at.iter().map(|x| x.0).collect() });
@@ -687,6 +689,43 @@ fn sharp_edge(a: &Surface, b: &Surface, along: &[V3]) -> Vec<V3> {
         }
     }
     out
+}
+
+/// How far along the edges `along` (unit directions out of one corner) a ball that touches every
+/// face between them has its feet, in its own radii (their median): 1 at a square corner, more at
+/// a sharper one. 1 too where no one ball touches every face.
+fn ball_ends(along: &[V3]) -> f64 {
+    let Some(axis) = geom::unit(along.iter().fold([0.0; 3], |s, u| geom::add(s, *u))) else { return 1.0 };
+    // The edges in order round the corner: each two neighbours span a face.
+    let (x, y) = geom::frame(axis);
+    let mut round = along.to_vec();
+    round.sort_by(|a, b| geom::dot(*a, y).atan2(geom::dot(*a, x)).total_cmp(&geom::dot(*b, y).atan2(geom::dot(*b, x))));
+    // The faces' normals, away from the axis, on whose side the ball lies.
+    let normals: Option<Vec<V3>> = (0..round.len())
+        .map(|i| geom::unit(geom::cross(round[i], round[(i + 1) % round.len()])).map(|n| if geom::dot(n, axis) > 0.0 { geom::scale(n, -1.0) } else { n }))
+        .collect();
+    let Some(normals) = normals else { return 1.0 };
+    // The ball's centre from the corner: n . c = -1 for every face. The three that stand most
+    // apart give it, and the others must agree.
+    let mut best: Option<(f64, V3)> = None;
+    for (i, a) in normals.iter().enumerate() {
+        for (j, b) in normals.iter().enumerate().skip(i + 1) {
+            for c in &normals[j + 1..] {
+                let (ab, bc, ca) = (geom::cross(*a, *b), geom::cross(*b, *c), geom::cross(*c, *a));
+                let det = geom::dot(*a, bc);
+                if det.abs() > best.map_or(1e-3, |x| x.0) {
+                    best = Some((det.abs(), geom::scale(geom::add(geom::add(ab, bc), ca), -1.0 / det)));
+                }
+            }
+        }
+    }
+    let Some((_, centre)) = best else { return 1.0 };
+    if normals.iter().any(|n| (geom::dot(*n, centre) + 1.0).abs() > 0.02) {
+        return 1.0;
+    }
+    let mut ends: Vec<f64> = along.iter().map(|u| geom::dot(centre, *u)).collect();
+    ends.sort_by(f64::total_cmp);
+    ends[ends.len() / 2]
 }
 
 #[cfg(test)]
@@ -854,5 +893,21 @@ mod tests {
         assert_eq!(model.faces.len(), 10, "{:?}", model.faces.iter().map(|f| f.area).collect::<Vec<_>>());
         let b = blends(&mesh, &model);
         assert!(b.blends.is_empty(), "{b:?}");
+    }
+
+    /// The tip of the user's Nut3: the four edges of a pyramid, where a ball ends 1.24 r away.
+    #[test]
+    fn a_ball_ends_further_from_a_sharper_corner() {
+        assert!((ball_ends(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) - 1.0).abs() < 1e-9);
+        let edge = |x: f64, y: f64| geom::unit([0.7 * x, 0.7 * y, -1.0]).unwrap();
+        let tip = [edge(1.0, 1.0), edge(-1.0, -1.0), edge(-1.0, 1.0), edge(1.0, -1.0)];
+        assert!((ball_ends(&tip) - 1.239).abs() < 1e-3, "{}", ball_ends(&tip));
+        // Its rounds, of R1 and ending `d` from the tip: set back only beyond what the ball does.
+        let rounds = |d: f64| tip.map(|u| Blend { face: 0, kind: BlendKind::Fillet { r: 1.0 }, supports: [0, 1], sharp_edge: vec![geom::scale(u, d), geom::scale(u, 9.0)], convex: true });
+        let set_back = |b: &[Blend]| setbacks(b, &HashSet::new(), 1e-6);
+        assert!(set_back(&rounds(1.24)).is_empty());
+        assert_eq!(set_back(&rounds(2.0)).len(), 1);
+        // No one ball touches the faces of a corner whose edges aren't even.
+        assert_eq!(ball_ends(&[edge(1.0, 1.0), edge(-1.0, 0.2), edge(-0.3, 1.5), edge(1.0, -1.0)]), 1.0);
     }
 }
