@@ -13,6 +13,7 @@ pub mod full_round;
 pub mod hole;
 pub mod loft;
 pub mod notch;
+pub mod obround;
 pub mod rail;
 pub mod region;
 pub mod revolve;
@@ -449,6 +450,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(sweep::sweeps(part));
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
+    let slots = obround::slots(part, &out);
+    out.extend(slots);
     let webs = web::webs(part, &out);
     out.extend(webs);
     let fits = region::fits(part, &out);
