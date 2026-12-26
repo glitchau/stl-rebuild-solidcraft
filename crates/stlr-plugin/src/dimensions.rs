@@ -19,6 +19,18 @@ const TRIES: usize = 30;
 /// A dimension to type: its parameter and its new value.
 type Long = (String, f64);
 
+/// How far a sketch's points may move from where they were drawn, to make its dimensions round.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Points {
+    /// 0.2 of the tolerance.
+    Free,
+    /// Not at all: a cut that shares a wall with another (decision 9-p2f.2). Its relations are given,
+    /// as they say only what is drawn already, and kept if no point moved (decision 255-p4.1).
+    Placed,
+    /// Not at all, and no relation is given: the routes' trees (decision 229).
+    Still,
+}
+
 /// A constrained sketch: its degrees of freedom, its closed profiles and how many of its
 /// dimensions are long.
 struct Constrained {
@@ -28,12 +40,12 @@ struct Constrained {
 }
 
 /// Constrains the open `sketch` from the origin and closes it: the degrees of freedom left, and
-/// how many closed profiles it has. `tol` is the STL's tolerance. `still`: no point may move, so a
-/// dimension that stays long keeps its value.
+/// how many closed profiles it has. `tol` is the STL's tolerance. Where no point may
+/// move ([`Points`]), a dimension that stays long keeps its value.
 ///
 /// Auto-constrain's own choice stands when it leaves nothing long. Else what is round is dimensioned
 /// first, then that with the sketch's relations: each is kept only if it leaves fewer long ones.
-pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), String> {
+pub fn finish(sketch: &Value, tol: f64, may: Points) -> Result<(i64, u64), String> {
     let checkpoint = || -> Result<Value, String> { Ok(step("edit.checkpoint", json!({}))?["checkpoint"].clone()) };
     let restore = |c: &Value, forget: bool| step("edit.restore_checkpoint", if forget { json!({"checkpoint": c, "forget": true}) } else { json!({"checkpoint": c}) });
     let drawn = places(&step("sketch.inspect", json!({}))?);
@@ -41,7 +53,7 @@ pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), Strin
     let mut kept = constrained(sketch, tol, None)?;
     // The choice kept, and the one the sketch has now.
     let (mut best, mut made) = (None, None);
-    let tries: &[bool] = if still { &[false] } else { &[false, true] };
+    let tries: &[bool] = if may == Points::Still { &[false] } else { &[false, true] };
     for &related in tries {
         if kept.long == 0 {
             break;
@@ -52,7 +64,8 @@ pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), Strin
         let round = constrained(sketch, tol, made)?;
         let mut better = round.long < kept.long && round.dof == kept.dof && round.profiles == kept.profiles;
         if better && related {
-            better = keeps_places(&drawn, &places(&step("sketch.inspect", json!({"sketch": sketch}))?));
+            let now = places(&step("sketch.inspect", json!({"sketch": sketch}))?);
+            better = if may == Points::Placed { stay(&drawn, &now) } else { keeps_places(&drawn, &now) };
         }
         if better {
             (kept, best) = (round, made);
@@ -67,7 +80,7 @@ pub fn finish(sketch: &Value, tol: f64, still: bool) -> Result<(i64, u64), Strin
     }
     // A point may move 0.2 of the tolerance: less than typing the outline may, as the faces it
     // meets are drawn already.
-    if !still {
+    if may == Points::Free {
         type_long(sketch, 0.2 * tol, 0.2 * tol)?;
     }
     Ok((kept.dof, kept.profiles))
@@ -467,6 +480,11 @@ fn keeps_places(drawn: &[(String, P2)], now: &[(String, P2)]) -> bool {
     drawn.iter().all(|(id, at)| now.iter().any(|(other, p)| other == id && (0..2).all(|k| !is_typed(at[k], 1e-6) || (p[k] - at[k]).abs() <= DRAWN)))
 }
 
+/// Whether every point `drawn` is still there and in its place, to the noise of drawing it.
+fn stay(drawn: &[(String, P2)], now: &[(String, P2)]) -> bool {
+    drawn.iter().all(|(id, at)| now.iter().any(|(other, p)| other == id && apart(*at, *p) <= DRAWN))
+}
+
 fn points(inspected: &Value) -> Vec<P2> {
     inspected["points"].as_array().into_iter().flatten().filter_map(|p| Some([p["at"][0].as_f64()?, p["at"][1].as_f64()?])).collect()
 }
@@ -630,6 +648,16 @@ mod tests {
             arc("a1", [0.0, 4.0], 4.0, [3.872983, 3.0], [0.0, 0.0]),
         ]});
         assert_eq!(relations(&sketch), vec![("coincident", json!({"a": "origin", "b": "l1"})), ("vertical", json!({"points": ["origin", "a1.center"]}))]);
+    }
+
+    #[test]
+    fn a_placed_cut_keeps_its_points() {
+        let at = |x: f64| vec![("l1.start".to_string(), [x, 5.0]), ("l1.end".to_string(), [3.0, 4.0])];
+        let mut more = at(19.304026);
+        more.push(("c1.center".to_string(), [0.0, 0.0]));
+        assert!(stay(&at(19.304025), &more), "the noise of drawing it, and a point of a construction circle");
+        assert!(!stay(&at(19.304026), &at(19.30404)), "a film between two cuts");
+        assert!(!stay(&more, &at(19.304026)), "a point gone");
     }
 
     #[test]

@@ -406,10 +406,10 @@ impl Sketch {
     }
 
     /// Constrain from the origin and close the sketch ([`crate::dimensions::finish`], at the STL's
-    /// `tolerance`, its points kept `still` or not): its id, the degrees of freedom left, and how many closed profiles it has. A
+    /// `tolerance`, its points moved as far as they `may`): its id, the degrees of freedom left, and how many closed profiles it has. A
     /// feature on a sketch with none is refused, and a refused command ends the run.
-    pub fn finish_counted(self, tolerance: f64, still: bool) -> Result<(Value, i64, u64), String> {
-        let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, still)?;
+    pub fn finish_counted(self, tolerance: f64, may: crate::dimensions::Points) -> Result<(Value, i64, u64), String> {
+        let (dof, profiles) = crate::dimensions::finish(&self.id, tolerance, may)?;
         Ok((self.id, dof, profiles))
     }
 
