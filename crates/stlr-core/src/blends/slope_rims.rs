@@ -104,3 +104,90 @@ fn rim(mesh: &Mesh, model: &FaceModel, g: u32, crest: &Crest, wall: &Surface) ->
     let edge = in_order(edge);
     (edge.len() >= 2).then_some(edge)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stl::Soup;
+
+    const STEPS: usize = 12;
+
+    /// The outside half of a wall 4 thick that climbs a slope of R15 about the y axis. From x = 4 on
+    /// its outline bends off on a round wall of R15 about z. The rim along that wall is a ball's of
+    /// R2, or with `ball` false a flat between the ball's two touching lines.
+    fn wall(ball: bool) -> (Mesh, Vec<(Surface, Vec<u32>)>) {
+        let start = (4.0_f64 / 17.0).asin();
+        let along = |k: usize| start * (k as f64 / 10.0 - 1.0);
+        let on = |k: usize| start + 0.6 * k as f64 / 20.0;
+        let middle = |t: f64| {
+            let x = 17.0 * t.sin();
+            let y = if t > start { (289.0 - (x - 4.0).powi(2)).sqrt() - 17.0 } else { 0.0 };
+            [x, y, -17.0 * t.cos()]
+        };
+        // Across the round, from the crest to the wall's side.
+        let across = |t: f64, flat: bool| -> Vec<V3> {
+            let c = middle(t);
+            let up = [-t.sin(), 0.0, t.cos()];
+            let out = if t > start { [(4.0 - c[0]) / 17.0, (-17.0 - c[1]) / 17.0, 0.0] } else { [0.0, -1.0, 0.0] };
+            let turn = geom::dot(up, out).clamp(-1.0, 1.0).acos();
+            (0..=STEPS)
+                .map(|i| {
+                    let f = i as f64 / STEPS as f64;
+                    let way = if flat { [1.0 - f, f] } else { [((1.0 - f) * turn).sin() / turn.sin(), (f * turn).sin() / turn.sin()] };
+                    geom::add(c, geom::scale(geom::add(geom::scale(up, way[0]), geom::scale(out, way[1])), 2.0))
+                })
+                .collect()
+        };
+        let mut soup = Soup::default();
+        let mut faces: Vec<Vec<u32>> = vec![Vec::new(); 4];
+        let mut strip = |face: usize, a: &[V3], b: &[V3]| {
+            for i in 0..a.len() - 1 {
+                for t in [[a[i], a[i + 1], b[i + 1]], [a[i], b[i + 1], b[i]]] {
+                    faces[face].push(soup.triangles.len() as u32);
+                    soup.triangles.push(t);
+                }
+            }
+        };
+        let down = |line: &[V3]| line.last().map(|p| vec![*p, [p[0], p[1], -24.0]]).unwrap_or_default();
+        for k in 0..10 {
+            let (a, b) = (across(along(k), false), across(along(k + 1), false));
+            strip(0, &a, &b);
+            strip(1, &down(&a), &down(&b));
+        }
+        for k in 0..20 {
+            // The first line is the full round's own.
+            let (a, b) = (across(on(k), !ball && k > 0), across(on(k + 1), !ball));
+            strip(3, &a, &b);
+            strip(2, &down(&a), &down(&b));
+        }
+        let surfaces = [
+            Surface::Torus { centre: [0.0; 3], axis: [0.0, 1.0, 0.0], major: 17.0, minor: 2.0 },
+            Surface::Plane { point: [0.0, -2.0, -20.0], normal: [0.0, -1.0, 0.0] },
+            Surface::Cylinder { origin: [4.0, -17.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 15.0 },
+            Surface::Cylinder { origin: [0.0, 9.0, 0.0], axis: [1.0, 0.0, 0.0], radius: 3.0 },
+        ];
+        // The top faces up.
+        if Mesh::weld(&soup, 1e-9).normal_area(0).is_some_and(|(n, _)| n[2] < 0.0) {
+            soup.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        }
+        (Mesh::weld(&soup, 1e-9), surfaces.into_iter().zip(faces).collect())
+    }
+
+    #[test]
+    fn a_slopes_rim_goes_on_along_a_round_wall() {
+        for ball in [true, false] {
+            let (mesh, faces) = wall(ball);
+            let model = crate::faces::known_faces(&mesh, faces);
+            let found = super::super::blends(&mesh, &model);
+            let rim: Vec<&Blend> = found.blends.iter().filter(|b| b.face == 3).collect();
+            if !ball {
+                assert!(rim.is_empty(), "a flat is no round: {rim:?}");
+                continue;
+            }
+            let [rim] = rim[..] else { panic!("one rim: {:?}", found.blends) };
+            assert!(rim.convex && rim.supports == [2, 0] && matches!(rim.kind, BlendKind::Fillet { r } if (r - 2.0).abs() < 1e-9), "{rim:?}");
+            // Its sharp edge is on the slope and on the round wall.
+            assert!(rim.sharp_edge.iter().all(|p| (p[0].hypot(p[2]) - 15.0).abs() < 1e-6 && ((p[0] - 4.0).hypot(p[1] + 17.0) - 15.0).abs() < 1e-6));
+        }
+    }
+}
