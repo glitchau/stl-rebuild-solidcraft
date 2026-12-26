@@ -495,7 +495,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(slots);
     out.extend(level::levels(part));
-    out.extend(cove::coves(part));
+    let coves = cove::coves(part, &out);
+    out.extend(coves);
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
