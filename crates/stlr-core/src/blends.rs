@@ -235,6 +235,12 @@ fn deep_round(model: &FaceModel, f: usize, surface: &Surface, touch: &[HashMap<u
     Some(Blend { face: f as u32, kind: BlendKind::Fillet { r: *radius }, supports: [**side, top?], sharp_edge, convex })
 }
 
+/// Whether two chamfers have the same two sizes, either way round.
+pub fn one_size(a: [f64; 2], b: [f64; 2]) -> bool {
+    let near = |x: f64, y: f64| (x - y).abs() <= 1e-3 * (1.0 + x.abs());
+    (near(a[0], b[0]) && near(a[1], b[1])) || (near(a[0], b[1]) && near(a[1], b[0]))
+}
+
 /// The blends of a face model.
 pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     // Each face's neighbours.
@@ -396,7 +402,14 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     continue;
                 }
                 let (e1, e2) = (&bends[0].1, &bends[1].1);
-                if (e1.length + e2.length) < 0.6 * perimeter {
+                // Where a wide chamfer goes round a tight corner, its ends are as long as its sides:
+                // one that runs on tangentially from a chamfer is judged below, by that one's sizes.
+                let before = around.iter().filter(|(_, t)| t.tangent).find_map(|(k, _)| match out.blends[*blend_of.get(k)?].kind {
+                    BlendKind::Chamfer { d1, d2 } => Some([d1, d2]),
+                    _ => None,
+                });
+                let short = (e1.length + e2.length) < 0.6 * perimeter;
+                if short && before.is_none() {
                     continue;
                 }
                 // Each bend shallower than a right angle: a block's own faces meet at 90°.
@@ -438,6 +451,9 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
                     Some(ds[ds.len() / 2])
                 };
                 let (Some(d1), Some(d2)) = (d(&e1.points), d(&e2.points)) else { continue };
+                if short && !before.is_some_and(|x| one_size([d1, d2], x)) {
+                    continue;
+                }
                 // A cone between two flat faces is a turned cut across their edge, not a chamfer, when
                 // its width changes along it (golden hex-cone-chamfer; decision 129-p8.2).
                 if matches!((surface, &a, &b), (Surface::Cone { .. }, Surface::Plane { .. }, Surface::Plane { .. })) && !(steady(e1, d1, &a, &b) && steady(e2, d2, &a, &b)) {
