@@ -2,9 +2,11 @@
 //! from the mesh by how it repeats round the axis.
 //!
 //! A knurl is a texture, not a shape a designer sketches: hundreds of facets that no feature
-//! explains, and that hide the round outside they are cut into. So it is pressed to its root
-//! diameter before the faces are read, as a thread is pressed to its cylinder, and reported as a
-//! gap. At the root the solid holds nothing the STL lacks.
+//! explains, and that hide the round outside they are cut into. So it is pressed to a plain
+//! cylinder before the faces are read, as a thread is. Where the grooves are V's of one lead that
+//! meet in sharp teeth (decision 9-p20.13), that is the cylinder they are cut into, and the knurl
+//! follows as one feature. Any other is pressed to its root diameter, where the solid holds nothing
+//! the STL lacks, and reported as a gap.
 
 use crate::deviation;
 use crate::fit::circle_fit;
@@ -280,14 +282,20 @@ impl Knurl {
         mesh.triangles.iter().enumerate().filter(|(_, t)| on(t)).map(|x| x.0).collect()
     }
 
-    /// `mesh` with the knurl's teeth pressed straight in to the diameter they stand on.
+    /// The diameter of the plain cylinder in its place: the one its grooves are cut into, else the
+    /// one its teeth stand on.
+    pub fn plain(&self) -> f64 {
+        if self.grooves.is_some() { self.crest } else { self.root }
+    }
+
+    /// `mesh` with the knurl's surface moved straight in or out to its plain cylinder.
     pub fn pressed(&self, mesh: &Mesh) -> Mesh {
         let mut vertices = mesh.vertices.clone();
         for &v in &self.vertices {
             let Some(p) = vertices.get_mut(v as usize) else { continue };
             let foot = geom::add(self.origin, geom::scale(self.dir, geom::dot(geom::sub(*p, self.origin), self.dir)));
             let out = geom::sub(*p, foot);
-            *p = geom::add(foot, geom::scale(out, 0.5 * self.root / geom::norm(out).max(1e-9)));
+            *p = geom::add(foot, geom::scale(out, 0.5 * self.plain() / geom::norm(out).max(1e-9)));
         }
         mesh.moved(vertices)
     }
@@ -342,6 +350,45 @@ mod tests {
     }
 
     #[test]
+    fn a_diamond_knurl_is_one_feature_on_the_round_outside_it_is_cut_into() {
+        let mesh = ring_in(24, 60, &diamond);
+        let k = knurl(&mesh, 0.05).expect("a knurl");
+        let g = k.grooves.as_ref().expect("its grooves");
+        // 30 grooves each way, 2.5 of them passed in 10 mm: a turn in 120 mm. They cross at the end.
+        assert_eq!((k.teeth, g.hand, g.lead), (30, Hand::Both, 120.0), "{g:?}");
+        // Each way they start over the x axis, and at the top halfway round from there: a tooth's side.
+        let [low, high] = &g.ends;
+        assert!(geom::norm(low.from) < 1e-3 && (g.length - 10.0).abs() < 1e-3 && (high.from[2] - 10.0).abs() < 1e-3, "{g:?}");
+        assert_eq!((low.left, high.left), (None, None), "{g:?}");
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Ring");
+        assert_eq!(tree.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "hole", "knurl"], "{:?}", tree.program.features);
+        assert!(off < 0.005 && tree.gaps.is_empty() && tree.explained > 0.99, "{off} {:?}", tree.gaps);
+        let crate::program::Op::Knurl(n) = &tree.program.features[2].op else { panic!() };
+        // It follows the outside's own diameter and height.
+        assert_eq!([&n.diameter, &n.length], [&"base_diameter".into(), &"base_height".into()], "{n:?}");
+        assert_eq!(tree.program.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_knurl_on_a_part_with_a_step_follows_its_own_round() {
+        // tools/make_knurled_knob.py: a head 30 by 12 with 36 grooves each way, on a hub 18 by 8.
+        let soup = crate::stl::parse(include_bytes!("../../../stl-rebuild/tests/stl/knurled-knob.stl")).expect("an STL");
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Knob");
+        assert!(off < 0.005 && tree.gaps.is_empty(), "{off} {:?} {:?}", tree.program.features, tree.gaps);
+        let Some(crate::program::Op::Knurl(n)) = tree.program.features.last().map(|f| &f.op) else { panic!("{:?}", tree.program.features) };
+        let named = |s: &crate::program::Size, value: f64| matches!(s, crate::program::Size::Expr(e) if tree.program.parameters.iter().any(|p| p.name == *e && (p.value - value).abs() < 0.02));
+        // The head is turned in one profile with its hub: the knurl has a length of its own.
+        assert!(named(&n.diameter, 30.0) && n.length == 12.0.into() && named(&n.depth, 0.8), "{n:?} {:?}", tree.program.parameters);
+        // What SolidCraft should have made is known in the hub, the core and outside, not among the teeth.
+        let point = |p: V3| crate::sample::Point { p, inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
+        let known = crate::evaluate::expected(&tree.program, &[[8.0, 0.0, 6.0], [12.0, 0.0, 14.0], [14.6, 0.0, 14.0], [16.0, 0.0, 14.0]].map(point), 0.05).expect("a tester");
+        use crate::evaluate::Tri::{In, Out, Unknown};
+        assert_eq!(known.iter().map(|k| k.0).collect::<Vec<_>>(), [In, In, Unknown, Out]);
+        assert_eq!(tree.program.check(), Ok(()));
+    }
+
+    #[test]
     fn a_knurls_hand_and_lead_are_read() {
         let one = |by: f64| move |t: f64, up: f64| 9.3 + 0.7 * wave(30.0 * t + by * up + 0.3);
         for (by, hand) in [(-2.0, Hand::Right), (2.0, Hand::Left)] {
@@ -374,9 +421,12 @@ mod tests {
     }
 
     #[test]
-    fn a_knurled_ring_is_a_plain_ring_and_a_gap() {
-        let mesh = ring(&diamond);
+    fn a_knurled_ring_with_round_teeth_is_a_plain_ring_and_a_gap() {
+        // Teeth as round as a wave: no straight-sided grooves.
+        let round = |x: f64| 0.5 - 0.5 * (std::f64::consts::TAU * x).cos();
+        let mesh = ring(&|t, up| 9.3 + 0.7 * round(30.0 * t + 2.5 * up).min(round(30.0 * t - 2.5 * up)));
         let k = knurl(&mesh, 0.05).expect("a knurl");
+        assert_eq!(k.grooves, None);
         assert_eq!(k.teeth, 30);
         assert!((k.root - 18.6).abs() < 1e-6 && k.crest > 19.8, "{k:?}");
         // Its teeth, 240 round by 20 up, and the ends' triangles out to them: none of the bore's.

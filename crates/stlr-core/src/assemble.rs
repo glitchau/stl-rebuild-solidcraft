@@ -3804,13 +3804,29 @@ pub struct Reading {
 impl Reading {
     /// `budget`: the face model's work.
     pub fn new(mesh: &crate::mesh::Mesh, tol: f64, budget: u64) -> Reading {
+        Reading::with(mesh, tol, budget, true)
+    }
+
+    /// The same STL read with its knurl left out, for when SolidCraft refused to cut it; `None` where
+    /// this reading has no knurl to cut (decision 9-p20.13).
+    pub fn without_knurl(&self, mesh: &crate::mesh::Mesh, budget: u64) -> Option<Reading> {
+        self.knurl.as_ref()?.grooves.as_ref()?;
+        Some(Reading::with(mesh, self.tol, budget, false))
+    }
+
+    /// `cut`: whether a knurl whose grooves are read is a feature.
+    fn with(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, cut: bool) -> Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let threads = crate::thread::threads(mesh, tol);
         let whole = mesh.triangles.len();
         let (mesh, of) = if threads.is_empty() { (mesh.clone(), Vec::new()) } else { crate::thread::nominal(mesh, &threads, tol) };
-        // A knurl too, to its root (decision 9-p12.1): it is a gap, not a feature.
-        let knurl = crate::knurl::knurl(&mesh, tol);
+        // A knurl too: to the cylinder it is cut into where its grooves are read (decision
+        // 9-p20.13), else to its root, as a gap and not a feature (decision 9-p12.1).
+        let mut knurl = crate::knurl::knurl(&mesh, tol);
+        if let Some(k) = knurl.as_mut().filter(|_| !cut) {
+            k.grooves = None;
+        }
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
         let model = crate::faces::faces_within(&mesh, budget);
         let blends = crate::blends::blends(&mesh, &model);
@@ -3847,10 +3863,10 @@ impl Reading {
         Some(model)
     }
 
-    /// Which of the STL's triangles are the knurl's: its teeth, and those of the ends that reach out
-    /// to them. Empty without one.
+    /// Which of the STL's triangles are those of a knurl left out: its teeth, and those of the ends
+    /// that reach out to them. Empty without one.
     pub fn knurl_on_stl(&self) -> Vec<bool> {
-        let Some(k) = &self.knurl else { return Vec::new() };
+        let Some(k) = self.knurl.as_ref().filter(|k| k.grooves.is_none()) else { return Vec::new() };
         let (of, whole) = &self.pieces;
         let mut on = vec![false; *whole];
         for t in k.touching(&self.mesh) {
@@ -3926,7 +3942,10 @@ impl Reading {
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
         if let Some(k) = &self.knurl {
-            knurl_gap(t, k, self.mesh.stats().area);
+            match &k.grooves {
+                Some(g) => knurl_feature(t, k, g),
+                None => knurl_gap(t, k, self.mesh.stats().area),
+            }
         }
     }
 
@@ -3982,6 +4001,40 @@ fn knurl_gap(t: &mut Tree, k: &crate::knurl::Knurl, plain: f64) {
     t.explained *= (1.0 - k.area / plain.max(k.area)).max(0.0);
     t.program.leftovers.push(Leftover { region: t.gaps.len() as u32, kind: format!("knurl, {} teeth", k.teeth), area_mm2: area, faces: Vec::new(), centre: Some(centre.map(round6)) });
     t.gaps.push(Gap { faces: Vec::new(), area: k.area, kinds: vec!["knurl".to_string()], centre, min: k.min, max: k.max, why: Some(k.describe()) });
+}
+
+/// Adds the knurl `k` to `t`, its grooves `g` cut into the round outside: last, so that it can be
+/// suppressed while the rest is edited. It follows that outside's own diameter and length where the
+/// tree names them.
+fn knurl_feature(t: &mut Tree, k: &crate::knurl::Knurl, g: &crate::knurl::Grooves) {
+    if t.program.features.is_empty() {
+        return;
+    }
+    let held = follow::knurled(&t.program, k, g);
+    let params = &mut t.program.parameters;
+    let (diameter, across) = held.diameter.unwrap_or_else(|| {
+        let v = profile::typed(k.crest, 0.05);
+        (add_param(params, "knurl_diameter".to_string(), v, "knurl.diameter", Unit::Mm), v)
+    });
+    let depth = add_param(params, "knurl_depth".to_string(), profile::typed(0.5 * (across - k.root), 0.05), "knurl.depth", Unit::Mm);
+    let lead = add_param(params, "knurl_lead".to_string(), g.lead, "knurl.lead", Unit::Mm);
+    // Drawn at the end that stays where it is when the length changes.
+    let (end, dir) = if held.turned { (&g.ends[1], geom::scale(k.dir, -1.0)) } else { (&g.ends[0], k.dir) };
+    let id = "Knurl 1".to_string();
+    let op = Op::Knurl(program::Knurled {
+        from: end.from.map(round6),
+        dir,
+        length: held.length.unwrap_or_else(|| Size::Number(round6(g.length))),
+        groove: end.at,
+        left_groove: end.left,
+        teeth: k.teeth as u32,
+        diameter: Size::Expr(diameter),
+        depth: Size::Expr(depth),
+        lead: Size::Expr(lead),
+        hand: g.hand,
+    });
+    t.program.features.push(Feature { id: id.clone(), name: Some(id.clone()), after: Vec::new(), op, explains: None, confidence: 1.0 });
+    t.kinds.push((id, "knurl"));
 }
 
 /// Adds `threads` to `t`, each cut into its cylinder.
