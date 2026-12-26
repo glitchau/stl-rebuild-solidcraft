@@ -51,6 +51,7 @@
       "sketch.group.make",
       "sketch.inspect",
       "sketch.line",
+      "sketch.pattern.circular",
       "sketch.point",
       "solid.chamfer",
       "solid.coil",

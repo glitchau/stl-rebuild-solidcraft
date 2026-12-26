@@ -489,6 +489,8 @@ impl Tester {
                 let pull = geom::unit(dr.normal).ok_or("a draft's pull direction is zero")?;
                 Step { tool: Tool::Draft { faces, origin: dr.origin, pull, tan: size(&dr.angle)?.to_radians().tan().abs() }, op: Operation::Intersect }
             }
+            // The tree is read and tested on the plain round outside a knurl is cut into.
+            Op::Knurl(_) => Step { tool: Tool::Bands { edges: Vec::new(), reaches: Vec::new(), balls: Vec::new(), reach: 0.0 }, op: Operation::Intersect },
             Op::Thread(Threaded { groove: Some(g), pitch, left, .. }) => {
                 let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: Self::region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
                 Step { tool, op: Operation::Cut }
@@ -1227,7 +1229,8 @@ pub fn off(program: &Program, points: &[crate::sample::Point], stl_volume: f64, 
 
 /// What `program`'s solid should be at each of `points`, and the place of the feature that last
 /// changed the answer there (`None`: no feature reaches the point). Compared with the body
-/// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7).
+/// SolidCraft built, it says which feature was built differently (DESIGN.md §4.7). Among a knurl's
+/// teeth it is unknown: the tester has the plain round outside there.
 pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f64) -> Result<Vec<(Tri, Option<usize>)>, String> {
     let tester = Tester::new(program, 0.5 * tolerance)?.with_corners();
     let at = |p: V3| {
@@ -1240,7 +1243,47 @@ pub fn expected(program: &Program, points: &[crate::sample::Point], tolerance: f
         }
         now
     };
-    Ok(points.iter().map(|p| at(p.p)).collect())
+    let teeth = knurled(program, tolerance)?;
+    Ok(points.iter().map(|p| if teeth.iter().any(|t| t.holds(p.p)) { (Tri::Unknown, None) } else { at(p.p) }).collect())
+}
+
+/// The ring a knurl's teeth stand in: its foot, its direction, its length and its two radii, all a
+/// tolerance wider.
+struct Teeth {
+    from: V3,
+    dir: V3,
+    along: [f64; 2],
+    out: [f64; 2],
+}
+
+impl Teeth {
+    fn holds(&self, p: V3) -> bool {
+        let v = geom::sub(p, self.from);
+        let up = geom::dot(v, self.dir);
+        let out = geom::norm(geom::sub(v, geom::scale(self.dir, up)));
+        (self.along[0]..=self.along[1]).contains(&up) && (self.out[0]..=self.out[1]).contains(&out)
+    }
+}
+
+/// The rings of `program`'s knurls.
+fn knurled(program: &Program, tolerance: f64) -> Result<Vec<Teeth>, String> {
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let size = |s: &Size| match s {
+        Size::Number(v) => Ok(*v),
+        Size::Expr(e) => expression(e, &values),
+    };
+    let mut rings = Vec::new();
+    for f in &program.features {
+        let Op::Knurl(n) = &f.op else { continue };
+        let crest = 0.5 * size(&n.diameter)?;
+        rings.push(Teeth {
+            from: n.from,
+            dir: geom::unit(n.dir).ok_or("a knurl's direction is zero")?,
+            along: [-tolerance, size(&n.length)? + tolerance],
+            out: [crest - size(&n.depth)? - tolerance, crest + tolerance],
+        });
+    }
+    Ok(rings)
 }
 
 /// How `program`'s features change the answer at each of `points`: the place of each feature that
