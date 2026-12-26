@@ -14,13 +14,13 @@ use crate::surface::Surface;
 
 /// How far off a support the ball may be, as a share of its radius: a facet's middle and normal
 /// are off the true surface by its sag.
-const OFF: f64 = 0.03;
+pub(super) const OFF: f64 = 0.03;
 
 /// How much of a face's area has to pass.
-const MOST: f64 = 0.9;
+pub(super) const MOST: f64 = 0.9;
 
 /// The most points kept of a sharp edge.
-const POINTS: usize = 64;
+pub(super) const POINTS: usize = 64;
 
 /// A face of a rolling round: the two faces the ball touches, and its sharp edge.
 struct Rolled {
@@ -138,7 +138,7 @@ fn rolled(mesh: &Mesh, model: &FaceModel, boxes: &[[V3; 2]], g: u32, r: f64, con
 }
 
 /// The points of a short curve in order along it, repeats left out.
-fn in_order(mut points: Vec<V3>) -> Vec<V3> {
+pub(super) fn in_order(mut points: Vec<V3>) -> Vec<V3> {
     let far = |from: V3| points.iter().copied().max_by(|a, b| geom::norm(geom::sub(*a, from)).total_cmp(&geom::norm(geom::sub(*b, from))));
     let Some(end) = points.first().and_then(|p| far(*p)) else { return points };
     points.sort_by(|a, b| geom::norm(geom::sub(*a, end)).total_cmp(&geom::norm(geom::sub(*b, end))));

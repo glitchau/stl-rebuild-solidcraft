@@ -6,6 +6,7 @@
 use crate::geom::{self, V3};
 use crate::profile::{self, Loop, Seg};
 use crate::program::Plane;
+use crate::surface::Surface;
 
 use super::extrude::past;
 use super::revolve::RevolveShape;
@@ -50,9 +51,22 @@ impl Edge {
         })
     }
 
+    /// The turn at which the wall's side `side` bends off along a round wall, degrees: from there on
+    /// the slope's edge is a fillet (decision 9-p22.17). `f` is the torus that runs up the slope.
+    fn bend(&self, part: &Part, f: u32, side: f64) -> Option<f64> {
+        let rims = part.blends.blends.iter().filter(|b| b.supports[1] == f);
+        rims.filter_map(|b| {
+            let Some(Surface::Cylinder { origin, .. }) = part.surface(b.supports[0]) else { return None };
+            let mid = b.sharp_edge.get(b.sharp_edge.len() / 2)?;
+            let along = geom::dot(geom::sub(*origin, self.centre), self.along) / self.crest;
+            (geom::dot(geom::sub(*mid, self.centre), self.axis) * side > 0.0 && (0.0..1.0).contains(&along)).then(|| along.asin().to_degrees())
+        })
+        .min_by(f64::total_cmp)
+    }
+
     /// How far the corner on the side `side` is open, degrees.
-    fn reach(&self, part: &Part, side: f64, gap: f64) -> f64 {
-        let end = self.clear();
+    fn reach(&self, part: &Part, f: u32, side: f64, gap: f64) -> f64 {
+        let end = self.bend(part, f, side).unwrap_or(f64::INFINITY).min(self.clear());
         let steps = (end / STEP).floor() as u32;
         let open = (0..=steps).map(|k| f64::from(k) * STEP).take_while(|&t| self.open(part, side, t, gap)).count();
         if open as u32 > steps { end } else { STEP * (open.max(1) - 1) as f64 }
@@ -81,7 +95,7 @@ impl Edge {
 pub fn rounds(part: &Part, f: u32, edge: &Edge) -> Vec<Candidate> {
     let gap = past(part);
     let least = (edge.round / (edge.crest + edge.round)).to_degrees();
-    let sides: Vec<(f64, f64)> = [-1.0, 1.0].map(|side| (side, edge.reach(part, side, gap))).into_iter().filter(|s| s.1 >= least).collect();
+    let sides: Vec<(f64, f64)> = [-1.0, 1.0].map(|side| (side, edge.reach(part, f, side, gap))).into_iter().filter(|s| s.1 >= least).collect();
     let cut = |turn: f64, sides: &[f64]| {
         let mid = geom::sub(edge.at(0.5 * turn, 1.0, 0.0), edge.centre);
         let middle = geom::dot(edge.centre, edge.axis);

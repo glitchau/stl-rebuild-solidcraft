@@ -24,6 +24,7 @@ use crate::mesh::Mesh;
 use crate::surface::Surface;
 
 mod rolling;
+mod slope_rims;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlendKind {
@@ -479,6 +480,7 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
         }
     }
     let gone_on = rolling::go_on(mesh, model, &touch, &mut out.blends, &mut blend_of);
+    slope_rims::go_on(mesh, model, &touch, &mut out.blends, &mut blend_of);
     // Rolling-ball corners: spheres tangent to three or more fillets of their radius (their own
     // supports are those fillets, so they are not blends of their own).
     for (f, face) in model.faces.iter().enumerate() {
