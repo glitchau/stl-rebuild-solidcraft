@@ -889,7 +889,7 @@ pub fn typed(v: f64, tol: f64) -> f64 {
 /// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
 /// another line: parallel, square to it, or equally long.
 pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
-    let clean = without_noise(&whole_lines(lp), tol);
+    let clean = through_origin(&without_noise(&whole_lines(lp), tol));
     let lp = &clean;
     if let Some((c, r)) = lp.circle() {
         return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
@@ -942,6 +942,44 @@ fn without_noise(lp: &Loop, tol: f64) -> Loop {
     }
     let value = |v: f64| Some(typed(v, tol)).filter(|t| (t - v).abs() <= NOISE).unwrap_or(v);
     snap_loop_with(lp, &value, 2.0 * NOISE, true).filter(|out| keeps_relations(lp, out)).unwrap_or_else(|| lp.clone())
+}
+
+/// The loop with every slanted side between two arcs about the origin put on the origin, where only
+/// the STL's noise keeps it off (decision 255-p7.1): a short side far from the origin points past it
+/// by its ends' noise many times over. Its ends turn along their arcs, so no radius changes.
+fn through_origin(lp: &Loop) -> Loop {
+    let n = lp.segs.len();
+    let about = |s: Option<&Seg>| matches!(s, Some(Seg::Arc { c, .. }) if dist(*c, [0.0, 0.0]) <= 1e-9);
+    let mut out = lp.clone();
+    for i in 0..n {
+        let (before, after) = ((i + n - 1) % n, (i + 1) % n);
+        let Some(Seg::Line { a, b }) = lp.segs.get(i).cloned() else { continue };
+        if before == after || axis_line(a, b).is_some() || !about(lp.segs.get(before)) || !about(lp.segs.get(after)) {
+            continue;
+        }
+        let Some(u) = unit(sub(b, a)) else { continue };
+        let off = (u[0] * a[1] - u[1] * a[0]).abs();
+        let reach = dist(a, [0.0, 0.0]).max(dist(b, [0.0, 0.0]));
+        // On one side of the origin, and past it by no more than its ends' noise can point it.
+        if off <= 1e-9 || dot(u, a) * dot(u, b) <= 0.0 || off > NOISE * (reach / dist(a, b)).max(1.0) || off > 10.0 * NOISE {
+            continue;
+        }
+        let on = |p: P2| {
+            let r = dist(p, [0.0, 0.0]).copysign(dot(u, p));
+            [r * u[0], r * u[1]]
+        };
+        let (a, b) = (on(a), on(b));
+        if let Some(s) = out.segs.get_mut(i) {
+            *s = Seg::Line { a, b };
+        }
+        if let Some(Seg::Arc { b: end, .. }) = out.segs.get_mut(before) {
+            *end = a;
+        }
+        if let Some(Seg::Arc { a: start, .. }) = out.segs.get_mut(after) {
+            *start = b;
+        }
+    }
+    out
 }
 
 /// The loop with a straight side drawn as one line where it was read in pieces: a joint within
@@ -1555,6 +1593,25 @@ mod tests {
         }
         // Half a micron from round is a size of its own.
         assert_eq!(without_noise(&polygon(&[[0.0, 0.0], [7.5005, 0.0], [3.0, 4.0]]), 0.01).segs[0].end(), [7.5005, 0.0]);
+    }
+
+    #[test]
+    fn a_slots_end_at_45_degrees_runs_through_the_axis() {
+        // The golden elbow-90-bayonet's slot: its end misses the tube's axis by 0.000015 mm.
+        let slot = |off: f64| {
+            let end = |r: f64| [r * 0.5f64.sqrt() + off, r * 0.5f64.sqrt() - off];
+            let arc = |a: P2, b: P2, r: f64, ccw: bool| Seg::Arc { c: [0.0, 0.0], r, a, b, ccw };
+            let line = |a: P2, b: P2| Seg::Line { a, b };
+            let foot = [(27.3f64 * 27.3 - 64.0).sqrt(), 8.0];
+            Loop { segs: vec![line([25.8, 8.0], foot), arc(foot, end(27.3), 27.3, true), line(end(27.3), end(25.8)), arc(end(25.8), [25.8, 0.0], 25.8, false), line([25.8, 0.0], [25.8, 8.0])] }
+        };
+        let out = typed_loop(&slot(1.05e-5), 0.01, 0.025);
+        let (Seg::Line { a, b }, Seg::Arc { b: before, .. }, Seg::Arc { a: after, .. }) = (&out.segs[2], &out.segs[1], &out.segs[3]) else { panic!("{out:?}") };
+        assert!((a[0] - a[1]).abs() < 1e-9 && (b[0] - b[1]).abs() < 1e-9, "{out:?}");
+        assert!((dist(*a, [0.0, 0.0]) - 27.3).abs() < 1e-9 && (dist(*b, [0.0, 0.0]) - 25.8).abs() < 1e-9 && a == before && b == after, "{out:?}");
+        // A tenth of a hundredth beside the axis is a place of its own.
+        let out = typed_loop(&slot(1e-3), 0.01, 0.025);
+        assert!(matches!(&out.segs[2], Seg::Line { a, .. } if a[0] - a[1] > 1e-3), "{out:?}");
     }
 
     #[test]
