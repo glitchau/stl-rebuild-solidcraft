@@ -589,10 +589,26 @@ fn side_name(d: V3) -> Option<&'static str> {
     (0..3).find(|&i| d[i].abs() >= ALONG).map(|i| NAMES[i][usize::from(d[i] < 0.0)])
 }
 
-fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: Option<&Shape>, on: Option<&str>) -> String {
-    let (lo, hi) = bounds(spots, of);
+/// What a place without a shape is, by the way the model is off there, when all of it is off one way.
+fn side_off(spots: &[Spot], group: &[usize]) -> Option<&'static str> {
+    let off = spots[*group.first()?].off?;
+    group.iter().all(|&s| spots[s].off == Some(off)).then_some(match off {
+        Off::Missing => "material that only the STL has",
+        Off::Extra => "material that only the model has",
+        Off::Mixed => "a surface that lies off the STL's, in some places over it and in others under it",
+        Off::Sheet => return None,
+    })
+}
+
+fn words(model: &FaceModel, spots: &[Spot], group: &[usize], faces: &[u32], shape: Option<&Shape>, on: Option<&str>) -> String {
+    let named = group.iter().find_map(|&s| spots[s].feature.as_deref());
+    let (lo, hi) = bounds(spots, group);
+    // A refused feature that is known by no face, such as a draft: it has no place to tell.
+    if let (Some(f), true, true) = (named, faces.is_empty(), geom::norm(geom::sub(hi, lo)) == 0.0) {
+        return format!("{f}, which could not be built");
+    }
     let what = match shape {
-        _ if sheets(spots, of) => format!("a face of no thickness within {} mm, which the STL lacks", [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
+        _ if sheets(spots, group) => format!("a face of no thickness within {} mm, which the STL lacks", [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ")),
         Some(s) => s.size.clone(),
         None => {
             let mut kinds: Vec<&str> = faces.iter().map(|&f| model.faces[f as usize].kind()).collect();
@@ -600,7 +616,8 @@ fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: 
             kinds.dedup();
             let of = if faces.is_empty() { String::new() } else { format!(": {} face(s) of the STL ({})", faces.len(), kinds.join(", ")) };
             let size = [0, 1, 2].map(|i| mm_bare(hi[i] - lo[i])).join(" x ");
-            format!("something the plugin can't name{of} within {size} mm{}", largest(model, faces))
+            let what = side_off(spots, group).unwrap_or("something the plugin can't name");
+            format!("{what}{of} within {size} mm{}", largest(model, faces))
         }
     };
     let side = shape.and_then(|s| s.towards).and_then(side_name);
@@ -613,7 +630,7 @@ fn words(model: &FaceModel, spots: &[Spot], of: &[usize], faces: &[u32], shape: 
         (None, None) => String::new(),
     };
     let at = middle((lo, hi));
-    let named = of.iter().find_map(|&s| spots[s].feature.as_deref()).map(|f| format!("{f}, ")).unwrap_or_default();
+    let named = named.map(|f| format!("{f}, ")).unwrap_or_default();
     format!("{named}{what}{place}, around ({at})")
 }
 
@@ -684,6 +701,19 @@ mod tests {
         describe(&mesh, &model, &based(&model, &spots), &spots)
     }
 
+    #[test]
+    fn a_place_without_a_shape_says_which_way_it_is_off() {
+        let (mesh, model) = load("block-pocket");
+        let text = |spot: Spot| describe(&mesh, &model, &based(&model, &[]), &[spot])[0].text.clone();
+        let place = |off| Spot { off, lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 21.0], area: 1.0, ..Spot::default() };
+        assert_eq!(text(place(Some(Off::Missing))), "material that only the STL has within 4 x 2 x 1 mm, around (3, 3, 20.5)");
+        assert_eq!(text(place(Some(Off::Extra))), "material that only the model has within 4 x 2 x 1 mm, around (3, 3, 20.5)");
+        assert!(text(place(Some(Off::Mixed))).starts_with("a surface that lies off the STL's, in some places over it"));
+        assert!(text(place(None)).starts_with("something the plugin can't name within"));
+        // A draft that SolidCraft refused has no faces and no place.
+        assert_eq!(text(Spot { feature: Some("Boss 3 draft".to_string()), ..Spot::default() }), "Boss 3 draft, which could not be built");
+    }
+
     /// Off the side walls of the fixtures' plates.
     fn inner(s: &Side) -> bool {
         s.middle[0] > 5.0 && s.middle[0] < 75.0 && s.middle[1] > 5.0 && s.middle[1] < 45.0
@@ -724,7 +754,7 @@ mod tests {
         let (mesh, model) = load("block-pocket");
         let extra = Spot { off: Some(Off::Extra), lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 21.0], area: 8.0, ..Spot::default() };
         let found = describe(&mesh, &model, &based(&model, &[]), &[extra]);
-        assert_eq!((found[0].kind, found[0].text.as_str()), ("unknown", "something the plugin can't name within 4 x 2 x 1 mm, around (3, 3, 20.5)"));
+        assert_eq!((found[0].kind, found[0].text.as_str()), ("unknown", "material that only the model has within 4 x 2 x 1 mm, around (3, 3, 20.5)"));
         let sheet = Spot { off: Some(Off::Sheet), lo: [1.0, 2.0, 20.0], hi: [5.0, 4.0, 20.0], area: 8.0, ..Spot::default() };
         let found = describe(&mesh, &model, &based(&model, &[]), &[sheet]);
         assert_eq!((found[0].kind, found[0].text.as_str()), ("sheet", "a face of no thickness within 4 x 2 x 0 mm, which the STL lacks, around (3, 3, 20)"));
