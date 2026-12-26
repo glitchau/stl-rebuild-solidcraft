@@ -117,7 +117,7 @@ mod tests {
     /// R2, or with `ball` false a flat between the ball's two touching lines.
     fn wall(ball: bool) -> (Mesh, Vec<(Surface, Vec<u32>)>) {
         let start = (4.0_f64 / 17.0).asin();
-        let along = |k: usize| start * (k as f64 / 10.0 - 1.0);
+        let along = |k: usize| start * (k as f64 / 5.0 - 1.0);
         let on = |k: usize| start + 0.6 * k as f64 / 20.0;
         let middle = |t: f64| {
             let x = 17.0 * t.sin();
