@@ -42,6 +42,7 @@
       "sketch.delete",
       "sketch.constraint.coincident",
       "sketch.constraint.collinear",
+      "sketch.constraint.equal",
       "sketch.constraint.horizontal",
       "sketch.constraint.parallel",
       "sketch.constraint.perpendicular",
