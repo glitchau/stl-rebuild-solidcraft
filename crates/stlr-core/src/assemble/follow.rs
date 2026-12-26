@@ -397,6 +397,48 @@ pub(super) fn slopes_hold(program: &mut Program) {
     }
 }
 
+/// A turned profile with nothing on the sketch's axis is held along its turning axis where later
+/// features stand on it (decision 235-p22.1). Auto-constrain held it at its first point: a funnel at
+/// the tip of its spout, so that every size moved its rim away from the tab there and the tab's hole.
+pub(super) fn levels_hold(program: &mut Program) {
+    for k in 0..program.features.len() {
+        let (before, later) = program.features.split_at_mut(k + 1);
+        let Op::Revolve { sketch, axis, angle: None, .. } = &mut before[k].op else { continue };
+        let Some(along) = axial(sketch, axis) else { continue };
+        let i = usize::from(along == program::SketchAxis::YAxis);
+        let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+        let level = |c: &Curve| matches!(c, Curve::Line([a, b]) if (a[i] - b[i]).abs() <= SAME).then(|| c.end()[i]);
+        // One already held: a point of it is level with the origin, or a size gives its height.
+        if curves.iter().any(|c| c.end()[i].abs() <= SAME) || sketch.dimensions.iter().any(|d| d.kind == DimensionKind::Distance && d.to.is_none() && d.along == Some(along)) {
+            continue;
+        }
+        let height = |p: V3| geom::dot(p, axis.dir);
+        // The heights where later features start: a sketch's plane across the axis, a hole's mouth.
+        let starts: Vec<f64> = later
+            .iter()
+            .filter_map(|f| match &f.op {
+                Op::Extrude { sketch, .. } => {
+                    let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&sketch.plane, q));
+                    let (o, x, y) = (o?, x?, y?);
+                    ((height(x) - height(o)).abs() <= 1e-6 && (height(y) - height(o)).abs() <= 1e-6).then(|| height(o))
+                }
+                Op::Hole(h) => {
+                    let at = height(*h.at.first()?);
+                    h.at.iter().all(|p| (height(*p) - at).abs() <= SAME).then_some(at)
+                }
+                _ => None,
+            })
+            .collect();
+        let stand = |c: &Curve| level(c).and_then(|_| world_of(&sketch.plane, c.end())).map_or(0, |p| starts.iter().filter(|s| (**s - height(p)).abs() <= 1e-3).count());
+        // The first of those with the most.
+        let best = (0..curves.len()).rev().max_by_key(|&c| stand(curves[c])).filter(|&c| stand(curves[c]) > 0);
+        if let Some(c) = best {
+            let name = text(curves[c].end()[i].abs());
+            sketch.dimensions.push(Dimension { name, kind: DimensionKind::Distance, curve: c, to: None, along: Some(along) });
+        }
+    }
+}
+
 /// A feature's size measured from a wall: `lug_1_depth`.
 fn key_of(f: &Feature, size: &str) -> String {
     format!("{}_{size}", f.id.to_lowercase().replace(' ', "_"))
@@ -1453,6 +1495,32 @@ mod tests {
         };
         assert_eq!(level(14.0), [Constraint::Level { ends: [1, 4], along: program::SketchAxis::YAxis }]);
         assert_eq!(level(15.0), []);
+    }
+
+    #[test]
+    fn a_turned_body_is_held_where_a_tab_stands_on_it() {
+        // A cup from 5 to 40 along y, a tab from its far end inwards, and a hole in the tab.
+        let held = |lo: f64, tab: f64| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cup", "parameters": [{{"name": "h", "value": 6}}], "features": [
+                {{"id": "Base", "kind": "revolve", "operation": "new", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}},
+                  "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                    "loops": [[{{"line": [[30, {lo}], [30, 40]]}}, {{"line": [[30, 40], [27, 40]]}}, {{"line": [[27, 40], [27, {lo}]]}}, {{"line": [[27, {lo}], [30, {lo}]]}}]]}}}},
+                {{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {{"direction": "negative", "distance": "h"}},
+                  "sketch": {{"plane": {{"origin": [0, {tab}, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, -1]}},
+                    "loops": [[{{"line": [[28, -8], [45, -8]]}}, {{"line": [[45, -8], [45, 8]]}}, {{"line": [[45, 8], [28, 8]]}}, {{"line": [[28, 8], [28, -8]]}}]]}}}},
+                {{"id": "Hole 1", "kind": "hole", "at": [[38, {tab}, 0]], "direction": [0, -1, 0], "diameter": 5}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            levels_hold(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Revolve { sketch, .. } = &p.features[0].op else { panic!() };
+            sketch.dimensions.iter().map(|d| (d.curve, d.name.clone(), d.along)).collect::<Vec<_>>()
+        };
+        assert_eq!(held(5.0, 40.0), [(1, "40".to_string(), Some(program::SketchAxis::YAxis))]);
+        // Not where the tab stands on no end, nor where the profile is on the sketch's axis already.
+        assert_eq!(held(5.0, 30.0), []);
+        assert_eq!(held(0.0, 40.0), []);
     }
 
     #[test]
