@@ -383,6 +383,11 @@ mod tests {
         let named = |s: &crate::program::Size, value: f64| matches!(s, crate::program::Size::Expr(e) if tree.program.parameters.iter().any(|p| p.name == *e && (p.value - value).abs() < 0.02));
         // The head is turned in one profile with its hub: the knurl has a length of its own.
         assert!(named(&n.diameter, 30.0) && n.length == 12.0.into() && named(&n.depth, 0.8), "{n:?} {:?}", tree.program.parameters);
+        // What SolidCraft should have made is known in the hub, the core and outside, not among the teeth.
+        let point = |p: V3| crate::sample::Point { p, inside: true, band: crate::sample::Band::Volume, weight: 1.0 };
+        let known = crate::evaluate::expected(&tree.program, &[[8.0, 0.0, 6.0], [12.0, 0.0, 14.0], [14.6, 0.0, 14.0], [16.0, 0.0, 14.0]].map(point), 0.05).expect("a tester");
+        use crate::evaluate::Tri::{In, Out, Unknown};
+        assert_eq!(known.iter().map(|k| k.0).collect::<Vec<_>>(), [In, In, Unknown, Out]);
         assert_eq!(tree.program.check(), Ok(()));
     }
 
