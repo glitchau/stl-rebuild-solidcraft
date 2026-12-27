@@ -889,7 +889,7 @@ pub fn typed(v: f64, tol: f64) -> f64 {
 /// than `move_tol`, slant a line that runs along an axis, or undo what a slanted line has with
 /// another line: parallel, square to it, or equally long.
 pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
-    let clean = through_origin(&without_noise(&whole_lines(lp), tol));
+    let clean = through_origin(&without_noise(&squared(whole_lines(lp), 0.5 * tol), tol));
     let lp = &clean;
     if let Some((c, r)) = lp.circle() {
         return Loop { segs: vec![Seg::Circle { c: c.map(|v| typed(v, tol)), r: 0.5 * typed(2.0 * r, tol) }] };
@@ -928,6 +928,33 @@ pub fn typed_loop(lp: &Loop, tol: f64, move_tol: f64) -> Loop {
         }
     }
     round(&|axis, v| if from[axis].is_finite() { typed(typed(from[axis], tol) + typed(v - from[axis], tol), tol) } else { typed(v, tol) }).unwrap_or_else(|| lp.clone())
+}
+
+/// A rectangle along the sketch's axes in place of four lines that miss one by no more than `off`
+/// from end to end (decision 391-p1.1). One line so far off its axis may be a slanted wall; four at
+/// once are a pocket read from walls the mesh tilts.
+fn squared(lp: Loop, off: f64) -> Loop {
+    let corners: Vec<P2> = lp.segs.iter().filter_map(|s| if let Seg::Line { a, .. } = s { Some(*a) } else { None }).collect();
+    let (4, Ok(q)) = (lp.segs.len(), <[P2; 4]>::try_from(corners)) else { return lp };
+    // Which coordinate each side keeps, and where.
+    let side = |i: usize| {
+        let (a, b) = (q[i], q[(i + 1) % 4]);
+        let k = usize::from((a[0] - b[0]).abs() > (a[1] - b[1]).abs());
+        (k, 0.5 * (a[k] + b[k]), (a[k] - b[k]).abs(), (a[1 - k] - b[1 - k]).abs())
+    };
+    let sides = [side(0), side(1), side(2), side(3)];
+    // No thin sliver, whose tilt would be a share of its width.
+    if (0..4).any(|i| sides[i].0 == sides[(i + 1) % 4].0 || sides[i].2 > off || sides[i].3 < 100.0 * off) || sides.iter().all(|s| s.2 <= 1e-9) {
+        return lp;
+    }
+    let corner = |i: usize| {
+        let (before, after) = (sides[(i + 3) % 4], sides[i]);
+        let mut p = [0.0; 2];
+        p[before.0] = before.1;
+        p[after.0] = after.1;
+        p
+    };
+    Loop { segs: (0..4).map(|i| Seg::Line { a: corner(i), b: corner((i + 1) % 4) }).collect() }
 }
 
 /// The most an STL's 32-bit numbers and the fits on them put a coordinate off a typed number, in mm.
@@ -1654,6 +1681,19 @@ mod tests {
         assert!(across.iter().zip([-3.76, -3.76, 24.56, 24.56]).all(|(x, y)| (x - y).abs() < 1e-6), "{out:?}");
         // One that leans by a tenth of a degree is a slanted wall.
         assert!(axis_line([0.0, 0.0], [0.1, 60.0]).is_none() && axis_line([0.0, 0.0], [0.003, 60.0]).is_none());
+    }
+
+    #[test]
+    fn four_lines_a_hair_off_a_rectangle_are_one() {
+        // The wall mount's pocket, read from its two side walls.
+        let q = |tilt: f64| [[-3.7721445, 0.0], [24.5601079, -0.0029656], [24.5635024 + tilt, 32.4234603], [-3.76875, 32.4264263]];
+        let lines = |q: [P2; 4]| Loop { segs: (0..4).map(|i| Seg::Line { a: q[i], b: q[(i + 1) % 4] }).collect() };
+        let out = typed_loop(&lines(q(0.0)), 0.01, 0.025);
+        let want = lines([[-3.77, 0.0], [24.56, 0.0], [24.56, 32.42], [-3.77, 32.42]]);
+        assert!(out.same(&want, 0.0101) && out.segs.iter().all(|s| matches!(s, Seg::Line { a, b } if axis_line(*a, *b).is_some())), "{out:?}");
+        // A side that leans by a fiftieth of a millimetre is a slanted one.
+        let lean = lines(q(0.02));
+        assert!(squared(lean.clone(), 0.005).same(&lean, 1e-12));
     }
 
     #[test]
