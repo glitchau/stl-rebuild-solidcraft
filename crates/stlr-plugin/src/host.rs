@@ -22,6 +22,10 @@ const JOB_S: u64 = 600;
 const FACES_S: u64 = JOB_S * 2 / 5;
 const SEARCH_S: u64 = JOB_S * 3 / 5;
 const FINISH_S: u64 = JOB_S * 7 / 10;
+/// The same for a job that only reads: it has nothing to build or check (decision 383-p4.1). The
+/// face model ends when a rebuild's does, so that `build` finds the same faces.
+const READ_SEARCH_S: u64 = JOB_S * 17 / 20;
+const READ_FINISH_S: u64 = JOB_S * 19 / 20;
 
 /// The plugin's own time, by SolidCraft's clock.
 #[derive(Clone, Copy)]
@@ -34,11 +38,13 @@ struct Own {
     cut: bool,
     /// When the body being read began, and how many are still to read, it among them.
     body: (u64, u64),
+    /// Whether the job only reads.
+    reads: bool,
 }
 
 impl Own {
     const fn new(now: u64) -> Own {
-        Own { spent: 0, since: now, cut: false, body: (0, 1) }
+        Own { spent: 0, since: now, cut: false, body: (0, 1), reads: false }
     }
     fn at(self, now: u64) -> u64 {
         self.spent + now.saturating_sub(self.since)
@@ -51,9 +57,11 @@ impl Own {
 
 /// Whether a stage must end when the plugin's own code has run for `own` seconds. Of several
 /// bodies, each has an equal share of the time left when it begins.
-fn over(stage: Stage, own: u64, (from, left): (u64, u64)) -> bool {
+fn over(stage: Stage, own: u64, (from, left): (u64, u64), reads: bool) -> bool {
     let limit = match stage {
         Stage::Faces => FACES_S,
+        Stage::Search if reads => READ_SEARCH_S,
+        Stage::Finish if reads => READ_FINISH_S,
         Stage::Search => SEARCH_S,
         Stage::Finish => FINISH_S,
     };
@@ -72,10 +80,10 @@ thread_local! {
     static OWN: std::cell::Cell<Own> = const { std::cell::Cell::new(Own::new(0)) };
 }
 
-/// Starts the time of a job. Without the clock permission the clock stands still, and time is
-/// never up.
-pub fn start_job() {
-    OWN.with(|o| o.set(Own::new(clock::now())));
+/// Starts the time of a job, one that only `reads` or one that builds too. Without the clock
+/// permission the clock stands still, and time is never up.
+pub fn start_job(reads: bool) {
+    OWN.with(|o| o.set(Own { reads, ..Own::new(clock::now()) }));
     stlr_core::time_up::ask_with(Some(is_late));
 }
 
@@ -83,7 +91,7 @@ pub fn start_job() {
 pub fn is_late(stage: Stage) -> bool {
     OWN.with(|o| {
         let own = o.get();
-        let late = over(stage, own.at(clock::now()), own.body);
+        let late = over(stage, own.at(clock::now()), own.body, own.reads);
         o.set(Own { cut: own.cut || late, ..own });
         late
     })
@@ -170,16 +178,22 @@ mod tests {
 
     #[test]
     fn the_face_model_ends_before_the_search() {
-        let late = |s| [Stage::Faces, Stage::Search, Stage::Finish].map(|stage| over(stage, s, (0, 1)));
+        let late = |s| [Stage::Faces, Stage::Search, Stage::Finish].map(|stage| over(stage, s, (0, 1), false));
         assert_eq!([late(0), late(FACES_S), late(SEARCH_S), late(FINISH_S)], [[false; 3], [true, false, false], [true, true, false], [true; 3]]);
+    }
+
+    #[test]
+    fn a_job_that_only_reads_searches_longer() {
+        let late = |s| [Stage::Faces, Stage::Search, Stage::Finish].map(|stage| over(stage, s, (0, 1), true));
+        assert_eq!([late(FACES_S), late(FINISH_S), late(READ_SEARCH_S), late(READ_FINISH_S)], [[true, false, false], [true, false, false], [true, true, false], [true; 3]]);
     }
 
     #[test]
     fn each_body_has_its_share_of_the_time() {
         // Two bodies: the first may take half, the second what is left.
-        assert!(!over(Stage::Search, SEARCH_S / 2 - 1, (0, 2)) && over(Stage::Search, SEARCH_S / 2, (0, 2)));
-        assert!(!over(Stage::Search, SEARCH_S - 1, (SEARCH_S / 2, 1)) && over(Stage::Search, SEARCH_S, (SEARCH_S / 2, 1)));
+        assert!(!over(Stage::Search, SEARCH_S / 2 - 1, (0, 2), false) && over(Stage::Search, SEARCH_S / 2, (0, 2), false));
+        assert!(!over(Stage::Search, SEARCH_S - 1, (SEARCH_S / 2, 1), false) && over(Stage::Search, SEARCH_S, (SEARCH_S / 2, 1), false));
         // One that begins past a stage's time has none for it.
-        assert!(over(Stage::Faces, FACES_S + 10, (FACES_S + 10, 1)));
+        assert!(over(Stage::Faces, FACES_S + 10, (FACES_S + 10, 1), false));
     }
 }
