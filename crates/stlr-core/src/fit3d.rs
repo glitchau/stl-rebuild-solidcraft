@@ -242,6 +242,9 @@ fn refine(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface) -> 
     refine_n(params, points, make, 40)
 }
 
+/// The columns of a refinement's rows: a torus's seven parameters and the residual.
+const ROW: usize = 8;
+
 /// [`refine`] with at most `iterations` steps (a warm start needs few). `make` builds the surface
 /// from a parameter vector, once per vector: building it per point (a frame for the axis' tilt
 /// and another for its shift) cost more than the distances (decision 132).
@@ -261,32 +264,36 @@ fn refine_n(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface, i
     residuals(&p, &mut r0);
     let mut c = cost(&r0);
     let mut lambda = 1e-3;
-    let mut cols: Vec<Vec<f64>> = (0..n).map(|_| Vec::with_capacity(points.len())).collect();
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y);
+    // A row per point: its residual's change with each parameter, and last the residual itself.
+    debug_assert!(n < ROW);
+    let mut rows: Vec<[f64; ROW]> = vec![[0.0; ROW]; points.len()];
     for _ in 0..iterations {
         // The work done: a Jacobian is (parameters + 1) residuals per point.
         WORK.with(|w| w.set(w.get() + (points.len() * (n + 1)) as u64));
         // Jᵀ J and Jᵀ r, by forward differences, one surface per column.
-        for (k, col) in cols.iter_mut().enumerate() {
+        for k in 0..n {
             let step = 1e-7 * (1.0 + p[k].abs());
             let mut q = p.clone();
             q[k] += step;
-            residuals(&q, col);
-            for (a, b) in col.iter_mut().zip(&r0) {
-                *a = (*a - b) / step;
+            let mut at = rows.iter_mut().zip(&r0);
+            each_signed(&make(&q), points, |r| {
+                if let Some((row, r0)) = at.next() {
+                    row[k] = (r - r0) / step;
+                }
+            });
+        }
+        // All the sums in one pass, side by side: each adds up in the points' order, so it comes to
+        // the same number as in a pass of its own.
+        let mut sums = [[0.0; ROW]; ROW];
+        for (row, r0) in rows.iter_mut().zip(&r0) {
+            row[ROW - 1] = *r0;
+            for (sum, a) in sums[..n].iter_mut().zip(*row) {
+                for (s, b) in sum.iter_mut().zip(*row) {
+                    *s += a * b;
+                }
             }
         }
-        // Jᵀ J is symmetric: each pair of columns once.
-        let mut jtj = vec![vec![0.0; n]; n];
-        let mut jtr = vec![0.0; n];
-        for i in 0..n {
-            jtr[i] = dot(&cols[i], &r0);
-            for j in i..n {
-                let v = dot(&cols[i], &cols[j]);
-                jtj[i][j] = v;
-                jtj[j][i] = v;
-            }
-        }
+        let (jtj, jtr) = (&sums, sums.map(|s| s[ROW - 1]));
         let mut improved = false;
         for _ in 0..8 {
             let mut a: Vec<Vec<f64>> = (0..n)
