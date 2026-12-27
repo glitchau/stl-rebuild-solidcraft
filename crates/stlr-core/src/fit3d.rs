@@ -251,23 +251,22 @@ fn refine_n(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface, i
         out.clear();
         each_signed(&make(p), points, |r| out.push(r));
     };
-    let cost = |p: &[f64]| {
-        let mut sum = 0.0;
-        each_signed(&make(p), points, |r| sum += r.powi(2));
-        sum
-    };
+    let cost = |r: &[f64]| r.iter().fold(0.0, |sum, r| sum + r.powi(2));
     let n = params.len();
     let mut p = params;
-    let mut c = cost(&p);
-    let mut lambda = 1e-3;
+    // The residuals at `p`, and at the step being tried: they are its own once it is taken, so none
+    // is worked out twice (decision 129-p20.1).
     let mut r0: Vec<f64> = Vec::with_capacity(points.len());
+    let mut tried: Vec<f64> = Vec::with_capacity(points.len());
+    residuals(&p, &mut r0);
+    let mut c = cost(&r0);
+    let mut lambda = 1e-3;
     let mut cols: Vec<Vec<f64>> = (0..n).map(|_| Vec::with_capacity(points.len())).collect();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y);
     for _ in 0..iterations {
         // The work done: a Jacobian is (parameters + 1) residuals per point.
         WORK.with(|w| w.set(w.get() + (points.len() * (n + 1)) as u64));
         // Jᵀ J and Jᵀ r, by forward differences, one surface per column.
-        residuals(&p, &mut r0);
         for (k, col) in cols.iter_mut().enumerate() {
             let step = 1e-7 * (1.0 + p[k].abs());
             let mut q = p.clone();
@@ -302,11 +301,13 @@ fn refine_n(params: Vec<f64>, points: &[V3], make: &dyn Fn(&[f64]) -> Surface, i
                 continue;
             };
             let q: Vec<f64> = p.iter().zip(&delta).map(|(a, d)| a + d).collect();
-            let cq = cost(&q);
+            residuals(&q, &mut tried);
+            let cq = cost(&tried);
             if cq < c {
                 let small = delta.iter().zip(&p).all(|(d, v)| d.abs() <= 1e-12 * (1.0 + v.abs()));
                 p = q;
                 c = cq;
+                std::mem::swap(&mut r0, &mut tried);
                 lambda = (lambda * 0.3).max(1e-12);
                 improved = !small;
                 break;
