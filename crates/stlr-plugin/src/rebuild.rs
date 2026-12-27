@@ -94,7 +94,7 @@ pub fn rebuild(params: &Value) -> Result<Value, PluginError> {
         ..Intent::default()
     };
     if !crate::designer::legacy(params) {
-        return combined(params, intent, &Source::File).map(|reply| crate::designer::say_rest(reply, params, &Source::File));
+        return whole(params, intent, &Source::File);
     }
     run(params, intent, &Source::File)
 }
@@ -286,6 +286,15 @@ fn says_design(mut reply: Value) -> Value {
     reply
 }
 
+/// A rebuild with all that is said about it, and the offer of a longer reading where it needs one.
+fn whole(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginError> {
+    let before = crate::choices::held()?;
+    let reply = crate::designer::say_rest(combined(params, intent, source)?, params, source);
+    crate::reading::record(&before)?;
+    crate::reading::offer(&reply, params)?;
+    Ok(reply)
+}
+
 /// The designer tree where it is usable, else the better of both pipelines (decisions 208 and
 /// 160-p1.1): a usable tree is kept with its gaps, however near the routes would come, for a
 /// person or an agent to finish. Without one, the route-based rebuild runs too (0.8.0's turned,
@@ -467,7 +476,7 @@ pub fn rebuild_mesh(params: &Value) -> Result<Value, PluginError> {
     };
     if !crate::designer::legacy(params) {
         let source = Source::Body(body);
-        return combined(params, intent, &source).map(|reply| crate::designer::say_rest(reply, params, &source));
+        return whole(params, intent, &source);
     }
     run(params, intent, &Source::Body(body))
 }

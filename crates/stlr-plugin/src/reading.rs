@@ -7,10 +7,10 @@ use stlr_core::assemble::{Reading, Tree};
 use stlr_core::kept::{self, Kept, KeptTree};
 use stlr_core::mesh::Mesh;
 
-use crate::craft::plugin::types::PluginError;
+use crate::craft::plugin::{forms, types::PluginError};
 use crate::designer::{self, FACE_WORK, MAX_TREES, SEARCH_WORK};
 use crate::rebuild::Settings;
-use crate::{entries, host};
+use crate::{choices, entries, host};
 
 /// Reads the STL as `rebuild` does, body by body, and changes nothing in the design.
 pub fn read(params: &Value) -> Result<Value, PluginError> {
@@ -55,12 +55,60 @@ pub fn read(params: &Value) -> Result<Value, PluginError> {
         notes.push(format!("the {} smallest bodies were not read: a run builds at most {MAX_TREES}", found.len() - count));
     }
     notes.extend(host::cut_short());
-    let kept = Kept { schema: kept::SCHEMA.to_string(), stl: kept::mark(&mesh), tolerance: settings.tolerance, trees };
+    let kept = Kept { schema: kept::SCHEMA.to_string(), stl: kept::mark(&mesh), tolerance: settings.tolerance, name: settings.body_name, trees };
+    let text = kept.to_json();
+    notes.extend(open_build(params, &text)?);
     host::progress(1.0, "Done");
-    Ok(json!({"mode": "reading", "bodies": entries::bodies_json(&found), "designs": designs, "notes": notes, "reading": kept.to_json()}))
+    Ok(json!({"mode": "reading", "bodies": entries::bodies_json(&found), "designs": designs, "notes": notes, "reading": text}))
+}
+
+/// The fields of `params` that a form for the same STL starts with, and the run's choice to ask.
+fn same_call(params: &Value, fields: &[&str]) -> Value {
+    let kept = fields.iter().filter_map(|&k| Some((k.to_string(), params.get(k)?.clone())));
+    Value::Object(kept.collect())
+}
+
+/// Opens `read`'s form after a rebuild whose reading was cut short and left the design unfinished,
+/// where the run came from the app's own form (see [`choices::ask`]).
+pub fn offer(reply: &Value, params: &Value) -> Result<(), PluginError> {
+    let done = reply["design"] == "complete" || reply["verdict"] == "within tolerance";
+    let asks_already = reply["choices"]["person_needed"] == true; // See `choices::ask`.
+    if params["ask"] != true || done || asks_already || !host::wants_a_reading() {
+        return Ok(());
+    }
+    let mut form = same_call(params, &["file", "units", "tolerance", "name", host::FOLDER_FIELD, "ask"]);
+    if params.get("file").is_none() {
+        // The run renamed the mesh.
+        form["mesh"] = json!([{"type": "body", "name": reply["reference"]}]);
+    }
+    forms::open("read", &form.to_string())
+}
+
+/// The largest form SolidCraft opens, in bytes.
+const MAX_FORM: usize = 1024 * 1024;
+
+/// Opens `build`'s form with the reading in it, where the run came from the app's own form. What
+/// is too large for a form is only said, so that the reading isn't lost.
+fn open_build(params: &Value, reading: &str) -> Result<Option<String>, PluginError> {
+    if params["ask"] != true {
+        return Ok(None);
+    }
+    let mut form = same_call(params, &["file", "mesh", "units", "tolerance", host::FOLDER_FIELD]);
+    form["reading"] = json!(reading);
+    if form.get("file").is_none() {
+        form["file"] = json!("");
+    }
+    let text = form.to_string();
+    if text.len() > MAX_FORM {
+        return Ok(Some("what was read is too large for SolidCraft's form, so Build was not opened: give it this reply's `reading`".to_string()));
+    }
+    forms::open("build", &text)?;
+    Ok(None)
 }
 
 thread_local! {
+    /// The STL this run is about ([`kept::mark`]).
+    static STL: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The reading this run builds from, and whether a body of it had to be read again.
     static KEPT: std::cell::RefCell<Option<(Kept, bool)>> = const { std::cell::RefCell::new(None) };
 }
@@ -73,15 +121,43 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
         o.remove("reading");
         // The trees fit at the tolerance they were read at.
         o.insert("tolerance".into(), json!(kept.tolerance));
+        if o.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
+            o.insert("name".into(), json!(kept.name));
+        }
+    }
+    // The design of the rebuild that was cut short makes way for this one (decision 383-p5.1).
+    let stored = host::run("storage.get", &json!({}))?;
+    let made = &stored["document"][CUT_SHORT];
+    if made["stl"] == json!(kept.stl) {
+        choices::take_out(made)?;
     }
     KEPT.with(|k| *k.borrow_mut() = Some((kept, false)));
     let of_file = params["file"].as_str().is_some_and(|f| !f.trim().is_empty());
     if of_file { crate::rebuild::rebuild(&call) } else { crate::rebuild::rebuild_mesh(&call) }
 }
 
-/// Refuses an STL that the run's reading, if it has one, is not of.
+/// Where the design keeps what a rebuild that was cut short added to it.
+const CUT_SHORT: &str = "cut_short";
+
+/// Keeps what a rebuild whose reading was cut short added to a design that held `before`, with its
+/// STL's mark, so that `build` can take it out when it has a longer reading of that STL. After any
+/// other run nothing is kept.
+pub fn record(before: &choices::Held) -> Result<(), PluginError> {
+    let made = if host::wants_a_reading() {
+        let mut made = choices::added(before, &choices::held()?);
+        made["stl"] = json!(STL.with(|s| s.borrow().clone()));
+        made
+    } else {
+        Value::Null
+    };
+    crate::marks::keep(CUT_SHORT, made).map_err(PluginError::Unsupported)
+}
+
+/// Notes the run's STL. Refuses one that its reading, if it has one, is not of.
 pub fn same_stl(mesh: &Mesh) -> Result<(), PluginError> {
-    let other = KEPT.with(|k| k.borrow().as_ref().is_some_and(|(kept, _)| kept.stl != kept::mark(mesh)));
+    let mark = kept::mark(mesh);
+    let other = KEPT.with(|k| k.borrow().as_ref().is_some_and(|(kept, _)| kept.stl != mark));
+    STL.with(|s| *s.borrow_mut() = mark);
     if other { Err(host::invalid("reading", "this reading is of another STL, or the file or its units have changed since: run read again")) } else { Ok(()) }
 }
 

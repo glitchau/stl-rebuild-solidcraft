@@ -246,7 +246,7 @@
         "job": true,
         "input_schema": {
           "type": "object",
-          "title": "Read an STL that needs more time",
+          "title": "Read STL only: for one whose rebuild ran out of time",
           "x-solidcraft-field-order": "declared",
           "properties": {
             "file": {
@@ -301,6 +301,12 @@
               "x-solidcraft-grant": "read",
               "default": "",
               "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            },
+            "ask": {
+              "type": "boolean",
+              "title": "Go on to building it",
+              "description": "For this form only: opens the form that builds what was found. A script or an agent leaves it out, and reads the reply's `reading` instead",
+              "default": true
             }
           }
         },
@@ -378,6 +384,18 @@
               "description": "Its path inside the STL folder approved at install, such as bracket.stl",
               "default": ""
             },
+            "mesh": {
+              "type": "array",
+              "title": "STL mesh",
+              "description": "Only without a file: the mesh to build from",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              }
+            },
             "units": {
               "type": "string",
               "title": "File units",
@@ -422,7 +440,7 @@
               "type": "string",
               "title": "Reading",
               "default": "",
-              "description": "In place of a Program: what Read STL only found (schema stl-rebuild.reading/1)"
+              "description": "In place of a Program: what Read STL only found (schema stl-rebuild.reading/1). The unfinished design of the rebuild before it is taken out first"
             },
             "recipe": {
               "type": "string",

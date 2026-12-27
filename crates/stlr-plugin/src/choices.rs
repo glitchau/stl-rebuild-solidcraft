@@ -7,7 +7,7 @@ use crate::craft::plugin::{forms, types::PluginError};
 use crate::host;
 use crate::rebuild::Source;
 
-const START_OVER: &str = "undo the rebuild, then run it again with `choices` set to the design you want";
+const START_OVER: &str = "undo the rebuild, then run it again (with `choices` set to the design you want, where it had two)";
 
 /// What the design holds now: its timeline's features (id and type) and its user parameters.
 pub struct Held {
@@ -38,11 +38,36 @@ pub fn record(before: &Held, after: &Held, params: &Value, source: &Source, refe
             o.insert("name".into(), json!(body_name));
         }
     }
+    let mut kept = added(before, after);
+    kept["call"] = call;
+    kept
+}
+
+/// What a run added to a design that held `before`, for [`take_out`].
+pub fn added(before: &Held, after: &Held) -> Value {
     json!({
-        "call": call,
         "features": after.features.iter().filter(|f| !before.features.contains(f)).collect::<Vec<_>>(),
         "parameters": after.parameters.iter().filter(|p| !before.parameters.contains(p)).collect::<Vec<_>>(),
     })
+}
+
+/// Takes out of the design what a run [`added`]. `false`, and nothing is changed, where some of it
+/// has gone or been changed since.
+pub fn take_out(made: &Value) -> Result<bool, PluginError> {
+    let now = held()?;
+    let features: Vec<(u64, String)> = serde_json::from_value(made["features"].clone()).unwrap_or_default();
+    if features.is_empty() || !features.iter().all(|f| now.features.contains(f)) {
+        return Ok(false);
+    }
+    host::progress(0.0, "Taking out the design built before");
+    let gone = host::run("timeline.delete", &json!({"features": features.iter().map(|f| f.0).collect::<Vec<_>>()}))?;
+    if gone["failing"].as_array().is_some_and(|f| !f.is_empty()) || gone["deleted"].as_array().map_or(0, Vec::len) != features.len() {
+        return Err(PluginError::Unsupported(format!("features added since depend on the rebuilt part: {START_OVER}")));
+    }
+    for name in made["parameters"].as_array().into_iter().flatten() {
+        host::run("parameters.delete", &json!({"name": name}))?;
+    }
+    Ok(true)
 }
 
 /// Opens the `choose` form over the design just built, when the reply asks and the run came from
@@ -100,18 +125,8 @@ pub fn choose(params: &Value) -> Result<Value, PluginError> {
     if last["choices"]["built"].as_str() == Some(pick) {
         return Err(host::invalid("choices", "that design is the one already built: Cancel keeps it"));
     }
-    let now = held()?;
-    let made: Vec<(u64, String)> = serde_json::from_value(asked["features"].clone()).unwrap_or_default();
-    if made.is_empty() || !made.iter().all(|f| now.features.contains(f)) {
+    if !take_out(asked)? {
         return Err(PluginError::Unsupported(format!("the rebuilt part has been changed since: {START_OVER}")));
-    }
-    host::progress(0.0, "Taking out the design built before");
-    let gone = host::run("timeline.delete", &json!({"features": made.iter().map(|f| f.0).collect::<Vec<_>>()}))?;
-    if gone["failing"].as_array().is_some_and(|f| !f.is_empty()) || gone["deleted"].as_array().map_or(0, Vec::len) != made.len() {
-        return Err(PluginError::Unsupported(format!("features added since depend on the rebuilt part: {START_OVER}")));
-    }
-    for name in asked["parameters"].as_array().into_iter().flatten() {
-        host::run("parameters.delete", &json!({"name": name}))?;
     }
     let mut call = asked["call"].clone();
     call["choices"] = json!(pick);
