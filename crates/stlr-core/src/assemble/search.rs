@@ -209,7 +209,84 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
         let off = crate::evaluate::off(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut());
         (tree, off)
     }) } else { (tree, off) };
+    let (tree, off) = small(&mut ctx, all, tree, off, &mut |chosen| {
+        let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
+        let off = crate::evaluate::off(&tree.program, &pts, volume, part.tol, &mut prefixes.borrow_mut());
+        (tree, off)
+    });
     (tree, off, used)
+}
+
+/// The most small proposals [`small`] tries, and the facets it samples round each.
+const SMALL_TRIED: usize = 60;
+const SMALL_POINTS: usize = 250;
+
+/// `tree` with the proposals too small for the search. The tester has one point for every thousandth
+/// of the part, so a ramp of 6 mm2 on a part of 1400 cm2 brings no tree nearer, and one that explains
+/// less than [`super::least`] is not tried. Each is tried here at points of its own, close round the
+/// faces it explains, and is kept where at least half of what was wrong there comes right and nothing that was right there goes wrong (decision 9-p17.28).
+fn small(ctx: &mut Ctx, all: &[Candidate], mut tree: Tree, mut off: f64, build: &mut dyn FnMut(Vec<usize>) -> (Tree, f64)) -> (Tree, f64) {
+    use crate::sample::Point;
+    let (part, tol) = (ctx.part, ctx.part.tol);
+    // What the clean-up took out of the tree stays out.
+    if tree.gaps.is_empty() || is_up(Stage::Finish) || build(tree.chosen.clone()).0.program != tree.program {
+        return (tree, off);
+    }
+    let from = tree.chosen.first().and_then(|&b| axis_of(&all[b]));
+    // How much of the points' area is right, and which points are not wrong.
+    let right = |program: &crate::program::Program, pts: &[Point]| -> Option<(f64, Vec<bool>)> {
+        use crate::evaluate::Tri;
+        let at = crate::evaluate::expected(program, pts, tol).ok()?;
+        let area = at.iter().zip(pts).filter(|((t, _), p)| *t == if p.inside { Tri::In } else { Tri::Out }).map(|(_, p)| p.weight).sum();
+        Some((area, at.iter().zip(pts).map(|((t, _), p)| *t != if p.inside { Tri::Out } else { Tri::In }).collect()))
+    };
+    let least = 100.0 * tol * tol;
+    let mut options: Vec<(usize, f64)> = Vec::new();
+    let cover = cover_of(ctx, all, &tree.chosen);
+    for i in 0..all.len() {
+        if addable(ctx, all, &tree.chosen, &cover, i, from) {
+            let g = gain(ctx, &cover, &all[i]);
+            if g > least {
+                options.push((i, g));
+            }
+        }
+    }
+    options.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (i, _) in options.into_iter().take(SMALL_TRIED) {
+        if is_up(Stage::Finish) {
+            break;
+        }
+        let cover = cover_of(ctx, all, &tree.chosen);
+        let g = gain(ctx, &cover, &all[i]);
+        if g <= least || !addable(ctx, all, &tree.chosen, &cover, i, from) {
+            continue;
+        }
+        let grown: Vec<usize> = tree.chosen.iter().copied().chain([i]).collect();
+        if !valid(ctx, all, &grown) {
+            continue;
+        }
+        let new: Vec<u32> = all[i].faces.iter().copied().filter(|&f| !cover.explained(ctx, f)).collect();
+        let corners = || new.iter().flat_map(|&f| &part.verts[f as usize]);
+        let margin = 1.0_f64.max(10.0 * tol);
+        let lo = corners().fold([f64::INFINITY; 3], |m, p| std::array::from_fn(|k| m[k].min(p[k] - margin)));
+        let hi = corners().fold([f64::NEG_INFINITY; 3], |m, p| std::array::from_fn(|k| m[k].max(p[k] + margin)));
+        let own: std::collections::HashSet<usize> = new.iter().flat_map(|&f| &part.model.faces[f as usize].triangles).map(|&t| t as usize).collect();
+        // Points off the faces it explains, and off all that is near them.
+        let on = crate::sample::points_in(part.mesh, tol, (lo, hi), SMALL_POINTS, &|t| own.contains(&t));
+        let near = crate::sample::points_in(part.mesh, tol, (lo, hi), SMALL_POINTS, &|t| !own.contains(&t));
+        let (t, o) = build(grown);
+        let (Some((before, was)), Some((after, is))) = (right(&tree.program, &on), right(&t.program, &on)) else { continue };
+        let (Some((_, was_near)), Some((_, is_near))) = (right(&tree.program, &near), right(&t.program, &near)) else { continue };
+        let worse = was.iter().chain(&was_near).zip(is.iter().chain(&is_near)).any(|(w, i)| *w && !*i);
+        // Each point stands for its facet's area on both sides, and what it takes off or adds is often
+        // too thin at one end to be seen there.
+        let all_right: f64 = on.iter().map(|p| p.weight).sum();
+        let mended = after - before;
+        if !worse && mended >= 0.1 * g && mended >= 0.5 * (all_right - before) && o <= off + 0.1 * FITS {
+            (tree, off) = (t, o);
+        }
+    }
+    (tree, off)
 }
 
 /// `tree`, which fits, without the bodies that lie wholly in the others: it has fewer features
@@ -459,6 +536,16 @@ mod tests {
         assert!(off <= FITS, "{off}");
         assert_eq!(tree.program.features.len(), 1, "{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert!(tree.gaps.is_empty());
+    }
+
+    #[test]
+    fn a_pocket_too_small_for_the_tester_is_in_the_tree() {
+        // 5 mm2 of a part of 96,000: no point of the search's lies on it.
+        let (xs, zs) = ([0.0, 100.0, 101.0, 200.0], [0.0, 19.0, 20.0]);
+        let mesh = crate::recognise::extrude::walled_tests::cells(&xs, &xs, &zs, &|i, j, k| (i, j, k) != (1, 1, 1) && (0..3).contains(&i) && (0..3).contains(&j) && (0..2).contains(&k));
+        let (tree, off, _) = search_tree(&mesh, 0.05, u64::MAX, WORK, "Plate");
+        assert!(off <= FITS && tree.gaps.is_empty(), "{off} {:?}", tree.gaps);
+        assert_eq!(tree.program.features.len(), 2, "{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>());
     }
 
     #[test]

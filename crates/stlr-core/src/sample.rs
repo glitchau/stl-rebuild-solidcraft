@@ -60,10 +60,25 @@ fn r2(i: usize) -> (f64, f64) {
     ((0.5 + a * i as f64).fract(), (0.5 + b * i as f64).fract())
 }
 
+/// The surface points within the box from `lo` to `hi`, `count` facets sampled of those that reach
+/// into it and are `of` what is asked for: a feature too small for [`points`], which has one facet
+/// for every thousandth of the part.
+pub fn points_in(mesh: &Mesh, tolerance: f64, (lo, hi): (V3, V3), count: usize, of: &dyn Fn(usize) -> bool) -> Vec<Point> {
+    let near = |t: usize| mesh.corners(t).is_some_and(|c| (0..3).all(|k| c.iter().any(|p| p[k] >= lo[k]) && c.iter().any(|p| p[k] <= hi[k])));
+    let mut out = surface_points_of(mesh, tolerance, count, &near, of);
+    out.retain(|q| (0..3).all(|k| q.p[k] >= lo[k] && q.p[k] <= hi[k]));
+    out
+}
+
 fn surface_points(mesh: &Mesh, tolerance: f64, count: usize) -> Vec<Point> {
+    surface_points_of(mesh, tolerance, count, &|_| true, &|_| true)
+}
+
+/// Points off the facets `on`, each nearest to its own of the facets `near`.
+fn surface_points_of(mesh: &Mesh, tolerance: f64, count: usize, near: &dyn Fn(usize) -> bool, on: &dyn Fn(usize) -> bool) -> Vec<Point> {
     let tris: Vec<(usize, [V3; 3], V3, f64)> =
-        (0..mesh.triangles.len()).filter_map(|t| Some((t, mesh.corners(t)?, mesh.normal_area(t)?.0, mesh.normal_area(t)?.1))).filter(|x| x.3 > 0.0).collect();
-    let total: f64 = tris.iter().map(|x| x.3).sum();
+        (0..mesh.triangles.len()).filter(|&t| near(t)).filter_map(|t| Some((t, mesh.corners(t)?, mesh.normal_area(t)?.0, mesh.normal_area(t)?.1))).filter(|x| x.3 > 0.0).collect();
+    let total: f64 = tris.iter().filter(|x| on(x.0)).map(|x| x.3).sum();
     if tris.is_empty() || total <= 0.0 || count == 0 {
         return Vec::new();
     }
@@ -74,7 +89,7 @@ fn surface_points(mesh: &Mesh, tolerance: f64, count: usize) -> Vec<Point> {
     let mut out = Vec::with_capacity(2 * count);
     // Stratified by area: the k-th point falls where the running area passes (k + 0.5) steps.
     let (mut run, mut k) = (0.0, 0usize);
-    for (i, (t, c, n, area)) in tris.iter().enumerate() {
+    for (i, (t, c, n, area)) in tris.iter().enumerate().filter(|(_, x)| on(x.0)) {
         run += area;
         while k < count && (k as f64 + 0.5) * step <= run {
             let (mut u, mut v) = r2(k);
