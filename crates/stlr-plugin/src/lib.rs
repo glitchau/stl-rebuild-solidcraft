@@ -34,7 +34,7 @@ impl Guest for Plugin {
             serde_json::from_str(&params).map_err(|e| host::invalid("params", e))?;
         // `analyse` and `help` are no jobs: they have SolidCraft's short limit, and build nothing.
         if !matches!(entry.as_str(), "help" | "analyse") {
-            host::start_job();
+            host::start_job(entry == "read");
         }
         let reply = match entry.as_str() {
             "help" => entries::help(),
