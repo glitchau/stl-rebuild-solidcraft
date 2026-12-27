@@ -45,6 +45,19 @@ class ParseLog(unittest.TestCase):
         self.assertEqual(got, [Merged("ccccccc", None, "A commit pushed before the routine", "unknown")])
 
 
+class LastChange(unittest.TestCase):
+    def test_a_forms_version_is_not_the_plugins(self):
+        manifest = '{"version": "0.33.0", "forms": [{"version": 1}]}'
+        self.assertEqual(release_plan.plugin_version(manifest), "0.33.0")
+
+    def test_a_commit_that_keeps_the_version_is_no_release(self):
+        commits = [("form2", "0.33.0"), ("form1", "0.33.0"), ("release", "0.33.0"), ("before", "0.32.0")]
+        self.assertEqual(release_plan.last_change(commits), "release")
+
+    def test_the_first_version_of_all(self):
+        self.assertEqual(release_plan.last_change([("only", "0.1.0")]), "only")
+
+
 class Bump(unittest.TestCase):
     def merged(self, *answers: str) -> list[Merged]:
         return [Merged("0000000", n, "t", a) for n, a in enumerate(answers)]
