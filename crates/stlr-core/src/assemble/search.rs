@@ -398,7 +398,10 @@ fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score
             break;
         }
         let cover = cover_of(ctx, all, &best.0);
-        if !addable(ctx, all, &best.0, &cover, i, from) || gain(ctx, &cover, &all[i]) > super::least(ctx, all, &all[i]) {
+        // A cut that explained something from the start was the search's to try. One that does so only
+        // since a cut was added here, as the other corner beside the same round, is tried (9-p16i.2).
+        let was_tried = best.0.len() == cuts.len() && gain(ctx, &cover, &all[i]) > super::least(ctx, all, &all[i]);
+        if !addable(ctx, all, &best.0, &cover, i, from) || was_tried {
             continue;
         }
         let grown: Vec<usize> = best.0.iter().copied().chain([i]).collect();
@@ -634,7 +637,7 @@ mod tests {
         let blends = crate::blends::blends(&mesh, &model);
         let sharp = crate::sharp::sharp(&model, &blends, 0.05);
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
-        let all = crate::recognise::candidates(&part, 6);
+        let mut all = crate::recognise::candidates(&part, 6);
         let wanted = vec![true; model.faces.len()];
         let total = (0..model.faces.len() as u32).map(|f| part.area(f)).sum();
         let mut ctx = Ctx { part: &part, dirs: Vec::new(), total, wanted, meets: Default::default() };
@@ -651,6 +654,20 @@ mod tests {
         assert_eq!(cut_free(&mut ctx, &all, (tree.clone(), off), &score, &|| false), (tree.clone(), off), "no work left");
         let (freed, nearer) = cut_free(&mut ctx, &all, (tree, off), &score, &|| true);
         assert!(freed.len() == 4 && nearer < 0.2 * off, "{freed:?} {off} {nearer}");
+        // The second corner's cut explains a face by itself, once the first is in the tree.
+        let second = freed[3];
+        let own = (0..model.faces.len() as u32).find(|&f| part.area(f) > super::super::least(&ctx, &all, &all[second]) && !all[second].faces.contains(&f)).expect("a face");
+        for c in &mut all {
+            c.faces.retain(|&f| f != own);
+            c.walls.retain(|w| w.face != own);
+        }
+        all[second].faces.push(own);
+        let score = |chosen: &[usize]| {
+            let tree = build_with(&part, &all, "Wall", chosen.to_vec(), &mut typed.borrow_mut());
+            crate::evaluate::score(&tree.program, &mesh, 0.05).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        };
+        let (both, _) = cut_free(&mut ctx, &all, (freed[..2].to_vec(), off), &score, &|| true);
+        assert_eq!(both, freed);
     }
 
     #[test]
