@@ -109,6 +109,10 @@ fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bo
 /// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
 const STEEP: f64 = std::f64::consts::FRAC_PI_3;
 
+/// How sure the wider form of a step's cut is (decision 235-p32.1). No other candidate has this
+/// value: the search tells the wider forms by it.
+pub const WIDER: f64 = 0.65;
+
 /// As `runs`; with `ends`, the concave runs are on walls the feature meets (a spoke's ends on
 /// the rings it spans): they keep their own lean, up to a draft's, and the others' shared lean
 /// may be steep, up to `STEEP`. With `across`, an end that is a full round has its outermost
@@ -945,7 +949,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
         walls: spans,
         needs: Vec::new(),
         short: Vec::new(),
-        confidence: if open { 0.9 } else { 1.0 },
+        confidence: if far { WIDER } else if open { 0.9 } else { 1.0 },
     })
 }
 

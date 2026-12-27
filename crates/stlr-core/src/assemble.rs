@@ -31,7 +31,7 @@ use crate::program::{
     self, Chamfer, Constraint, Curve, Dimension, DimensionKind, EdgeRef, Explains, Extent, ExtentDirection, Feature, Fillet, Hole, Leftover, Op, Operation, Parameter, Pattern, Plane, Program, Size, SketchAxis, Unit,
     WorldPlane,
 };
-use crate::recognise::{Candidate, Kind, Part, Shape};
+use crate::recognise::{extrude::WIDER, Candidate, Kind, Part, Shape};
 
 /// A region of faces no feature explains.
 #[derive(Debug, Clone)]
@@ -96,14 +96,14 @@ struct Meets {
 /// proposal of its own: the search swaps it in where that brings its tree nearer.
 fn wider_forms(all: &[Candidate]) -> HashMap<usize, usize> {
     let cut = |i: usize| match &all[i].shape {
-        Shape::Prism(p) if all[i].kind == Kind::Step && !p.adds => Some(p),
+        Shape::Prism(p) if all[i].kind == Kind::Step && !p.adds => Some((all[i].confidence == WIDER, p)),
         _ => None,
     };
-    let steps: Vec<(usize, &crate::recognise::Prism)> = (0..all.len()).filter_map(|i| Some((i, cut(i)?))).collect();
+    let steps: Vec<(usize, (bool, &crate::recognise::Prism))> = (0..all.len()).filter_map(|i| Some((i, cut(i)?))).collect();
     let mut out = HashMap::new();
-    for (n, &(i, p)) in steps.iter().enumerate() {
-        let form = steps[n + 1..].iter().find(|(j, q)| {
-            all[*j].faces == all[i].faces && q.frame.normal == p.frame.normal && q.sketch == p.sketch && q.to == p.to && q.outer.area() > p.outer.area() + 1e-6
+    for &(i, (_, p)) in steps.iter().filter(|s| !s.1.0) {
+        let form = steps.iter().find(|(j, (wider, q))| {
+            *wider && all[*j].faces == all[i].faces && q.frame.normal == p.frame.normal && q.sketch == p.sketch && q.to == p.to && q.outer.area() > p.outer.area() + 1e-6
         });
         if let Some(&(j, _)) = form {
             out.insert(i, j);
@@ -590,7 +590,7 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
         return false;
     }
-    if c.kind == Kind::Step && ctx.meets.wider.get_or_init(|| wider_forms(all)).values().any(|&j| j == i) {
+    if c.confidence == WIDER {
         return false;
     }
     // A solid prism on another axis than the base's is a branch, joined (the tester and the
@@ -5976,6 +5976,14 @@ mod tests {
             _ => None,
         }).collect();
         assert!(loops == [1], "{loops:?} {:?}", read.candidates.iter().map(|c| c.kind).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn only_a_marked_cut_is_a_wider_form() {
+        let step = |wide: f64, confidence: f64| Candidate { kind: Kind::Step, confidence, ..block([0.0, wide], [0.0, 4.0], [0.0, 5.0], false) };
+        // The same floor and depth over a larger outline is a cut of its own (Nut3).
+        assert!(wider_forms(&[step(10.0, 0.9), step(14.0, 0.9)]).is_empty());
+        assert_eq!(wider_forms(&[step(10.0, 0.9), step(14.0, WIDER)]), HashMap::from([(0, 1)]));
     }
 
     #[test]
