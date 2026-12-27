@@ -13,12 +13,11 @@ It is meant for single parts exported from CAD (clean, exact facets), not for sc
 **State:** the plugin works, and it is measured at every release. The current numbers are in [STATUS.md](STATUS.md), and the design is in [DESIGN.md](DESIGN.md).
 - It builds a designer tree. When features are missing from a tree that is still usable, it keeps the tree and says what is missing and where.
 - When there is no usable tree, it also builds the part the older way: slab extrudes along one direction, outline trims and stacked sections. It then keeps the solid that is nearer the STL and says which one that is. A short unfinished tree (five features at most) also gives way to an older-style solid that fits the STL and is as short.
-- On parts exported from SolidCraft, most rebuilds are designer trees that match the original.
-- On STLs exported from other CAD systems, many rebuilds still keep the older kind of tree. That is the main open work.
+- Of the 14 STLs from real projects that every release is run on, none needs the older kind of tree now. Four are still unfinished.
 
 ## Using it
 
-There is no ready-made download yet: build the package first (see "Building"), then install `dist/stl-rebuild-<version>.zip` in SolidCraft. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", so the install asks you to allow it. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
+Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glitchau/stl-rebuild-solidcraft/releases), or build it (see "Building"), and install it in SolidCraft under Preferences > Plugins. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", so the install asks you to allow it. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
 
 | Entry | Where | What it does |
 |---|---|---|

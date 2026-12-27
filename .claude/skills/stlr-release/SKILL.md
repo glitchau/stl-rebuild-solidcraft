@@ -34,7 +34,7 @@ git worktree add ../stlr-<issue>-release -b <issue>-p1-release-0-N-M origin/mast
 cd ../stlr-<issue>-release && git submodule update --init
 ```
 
-Change only `"version"` in `stl-rebuild/plugin.json`. Nothing else is edited by hand except STATUS.md (step 6).
+Change `"version"` in `stl-rebuild/plugin.json`, and the same number in `solidcraft-workshop.json`: its `version` and the zip's name. In `WORKSHOP.md`, "How well it works" gets the new version's numbers. Nothing else is edited by hand except STATUS.md (step 6).
 
 ## 4. The run, on this head
 
@@ -108,4 +108,4 @@ Then `python -I tools/pr_check.py --body <file> --title "Release 0.N.M"` (with `
 
 - The maintainer merges with a squash, which closes the release issue.
 - Pull requests opened before the release need nothing: they never touched the version, the reports or STATUS.md.
-- Tagging `v0.N.M` and attaching `dist/stl-rebuild-0.N.M.zip` to a GitHub release is the maintainer's choice; don't do it unasked.
+- Tagging `v0.N.M` and attaching `dist/stl-rebuild-0.N.M.zip` to a GitHub release is the maintainer's choice; don't do it unasked. SolidCraft's Workshop lists the plugin from that release and from `solidcraft-workshop.json` at the tag.

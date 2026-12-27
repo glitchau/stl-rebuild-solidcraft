@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "id": "stl-rebuild",
+  "name": "STL Rebuild",
+  "kind": "plugin",
+  "version": "0.34.0",
+  "licence": "Apache-2.0",
+  "min_app_version": "0.75.0",
+  "summary": "Turns an STL exported from CAD into an editable feature tree: sketches, extrudes, holes, patterns, fillets and chamfers.",
+  "description": "WORKSHOP.md",
+  "category": "importers",
+  "tags": [
+    "stl",
+    "reverse-engineering",
+    "mesh-to-cad",
+    "feature-history",
+    "import",
+    "parametric"
+  ],
+  "permissions": [
+    "files:read",
+    "clock",
+    "commands:annotation",
+    "commands:body",
+    "commands:browser",
+    "commands:document",
+    "commands:edit",
+    "commands:file",
+    "commands:inspect",
+    "commands:model",
+    "commands:note",
+    "commands:parameters",
+    "commands:sketch",
+    "commands:solid",
+    "commands:storage",
+    "commands:timeline",
+    "commands:view"
+  ],
+  "files": [
+    {
+      "asset": "stl-rebuild-0.34.0.zip",
+      "role": "package"
+    },
+    {
+      "path": "docs/workshop/cover.png",
+      "role": "image"
+    }
+  ]
+}
