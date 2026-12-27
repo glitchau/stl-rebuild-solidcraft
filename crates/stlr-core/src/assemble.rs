@@ -3694,7 +3694,10 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         if round && r0 > 1e-6 {
             let level = geom::dot(points[0], frame.normal);
             let origin = frame.to3(c, level).map(round6);
-            return (vec![points[0]], Some(Pattern::Circular { axis: program::Axis { origin, dir: into.map(round6) }, count: n as u32, angle: None }));
+            // The one that lies along a sketch axis, whichever the mesh lists first: its places are
+            // round numbers, where another's are each rounded by themselves (decision 402-p1.1).
+            let seed = flat.iter().position(|q| eq(q[0], c[0]) || eq(q[1], c[1])).unwrap_or(0);
+            return (vec![points[seed]], Some(Pattern::Circular { axis: program::Axis { origin, dir: into.map(round6) }, count: n as u32, angle: None }));
         }
         // Part of a circle: evenly spaced from the first to the last, which the pattern's angle
         // spans (decision 198).
@@ -5927,6 +5930,17 @@ mod tests {
         assert_eq!(named, vec![("angle".to_string(), 120.0)]);
         assert_eq!(axis.dir, [0.0, 0.0, 1.0]);
         assert!(geom::norm(axis.origin).abs() < 1e-5 || (axis.origin[0].abs() < 1e-5 && axis.origin[1].abs() < 1e-5));
+    }
+
+    #[test]
+    fn a_ring_is_drawn_from_the_copy_on_an_axis() {
+        // Six round the origin, listed from the one at 60 degrees; and three with none on an axis.
+        let ring = |from: f64, step: f64, n: u32| -> Vec<V3> { (0..n).map(|k| (from + step * f64::from(k)).to_radians()).map(|a| [24.0 * a.cos(), 24.0 * a.sin(), 5.0]).collect() };
+        let six = ring(60.0, 60.0, 6);
+        let (seed, pattern) = pattern_of(&six, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string());
+        assert!(matches!(pattern, Some(Pattern::Circular { count: 6, .. })) && seed == [six[2]], "{seed:?}");
+        let three = ring(20.0, 120.0, 3);
+        assert_eq!(pattern_of(&three, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).0, [three[0]]);
     }
 
     #[test]
