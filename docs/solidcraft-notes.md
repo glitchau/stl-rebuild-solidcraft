@@ -91,6 +91,22 @@ No new workaround is added.
 - **Loft** through three or more curved sections no longer changes shape with where it lies (PR #33721).
 - **Unchanged:** `timeline.add` still refuses a number for `extent.distance`, and `inspect.parameter_variants` still takes up to 12 sets.
 
+## New in 0.74.0 to 0.75.0 (their release notes, 2026-12-27)
+
+- **Chamfers:**
+  - several edges beside a round face in one step, and a loft's corner and foot edges, come out at the size asked; before, they could be wrong without a message (PR #41384, PR #41235);
+  - one a hair larger than the step beside its edge builds again (PR #41096), and so do four sloped edges in one step (PR #41163);
+  - one with two distances, on several edges of a shaft's flats in one step, can still come out at the wrong size without a message (#41202).
+- **Fillets:**
+  - all edges of a thin triangular plate, a rib's foot at a block's rim, and the edge where a hole meets a crossing bore build (PR #40117, PR #34310, PR #41093);
+  - at the foot of a round boss exactly as wide as the flat between two rounded edges, the round comes out 4 to 13% off without a message; 0.73.0 refused it. The check finds that;
+  - the three edges at a recess's corner are refused when the radius equals the recess's depth, and build at 0.001 mm less (#42385).
+- **Copies:** a copied fillet or chamfer rounds its own edge, or stops with a message where the copy's edge can't be told apart (PR #40972).
+- **Booleans:** bodies whose solids touch at whole faces, and a cutter that only just crosses an edge, build where they were refused (PR #40753, PR #39348). Intersecting cylinders of almost one radius give their common part (PR #41185).
+- **Lofts:** sections of very different size no longer give a body that folds through itself (PR #38783), and a wall that crosses itself is refused (PR #41965).
+- **Holes:** one that ends on a slanted far face goes right through (PR #36368).
+- **Scripts** can run for up to ten minutes (PR #39110). The notes name no change to a plugin job's 600 seconds.
+
 ## New in 0.72.0 to 0.73.0 (their release notes, 2026-12-24 to 2026-12-26)
 
 - **Extrude with a taper:** a side no longer runs through the one across from it, which 0.71.0 could do without a message (PR #39182, PR #38211). A deep inward taper of a slot whose round end is several arcs comes out right too (PR #39874).
