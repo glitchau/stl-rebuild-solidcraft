@@ -34,7 +34,7 @@ use crate::program::{
 use crate::recognise::{extrude::WIDER, Candidate, Kind, Part, Shape};
 
 /// A region of faces no feature explains.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Gap {
     pub faces: Vec<u32>,
     pub area: f64,

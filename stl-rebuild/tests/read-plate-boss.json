@@ -1,0 +1,32 @@
+{
+  "entry": "read",
+  "description": "Only the reading: what was found is kept in the reply, and the design stays as it is",
+  "params": {
+    "file": "plate-boss.stl"
+  },
+  "grants": {
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "mode": "reading",
+        "bodies": {
+          "count": 1
+        },
+        "designs": [
+          {
+            "explained_share": 1,
+            "gaps": []
+          }
+        ]
+      }
+    }
+  }
+}

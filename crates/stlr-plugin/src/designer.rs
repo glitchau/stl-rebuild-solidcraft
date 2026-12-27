@@ -53,7 +53,7 @@ fn r2(v: f64) -> f64 {
 }
 
 /// A gap as the reply lists it.
-fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
+pub fn gap_json(k: usize, g: &Gap, why: Option<&str>) -> Value {
     json!({
         "region": k,
         "area_mm2": r2(g.area),
@@ -487,6 +487,18 @@ struct Built {
     differs: Option<String>,
 }
 
+/// The mesh's measures, where a part can be read from it.
+pub fn sound(mesh: &Mesh) -> Result<stlr_core::mesh::Stats, PluginError> {
+    let stats = mesh.stats();
+    if !stats.closed() {
+        return Err(PluginError::Unsupported(format!(
+            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
+            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
+        )));
+    }
+    entries::size_problem(&stats).map_or(Ok(stats), |why| Err(PluginError::Unsupported(why)))
+}
+
 fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value, PluginError> {
     let file = match source {
         Source::File => params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string(),
@@ -513,16 +525,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
     outward(&mut mesh);
     crate::round_sets::reading(&mesh);
-    let stats = mesh.stats();
-    if !stats.closed() {
-        return Err(PluginError::Unsupported(format!(
-            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
-            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
-        )));
-    }
-    if let Some(why) = entries::size_problem(&stats) {
-        return Err(PluginError::Unsupported(why));
-    }
+    let stats = sound(&mesh)?;
     let tolerance = settings.tolerance;
     let found = mesh.bodies();
     let bodies = entries::bodies_json(&found);
@@ -1007,7 +1010,7 @@ fn given_is_none(built: &Program, proposed: &Program) -> bool {
 }
 
 /// The most bodies of one STL that get a tree: each can take the search its whole budget (decision 9-p16g.1).
-const MAX_TREES: usize = 10;
+pub const MAX_TREES: usize = 10;
 
 /// An STL of several bodies (issue #128): a tree for each, the largest first, in one design. They
 /// each get the whole of the search's work budget, and what one leaves goes to the next.
