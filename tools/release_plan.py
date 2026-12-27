@@ -21,6 +21,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,9 +85,28 @@ def bump(version: str, merged: list[Merged]) -> tuple[str, str]:
     return version, largest
 
 
+def plugin_version(manifest: str) -> str | None:
+    """The plugin's own version in a manifest's text; the forms in it have a "version" of their own."""
+    try:
+        return json.loads(manifest).get("version")
+    except json.JSONDecodeError:
+        return None
+
+
+def last_change(versions: Iterable[tuple[str, str | None]]) -> str:
+    """The commit that brought in the newest version, of (commit, version) pairs, newest first."""
+    newest = found = None
+    for commit, version in versions:
+        if found is not None and version != newest:
+            break
+        newest, found = version, commit
+    return found or ""
+
+
 def last_release(base: str) -> str:
     """The last commit on `base` that changed the plugin's version."""
-    return git("log", "-1", "--format=%H", "-G", '"version"', base, "--", MANIFEST).strip()
+    commits = git("log", "--format=%H", "-G", '"version"', base, "--", MANIFEST).split()
+    return last_change((c, plugin_version(git("show", f"{c}:{MANIFEST}"))) for c in commits)
 
 
 def main(argv: list[str]) -> int:
