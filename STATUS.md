@@ -1,11 +1,24 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-27 (plugin 0.32.0, SolidCraft 0.73.0). Only a release PR updates this file (issue #54); the shared status doc follows it. Related documents:
+As of 2026-12-28 (plugin 0.33.0, SolidCraft 0.75.0). Only a release PR updates this file (issue #54); the shared status doc follows it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md) (169–250) and [decisions/](decisions/README.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary
+
+### Release 0.33.0 (28 Dec)
+
+- **Your STLs:** ten of 14 are complete, from nine. New is the 3-Way module: the three stops in its bayonet groove are read as lugs (#394, #395). 20mm is 0.4% off, from 3.0% (#396, #397). None got worse, and HYDRO_7's windows keep their shape at all 19 sizes tried, from 14 (#389).
+- **Goldens:** all 114 that were run match, and all 840 of their sizes pass the flex test. three-way-hub is on hold for SolidCraft #39425: the mesh 0.75.0 exports of it brings out the fault that only strip meshes showed before (#399).
+- **STLs from other CAD programs:** all 114 match from meshes of long thin triangles, and all 114 from coarse ones.
+- **SolidCraft 0.75.0 is the default** (#399).
+- **Milestone T6 is finished** (#9). What the four unfinished STLs still miss is in #400. Most of it is fillets that SolidCraft refuses (#42385).
+- **Known:**
+  - 3-Way's 5.5% below comes from the check's mesh of the model, which is 0.6 mm coarse on its large rounds. No corner of the STL is more than 0.043 mm off, all 10,707 test points are right, and SolidCraft confirmed every place in doubt.
+  - slotted-disc's slot is 15.99 mm long, not 16, so one of its named sizes is lost. The mesh changed, not the plugin (#402).
+  - The plugin's own tester is still wrong at reducer-coupler's shoulder (#385).
+- **Next:** the tester (#385), the parts the plugin had never met (#235), and the pocket on the Dyson wall mount (#391).
 
 ### Release 0.32.0 (27 Dec)
 
@@ -135,58 +148,58 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 | T3 | Proposals: alternatives, the axis finder (branches, bends), region fits, the face model on other exporters' meshes | Done (0.32.0), but for one golden that waits for SolidCraft #39425 |
 | T4 | Search, verification in SolidCraft, clean-up | Done (0.31.0) |
 | T5 | Asking you, only when needed | Done (0.31.0): no golden asks a question |
-| T6 | Vocabulary: the rest of M2, threads (old M4), lofts and sweeps (old M5) | Nearly done: every golden's kinds are read; what 20mm, second_box, 18 DP, Nut3 and the 3-Way module still miss is left (#9) |
+| T6 | Vocabulary: the rest of M2, threads (old M4), lofts and sweeps (old M5) | Done (0.33.0). What second_box, 20mm, Nut3 and 18 DP still miss is in #400 |
 | — | Retire the legacy routes, when the search wins on the user board | Your call |
 
 ## The gates
 
-The goldens on SolidCraft 0.73.0, 27 Dec, plugin 0.32.0. No part is on hold and none failed to run. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.75.0, 28 Dec, plugin 0.33.0. One part is on hold and left out; none failed to run. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
-| Gate | Target | 0.32.0, all tiers (115 parts) | 0.31.0 (115 parts) |
+| Gate | Target | 0.33.0, all tiers (114 parts) | 0.32.0 (115 parts) |
 | --- | --- | --- | --- |
 | G1 no slab, section, trim or addition features | None | **All** | All |
-| G2 face-kind agreement | 0.85 | **0.943**; 100 parts at 0.85 or more | 0.942; 100 parts |
+| G2 face-kind agreement | 0.85 | **0.942**; 99 parts at 0.85 or more | 0.943; 100 parts |
 | G3 at most 1.5× the original's features | Every part | **All** | All |
 | G4 geometry | Every part | **All** | All |
-| G5 named key dimensions | 70% | **82.7%** | 82.3% |
+| G5 named key dimensions | 70% | **82.6%** | 82.7% |
 | G6 sketches fully defined | All | **All** | All |
-| G7 flex test | All | **All** (852 sizes) | 105 of 115 |
+| G7 flex test | All | **All** (840 sizes) | All (852 sizes) |
 | G8 questions | None | **0** | 0 |
-| G9 sketch dimensions with more than 2 decimal places | None | **0** of 914 | 55 of 1,013, in 15 parts |
-| Shape match (0.05 mm, 0.1% volume) | one column | **115 of 115** | 115 of 115 |
+| G9 sketch dimensions with more than 2 decimal places | None | **0** of 892 | 0 of 914 |
+| Shape match (0.05 mm, 0.1% volume) | one column | **114 of 114** | 115 of 115 |
 
 By tier:
 
 | Tier | Parts | Run | Shape match | Designer tree (G1) | G2 face kinds | G4 | G5 | Features, original → rebuilt | G9 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A, small parts | 1–60 | 60 | 60 | 60 | 0.955 | 60 | 84.8% | 3.6 → 2.9 | 0 of 449 |
+| A, small parts | 1–60 | 60 | 60 | 60 | 0.955 | 60 | 84.4% | 3.6 → 2.9 | 0 of 451 |
 | B, blends | 61–80 | 20 | 20 | 20 | 0.981 | 20 | 92.1% | 3.5 → 3.2 | 0 of 77 |
 | C, feature types | 81–96 | 16 | 16 | 16 | 0.936 | 16 | 84.2% | 4.2 → 3.3 | 0 of 81 |
-| D, hydroponic system | 97–108 | 12 | 12 | 12 | 0.811 | 12 | 65.9% | 9.7 → 10.2 | 0 of 266 |
+| D, hydroponic system | 97–108 | 11, one on hold | 11 | 11 | 0.794 | 11 | 65.7% | 9.5 → 10.0 | 0 of 242 |
 | E, several patterns | 109–110 | 2 | 2 | 2 | 0.998 | 2 | 58.3% | 8.0 → 7.5 | 0 of 6 |
 | F, lofts and sweeps | 111–114 | 4 | 4 | 4 | 0.949 | 4 | 57.1% | 1.5 → 1.5 | 0 of 19 |
 | G, several bodies | 115 | 1 | 1 | 1 | 1.000 | 1 | 100.0% | 8.0 → 6.0 | 0 of 16 |
 
-**Not matching yet:** none.
+**Not matching yet:** three-way-hub, on hold.
 
-**From other programs' meshes** (`golden/run.py --style`, 26 Dec, the same code on SolidCraft 0.73.0):
+**From other programs' meshes** (`golden/run.py --style`, 28 Dec, the same code on SolidCraft 0.75.0):
 
 | Mesh | Match | Flex test | Long dimensions | Not matching |
 | --- | --- | --- | --- | --- |
-| Long thin triangles (`strips`) | 114 of 115 | 114 | 1 of 916 | three-way-hub (SolidCraft #39425) |
-| The same at a coarse chord (`coarse`) | 115 of 115 | 113 | 1 of 944 | none |
+| Long thin triangles (`strips`) | 114 of 114 | 114 | 1 of 892 | three-way-hub is on hold |
+| The same at a coarse chord (`coarse`) | 114 of 114 | 113 | 1 of 920 | three-way-hub is on hold |
 
-**Flex test failures:** none, from 13 of 836 sizes at 0.31.0.
+**Flex test failures:** none.
 
-**On hold for SolidCraft fixes:** none.
+**On hold for SolidCraft fixes:** three-way-hub (SolidCraft #39425). It was run again on 0.75.0 and still differs: the chamfer on one of its three branches' rims is refused.
 
-**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.08% of the surface off (0.06% at 0.31.0), 110 fit both ways (under 0.1%; 111 at 0.31.0). The other four, reducer-coupler, sensor-lid, three-way-hub and tower-segment-ports, match in SolidCraft. reducer-coupler is new, at 1.7% off: an error of the tester that #250 brought to light (#385).
+**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.08% of the surface off and 110 fit both ways (under 0.1%), both as at 0.32.0. The other four are sensor-lid, tower-segment-ports, three-way-hub (on hold) and reducer-coupler, 1.8% off by the tester's own error (#385). All but three-way-hub match in SolidCraft.
 
-**The tester against SolidCraft** (`golden/tester_check.py`): 99.994% of 418,199 points agree on 114 goldens. reducer-coupler is below 99.9%, at 99.4%.
+**The tester against SolidCraft** (`golden/tester_check.py`): 99.994% of 415,088 points agree on 113 goldens, as at 0.32.0. reducer-coupler is still the one below 99.9% (#385).
 
 ## Your real-world STLs
 
-Rebuilt by 0.32.0 on SolidCraft 0.73.0, 27 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, the volume the two don't share, and (from #40) the area the rebuild adds beyond tolerance. "Long" counts the sketch dimensions with more than 2 decimal places.
+Rebuilt by 0.33.0 on SolidCraft 0.75.0, 28 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, the volume the two don't share, and (from #40) the area the rebuild adds beyond tolerance. "Long" counts the sketch dimensions with more than 2 decimal places.
 
 - **Complete:** nothing is known to be missing.
 - **Unfinished:** a usable designer tree, kept with its gaps marked in the model.
@@ -195,27 +208,27 @@ Rebuilt by 0.32.0 on SolidCraft 0.73.0, 27 Dec. "Off" is measured both ways: the
 
 The routes were not run for any of them.
 
-| STL | Result | Off | Features | Gaps | Long | Change since 0.31.0 |
+| STL | Result | Off | Features | Gaps | Long | Change since 0.32.0 |
 | --- | --- | --- | --- | --- | --- | --- |
 | Extruder Cable Holder MK3 | **complete**, within tolerance | 0% | 2 | 0 | 0 of 40 | same |
 | HYDRO_4 | **complete**, within tolerance | 0.3% | 13 | 0 | 1 of 38 | same |
 | HYDRO_5 | **complete**, within tolerance | 0.1% | 8 | 0 | 0 of 9 | same |
-| HYDRO_6_1 | **complete**, within tolerance | 0.3% | 15 | 0 | 0 of 30 | nearer (1.6%) |
-| HYDRO_7 | **complete**, within tolerance | 0.1% | 8 | 0 | 0 of 22 | same |
-| Dyson V7 wall mount | **complete**, within tolerance | 0.1% | 13 | 0 | 1 of 36 | new designer tree (routes, 3.1%, 448 long dimensions) |
-| perno stond | **complete**, within tolerance | 0% | 5 | 0 | 0 of 15 | new designer tree (routes, 7.9%) |
-| HYDRO_1 | **complete** | 0.4% | 16 | 0 | 0 of 33 | was unfinished, 22% |
-| Nut | **complete** | 0.4% | 4 | 0 | 0 of 14 | was unfinished, 72% |
-| 18 DP | unfinished | 0.1% | 28 | 4 | 0 of 144 | new designer tree (routes, 10.4%, 813 long dimensions), and 108 s, from 508 s |
-| Nut3 | unfinished | 0.3% | 20 | 20 | 2 of 85 | nearer (45%) |
-| 3-Way Planting Module | unfinished | 0.8% | 44 | 3 | 2 of 78 | was not usable, 69% |
-| second_box | unfinished | 1.1% | 47 | 27 | 8 of 109 | nearer (13%) |
-| 20mm, two brackets | unfinished, a tree for each | 3.0% | 73 | 17 | 0 of 237 | nearer (8.1%) |
+| HYDRO_6_1 | **complete**, within tolerance | 0.3% | 15 | 0 | 0 of 30 | same |
+| HYDRO_7 | **complete**, within tolerance | 0.1% | 8 | 0 | 0 of 22 | same shape; every size works |
+| Dyson V7 wall mount | **complete**, within tolerance | 0.1% | 13 | 0 | 1 of 36 | same |
+| perno stond | **complete**, within tolerance | 0% | 5 | 0 | 0 of 15 | same |
+| HYDRO_1 | **complete** | 0.4% | 16 | 0 | 0 of 33 | same |
+| Nut | **complete** | 0.4% | 4 | 0 | 0 of 14 | same |
+| 3-Way Planting Module | **complete** | 5.5% by the check's coarse mesh, 0% by its test points | 49 | 0 | 2 of 100 | was unfinished, with 3 gaps |
+| 18 DP | unfinished | 0.1% | 28 | 4 | 0 of 144 | same |
+| Nut3 | unfinished | 0.3% | 20 | 20 | 2 of 85 | same |
+| 20mm, two brackets | unfinished, a tree for each | 0.4% | 74 | 11 | 0 of 267 | nearer (3.0%, 17 gaps) |
+| second_box | unfinished | 1.1% | 48 | 25 | 8 of 112 | two gaps fewer |
 
 ## Upstream SolidCraft issues
 
 - **SolidCraft's bugs are not worked around** (decision 217). Each one found is posted (search first, generic wording), and the goldens it fails go on hold.
-- The states of the open ones named below were rechecked on 27 Dec. The comments to post and six new feature requests are in the separate issues doc.
+- The states of the open ones named below were rechecked on 28 Dec. The comments to post and six new feature requests are in the separate issues doc.
 
 | Issue | What | State | Effect on the plugin |
 | --- | --- | --- | --- |
@@ -238,6 +251,7 @@ The routes were not run for any of them.
 | #38864 | A chamfer on a tube's inner rim is lost when side bores meet | **Fixed** in 0.73.0 | tower-segment-ports and three-way-hub pass the flex test |
 | #37905 | A chamfer that just touches patterned lugs is refused | **Fixed** by 0.73.0 | None left |
 | #38428 | A second closed cavity that shares an edge with the first is refused | **Fixed** by 0.73.0 | None left |
-| #39425 | A revolved rod's end rim is refused when its sketch plane is a few 1e-9 rad off | Open | three-way-hub doesn't match from long thin triangles |
+| #39425 | A revolved rod's end rim is refused when its sketch plane is a few 1e-9 rad off | Open | three-way-hub is on hold |
 | #41120 | A hole on a pattern copy's face is lost when a size change splits that face | Open | One size of HYDRO_1 |
-| #41283 | A groove that ends 0.000011 to 0.00002 mm past a rod's seam is refused | Open | None: directions lose the STL's rounding (#375) |
+| #41283 | A groove that ends 0.000011 to 0.00002 mm past a rod's seam is refused | Closed 27 Dec | None: directions lose the STL's rounding (#375) |
+| #42385 | The three edges at a recess's corner are refused when the radius equals the recess's depth | Open | The corners of second_box's windows stay gaps |
