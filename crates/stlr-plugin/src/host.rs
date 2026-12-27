@@ -27,6 +27,17 @@ const FINISH_S: u64 = JOB_S * 7 / 10;
 const READ_SEARCH_S: u64 = JOB_S * 17 / 20;
 const READ_FINISH_S: u64 = JOB_S * 19 / 20;
 
+/// What a job is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    /// It only reads the STL.
+    Read,
+    /// It reads the STL and builds what it found.
+    Rebuild,
+    /// It builds what it was given.
+    Build,
+}
+
 /// The plugin's own time, by SolidCraft's clock.
 #[derive(Clone, Copy)]
 struct Own {
@@ -38,13 +49,12 @@ struct Own {
     cut: bool,
     /// When the body being read began, and how many are still to read, it among them.
     body: (u64, u64),
-    /// Whether the job only reads.
-    reads: bool,
+    job: Job,
 }
 
 impl Own {
     const fn new(now: u64) -> Own {
-        Own { spent: 0, since: now, cut: false, body: (0, 1), reads: false }
+        Own { spent: 0, since: now, cut: false, body: (0, 1), job: Job::Rebuild }
     }
     fn at(self, now: u64) -> u64 {
         self.spent + now.saturating_sub(self.since)
@@ -80,10 +90,10 @@ thread_local! {
     static OWN: std::cell::Cell<Own> = const { std::cell::Cell::new(Own::new(0)) };
 }
 
-/// Starts the time of a job, one that only `reads` or one that builds too. Without the clock
-/// permission the clock stands still, and time is never up.
-pub fn start_job(reads: bool) {
-    OWN.with(|o| o.set(Own { reads, ..Own::new(clock::now()) }));
+/// Starts the time of a job. Without the clock permission the clock stands still, and time is
+/// never up.
+pub fn start_job(job: Job) {
+    OWN.with(|o| o.set(Own { job, ..Own::new(clock::now()) }));
     stlr_core::time_up::ask_with(Some(is_late));
 }
 
@@ -91,16 +101,27 @@ pub fn start_job(reads: bool) {
 pub fn is_late(stage: Stage) -> bool {
     OWN.with(|o| {
         let own = o.get();
-        let late = over(stage, own.at(clock::now()), own.body, own.reads);
+        let late = over(stage, own.at(clock::now()), own.body, own.job == Job::Read);
         o.set(Own { cut: own.cut || late, ..own });
         late
     })
 }
 
+/// Whether a rebuild's reading ended early, so that a job of its own could find more.
+pub fn wants_a_reading() -> bool {
+    let own = OWN.with(std::cell::Cell::get);
+    own.cut && own.job == Job::Rebuild
+}
+
 /// Why the design may be less than it could be, once a stage was ended early.
 pub fn cut_short() -> Option<String> {
+    let next = if wants_a_reading() {
+        ". To read it for longer, run Read STL only (`read`), a job that only reads, and then `build` with the `reading` it gives: that takes this design out and builds the one it found"
+    } else {
+        ""
+    };
     OWN.with(std::cell::Cell::get).cut.then(|| {
-        format!("reading the STL was cut short: SolidCraft stops a plugin after {JOB_S} s of its own work, and this STL needs more than that on this computer. This is the best design found in time, and its gaps say what is missing")
+        format!("reading the STL was cut short: SolidCraft stops a plugin after {JOB_S} s of its own work, and this STL needs more than that on this computer. This is the best design found in time, and its gaps say what is missing{next}")
     })
 }
 

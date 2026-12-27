@@ -106,7 +106,7 @@ STL → mesh → face model → blends → sharp model → proposals → search 
   - tiny faces never break a loop;
   - the native build and the plugin give the same faces (decision 204).
 - **Cost.** The face model's accuracy comes first (decision 185). It gets 5 billion residuals of the plugin's 1e13 fuel (decision 207). Whatever it leaves unfitted is still reached by region fits and the tests: they measure volume, not faces.
-- **Time.** SolidCraft stops a job after 600 s of the plugin's own work, and leaves nothing of it. The plugin counts that time by SolidCraft's clock, without the time of the commands it runs. After 240 s the face model ends as it does at its work budget, after 360 s no more trees are looked for, and after 420 s the best one is no longer added to: it is built, with its gaps and a note (decision 315-p2.1).
+- **Time.** SolidCraft stops a job after 600 s of the plugin's own work, and leaves nothing of it. The plugin counts that time by SolidCraft's clock, without the time of the commands it runs. After 240 s the face model ends as it does at its work budget, after 360 s no more trees are looked for, and after 420 s the best one is no longer added to: it is built, with its gaps and a note (decision 315-p2.1). The note names `read`, a job that only reads and may look for trees until 510 s, and `build` then builds what it kept (decisions 383-p1.1 to 383-p5.1).
 
 ### 4.2 Blends (`blends.rs`)
 

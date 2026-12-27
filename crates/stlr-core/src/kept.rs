@@ -17,6 +17,8 @@ pub struct Kept {
     /// The whole STL ([`mark`]).
     pub stl: String,
     pub tolerance: f64,
+    /// What the rebuilt body is called.
+    pub name: String,
     /// A tree for each of its bodies, the largest first.
     pub trees: Vec<KeptTree>,
 }
@@ -140,7 +142,7 @@ mod tests {
         assert!(!tree.program.features.is_empty());
         // Of any kind: lettering's is one that few parts have.
         tree.kinds.push(("Lettering 1".into(), "pocket"));
-        let kept = Kept { schema: SCHEMA.into(), stl: mark(&mesh), tolerance: 0.05, trees: vec![KeptTree::new(&mesh, &reading, &tree, 7)] };
+        let kept = Kept { schema: SCHEMA.into(), stl: mark(&mesh), tolerance: 0.05, name: "Block".into(), trees: vec![KeptTree::new(&mesh, &reading, &tree, 7)] };
         let back = Kept::from_json(&kept.to_json()).unwrap();
         let again = back.trees[0].tree(&mesh, &Reading::new(&mesh, 0.05, 1_000_000)).unwrap();
         assert_eq!((format!("{again:?}"), back.trees[0].work), (format!("{tree:?}"), 7));
