@@ -499,6 +499,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let webs = web::webs(part, &out);
     out.extend(webs);
     let pins = pin::pins(part, &out);
+    pin::drop_pieces(&mut out, &pins);
     out.extend(pins);
     let spokes = spoke::spokes(part, &out);
     out.extend(spokes);

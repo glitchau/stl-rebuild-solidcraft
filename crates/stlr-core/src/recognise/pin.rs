@@ -24,9 +24,25 @@ pub fn pins(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
             at[v as usize].push(t as u32);
         }
     }
-    let made = |c: &Candidate, by: &Candidate| c.faces.iter().all(|f| by.faces.contains(f) || by.walls.iter().any(|w| w.face == *f));
     let found = caps.into_iter().filter_map(|(f, c, r)| pin(part, &at, f, c, r));
-    found.filter(|c| !others.iter().any(|o| made(c, o))).collect()
+    found.filter(|c| !others.iter().any(|o| made(c, o) && !straight(o))).collect()
+}
+
+/// Whether `by` makes each face of `c`.
+fn made(c: &Candidate, by: &Candidate) -> bool {
+    c.faces.iter().all(|f| by.faces.contains(f) || by.walls.iter().any(|w| w.face == *f))
+}
+
+/// Whether `c` is drawn with a straight side, which no pin has.
+fn straight(c: &Candidate) -> bool {
+    matches!(&c.shape, Shape::Prism(p) if p.outer.segs.iter().any(|s| matches!(s, Seg::Line { .. })))
+}
+
+/// Takes out of `others` what makes one of the `pins` with straight sides. Where a pin hangs over a
+/// groove, the piece of it in the groove's corner is an outline of its own: it touches the part
+/// along an edge at most, and hid the pin (decision 9-p21.25).
+pub fn drop_pieces(others: &mut Vec<Candidate>, pins: &[Candidate]) {
+    others.retain(|o| !straight(o) || !pins.iter().any(|p| made(p, o)));
 }
 
 /// The centre and radius of the flat face `f` when its one edge is a circle.
@@ -162,6 +178,23 @@ mod tests {
             let (score, _) = crate::evaluate::score(&tree.program, &block(r, h), 0.05).expect("a score");
             assert!(tree.gaps.is_empty() && score.surface_share.max(score.volume_share) <= 5e-3, "{score:?} {:?}", tree.gaps);
         }
+    }
+
+    #[test]
+    fn a_pin_replaces_the_piece_of_it_with_straight_sides() {
+        let (pins, left) = super::super::tests::seen(&block(1.3, 1.2), |part| {
+            let pin = pins(part, &[]).remove(0);
+            let mut piece = pin.clone();
+            let Shape::Prism(p) = &mut piece.shape else { panic!("no prism") };
+            p.outer.segs = vec![Seg::Line { a: [0.0, 0.0], b: [1.0, 0.0] }, Seg::Line { a: [1.0, 0.0], b: [0.0, 1.0] }, Seg::Line { a: [0.0, 1.0], b: [0.0, 0.0] }];
+            let mut others = vec![piece];
+            let found = pins(part, &others);
+            drop_pieces(&mut others, &found);
+            // A round boss that makes the same faces is the pin itself.
+            assert!(pins(part, &[pin]).is_empty());
+            (found.len(), others.len())
+        });
+        assert_eq!((pins, left), (1, 0));
     }
 
     #[test]
