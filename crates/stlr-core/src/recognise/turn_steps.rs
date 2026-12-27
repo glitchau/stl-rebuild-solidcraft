@@ -52,7 +52,7 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
         for (b, a) in rims.iter().flat_map(|b| rims.iter().map(move |a| (b, a))).filter(|(b, a)| a.at[1] - b.at[1] > tol) {
             let (from, to) = (b.from.max(a.from), b.to.min(a.to));
             if to - from >= least {
-                out.extend(region(part, o, d, lp, b, a).and_then(|r| cut(part, o, d, m, lp, r, (from, to), [f, b.other, a.other])));
+                out.extend(region(part, o, d, lp, b, a).and_then(|r| turned(part, o, d, m, lp, r, (from, to), [f, b.other, a.other], false)));
             }
         }
     }
@@ -64,7 +64,77 @@ pub(super) fn floor_cuts(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Cand
     for c in &mut out {
         open(part, o, d, half, c);
     }
+    out.extend(stops(part, o, d, half, found));
     out
+}
+
+/// The stops that stand on the body `half` turns, in a groove all round it: the floor of each is
+/// outside the body's outline, over part of a turn, and no candidate of `found` explains it. Each is
+/// a join from the outline up to its floor. One that ends in a flat ramp goes on over the ramp, and
+/// the ramp is cut from it (decision 9-p17.27).
+fn stops(part: &Part, o: V3, d: V3, half: &[Loop], found: &[Candidate]) -> Vec<Candidate> {
+    let tol = part.tol.max(1e-3);
+    let mut out: Vec<Candidate> = Vec::new();
+    for f in (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f)) {
+        let (Some(Surface::Cylinder { .. }), Some(Trace::Line { p, t })) = (part.surface(f), rh_trace(part, f, o, d)) else { continue };
+        if t[0].abs() > 1e-6 || found.iter().any(|c| c.faces.contains(&f)) {
+            continue;
+        }
+        let hs = part.verts[f as usize].iter().map(|q| geom::dot(geom::sub(*q, o), d));
+        let (lo, hi) = hs.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+        let middle = [p[0], 0.5 * (lo + hi)];
+        if half.iter().any(|l| l.contains(middle) || l.boundary_distance(middle) <= tol) {
+            continue;
+        }
+        let Some((m, rims)) = rims(part, f, o, d, p[0]) else { continue };
+        for (b, a) in rims.iter().flat_map(|b| rims.iter().map(move |a| (b, a))).filter(|(b, a)| a.at[1] - b.at[1] > tol) {
+            let (from, to) = (b.from.max(a.from), b.to.min(a.to));
+            // Both rims on the outline: the stop fills the groove from one wall to the other.
+            let walls = half.iter().find(|l| [a, b].iter().all(|r| l.boundary_distance(r.at) <= tol));
+            if let (true, Some(lp)) = (to - from >= SPAN_GAP, walls) {
+                out.extend(region(part, o, d, lp, b, a).and_then(|r| turned(part, o, d, m, lp, r, (from, to), [f, b.other, a.other], true)));
+            }
+        }
+    }
+    let mut ramps = Vec::new();
+    for c in &mut out {
+        for f in c.faces.clone().iter().flat_map(|&f| part.sharp.neighbours(f)).map(|(g, _)| g) {
+            let mut wider = c.clone();
+            if over(part, o, d, &mut wider, f)
+                && let Some(r) = ramp(part, o, d, std::slice::from_ref(&wider), f)
+            {
+                *c = wider;
+                ramps.push(r);
+            }
+        }
+    }
+    out.extend(ramps);
+    out
+}
+
+/// Runs the stop `c` on over the flat face `f`, up to its far end, when that begins where `c` ends
+/// and is no more than [`SPAN_GAP`] long.
+fn over(part: &Part, o: V3, d: V3, c: &mut Candidate, f: u32) -> bool {
+    let Shape::Revolve(r) = &mut c.shape else { return false };
+    let Some(half) = r.angle.map(|a| 0.5 * a.to_radians()) else { return false };
+    let side = geom::cross(d, r.radial);
+    let turn = |p: &V3| {
+        let w = geom::sub(*p, o);
+        geom::dot(w, side).atan2(geom::dot(w, r.radial))
+    };
+    let (lo, hi) = part.verts[f as usize].iter().map(turn).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
+    let (from, to) = if (lo - half).abs() <= 1e-3 { (-half, hi) } else if (hi + half).abs() <= 1e-3 { (lo, half) } else { return false };
+    if hi - lo <= 1e-3 || hi - lo > SPAN_GAP {
+        return false;
+    }
+    let mid = 0.5 * (from + to);
+    let middle = geom::add(geom::scale(r.radial, mid.cos()), geom::scale(side, mid.sin()));
+    r.angle = Some(profile::snap((to - from).to_degrees(), 0.01));
+    (r.x, r.radial) = (middle, middle);
+    if let Plane::Frame { x_dir, .. } = &mut r.plane {
+        *x_dir = middle;
+    }
+    true
 }
 
 /// Draws the cut `c` on out of the body where its profile ends on the body's own round wall and
@@ -136,7 +206,8 @@ fn ramp(part: &Part, o: V3, d: V3, cuts: &[Candidate], f: u32) -> Option<Candida
     // A cut over the whole of it, down to its shallower end.
     let over = cuts.iter().any(|c| {
         let Shape::Revolve(r) = &c.shape else { return false };
-        let floor = r.loops.iter().flat_map(|l| &l.segs).map(|s| s.start()[0]).fold(f64::INFINITY, f64::min);
+        let radii = r.loops.iter().flat_map(|l| &l.segs).map(|s| s.start()[0]);
+        let floor = if r.adds { radii.fold(0.0, f64::max) } else { radii.fold(f64::INFINITY, f64::min) };
         let half = r.angle.map_or(0.0, |a| 0.5 * a.to_radians());
         (floor - high).abs() <= tol && at.iter().all(|x| geom::unit(x.2).is_some_and(|u| geom::dot(u, r.radial).clamp(-1.0, 1.0).acos() <= half + 1e-3))
     });
@@ -459,14 +530,15 @@ pub(super) fn whole_way(d: V3, m: V3, steps: &[f64]) -> V3 {
     geom::add(geom::scale(x, cos), geom::scale(y, sin))
 }
 
-/// `region` cut over the turn `(from, to)` about direction `m`, where the part is empty there.
+/// `region` over the turn `(from, to)` about direction `m`: cut where the part is empty there and
+/// the body `lp` is not, or, when it `adds`, joined where the part is solid and the body is not.
 #[allow(clippy::too_many_arguments)]
-fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f64, f64), beside: [u32; 3]) -> Option<Candidate> {
+fn turned(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f64, f64), beside: [u32; 3], adds: bool) -> Option<Candidate> {
     let tol = part.tol.max(1e-3);
     let dir = |a: f64| geom::add(geom::scale(m, a.cos()), geom::scale(geom::cross(d, m), a.sin()));
     let mid = whole_way(d, dir(0.5 * (from + to)), &TURN_STEPS);
     let q = region.region_point(&[])?;
-    if !lp.contains(q) || part.mesh.contains(geom::add(o, geom::add(geom::scale(mid, q[0]), geom::scale(d, q[1])))) {
+    if lp.contains(q) == adds || part.mesh.contains(geom::add(o, geom::add(geom::scale(mid, q[0]), geom::scale(d, q[1])))) != adds {
         return None;
     }
     let rh = |p: V3| {
@@ -487,12 +559,13 @@ fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f
         }
         _ => false,
     };
-    let mut faces: Vec<u32> = beside.into_iter().filter(|&f| own(f)).collect();
+    // A stop's floor is its own, though all its corners are on the groove's walls.
+    let mut faces: Vec<u32> = beside.into_iter().filter(|&f| own(f) || adds && f == beside[0]).collect();
     faces.extend(part.sharp.neighbours(beside[0]).into_iter().map(|(g, _)| g).filter(|&g| part.sharp.kept(g) && wall(g)));
     faces.sort_unstable();
     faces.dedup();
     Some(Candidate {
-        kind: Kind::Pocket,
+        kind: if adds { Kind::Boss } else { Kind::Pocket },
         shape: Shape::Revolve(RevolveShape {
             plane: Plane::Frame { origin: o, x_dir: mid, y_dir: d },
             x: mid,
@@ -502,7 +575,7 @@ fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f
             dir: d,
             up: true,
             angle: Some(profile::snap((to - from).to_degrees(), 0.01)),
-            adds: false,
+            adds,
             radial: mid,
             branch: false,
             opening: None,
@@ -643,6 +716,20 @@ mod tests {
             // The stop runs on into the groove, and the groove into its entry, to a whole degree.
             assert_eq!(turns, [(30.0, 12.0), (61.0, 12.0), (64.0, 13.0)], "{cuts:?}");
         }
+    }
+
+    #[test]
+    fn a_stop_in_a_groove_all_round_is_a_lug() {
+        // A groove 2 mm deep all round, over 45° of it 1 mm shallower.
+        let mesh = shaft(|i| [14.0, if i < 15 { 13.0 } else { 12.0 }]);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let lugs: Vec<_> = read.candidates.iter().filter_map(|c| match &c.shape {
+            Shape::Revolve(v) if v.adds => v.angle.map(|a| (a, v.loops[0].area(), c.faces.len())),
+            _ => None,
+        }).collect();
+        // Its floor and both its ends; 1 deep and 3 high.
+        assert!(lugs.iter().any(|(a, area, faces)| (a - 45.0).abs() < 0.05 && (area - 3.0).abs() < 1e-2 && *faces == 3), "{lugs:?}");
     }
 
     #[test]
