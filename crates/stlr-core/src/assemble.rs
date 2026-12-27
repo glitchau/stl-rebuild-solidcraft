@@ -87,6 +87,29 @@ struct Meets {
     within: std::cell::RefCell<HashMap<(usize, usize), [u64; GRID_WORDS]>>,
     /// Whether a solid prism that runs into the tree's along the base's axis joins it ([`crosses`]).
     joining: bool,
+    /// The cuts that have a wider form among the proposals, with it ([`wider_forms`]).
+    wider: std::cell::OnceCell<HashMap<usize, usize>>,
+}
+
+/// The step cuts proposed twice, with the wider form each has: the same floor and depth, but drawn
+/// past what goes on far beyond the first one's outline (decision 235-p32.1). The wider form is no
+/// proposal of its own: the search swaps it in where that brings its tree nearer.
+fn wider_forms(all: &[Candidate]) -> HashMap<usize, usize> {
+    let cut = |i: usize| match &all[i].shape {
+        Shape::Prism(p) if all[i].kind == Kind::Step && !p.adds => Some(p),
+        _ => None,
+    };
+    let steps: Vec<(usize, &crate::recognise::Prism)> = (0..all.len()).filter_map(|i| Some((i, cut(i)?))).collect();
+    let mut out = HashMap::new();
+    for (n, &(i, p)) in steps.iter().enumerate() {
+        let form = steps[n + 1..].iter().find(|(j, q)| {
+            all[*j].faces == all[i].faces && q.frame.normal == p.frame.normal && q.sketch == p.sketch && q.to == p.to && q.outer.area() > p.outer.area() + 1e-6
+        });
+        if let Some(&(j, _)) = form {
+            out.insert(i, j);
+        }
+    }
+    out
 }
 
 impl Ctx<'_> {
@@ -565,6 +588,9 @@ fn addable(ctx: &Ctx, all: &[Candidate], chosen: &[usize], cover: &Cover, i: usi
         return !chosen.contains(&i) && c.needs.iter().all(|&f| cover.explained(ctx, f));
     }
     if chosen.contains(&i) || matches!(c.kind, Kind::Prism) && !c.adds() {
+        return false;
+    }
+    if c.kind == Kind::Step && ctx.meets.wider.get_or_init(|| wider_forms(all)).values().any(|&j| j == i) {
         return false;
     }
     // A solid prism on another axis than the base's is a branch, joined (the tester and the
@@ -2588,9 +2614,20 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let label = if first { "Base".to_string() } else { format!("{}{} {}", role[..1].to_uppercase(), &role[1..], k) };
                 let key = if first { "base".to_string() } else { format!("{role}_{k}") };
                 let sketch_level = p.sketch;
-                let mut loops = vec![curves(&p.outer)];
-                loops.extend(p.islands.iter().map(curves));
                 let twin = pair.and_then(|b| typed.prism(all, b, snap_tol, move_tol));
+                // Two outlines of one cut that cross, each drawn past a groove between them, are one
+                // outline: SolidCraft finds no region in crossing ones (decision 235-p33.1).
+                let joined = twin.as_ref().filter(|_| p.islands.is_empty()).and_then(|q| {
+                    let one = crate::union::tidy(&crate::union::union(&[vec![p.outer.clone()], vec![q.outer.clone()]], 1e-7)?, 0.1 * part.tol);
+                    let [one] = <[Loop; 1]>::try_from(one).ok()?;
+                    let (a, b) = (p.outer.area(), q.outer.area());
+                    // Side by side they are two outlines still.
+                    (one.area() < a + b - 1e-5 * a.min(b)).then_some(one)
+                });
+                let twin = twin.filter(|_| joined.is_none());
+                let outer = joined.as_ref().unwrap_or(&p.outer);
+                let mut loops = vec![curves(outer)];
+                loops.extend(p.islands.iter().map(curves));
                 if let Some(q) = &twin {
                     loops.push(curves(&q.outer));
                 }
@@ -2612,7 +2649,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
-                name_sizes(&mut sk, &p.outer, &key, up, &mut params, snap_tol);
+                name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
                 // A rectangle that tapers to its point or ridge has no height of its own.
                 let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
                 let mut extent = match p.to {
@@ -5898,6 +5935,47 @@ mod tests {
         let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, _| n.to_string());
         assert!(pattern.is_none());
         assert_eq!(seed.len(), 3);
+    }
+
+    #[test]
+    fn two_steps_a_groove_parts_are_one_outline() {
+        // 100 x 14 x 32 with a V groove 4 deep up the middle of its front, and a step 3 x 3 along the
+        // top of that front, which the groove parts in two.
+        let mut soup = crate::stl::Soup::default();
+        // Each a fan from its first corner, turned to face `out`.
+        let mut fan = |out: V3, ring: &[V3]| {
+            for w in ring[1..].windows(2) {
+                let t = [ring[0], w[0], w[1]];
+                let n = geom::cross(geom::sub(t[1], t[0]), geom::sub(t[2], t[0]));
+                if geom::norm(n) > 1e-9 {
+                    soup.triangles.push(if geom::dot(n, out) > 0.0 { t } else { [t[0], t[2], t[1]] });
+                }
+            }
+        };
+        fan([0.0, 0.0, -1.0], &[[0.0, 4.0, 0.0], [4.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 14.0, 0.0], [-50.0, 14.0, 0.0], [-50.0, 0.0, 0.0], [-4.0, 0.0, 0.0]]);
+        fan([0.0, 0.0, 1.0], &[[0.0, 4.0, 32.0], [1.0, 3.0, 32.0], [50.0, 3.0, 32.0], [50.0, 14.0, 32.0], [-50.0, 14.0, 32.0], [-50.0, 3.0, 32.0], [-1.0, 3.0, 32.0]]);
+        fan([0.0, 1.0, 0.0], &[[-50.0, 14.0, 0.0], [50.0, 14.0, 0.0], [50.0, 14.0, 32.0], [-50.0, 14.0, 32.0]]);
+        for x in [1.0, -1.0] {
+            fan([0.0, 0.0, 1.0], &[[x, 3.0, 29.0], [4.0 * x, 0.0, 29.0], [50.0 * x, 0.0, 29.0], [50.0 * x, 3.0, 29.0]]);
+            fan([0.0, -1.0, 0.0], &[[4.0 * x, 0.0, 0.0], [50.0 * x, 0.0, 0.0], [50.0 * x, 0.0, 29.0], [4.0 * x, 0.0, 29.0]]);
+            fan([0.0, -1.0, 0.0], &[[x, 3.0, 29.0], [50.0 * x, 3.0, 29.0], [50.0 * x, 3.0, 32.0], [x, 3.0, 32.0]]);
+            fan([x, 0.0, 0.0], &[[50.0 * x, 3.0, 29.0], [50.0 * x, 0.0, 29.0], [50.0 * x, 0.0, 0.0], [50.0 * x, 14.0, 0.0], [50.0 * x, 14.0, 32.0], [50.0 * x, 3.0, 32.0]]);
+            fan([-x, -1.0, 0.0], &[[x, 3.0, 29.0], [4.0 * x, 0.0, 29.0], [4.0 * x, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 4.0, 32.0], [x, 3.0, 32.0]]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let read = Reading::new(&mesh, 0.05, u64::MAX);
+        let part = Part::new(&read.mesh, &read.model, &read.sharp, &read.blends, read.tol);
+        // The whole outline from the foot, and the two halves of the step.
+        let upright = |c: &Candidate| matches!(&c.shape, Shape::Prism(p) if p.frame.normal[2].abs() > 0.999);
+        let base = read.candidates.iter().position(|c| c.kind == Kind::Prism && upright(c)).expect("a base");
+        let steps = (0..read.candidates.len()).filter(|&i| read.candidates[i].kind == Kind::Step && upright(&read.candidates[i]));
+        let t = build(&part, &read.candidates, "Jaw", std::iter::once(base).chain(steps).collect());
+        let loops: Vec<usize> = t.program.features.iter().filter_map(|f| match &f.op {
+            Op::Extrude { sketch, operation: Operation::Cut, .. } => Some(sketch.loops.len()),
+            _ => None,
+        }).collect();
+        assert!(loops == [1], "{loops:?} {:?}", read.candidates.iter().map(|c| c.kind).collect::<Vec<_>>());
     }
 
     #[test]

@@ -182,7 +182,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
                 nearer = freed;
             }
         }
-        best = Some(nearer);
+        best = Some(widened(&mut ctx, all, nearer, &score, &|| prefixes.borrow().work() < last && !ended()));
     }
     let used = prefixes.borrow().work();
     let bare = |chosen: &[usize]| -> f64 {
@@ -420,6 +420,27 @@ fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score
             let cover = cover_of(ctx, all, &less);
             if more() && gain(ctx, &cover, &all[i]) <= super::least(ctx, all, &all[i]) && valid(ctx, all, &less) && score(&less) <= best.1 + 0.1 * FITS {
                 best.0 = less;
+            }
+        }
+    }
+    best
+}
+
+/// The tree with the wider form of each cut that has one, where that brings it nearer: beside a
+/// hinge's leaf the knuckles stand taller than the cut between them was drawn (decision 235-p32.1).
+fn widened(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score: &dyn Fn(&[usize]) -> f64, more: &dyn Fn() -> bool) -> (Vec<usize>, f64) {
+    let forms = ctx.meets.wider.get_or_init(|| super::wider_forms(all)).clone();
+    for k in 1..best.0.len() {
+        let Some(&wide) = forms.get(&best.0[k]) else { continue };
+        if best.1 <= FITS || !more() {
+            break;
+        }
+        let mut swapped = best.0.clone();
+        swapped[k] = wide;
+        if valid(ctx, all, &swapped) {
+            let off = score(&swapped);
+            if off < best.1 - 0.1 * FITS {
+                best = (swapped, off);
             }
         }
     }
