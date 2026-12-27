@@ -1,0 +1,25 @@
+{
+  "entry": "build",
+  "description": "A reading or a Program, not both",
+  "params": {
+    "file": "plate-boss.stl",
+    "reading": "{\"schema\":\"stl-rebuild.reading/1\",\"stl\":\"4b41c5f7f812a539\",\"tolerance\":0.05,\"trees\":[{\"mesh\":\"4b41c5f7f812a539\",\"read\":\"7f1e68dd9eac88c4\",\"work\":399842224,\"program\":{\"schema\":\"stl-rebuild.program/1\",\"units\":\"mm\",\"body_name\":\"plate-boss\",\"parameters\":[{\"name\":\"base_length\",\"value\":80.0,\"role\":\"profile.length\"},{\"name\":\"base_width\",\"value\":50.0,\"role\":\"profile.width\"},{\"name\":\"base_height\",\"value\":10.0,\"role\":\"extent.distance\"},{\"name\":\"boss_1_diameter\",\"value\":24.0,\"role\":\"profile.diameter\"},{\"name\":\"boss_1_height\",\"value\":15.0,\"role\":\"extent.distance\"},{\"name\":\"hole_1_diameter\",\"value\":12.0,\"role\":\"hole.diameter\"}],\"features\":[{\"id\":\"Base\",\"name\":\"Base\",\"kind\":\"extrude\",\"sketch\":{\"name\":\"Base sketch\",\"plane\":{\"world\":\"XY\",\"offset\":0.0},\"loops\":[[{\"line\":[[80.0,0.0],[0.0,0.0]]},{\"line\":[[0.0,0.0],[0.0,50.0]]},{\"line\":[[0.0,50.0],[80.0,50.0]]},{\"line\":[[80.0,50.0],[80.0,0.0]]}]],\"dimensions\":[{\"name\":\"base_length\",\"type\":\"length\",\"curve\":0},{\"name\":\"base_width\",\"type\":\"length\",\"curve\":1}]},\"extent\":{\"distance\":\"base_height\",\"direction\":\"positive\"},\"operation\":\"new\",\"explains\":{\"faces\":[2,4,5,6,7,8],\"area_mm2\":10035.4}},{\"id\":\"Boss 1\",\"name\":\"Boss 1\",\"kind\":\"extrude\",\"sketch\":{\"name\":\"Boss 1 sketch\",\"plane\":{\"world\":\"XY\",\"offset\":\"base_height\"},\"face\":[5.414189,40.055304,10.0],\"loops\":[[{\"circle\":{\"center\":[40.0,25.0],\"radius\":12.0}}]],\"dimensions\":[{\"name\":\"boss_1_diameter\",\"type\":\"diameter\",\"curve\":0}]},\"extent\":{\"distance\":\"boss_1_height\",\"direction\":\"positive\"},\"operation\":\"join\",\"explains\":{\"faces\":[1,3],\"area_mm2\":1469.49}},{\"id\":\"Hole 1\",\"name\":\"Hole 1\",\"kind\":\"hole\",\"at\":[[40.0,25.0,25.0]],\"direction\":[0.0,0.0,-1.0],\"diameter\":\"hole_1_diameter\",\"plane\":{\"world\":\"XY\",\"offset\":\"base_height + boss_1_height\"},\"face\":[31.677124,21.067681,25.0],\"explains\":{\"faces\":[0],\"area_mm2\":941.99}}]},\"gaps\":[],\"explained\":1.0,\"kinds\":[[\"Base\",\"extrude\"],[\"Boss 1\",\"extrude\"],[\"Hole 1\",\"hole\"]],\"chosen\":[0,1,7]}]}",
+    "program": "{}"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "not both"
+  }
+}

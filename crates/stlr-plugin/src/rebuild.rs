@@ -480,6 +480,12 @@ pub fn build(params: &Value) -> Result<Value, PluginError> {
         if has("recipe") && !has("program") {
             return Err(host::invalid("recipe", "a recipe is for the retired routes (legacy_routes: true); build takes a Program (`program`), from analyse or a rebuild reply"));
         }
+        if has("reading") {
+            if has("program") {
+                return Err(host::invalid("reading", "give a reading or a Program, not both: a reading is built as it was read"));
+            }
+            return crate::reading::build(params);
+        }
         return crate::designer::build(params).map(says_design);
     }
     let recipe = params.get("recipe").ok_or_else(|| host::invalid("recipe", "give the recipe to build, from analyse or a rebuild reply"))?;

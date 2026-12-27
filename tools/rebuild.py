@@ -70,6 +70,7 @@ def main():
     ap.add_argument("--no-rounds", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "runs"))
     ap.add_argument("--analyse", action="store_true", help="run analyse and print its candidates")
+    ap.add_argument("--read", action="store_true", help="read the STL in one run and build what was read in a second")
     ap.add_argument("--recipe", help="a recipe JSON file to build with the build entry (old slice routes only)")
     ap.add_argument("--program", help="a Program JSON file (stl-rebuild.program/1) to build with the build entry")
     ap.add_argument("--legacy", action="store_true", help="the retired slice-based routes (legacy_routes: true)")
@@ -133,6 +134,15 @@ def main():
         script = os.path.join(a.out, f"{name}.script.json")
         reply_path = os.path.join(a.out, f"{name}.json")
         start = time.time()
+        if a.read:
+            with open(script, "w", encoding="utf-8") as s:
+                json.dump({"commands": [{"command": "plugin.run", "params": {**run, "entry": "read", "params": {k: v for k, v in params.items() if k != "round_edges"}}}]}, s)
+            cli(["run", script, "--results", "--quiet", "--json-out", reply_path], plugins)
+            read = json.load(open(reply_path, encoding="utf-8"))
+            read = read[-1] if isinstance(read, list) else read
+            run["entry"] = "build"
+            params["reading"] = read.get("result", read)["reading"]
+            params.pop("round_edges", None)
 
         def attempt():
             with open(script, "w", encoding="utf-8") as s:

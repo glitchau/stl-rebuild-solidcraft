@@ -1,9 +1,11 @@
 //! The `read` entry: only the reading of an STL, with the whole of a job's time for it, for when a
-//! rebuild's was cut short (issue #383). What it found is kept as data in the reply.
+//! rebuild's was cut short (issue #383). What it found is kept as data in the reply, and `build`
+//! builds it as `rebuild` would have, without searching again.
 
 use serde_json::{Value, json};
-use stlr_core::assemble::Reading;
+use stlr_core::assemble::{Reading, Tree};
 use stlr_core::kept::{self, Kept, KeptTree};
+use stlr_core::mesh::Mesh;
 
 use crate::craft::plugin::types::PluginError;
 use crate::designer::{self, FACE_WORK, MAX_TREES, SEARCH_WORK};
@@ -56,4 +58,47 @@ pub fn read(params: &Value) -> Result<Value, PluginError> {
     let kept = Kept { schema: kept::SCHEMA.to_string(), stl: kept::mark(&mesh), tolerance: settings.tolerance, trees };
     host::progress(1.0, "Done");
     Ok(json!({"mode": "reading", "bodies": entries::bodies_json(&found), "designs": designs, "notes": notes, "reading": kept.to_json()}))
+}
+
+thread_local! {
+    /// The reading this run builds from, and whether a body of it had to be read again.
+    static KEPT: std::cell::RefCell<Option<(Kept, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The `build` entry with a `reading`: a rebuild whose search is answered by it.
+pub fn build(params: &Value) -> Result<Value, PluginError> {
+    let kept = Kept::from_json(params["reading"].as_str().unwrap_or("")).map_err(|e| host::invalid("reading", format!("not a reading that `read` gave: {e}")))?;
+    let mut call = params.clone();
+    if let Some(o) = call.as_object_mut() {
+        o.remove("reading");
+        // The trees fit at the tolerance they were read at.
+        o.insert("tolerance".into(), json!(kept.tolerance));
+    }
+    KEPT.with(|k| *k.borrow_mut() = Some((kept, false)));
+    let of_file = params["file"].as_str().is_some_and(|f| !f.trim().is_empty());
+    if of_file { crate::rebuild::rebuild(&call) } else { crate::rebuild::rebuild_mesh(&call) }
+}
+
+/// Refuses an STL that the run's reading, if it has one, is not of.
+pub fn same_stl(mesh: &Mesh) -> Result<(), PluginError> {
+    let other = KEPT.with(|k| k.borrow().as_ref().is_some_and(|(kept, _)| kept.stl != kept::mark(mesh)));
+    if other { Err(host::invalid("reading", "this reading is of another STL, or the file or its units have changed since: run read again")) } else { Ok(()) }
+}
+
+/// The tree kept for `mesh`, and the search's work it left. `None`: the run has no reading, or this
+/// computer read the STL's faces differently, and the search goes on as in a rebuild.
+pub fn tree(mesh: &Mesh, reading: &Reading) -> Option<(Tree, u64)> {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        let (kept, again) = k.as_mut()?;
+        let mark = kept::mark(mesh);
+        let found = kept.trees.iter().filter(|t| t.mesh == mark).find_map(|t| Some((t.tree(mesh, reading)?, t.work)));
+        *again |= found.is_none();
+        found
+    })
+}
+
+/// Why the design isn't the one that was read, where it had to be read again.
+pub fn read_again() -> Option<String> {
+    KEPT.with(|k| k.borrow().as_ref().is_some_and(|k| k.1)).then(|| "the STL's faces came out differently from those of the reading given, so the design was looked for again".to_string())
 }

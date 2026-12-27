@@ -418,6 +418,12 @@
               "default": "",
               "description": "The feature tree as JSON (schema stl-rebuild.program/1): from analyse or a rebuild reply, perhaps edited"
             },
+            "reading": {
+              "type": "string",
+              "title": "Reading",
+              "default": "",
+              "description": "In place of a Program: what Read STL only found (schema stl-rebuild.reading/1)"
+            },
             "recipe": {
               "type": "string",
               "title": "Recipe",

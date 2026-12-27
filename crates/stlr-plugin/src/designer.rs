@@ -438,8 +438,11 @@ fn read_once(mesh: &stlr_core::mesh::Mesh, tolerance: f64, body_name: &str, work
         return kept;
     }
     let reading = assemble::Reading::new(mesh, tolerance, FACE_WORK);
-    let (tree, searched) = reading.tree(Some(work), body_name, &[]);
-    Read { reading, tree: std::rc::Rc::new(tree), work: work.saturating_sub(searched.map_or(0, |s| s.1)), settled: false, reread: None, tie: None }
+    let (tree, left) = crate::reading::tree(mesh, &reading).unwrap_or_else(|| {
+        let (tree, searched) = reading.tree(Some(work), body_name, &[]);
+        (tree, work.saturating_sub(searched.map_or(0, |s| s.1)))
+    });
+    Read { reading, tree: std::rc::Rc::new(tree), work: left, settled: false, reread: None, tie: None }
 }
 
 /// Keeps `read` for the run's next build of the same mesh.
@@ -526,6 +529,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     outward(&mut mesh);
     crate::round_sets::reading(&mesh);
     let stats = sound(&mesh)?;
+    if !matches!(source, Source::Part(_)) {
+        crate::reading::same_stl(&mesh)?;
+    }
     let tolerance = settings.tolerance;
     let found = mesh.bodies();
     let bodies = entries::bodies_json(&found);
@@ -640,6 +646,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let Built { params: built, body, made, not_made, notes: more, .. } = done;
     notes.extend(more);
     notes.extend(read.reread.clone());
+    notes.extend(crate::reading::read_again());
     notes.extend(host::cut_short());
     // By the STL's own triangles: the check, and where a gap is, go by those.
     let on_stl = read.reading.model_on_stl();
