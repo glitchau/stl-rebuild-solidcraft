@@ -258,11 +258,12 @@ fn on_surface(mesh: &Mesh, model: &stlr_core::faces::FaceModel, faces: &[u32]) -
     of.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Value::Null, |x| json!(round3(x.0)))
 }
 
-/// Where a gap of the tree is, for its note: on its faces, or on the knurl, which has none.
-fn place_of(reading: &assemble::Reading, mesh: &Mesh, gap: &Gap) -> Value {
+/// Where a gap of the tree is, for its note: on its faces, or on the knurl, which has none. `model`
+/// is the faces by `mesh`'s own triangles: a reading that cut some in two numbers them its own way.
+fn place_of(reading: &assemble::Reading, mesh: &Mesh, model: &stlr_core::faces::FaceModel, gap: &Gap) -> Value {
     match reading.knurl_at().filter(|_| gap.faces.is_empty()) {
         Some(at) => json!(round3(at)),
-        None => on_surface(mesh, &reading.model, &gap.faces),
+        None => on_surface(mesh, model, &gap.faces),
     }
 }
 
@@ -644,7 +645,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // The gaps: the tree's, and the faces of features that were not made.
     let mut gaps: Vec<Value> = tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect();
     for (gap, g) in gaps.iter_mut().zip(&tree.gaps) {
-        gap["at"] = place_of(&read.reading, &mesh, g);
+        gap["at"] = place_of(&read.reading, &mesh, model, g);
     }
     let all_area: f64 = model.faces.iter().map(|f| f.area).sum::<f64>().max(1e-12);
     let (mut missing_area, mut idle_area) = (0.0, 0.0);
@@ -706,7 +707,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         for g in own.iter().chain(tree.gaps.iter().filter(|g| g.faces.is_empty() && off_at(g))) {
             log.leftovers.push(stlr_core::program::Leftover { region: gaps.len() as u32, kind: g.kinds.join(", "), area_mm2: r2(g.area), faces: g.faces.clone(), centre: Some(round3(g.centre)) });
             let mut gap = gap_json(gaps.len(), g, None);
-            gap["at"] = place_of(&read.reading, &mesh, g);
+            gap["at"] = place_of(&read.reading, &mesh, model, g);
             gaps.push(gap);
         }
         for (id, faces, why) in &not_made {
@@ -1245,6 +1246,37 @@ mod tests {
         // A whole turn has no middle.
         lug.angle = None;
         assert!(turned_json(&lug)["angle_deg"].is_null() && turned_json(&lug)["middle_direction"].is_null());
+    }
+
+    #[test]
+    fn a_gap_is_placed_by_the_stls_own_triangles() {
+        // A 10 mm cube, each side `n` x `n` squares. The reading has more triangles than the STL,
+        // as one that cut some of them in two does.
+        let cube = |n: usize| {
+            let mut soup = stlr_core::stl::Soup::default();
+            for (k, high) in (0..3).flat_map(|k| [(k, false), (k, true)]) {
+                let at = |i: usize, j: usize| {
+                    let mut p = [0.0; 3];
+                    p[k] = if high { 10.0 } else { 0.0 };
+                    p[(k + 1) % 3] = 10.0 * i as f64 / n as f64;
+                    p[(k + 2) % 3] = 10.0 * j as f64 / n as f64;
+                    p
+                };
+                for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
+                    let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                    soup.triangles.extend(if high { [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] } else { [[q[0], q[2], q[1]], [q[0], q[3], q[2]]] });
+                }
+            }
+            Mesh::weld(&soup, 1e-9)
+        };
+        let (stl, read) = (cube(1), cube(4));
+        let model = stlr_core::faces::faces(&stl);
+        let reading = assemble::Reading::new(&read, 0.05, 1_000_000);
+        for (f, face) in model.faces.iter().enumerate() {
+            let gap = reading.gaps(&[f as u32]).remove(0);
+            let at: V3 = serde_json::from_value(place_of(&reading, &stl, &model, &gap)).expect("a point");
+            assert!(face.surface.as_ref().expect("a plane").distance(at) < 1e-3, "face {f}: {at:?}");
+        }
     }
 
     #[test]
