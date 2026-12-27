@@ -313,7 +313,9 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
         let hi = pieces.iter().map(|&g| part.span(g, a).1).fold(f64::NEG_INFINITY, f64::max);
         // The mouth to drill from: the one with a counterbore or countersink; else the one a
         // drill reaches from outside the part (a hole through one wall of a tube opens into the
-        // bore at its other end: decision 9-p3a.1); else the first that faces up most along the axis.
+        // bore at its other end: decision 9-p3a.1); else the one on a flat, as nothing of a curved
+        // face is left on the hole's axis to start from (decision 235-p33.2); else the first that
+        // faces up most along the axis.
         let (mouth, bottom, bottom_level) = match (&k0, &k1) {
             (Kind2::Mouth { .. }, Kind2::Mouth { .. }) => {
                 let fancy = |k: &Kind2| matches!(k, Kind2::Mouth { sink: Some(_), .. } | Kind2::Mouth { bore: Some(_), .. });
@@ -321,7 +323,8 @@ pub fn holes(part: &Part) -> Vec<Candidate> {
                 // `es` is lowest first: end 0 opens at `lo`, end 1 at `hi`.
                 let open0 = first_crossing(part, along(lo), geom::scale(a, -1.0), r, skip).is_none();
                 let open1 = first_crossing(part, along(hi), a, r, skip).is_none();
-                let second = if fancy(&k1) != fancy(&k0) { fancy(&k1) } else if open0 != open1 { open1 } else { up(es[1].level) > up(es[0].level) };
+                let flat = |k: &Kind2| matches!(k, Kind2::Mouth { face: Some(g), .. } if matches!(part.surface(*g), Some(Surface::Plane { normal, .. }) if geom::dot(*normal, a).abs() >= super::CAP_COS));
+                let second = if fancy(&k1) != fancy(&k0) { fancy(&k1) } else if open0 != open1 { open1 } else if flat(&k1) != flat(&k0) { flat(&k1) } else { up(es[1].level) > up(es[0].level) };
                 if second { (k1, k0, es[0].level) } else { (k0, k1, es[1].level) }
             }
             (Kind2::Mouth { .. }, _) => (k0, k1, es[1].level),
@@ -415,6 +418,37 @@ mod tests {
         let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
         assert!(mesh.stats().closed(), "{:?}", mesh.stats());
         mesh
+    }
+
+    #[test]
+    fn a_hole_through_a_troughs_floor_starts_on_the_flat_side() {
+        // A block of 30 square with a round trough of 20 along its top, 8 deep at the middle, and a
+        // hole of 4 down through its lowest line. Its upper end is on the trough's floor.
+        const N: usize = 96;
+        let at = |j: usize, r: f64, top: bool| {
+            let a = std::f64::consts::TAU * (j % N) as f64 / N as f64;
+            let (c, s) = (a.cos(), a.sin());
+            let k = 2.0 + r * (15.0 / c.abs().max(s.abs()) - 2.0);
+            let (x, y) = (k * c, k * s);
+            [x, y, if top { 24.0 - (400.0 - x * x).sqrt() } else { 0.0 }]
+        };
+        let mut soup = crate::stl::Soup::default();
+        let mut quad = |[a, b, c, d]: [V3; 4]| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for j in 0..N {
+            let k = j + 1;
+            for i in 0..24u32 {
+                let (r, q) = (f64::from(i) / 24.0, f64::from(i + 1) / 24.0);
+                quad([at(j, r, true), at(j, q, true), at(k, q, true), at(k, r, true)]);
+                quad([at(j, r, false), at(k, r, false), at(k, q, false), at(j, q, false)]);
+            }
+            quad([at(j, 0.0, false), at(j, 0.0, true), at(k, 0.0, true), at(k, 0.0, false)]);
+            quad([at(j, 1.0, false), at(k, 1.0, false), at(k, 1.0, true), at(j, 1.0, true)]);
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let read = crate::assemble::Reading::new(&mesh, 0.05, u64::MAX);
+        let holes: Vec<(f64, f64)> = read.candidates.iter().filter_map(|c| if let Shape::Hole(h) = &c.shape { Some((h.at[2], h.into[2])) } else { None }).collect();
+        assert!(!holes.is_empty() && holes.iter().all(|h| h.0.abs() < 1e-6 && h.1 > 0.99), "{holes:?}");
     }
 
     #[test]
