@@ -17,6 +17,7 @@ mod host;
 mod intent;
 mod marks;
 mod multi;
+mod reading;
 mod rebuild;
 mod round_sets;
 mod rounds;
@@ -39,6 +40,7 @@ impl Guest for Plugin {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
             "rebuild" => rebuild::rebuild(&params)?,
+            "read" => reading::read(&params)?,
             "rebuild-mesh" => rebuild::rebuild_mesh(&params)?,
             "choose" => choices::choose(&params)?,
             "build" => rebuild::build(&params)?,

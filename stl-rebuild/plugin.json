@@ -241,6 +241,77 @@
         ]
       },
       {
+        "name": "read",
+        "effect": "read",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "title": "Read an STL that needs more time",
+          "x-solidcraft-field-order": "declared",
+          "properties": {
+            "file": {
+              "type": "string",
+              "title": "STL file",
+              "description": "Its path inside the STL folder approved at install, such as bracket.stl. Leave it empty to read a mesh in the design",
+              "default": ""
+            },
+            "mesh": {
+              "type": "array",
+              "title": "STL mesh",
+              "description": "Only without a file: the mesh to read",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              }
+            },
+            "units": {
+              "type": "string",
+              "title": "File units",
+              "enum": [
+                "mm",
+                "cm",
+                "m",
+                "in",
+                "ft"
+              ],
+              "default": "mm"
+            },
+            "tolerance": {
+              "type": "number",
+              "title": "Tolerance",
+              "description": "How far the rebuilt surface may be from the STL's",
+              "default": 0.05,
+              "minimum": 0.0001,
+              "maximum": 10,
+              "unit": "mm"
+            },
+            "name": {
+              "type": "string",
+              "title": "Body name",
+              "description": "Default: the file's name",
+              "default": ""
+            },
+            "folder": {
+              "type": "string",
+              "title": "STL folder",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "Read STL only"
+          }
+        ]
+      },
+      {
         "name": "choose",
         "effect": "edit",
         "job": true,
@@ -459,6 +530,7 @@
         "label": "STL files",
         "entries": [
           "rebuild",
+          "read",
           "choose",
           "analyse",
           "build",
