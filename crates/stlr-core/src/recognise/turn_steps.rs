@@ -441,14 +441,17 @@ fn way(lp: &Loop, from: P2, to: P2, tol: f64) -> Option<Vec<Seg>> {
     Some(out)
 }
 
+/// The steps of a cut's middle: half a turn typed to 0.01 degrees.
+const TURN_STEPS: [f64; 7] = [1.0, 0.5, 0.25, 0.1, 0.05, 0.01, 0.005];
+
 /// The direction `m` across the axis `d` at the angle a person types, where the STL's rounding is all
 /// that keeps it from that: read as 22.499967 degrees, a bayonet groove began 0.00001 mm beside the
-/// plane its body is drawn on (decision 9-p17.26).
-fn whole_way(d: V3, m: V3) -> V3 {
+/// plane its body is drawn on (decision 9-p17.26). A typed angle is a multiple of one of `steps`.
+pub(super) fn whole_way(d: V3, m: V3, steps: &[f64]) -> V3 {
     let x = geom::frame(d).0;
     let y = geom::cross(d, x);
     let a = geom::dot(m, y).atan2(geom::dot(m, x)).to_degrees();
-    let to = profile::snap_steps(a, 1e-4, &[1.0, 0.5, 0.25, 0.1, 0.05, 0.01, 0.005]);
+    let to = profile::snap_steps(a, 1e-4, steps);
     if to == a {
         return m;
     }
@@ -461,7 +464,7 @@ fn whole_way(d: V3, m: V3) -> V3 {
 fn cut(part: &Part, o: V3, d: V3, m: V3, lp: &Loop, region: Loop, (from, to): (f64, f64), beside: [u32; 3]) -> Option<Candidate> {
     let tol = part.tol.max(1e-3);
     let dir = |a: f64| geom::add(geom::scale(m, a.cos()), geom::scale(geom::cross(d, m), a.sin()));
-    let mid = whole_way(d, dir(0.5 * (from + to)));
+    let mid = whole_way(d, dir(0.5 * (from + to)), &TURN_STEPS);
     let q = region.region_point(&[])?;
     if !lp.contains(q) || part.mesh.contains(geom::add(o, geom::add(geom::scale(mid, q[0]), geom::scale(d, q[1])))) {
         return None;
@@ -521,12 +524,12 @@ mod tests {
         let y = [0.0, 1.0, 0.0];
         // The direction of a golden's groove as its STL gives it: 0.000033 degrees off.
         let read = [0.9238797539985885, 0.0, -0.3826828976470045];
-        let m = whole_way(y, read);
+        let m = whole_way(y, read, &TURN_STEPS);
         let a = 22.5_f64.to_radians();
         assert!((m[0] - a.cos()).abs() < 1e-14 && m[1] == 0.0 && (m[2] + a.sin()).abs() < 1e-14, "{m:?}");
         // A direction that is really off a typed angle stays as it was read.
         let b = 22.50042_f64.to_radians();
-        assert_eq!(whole_way(y, [b.cos(), 0.0, -b.sin()]), [b.cos(), 0.0, -b.sin()]);
+        assert_eq!(whole_way(y, [b.cos(), 0.0, -b.sin()], &TURN_STEPS), [b.cos(), 0.0, -b.sin()]);
     }
 
     /// The shaft's side in steps of 3°: its radius from height 0 to 3, and from 3 to 6. A bayonet slot
