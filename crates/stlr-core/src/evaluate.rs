@@ -738,8 +738,7 @@ impl Tester {
     /// which each edge should be, where it is known (decision 9-p21.17).
     fn drop_edges_not_there(&self, step: &mut Step, r: f64, hollow: &[bool]) {
         let Tool::Bands { edges, reaches, .. } = &mut step.tool else { return };
-        let there = |a: V3, b: V3, hollow: Option<bool>| {
-            let (m, d) = (geom::scale(geom::add(a, b), 0.5), geom::sub(b, a));
+        let there = |m: V3, d: V3, hollow: Option<bool>| {
             // A round larger than the part leaves all of it inside a wide circle: narrower ones count too.
             let near = self.near(m, (0.5 * r).max(8.0 * self.band));
             let mixed = |rho: f64| self.round(&near, m, d, rho, 24).is_none_or(|(inside, known)| known < 24 || inside > 0 && inside < known);
@@ -763,13 +762,15 @@ impl Tester {
             let step = (2.0 * r).max(total / 8.0);
             let (mut run, mut whole) = (Vec::new(), true);
             let mut runs = Vec::new();
-            for w in edge.windows(2) {
-                let d = geom::sub(w[1], w[0]);
+            for (j, w) in edge.windows(2).enumerate() {
+                let (d, sag) = (geom::sub(w[1], w[0]), sag(&edge, j));
                 let n = (geom::norm(d) / step).ceil().max(1.0) as usize;
                 for i in 0..n {
                     let at = |i: usize| if i == n { w[1] } else { geom::add(w[0], geom::scale(d, i as f64 / n as f64)) };
                     let (a, b) = (at(i), at(i + 1));
-                    if there(a, b, hollow.get(k).copied()) {
+                    let (t, chord) = ((i as f64 + 0.5) / n as f64, geom::scale(geom::add(a, b), 0.5));
+                    let m = geom::add(chord, geom::scale(sag, 4.0 * t * (1.0 - t)));
+                    if there(m, geom::sub(b, a), hollow.get(k).copied()) {
                         if run.is_empty() {
                             run.push(a);
                         }
@@ -1547,6 +1548,32 @@ fn settled(state: Tri, op: Operation) -> bool {
 }
 
 /// Whether `p` is within `reach` of the box round `line`.
+/// From the middle of the chord `j` of `line` to the arc it stands for, by how the line turns at the
+/// chord's ends. Only a chord of about the same length beyond an end says so: a straight edge that
+/// runs on into an arc is no arc, nor is a line that turns more than 45 degrees.
+fn sag(line: &[V3], j: usize) -> V3 {
+    let chord = |j: usize| geom::sub(line[j + 1], line[j]);
+    let (n, d) = (line.len() - 1, chord(j));
+    let l = geom::norm(d);
+    let closed = n > 2 && geom::norm(geom::sub(line[n], line[0])) <= 1e-9 * (1.0 + l);
+    let before = if j > 0 { Some(j - 1) } else { closed.then_some(n - 1) };
+    let after = if j + 1 < n { Some(j + 1) } else { closed.then_some(0) };
+    let bend = |k: Option<usize>, sign: f64| {
+        let e = chord(k?);
+        let m = geom::norm(e);
+        if l <= 0.0 || m < 0.5 * l || m > 2.0 * l || geom::dot(d, e) < std::f64::consts::FRAC_1_SQRT_2 * l * m {
+            return None;
+        }
+        // How far the direction turns for each mm, away from the arc's centre.
+        Some(geom::scale(geom::sub(geom::scale(e, 1.0 / m), geom::scale(d, 1.0 / l)), sign * 2.0 / (l + m)))
+    };
+    match (bend(before, 1.0), bend(after, -1.0)) {
+        (Some(a), Some(b)) => geom::scale(geom::add(a, b), l * l / 16.0),
+        (Some(a), None) | (None, Some(a)) => geom::scale(a, l * l / 8.0),
+        _ => [0.0; 3],
+    }
+}
+
 fn in_box(p: V3, line: &[V3], reach: f64) -> bool {
     (0..3).all(|k| line.iter().any(|q| q[k] <= p[k] + reach) && line.iter().any(|q| q[k] >= p[k] - reach))
 }
@@ -1858,6 +1885,25 @@ mod tests {
             assert_eq!(t.classify([5.0, 9.5, 2.5]), Tri::In);
             assert_eq!(t.classify([5.0, 10.5, 2.5]), Tri::Out);
         }
+    }
+
+    #[test]
+    fn the_middle_of_a_long_chord_is_put_on_its_arc() {
+        let at = |k: usize| {
+            let a = std::f64::consts::TAU * (k % 36) as f64 / 36.0;
+            [30.0 * a.cos(), 35.0, 30.0 * a.sin()]
+        };
+        let mut ring: Vec<V3> = (0..=36).map(at).collect();
+        let off = |line: &[V3], j: usize| {
+            let m = geom::add(geom::scale(geom::add(line[j], line[j + 1]), 0.5), sag(line, j));
+            (30.0 - m[0].hypot(m[2])).abs()
+        };
+        assert!([0, 17, 35].iter().all(|&j| off(&ring, j) < 1e-3));
+        // An open arc's end has one neighbour, and a straight edge that runs on into it stays straight.
+        ring.truncate(5);
+        assert!(off(&ring, 3) < 1e-3);
+        ring[0] = [30.0, 35.0, -40.0];
+        assert_eq!(sag(&ring, 0), [0.0; 3]);
     }
 
     #[test]
