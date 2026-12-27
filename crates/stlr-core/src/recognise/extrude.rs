@@ -1087,9 +1087,10 @@ pub fn wall_cuts(part: &Part) -> Vec<Candidate> {
             seen.push(walls.clone());
             // One way round for a direction and its opposite, as `directions` has them: the cover
             // keeps the walls' spans by the direction, and took a window opposite another for one
-            // it couldn't explain. Square to the axis exactly where it is within the wall angle.
+            // it couldn't explain. Square to the axis exactly where it is within the wall angle,
+            // and then at its typed angle: the windows' slanted sides give it, a little off.
             let lean = geom::dot(d, axis);
-            let square = if lean.abs() <= super::WALL_SIN { geom::unit(geom::sub(d, geom::scale(axis, lean))).unwrap_or(d) } else { d };
+            let square = if lean.abs() <= super::WALL_SIN { geom::unit(geom::sub(d, geom::scale(axis, lean))).map_or(d, super::typed_way) } else { d };
             let k = (0..3).max_by(|&a, &b| square[a].abs().total_cmp(&square[b].abs())).unwrap_or(0);
             let frame = Frame::along(if square[k] < 0.0 { geom::scale(square, -1.0) } else { square });
             let e = frame.normal;

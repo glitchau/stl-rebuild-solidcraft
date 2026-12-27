@@ -420,7 +420,7 @@ pub fn directions(part: &Part) -> Vec<V3> {
         };
         let d = canon(d);
         // Snapped to a world axis when within the cap angle of one.
-        let d = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, d) >= CAP_COS).unwrap_or(d);
+        let d = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, d) >= CAP_COS).unwrap_or_else(|| typed_way(d));
         if !dirs.iter().any(|(e, _)| geom::dot(*e, d).abs() >= CAP_COS) {
             dirs.push((d, 0.0));
         }
@@ -430,6 +430,14 @@ pub fn directions(part: &Part) -> Vec<V3> {
     }
     dirs.sort_by(|a, b| b.1.total_cmp(&a.1));
     dirs.into_iter().map(|(d, _)| d).collect()
+}
+
+/// The direction `d` at the angle a person types, where it lies square to a world axis and the STL's
+/// rounding is all that keeps it from that. A window through a tube, read at 29.99999 degrees, began
+/// beside the plane its body is drawn on, and SolidCraft refused it at other sizes (decision 131-p4m.1).
+fn typed_way(d: V3) -> V3 {
+    let square = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, d).abs() < 1e-9);
+    square.map_or(d, |w| turn_steps::whole_way(w, d, &[1.0, 0.5, 0.25, 0.1, 0.05]))
 }
 
 /// Every candidate the recognisers find, over the first `max_dirs` directions.
@@ -538,6 +546,22 @@ fn drop_sideways(all: &mut Vec<Candidate>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_walls_direction_loses_the_stls_rounding() {
+        // A window's flat as a user part's STL gives it: 0.0000095 degrees off 30.
+        let d = typed_way([-0.4999998566168, 0.0, 0.866025486566752]);
+        let (sin, cos) = 30_f64.to_radians().sin_cos();
+        assert!((d[0] + sin).abs() < 1e-14 && d[1] == 0.0 && (d[2] - cos).abs() < 1e-14, "{d:?}");
+        // One that is really off a typed angle stays, and so does one that slants to every axis.
+        let a = 30.00042_f64.to_radians();
+        assert_eq!(typed_way([a.cos(), a.sin(), 0.0]), [a.cos(), a.sin(), 0.0]);
+        // A slope of 1 in 3 is 18.43495 degrees, not 18.435 (golden boss-on-slope).
+        let slope = 10_f64.sqrt().recip();
+        assert_eq!(typed_way([3.0 * slope, 0.0, -slope]), [3.0 * slope, 0.0, -slope]);
+        let t = geom::unit([1.0, 1.0, 1.0]).unwrap();
+        assert_eq!(typed_way(t), t);
+    }
     use crate::profile::P2;
 
     /// A section made of quadrilaterals (each counter-clockwise, sharing whole sides), extruded
