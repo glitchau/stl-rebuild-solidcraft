@@ -309,7 +309,7 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
         return Ok(designer);
     }
     let d = off_share(&designer);
-    if designer["verdict"].as_str() == Some("within tolerance") {
+    if design(&designer) == "complete" {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
         crate::choices::ask(&designer, params)?;
         return Ok(with_route(designer, "designer", d, None));
@@ -319,7 +319,7 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     let long = length(&designer);
     // The routes read the STL again: not when the plugin's time runs out and there is a design.
     let late = !designer["body"].is_null() && host::is_late(stlr_core::time_up::Stage::Search);
-    if why.is_none() && long > SHORT || late {
+    if settled(&designer) || late {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
         let mut reply = with_route(designer, "designer", d, None);
         if let (Some(cut), Some(notes)) = (host::cut_short().filter(|_| late).map(Value::from), reply["notes"].as_array_mut())
@@ -352,6 +352,16 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
             }
             Ok(kept)
         }
+    }
+}
+
+/// Whether a designer tree is kept without building the routes: it is complete, or usable and long.
+/// A short one that is off can still lose to a routes' tree as short (decision 208).
+fn settled(designer: &Value) -> bool {
+    match design(designer) {
+        "complete" => true,
+        "unfinished" => designer["features"].as_array().map_or(0, Vec::len) > SHORT,
+        _ => false,
     }
 }
 
@@ -2334,6 +2344,13 @@ mod tests {
         let mut doubted = tree(0.003, 3.0, 0.0);
         doubted["check"]["confirmed"] = json!(true);
         assert_eq!(design(&doubted), "complete");
+        // Such a design keeps the routes from being built, however short it is (issue #421).
+        let of = |mut reply: Value, features: usize| {
+            reply["features"] = json!(vec![1; features]);
+            settled(&reply)
+        };
+        assert!(of(doubted, 2) && of(json!({"body": "part", "verdict": "within tolerance"}), 1));
+        assert!(!of(tree(0.003, 3.0, 0.0), SHORT) && of(tree(0.003, 3.0, 0.0), SHORT + 1) && !of(tree(0.8, 800.0, 0.0), 20));
     }
 
     #[test]
