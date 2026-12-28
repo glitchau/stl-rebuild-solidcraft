@@ -83,6 +83,8 @@ pub enum Kind {
     Loft,
     /// A base swept along a path of legs and bends (a bent tube or rod).
     Sweep,
+    /// A round-bottomed groove cut along such a path.
+    Channel,
 }
 
 impl Kind {
@@ -95,7 +97,7 @@ impl Kind {
             Kind::Shell => "shell",
             Kind::Revolve => "revolve",
             Kind::Loft => "loft",
-            Kind::Sweep => "sweep",
+            Kind::Sweep | Kind::Channel => "sweep",
         }
     }
 
@@ -112,6 +114,7 @@ impl Kind {
             Kind::Revolve => "revolve",
             Kind::Loft => "loft",
             Kind::Sweep => "sweep",
+            Kind::Channel => "groove",
         }
     }
 }

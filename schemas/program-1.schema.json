@@ -836,6 +836,31 @@
                   }
                 }
               },
+              "then": {
+                "type": "array",
+                "description": "Where the path goes on in other planes, in order: each starts where the one before ends, along the same direction.",
+                "items": {
+                    "type": "object",
+                    "required": [
+                      "plane",
+                      "curves"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Lines and arcs in one plane, in its coordinates, each starting where the one before ends and tangent to it there.",
+                    "properties": {
+                      "plane": {
+                        "$ref": "#/$defs/plane"
+                      },
+                      "curves": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "$ref": "#/$defs/curve"
+                        }
+                      }
+                    }
+                  }
+              },
               "operation": {
                 "$ref": "#/$defs/operation"
               }

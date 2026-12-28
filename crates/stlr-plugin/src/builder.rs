@@ -1161,38 +1161,57 @@ fn points_sketch(f: &Feature) -> String {
     format!("{} points", f.name.as_deref().unwrap_or(&f.id))
 }
 
-/// A sweep (decision 9-p8a.1): its path drawn in a sketch of its own, then its profile, swept along
-/// the path's curves in order. Made outright, as a revolve is.
-fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, sizes: &mut Sizes) -> Result<Outcome, String> {
-    let name = f.name.clone().unwrap_or_else(|| f.id.clone());
-    let (origin, x, y) = frame(params, sizes, &sw.path.plane)?;
+/// A stretch of a sweep's path in a sketch of its own; its curves, in order, go on `ids`.
+fn path_sketch(params: &mut Params, sizes: &mut Sizes, part: &program::SweepPath, name: &str, of: &str, ids: &mut Vec<Value>) -> Result<Value, String> {
+    let (origin, x, y) = frame(params, sizes, &part.plane)?;
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
-    let path = Sketch::open(plane_value(&sw.path.plane, origin, x, y), &format!("{name} path"))?;
-    path.draw_mapped(&to_loop(&sw.path.curves), &place)?;
+    let at = following(params, sizes, &part.plane, plane_value(&part.plane, origin, x, y))?;
+    let path = Sketch::open(at, name)?;
+    path.draw_mapped(&to_loop(&part.curves), &place)?;
     // Each Program curve's ends in the sketch, to find its id among the drawn curves.
-    let ends: Vec<([f64; 2], [f64; 2])> = sw.path.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
-    let (path_id, _, _) = path.finish_counted(params.1.tolerance, Points::Still)?;
-    let inspected = step("sketch.inspect", json!({"sketch": path_id}))?;
+    let ends: Vec<([f64; 2], [f64; 2])> = part.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
+    let (sketch, _, _) = path.finish_counted(params.1.tolerance, Points::Still)?;
+    let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
-    let mut ids = Vec::new();
     for (s, e) in ends {
         let found = inspected["curves"].as_array().into_iter().flatten().find(|c| match (p2(&c["start_at"]), p2(&c["end_at"])) {
             (Some(a), Some(b)) => (near(a, s) && near(b, e)) || (near(a, e) && near(b, s)),
             _ => false,
         });
         match found.and_then(|c| c["id"].as_str()) {
-            Some(id) => ids.push(id.to_string()),
-            None => return Err(format!("{}: a curve of the path was not drawn", f.id)),
+            Some(id) => ids.push(json!({"sketch": sketch, "curve": id})),
+            None => return Err(format!("{of}: a curve of the path was not drawn")),
         }
     }
-    let (id, dof, profiles, _) = draw(params, sizes, &sw.sketch, &name, None, None)?;
+    Ok(sketch)
+}
+
+/// A sweep (decision 9-p8a.1): its path drawn in a sketch for each plane it runs in, then its profile,
+/// swept along the path's curves in order. Made outright, as a revolve is.
+fn sweep(params: &mut Params, body: &str, f: &Feature, sw: &program::Swept, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let name = f.name.clone().unwrap_or_else(|| f.id.clone());
+    let (mut sketches, mut ids) = (Vec::new(), Vec::new());
+    for (k, part) in std::iter::once(&sw.path).chain(&sw.then).enumerate() {
+        let id = path_sketch(params, sizes, part, &if k == 0 { format!("{name} path") } else { format!("{name} path {}", k + 1) }, &f.id, &mut ids)?;
+        sketches.push(id);
+    }
+    // The section goes along where a size moves the path.
+    let mut section_at = None;
+    if let (Plane::World { world, offset: offset @ Size::Expr(_) }, Plane::Frame { origin, x_dir, y_dir }) = (&sw.path.plane, &sw.sketch.plane) {
+        let n = world.axes().0;
+        let by = sizes.value(params, offset).ok_or_else(|| format!("{}: the path's plane has no value", f.id))?;
+        let e = sizes.get(params, offset)?;
+        section_at = Some(json!({"origin": moved(geom::sub(*origin, geom::scale(n, by)), n, e.as_str().unwrap_or_default()), "x_dir": x_dir, "y_dir": y_dir}));
+    }
+    let (id, dof, profiles, _) = draw(params, sizes, &sw.sketch, &name, section_at, None)?;
     if profiles == 0 {
-        step("timeline.delete", json!({"feature": id}))?;
-        step("timeline.delete", json!({"feature": path_id}))?;
+        for id in std::iter::once(&id).chain(sketches.iter().rev()) {
+            step("timeline.delete", json!({"feature": id}))?;
+        }
         return Ok(Outcome::NoProfile);
     }
-    let mut args = json!({"sketch": id, "path_sketch": path_id, "path": ids, "name": name});
+    let mut args = json!({"sketch": id, "path_sketch": sketches[0], "path": ids, "name": name});
     match sw.operation {
         Operation::New => args["body_name"] = json!(params.1.program.body_name),
         _ => args["targets"] = json!([body]),

@@ -112,18 +112,18 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
 
 /// The axes of a sweep's straight legs, and of its bends' ends: a point and a direction each.
 pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
-    let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for c in &sw.path.curves {
+    let mut lines: Vec<(&program::Plane, [f64; 2], [f64; 2])> = Vec::new();
+    for (plane, c) in sw.paths().flat_map(|p| p.curves.iter().map(move |c| (&p.plane, c))) {
         match c {
-            Curve::Line([a, b]) => lines.push((*a, *b)),
-            Curve::Arc { center, start, end, .. } => lines.extend([start, end].map(|p| (*p, [p[0] - (p[1] - center[1]), p[1] + (p[0] - center[0])]))),
+            Curve::Line([a, b]) => lines.push((plane, *a, *b)),
+            Curve::Arc { center, start, end, .. } => lines.extend([start, end].map(|p| (plane, *p, [p[0] - (p[1] - center[1]), p[1] + (p[0] - center[0])]))),
             Curve::Circle { .. } => {}
         }
     }
     lines
         .iter()
-        .filter_map(|(a, b)| {
-            let (a, b) = (world_of(&sw.path.plane, *a)?, world_of(&sw.path.plane, *b)?);
+        .filter_map(|(plane, a, b)| {
+            let (a, b) = (world_of(plane, *a)?, world_of(plane, *b)?);
             let d = geom::sub(b, a);
             Some((a, geom::scale(d, 1.0 / geom::norm(d).max(1e-12))))
         })
@@ -164,7 +164,7 @@ fn walls_of(f: &Feature, before: &[Vec<Wall>], value: &dyn Fn(&str) -> Option<f6
                 }
             }
         }
-        Op::Sweep(sw) => {
+        Op::Sweep(sw) if sw.operation != Operation::Cut => {
             let circles: Vec<&Curve> = sw.sketch.loops.iter().flatten().collect();
             for (i, c) in circles.iter().enumerate() {
                 let Curve::Circle { radius, .. } = c else { continue };
@@ -959,6 +959,14 @@ pub(super) fn planes_follow(program: &mut Program) {
                     }
                 }
                 ends.extend(ends_of(sketch, extent, *operation, moved, &program.parameters, &value));
+            }
+            // A groove's path goes with the face it is cut into (decision 439-p1.1).
+            Op::Sweep(sw) if sw.operation == Operation::Cut => {
+                if let program::Plane::World { world, offset: Size::Number(v) } = sw.path.plane
+                    && let Some(e) = ends.iter().rev().find(|e| v.abs() > SAME && e.at(world.axes().0, v) && sw.path.curves.iter().all(|c| e.holds(&sw.path.plane, c.start())))
+                {
+                    sw.path.plane = program::Plane::World { world, offset: Size::Expr(e.by.clone()) };
+                }
             }
             Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
                 let Some(d) = h.direction else { walls.push(own); continue };

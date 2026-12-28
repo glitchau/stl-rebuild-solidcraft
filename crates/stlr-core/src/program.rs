@@ -244,6 +244,10 @@ pub struct Swept {
     /// The profile, on a plane square to the path at its start, through that start.
     pub sketch: Sketch,
     pub path: SweepPath,
+    /// Where the path goes on in other planes, each from the end of the one before (decision
+    /// 439-p3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<SweepPath>,
     pub operation: Operation,
 }
 
@@ -456,6 +460,17 @@ pub enum Plane {
     /// 131-p3b.1). Read before [`Plane::Frame`], which is the same without the offset.
     Moved { origin: P3, x_dir: P3, y_dir: P3, offset: Size },
     Frame { origin: P3, x_dir: P3, y_dir: P3 },
+}
+
+impl Swept {
+    /// Every stretch of the path, in order.
+    pub fn paths(&self) -> impl Iterator<Item = &SweepPath> {
+        std::iter::once(&self.path).chain(&self.then)
+    }
+
+    pub fn paths_mut(&mut self) -> impl Iterator<Item = &mut SweepPath> {
+        std::iter::once(&mut self.path).chain(&mut self.then)
+    }
 }
 
 impl Plane {
@@ -812,7 +827,7 @@ impl Feature {
             }
             Op::Sweep(sw) => {
                 out.extend(plane(&mut sw.sketch.plane));
-                out.extend(plane(&mut sw.path.plane));
+                out.extend(std::iter::once(&mut sw.path).chain(&mut sw.then).filter_map(|p| plane(&mut p.plane)));
             }
             Op::Revolve { sketch, angle, .. } => {
                 out.extend(plane(&mut sketch.plane));
@@ -1093,8 +1108,10 @@ impl Program {
                 }
                 Op::Sweep(sw) => {
                     check_sketch(&sw.sketch, &names, &at, &mut bad, &mut sizes);
-                    sizes.extend(sw.path.plane.offset());
-                    check_path(&sw.path.curves, &at, &mut bad);
+                    for p in sw.paths() {
+                        sizes.extend(p.plane.offset());
+                        check_path(&p.curves, &at, &mut bad);
+                    }
                     if sw.sketch.section || !sw.sketch.curves.is_empty() || !sw.sketch.regions.is_empty() {
                         bad.push(format!("{at}: a sweep's profile is its loops, every region of them"));
                     }
