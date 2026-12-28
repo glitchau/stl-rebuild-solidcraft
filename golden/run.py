@@ -80,6 +80,7 @@ def load_module(name, folder):
 face_kinds = load_module("face_kinds", HERE)  # G2's measure
 long_dims = load_module("long_dims", os.path.join(ROOT, "tools"))  # G9's measure
 several = load_module("bodies", os.path.join(ROOT, "tools"))  # parts of several bodies
+rebuild = load_module("rebuild", os.path.join(ROOT, "tools"))  # installing the plugin, and what a run used
 
 
 def load_holds():
@@ -180,7 +181,9 @@ def run_part(name, spec):
         result["error"] = line or done.stderr.strip()[-800:]
         return result
     with open(reply_path, encoding="utf-8") as f:
-        reply = several.one_reply(json.load(f))
+        whole = json.load(f)
+    result["memory_peak_mib"] = rebuild.memory_peak(whole)
+    reply = several.one_reply(whole)
     each = reply.get("each") or [reply["body"]]
     if not all(each):
         # Nothing recognised: no body, only gaps (decision 170).
@@ -540,6 +543,7 @@ def summary(results):
         f"| Slab fallback used | {sum(1 for m in ms if m['slab_fallback'])} |",
         f"| Share of STL vertices beyond tolerance (mean, plugin's check) | {100 * mean([m['beyond_share'] for m in ms]):.3f}% |",
         f"| Share of STL surface beyond tolerance (mean; worst) | {100 * mean(areas):.3f}%; {100 * max(areas, default=0):.3f}% |",
+        *([f"| Most memory the plugin held | {most['memory_peak_mib']} MiB ({most['part']}) |"] if (most := max((r for r in results if r.get("memory_peak_mib")), key=lambda r: r["memory_peak_mib"], default=None)) else []),
         f"| p95 deviation (mean, plugin's check) | {mean([m['p95_mm'] for m in ms]):.4f} mm |",
         "",
     ]
@@ -704,7 +708,7 @@ def main():
         shutil.copyfile(zip_path, snapshot)
         os.environ["STLR_ZIP"] = snapshot
         # Once, before the parts run side by side (issue #420).
-        print(load_module("rebuild", os.path.join(ROOT, "tools")).precompile(snapshot), flush=True)
+        print(rebuild.precompile(snapshot), flush=True)
     def one(n):
         try:
             r = run_part(n, PARTS[n])

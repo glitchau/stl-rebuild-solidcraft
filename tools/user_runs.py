@@ -38,6 +38,8 @@ FIELDS = [
     "explained_share", "gaps", "gap_area_mm2", "kinds", "questions",
     # The sketch dimensions, and those with more than 2 decimal places (tools/long_dims.py).
     "sketch_dims", "long_dims",
+    # The most memory the plugin held, in MiB (issue #423).
+    "memory_peak_mib",
 ]
 
 _spec = importlib.util.spec_from_file_location("long_dims", os.path.join(HERE, "long_dims.py"))
@@ -99,7 +101,9 @@ def main():
                 row.update(status="failed", error=(done.stdout.strip() or done.stderr.strip()).splitlines()[-1][:300] if (done.stdout or done.stderr) else "")
                 return row
             if True:
-                r = several.one_reply(json.load(open(reply_path, encoding="utf-8")))
+                reply = json.load(open(reply_path, encoding="utf-8"))
+                row["memory_peak_mib"] = rebuild.memory_peak(reply)
+                r = several.one_reply(reply)
                 check = r.get("check") or {}
                 dev = check.get("deviation", {})
                 s2r, r2s = dev.get("stl_to_rebuilt", {}), dev.get("rebuilt_to_stl", {})
@@ -157,6 +161,7 @@ def main():
                   + (f", {100 * row['beyond_area_share']:.2f}% of the surface off" if row["beyond_area_share"] != "" else "")
                   + (f", {100 * row['both_surface_off_share']:.2f}% off by test points" if row["both_surface_off_share"] != "" else "")
                   + (f", {row['long_dims']} of {row['sketch_dims']} dimensions long" if row["sketch_dims"] != "" else "")
+                  + (f", {row['memory_peak_mib']} MiB" if row["memory_peak_mib"] else "")
                   + f", {row['seconds']} s {row['error']}")
         pool.shutdown()
         # Counted apart (issue #160): a tree kept with gaps is no tree that fits.
