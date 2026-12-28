@@ -546,6 +546,9 @@ pub enum Constraint {
     /// Where a curve's end is along one of the sketch's axes, measured: a read-only size (a driven
     /// dimension with a name) that later features are placed by (decision 131-p4l.1).
     Measured { end: usize, along: SketchAxis, name: String },
+    /// Lines one after the other that are a regular polygon: it stays one, about its own centre, as
+    /// its size changes (decision 438-p3.1).
+    Regular(Vec<usize>),
 }
 
 /// The role of a parameter that a sketch measures ([`Constraint::Measured`]): nobody can change it.
@@ -1233,6 +1236,7 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
         let used: Vec<usize> = match c {
             Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
             Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
+            Constraint::Regular(curves) => curves.clone(),
             Constraint::Measured { end, name, .. } => {
                 if !names.contains(&name.as_str()) {
                     bad.push(format!("{at}: it measures {name:?}, which is no parameter"));

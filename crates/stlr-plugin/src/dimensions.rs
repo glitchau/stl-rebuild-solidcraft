@@ -300,6 +300,53 @@ fn joined_polygons(inspected: &Value, lines: &[Line]) -> Vec<Vec<usize>> {
     out
 }
 
+/// Holds the open sketch's `lines` as a regular polygon where it is drawn (decision 438-p3.1): its
+/// centre by its place, and its turn by an angle when no side runs along an axis. Its size is left
+/// to its dimension. Does nothing for lines that SolidCraft would refuse.
+pub fn hold_polygon(ids: &[String]) -> Result<(), String> {
+    let inspected = step("sketch.inspect", json!({}))?;
+    let lines = lines(&inspected);
+    let Some(sides) = joined_polygons(&inspected, &lines).into_iter().find(|p| p.len() == ids.len() && p.iter().all(|&i| ids.contains(&lines[i].0))) else { return Ok(()) };
+    let made = step("sketch.constraint.polygon", json!({"lines": ids}))?;
+    let Some(circle) = made["created"]["curves"][0].as_str() else { return Ok(()) };
+    let centre = format!("{circle}.center");
+    let at = middle(&lines, &sides);
+    match at.map(|v| v.abs() <= DRAWN) {
+        [true, true] => drop(step("sketch.constraint.coincident", json!({"a": centre, "b": "origin"}))?),
+        on => {
+            for (k, kind) in [(0, "distance_x"), (1, "distance_y")] {
+                if on[k] {
+                    step(&format!("sketch.constraint.{}", ["vertical", "horizontal"][k]), json!({"points": ["origin", centre]}))?;
+                    continue;
+                }
+                let mut size = json!({"entities": ["origin", centre], "type": kind, "if_redundant": "driven", "scale_sketch": false});
+                if is_typed(at[k], DRAWN) {
+                    size["value"] = json!(profile::typed(at[k].abs(), profile::TYPED));
+                }
+                step("sketch.dimension", size)?;
+            }
+        }
+    }
+    if sides.iter().all(|&i| slanted(lines[i].1, lines[i].2)) {
+        step("sketch.dimension", json!({"entities": ["x", ids[0]], "type": "angle", "if_redundant": "driven", "scale_sketch": false}))?;
+    }
+    Ok(())
+}
+
+/// The middle of the corners of a closed chain among the lines.
+fn middle(lines: &[Line], chain: &[usize]) -> P2 {
+    std::array::from_fn(|k| chain.iter().map(|&i| lines[i].1[k]).sum::<f64>() / chain.len() as f64)
+}
+
+/// Whether the inspected sketch has the circle through the polygon's corners that its constraint
+/// draws: it is held already ([`hold_polygon`]).
+fn held(inspected: &Value, lines: &[Line], polygon: &[usize]) -> bool {
+    let centre = middle(lines, polygon);
+    let radius = apart(lines[polygon[0]].1, centre);
+    let circles = inspected["curves"].as_array().into_iter().flatten().filter(|c| c["type"].as_str() == Some("circle") && c["construction"].as_bool() == Some(true));
+    circles.filter_map(|c| Some((p2(&c["center_at"])?, c["radius"].as_f64()?))).any(|(q, r)| apart(q, centre) <= 4.0 * DRAWN && (r - radius).abs() <= 4.0 * DRAWN)
+}
+
 /// Whether the polyline `run` is a regular polygon, its last point its first again: it is drawn
 /// closed then, so that its corners are shared ([`joined_polygons`]).
 pub fn is_regular(run: &[P2]) -> bool {
@@ -314,7 +361,7 @@ pub fn is_regular(run: &[P2]) -> bool {
 fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
     let lines = lines(inspected);
     let polygons = joined_polygons(inspected, &lines);
-    let mut out: Vec<(&str, Value)> = polygons.iter().map(|p| ("polygon", json!({"lines": p.iter().map(|&i| &lines[i].0).collect::<Vec<_>>()}))).collect();
+    let mut out: Vec<(&str, Value)> = polygons.iter().filter(|p| !held(inspected, &lines, p)).map(|p| ("polygon", json!({"lines": p.iter().map(|&i| &lines[i].0).collect::<Vec<_>>()}))).collect();
     let stars = stars(&lines);
     let in_one = |i: usize| polygons.iter().any(|p| p.contains(&i)) || stars.iter().any(|s| s.lines.contains(&lines[i].0));
     for (j, (id, a, b)) in lines.iter().enumerate().filter(|(j, l)| slanted(l.1, l.2) && !in_one(*j)) {

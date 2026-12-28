@@ -290,6 +290,31 @@ impl Loop {
         }
     }
 
+    /// The size of a regular polygon of five sides or more: across its flats, or a side of one with
+    /// an odd number. `None` for any other outline. (A square is a rectangle.)
+    pub fn regular(&self) -> Option<f64> {
+        // As near as the plugin asks of a polygon it gives the constraint.
+        const NEAR: f64 = 3e-6;
+        let n = self.segs.len();
+        let corners: Vec<P2> = self.segs.iter().filter_map(|s| if let Seg::Line { a, .. } = s { Some(*a) } else { None }).collect();
+        if n < 5 || corners.len() != n {
+            return None;
+        }
+        let centre: P2 = std::array::from_fn(|k| corners.iter().map(|q| q[k]).sum::<f64>() / n as f64);
+        let from = |q: &P2| [q[0] - centre[0], q[1] - centre[1]];
+        let first = from(&corners[0]);
+        let next = from(&corners[1]);
+        // The way round from the first corner to the second; each corner is the first, turned.
+        let step = std::f64::consts::TAU / n as f64 * (first[0] * next[1] - first[1] * next[0]).signum();
+        let round = corners.iter().enumerate().all(|(i, q)| {
+            let (sin, cos) = (step * i as f64).sin_cos();
+            let q = from(q);
+            (first[0] * cos - first[1] * sin - q[0]).hypot(first[0] * sin + first[1] * cos - q[1]) <= NEAR
+        });
+        let (radius, half) = (first[0].hypot(first[1]), 0.5 * step.abs());
+        round.then(|| 2.0 * radius * if n.is_multiple_of(2) { half.cos() } else { half.sin() })
+    }
+
     /// Signed area: positive when the loop runs counter-clockwise.
     pub fn signed_area(&self) -> f64 {
         let mut a = 0.0;
@@ -1812,5 +1837,27 @@ mod tests {
         let mut open = square;
         open.pop();
         assert!(chain(open, 1e-4).is_none());
+    }
+
+    #[test]
+    fn a_regular_polygon_has_one_size() {
+        let polygon = |n: usize, r: f64, turn: f64| {
+            let at = |k: usize| {
+                let a = turn + std::f64::consts::TAU * (k % n) as f64 / n as f64;
+                [10.0 + r * a.cos(), 5.0 - r * a.sin()]
+            };
+            Loop { segs: (0..n).map(|k| Seg::Line { a: at(k), b: at(k + 1) }).collect() }
+        };
+        let near = |lp: &Loop, size: f64| lp.regular().is_some_and(|v| (v - size).abs() < 1e-9);
+        let corner = 3.0 / 30_f64.to_radians().cos();
+        // Across the flats of a hexagon, however it is turned; a pentagon's side.
+        assert!(near(&polygon(6, corner, 0.0), 6.0) && near(&polygon(6, corner, 0.3), 6.0));
+        assert!(near(&polygon(5, 10.0, 0.1), 20.0 * 36_f64.to_radians().sin()));
+        // A square is a rectangle, and a hexagon with a corner off its place is none.
+        let mut bent = polygon(6, corner, 0.0);
+        if let Seg::Line { a, .. } = &mut bent.segs[2] {
+            a[0] += 0.001;
+        }
+        assert!(polygon(4, 5.0, 0.0).regular().is_none() && bent.regular().is_none());
     }
 }
