@@ -16,6 +16,7 @@ mod inside;
 pub mod kept;
 pub mod knurl;
 pub mod meets;
+pub mod mend;
 pub mod mesh;
 pub mod missing;
 pub mod prism;
