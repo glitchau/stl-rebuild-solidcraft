@@ -1188,6 +1188,7 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, crate::craft::plugin:
         if n == 0 {
             break;
         }
+        host::progress(0.9 + 0.1 * tried as f32 / variants.len() as f32, &format!("Trying the sizes ({} of {})", tried + n, variants.len()));
         replies.push(host::run("inspect.parameter_variants", &json!({"variants": variants[tried..tried + n]}))?);
         tried += n;
     }

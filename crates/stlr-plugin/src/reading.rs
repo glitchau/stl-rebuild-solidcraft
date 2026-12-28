@@ -30,7 +30,8 @@ pub fn read(params: &Value) -> Result<Value, PluginError> {
     let mut left = SEARCH_WORK * count as u64;
     let (mut trees, mut designs): (Vec<KeptTree>, Vec<Value>) = (Vec::new(), Vec::new());
     for (k, body) in found.iter().take(count).enumerate() {
-        host::progress(0.05 + 0.9 * k as f32 / count as f32, "Finding the faces and the features");
+        host::of_bodies(k, count);
+        host::progress(0.02, "Finding the faces");
         // As a rebuild shares out the work and the time.
         let work = left / (count - k) as u64;
         let mut part = mesh.clone();
@@ -58,6 +59,7 @@ pub fn read(params: &Value) -> Result<Value, PluginError> {
     let kept = Kept { schema: kept::SCHEMA.to_string(), stl: kept::mark(&mesh), tolerance: settings.tolerance, name: settings.body_name, trees };
     let text = kept.to_json();
     notes.extend(open_build(params, &text)?);
+    host::of_bodies(0, 1);
     host::progress(1.0, "Done");
     Ok(json!({"mode": "reading", "bodies": entries::bodies_json(&found), "designs": designs, "notes": notes, "reading": text}))
 }

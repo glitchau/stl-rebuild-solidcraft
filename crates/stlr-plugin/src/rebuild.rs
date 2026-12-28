@@ -954,7 +954,7 @@ pub fn candidates(mesh: &Mesh, tolerance: f64) -> Vec<Value> {
 
 fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &Source) -> Result<Value, PluginError> {
     let file = params.get("file").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    host::progress(0.0, "Reading the STL");
+    host::progress(0.0, "Reading the STL for the older way of building it");
     let mesh = match source {
         Source::File => entries::load(params)?.0,
         Source::Body(name) => entries::load_body(name)?,
