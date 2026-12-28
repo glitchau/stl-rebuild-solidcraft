@@ -863,7 +863,7 @@ pub(super) fn feet_follow(program: &mut Program) {
     for k in 0..rest.len() {
         let (before, now) = rest.split_at_mut(k);
         match &mut now[0].op {
-            Op::Pattern(program::Copies { features, pattern: program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } }) => {
+            Op::Pattern(program::Copies { features, pattern: program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred: false, skip } }) if skip.is_empty() => {
                 let seed = before.iter().find(|f| features.first() == Some(&f.id)).and_then(|f| {
                     let Op::Extrude { sketch, .. } = &f.op else { return None };
                     let (lo, hi) = span(&sketch.loops)?;
@@ -887,7 +887,7 @@ pub(super) fn feet_follow(program: &mut Program) {
                 let u = geom::sub(at[1], at[0]);
                 h.at.truncate(1);
                 h.at[0] = at[0];
-                h.pattern = Some(program::Pattern::Grid { dir1: geom::scale(u, 1.0 / geom::norm(u)), count1: 2, spacing1: Size::Expr(by), dir2: None, count2: None, spacing2: None });
+                h.pattern = Some(program::Pattern::Grid { dir1: geom::scale(u, 1.0 / geom::norm(u)), count1: 2, spacing1: Size::Expr(by), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() });
             }
             _ => {}
         }

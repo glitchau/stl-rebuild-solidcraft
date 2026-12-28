@@ -2440,7 +2440,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let free = |j: usize| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
         let prisms: Vec<(usize, &crate::recognise::Prism)> = order.iter().skip(1).filter(|&&j| free(j) && all[j].kind == all[i].kind).filter_map(|&j| if let Shape::Prism(q) = &all[j].shape { Some((j, q)) } else { None }).collect();
         if let Some((members, dir, step)) = row_behind(i, &prisms) {
-            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None };
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() };
             patterns.push((i, members, pattern));
         }
     }
@@ -2884,11 +2884,17 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if let Some((_, members, pattern)) = patterns.iter().find(|(seed, _, _)| *seed == i) {
                     let mut pattern = pattern.clone();
                     // The spacings as parameters of this feature's.
-                    if let Pattern::Grid { spacing1, spacing2, .. } = &mut pattern {
-                        for sz in std::iter::once(spacing1).chain(spacing2.as_mut()) {
+                    if let Pattern::Grid { dir1, spacing1, dir2, spacing2, centred, skip, .. } = &mut pattern {
+                        let is_rows = *centred || !skip.is_empty() || dir2.is_some_and(|d| geom::dot(d, *dir1).abs() > 1e-6);
+                        // Rows with one step both ways have one spacing (decision 437-p3.1).
+                        let one = is_rows && spacing2.as_ref() == Some(&*spacing1);
+                        for sz in std::iter::once(&mut *spacing1).chain(spacing2.as_mut().filter(|_| !one)) {
                             if let Size::Number(v) = sz {
                                 *sz = Size::Expr(add_param(&mut params, format!("{key}_spacing"), *v, "pattern.spacing", Unit::Mm));
                             }
+                        }
+                        if one {
+                            *spacing2 = Some(spacing1.clone());
                         }
                     }
                     if let Pattern::Circular { angle: Some(sz), .. } = &mut pattern
@@ -3884,7 +3890,7 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
         n => n.clone(),
     };
     match p {
-        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value) },
+        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), centred, skip },
         Pattern::Circular { axis, count, angle } => Pattern::Circular { axis, count, angle: angle.as_ref().map(value) },
     }
 }
@@ -3915,13 +3921,13 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         let mut pat = None;
         if xs.len() >= 2 {
             let s1 = name("spacing", snap(xs[1] - xs[0], tol));
-            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None });
+            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() });
         }
         if ys.len() >= 2 {
             let s2 = name("spacing2", snap(ys[1] - ys[0], tol));
             pat = match pat {
-                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)) }),
-                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None }),
+                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)), centred: false, skip: Vec::new() }),
+                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
             };
         }
         return (vec![seed], pat);
@@ -3965,8 +3971,34 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
             }
         }
     }
+    if grid && let Some(l) = crate::lattice::lattice(&flat) {
+        return rows(&points[l.seed], &l, &frame, tol, name);
+    }
     (points.to_vec(), None)
 }
+
+/// The pattern of a [`crate::lattice::Lattice`] from `seed`, its steps as a person types them where
+/// that moves its last copy by no more than [`LAST_COPY`]. Equal steps are one size.
+fn rows(seed: &V3, l: &crate::lattice::Lattice, frame: &crate::recognise::Frame, tol: f64, name: &mut dyn FnMut(&str, f64) -> String) -> (Vec<V3>, Option<Pattern>) {
+    let typed = |k: usize| {
+        let [x, y] = l.steps[k];
+        let (long, turn, last) = (x.hypot(y), y.atan2(x).to_degrees(), f64::from(l.counts[k]) - 1.0);
+        let size = profile::typed(long, tol);
+        let size = if (size - long).abs() * last <= LAST_COPY { size } else { long };
+        let angle = profile::snap_steps(turn, 0.05, &[15.0, 1.0, 0.5]);
+        let angle = if (angle - turn).abs().to_radians() * long * last <= LAST_COPY { angle } else { turn };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        (size, geom::add(geom::scale(frame.x, cos), geom::scale(frame.y, sin)).map(round6))
+    };
+    let [(s1, dir1), (s2, dir2)] = [typed(0), typed(1)];
+    let spacing1 = name("spacing", s1);
+    let spacing2 = if (s1 - s2).abs() <= 1e-6 { spacing1.clone() } else { name("spacing2", s2) };
+    let pattern = Pattern::Grid { dir1, count1: l.counts[0], spacing1: Size::Expr(spacing1), dir2: Some(dir2), count2: Some(l.counts[1]), spacing2: Some(Size::Expr(spacing2)), centred: l.centred, skip: l.skip.clone() };
+    (vec![*seed], Some(pattern))
+}
+
+/// How far, in mm, a pattern's typed step may move its last copy.
+const LAST_COPY: f64 = 5e-3;
 
 /// A hole feature's diameter (its parameter), depth, counterbore and countersink.
 type HoleSizes = (String, Option<Size>, Option<program::Counterbore>, Option<program::Countersink>);
@@ -5136,7 +5168,7 @@ mod tests {
                 id: format!("Step {}", faces[0]),
                 name: None,
                 after: Vec::new(),
-                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None } }),
+                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() } }),
                 explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
                 confidence: 1.0,
             });
@@ -6317,6 +6349,21 @@ mod tests {
         assert!(matches!(pattern, Some(Pattern::Circular { count: 6, .. })) && seed == [six[2]], "{seed:?}");
         let three = ring(20.0, 120.0, 3);
         assert_eq!(pattern_of(&three, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).0, [three[0]]);
+    }
+
+    #[test]
+    fn staggered_holes_have_one_spacing() {
+        let pts: Vec<V3> = (0..4).flat_map(|r| (0..5).map(move |i| [8.0 * f64::from(i) + 4.0 * f64::from(r % 2), f64::from(r) * 48f64.sqrt(), 3.0])).collect();
+        let mut sizes = Vec::new();
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, v| {
+            sizes.push(v);
+            n.to_string()
+        });
+        let Some(Pattern::Grid { dir1, dir2: Some(dir2), spacing1, spacing2: Some(spacing2), .. }) = &pattern else { panic!("{pattern:?}") };
+        assert_eq!((seed.len(), &sizes[..], spacing1), (1, &[8.0][..], spacing2));
+        assert!((geom::dot(*dir1, *dir2).abs() - 0.5).abs() < 1e-5, "60 degrees: {dir1:?} {dir2:?}");
+        // Not where the copies aren't the first one moved.
+        assert!(pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).1.is_none());
     }
 
     #[test]

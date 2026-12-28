@@ -596,6 +596,16 @@
             },
             "spacing2": {
               "$ref": "#/$defs/size"
+            },
+            "centred": {
+              "type": "boolean"
+            },
+            "skip": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 2
+              }
             }
           }
         },

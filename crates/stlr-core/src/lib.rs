@@ -18,6 +18,7 @@ pub mod index;
 mod inside;
 pub mod kept;
 pub mod knurl;
+pub mod lattice;
 pub mod meets;
 pub mod mend;
 pub mod mesh;
