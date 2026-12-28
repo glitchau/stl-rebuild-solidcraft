@@ -803,6 +803,12 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
         step("sketch.constraint.collinear", json!({"a": a, "b": b}))?;
     }
+    // Curves of one size: a rounded rectangle's corners (decision 436-p2.1).
+    for c in &sk.constraints {
+        let program::Constraint::Equal([a, b]) = c else { continue };
+        let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
+        step("sketch.constraint.equal", json!({"curves": [a, b]}))?;
+    }
     // Two corners at one place along an axis (decision 131-p4.1).
     for c in &sk.constraints {
         let program::Constraint::Level { ends: [a, b], along } = c else { continue };
