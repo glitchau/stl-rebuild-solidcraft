@@ -77,7 +77,7 @@ pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
 /// The sketch plane through the axis: a world plane where the axis is a world axis (XZ for Z,
 /// XY for X and Y), else a frame plane. Its frame, the radial direction and whether it is a
 /// world plane.
-fn sketch_plane(o: V3, d: V3) -> (Plane, V3, V3, V3) {
+pub(super) fn sketch_plane(o: V3, d: V3) -> (Plane, V3, V3, V3) {
     for (w, n) in [(WorldPlane::XZ, [0.0, 1.0, 0.0]), (WorldPlane::XY, [0.0, 0.0, 1.0]), (WorldPlane::YZ, [1.0, 0.0, 0.0])] {
         if geom::dot(n, d).abs() > 1e-9 {
             continue;
@@ -116,10 +116,16 @@ pub fn revolves(part: &Part) -> Vec<Candidate> {
                 if !turning.is_empty() {
                     out.extend(partials(part, o, d, &turning));
                 }
+                if let Some(c) = super::spun::spun(part, o, d) {
+                    out.push(c);
+                    bases.push((o, d));
+                }
                 continue;
             }
         };
-        let Some(c) = revolve_of(part, o, d, &half) else { continue };
+        // A curve read in clean pieces is a run of arcs that hardly turn from one to the next.
+        let curved = half.iter().any(super::drawn::follows_curve);
+        let Some(c) = curved.then(|| super::spun::spun(part, o, d)).flatten().or_else(|| revolve_of(part, o, d, &half)) else { continue };
         out.push(c);
         bases.push((o, d));
         // Partial faces are those that don't turn all the way round, whether or not the profile

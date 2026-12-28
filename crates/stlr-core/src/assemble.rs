@@ -2900,7 +2900,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let from = if let Plane::Frame { origin, .. } = &rv.plane { geom::sub(rv.origin, *origin) } else { rv.origin };
                 let at = [geom::dot(from, rv.x), geom::dot(from, rv.y)];
                 let dir = [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)];
-                if let Some(lp) = loops.first()
+                // One that follows a curve keeps its shape, as an extrude's outline does.
+                sk.group = c.confidence == crate::recognise::drawn::CONFIDENCE;
+                if sk.group {
+                    sk.free = sk.loops.iter().enumerate().flat_map(|(k, l)| crate::free_curve::runs(l, k)).collect();
+                } else if let Some(lp) = loops.first()
                     && !name_turned(&mut sk, lp, (at, dir), &key, snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir))
                 {
                     for (name, kind, curve, to, value) in profile_sizes(lp, rv.up) {
@@ -2908,7 +2912,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         sk.dimensions.push(Dimension { name: n, kind, curve, to, along: None });
                     }
                 }
-                if first {
+                if first && !sk.group {
                     for (l, inner) in loops.iter().enumerate().skip(1) {
                         name_inner(&mut sk, l, inner, (at, dir), snap_tol, &mut params, &mut turned_diameters, (rv.origin, rv.dir));
                     }
@@ -4034,8 +4038,17 @@ impl Reading {
         let blends = crate::blends::blends(&mesh, &model);
         step(crate::time_up::Stage::Search, "sharp model");
         let sharp = crate::sharp::sharp(&model, &blends, tol);
+        let mut candidates = crate::recognise::candidates(&Part::new(&mesh, &model, &sharp, &blends, tol), 6);
+        // A profile that follows a curve has pieces that were set aside as rounds, and with them the
+        // rims of the holes there: read again with those pieces as the shape's own.
+        let turned = |c: &Candidate| matches!(c.shape, Shape::Revolve(_)) && c.confidence == crate::recognise::drawn::CONFIDENCE;
+        let own: Vec<u32> = candidates.iter().filter(|c| turned(c)).flat_map(|c| c.faces.iter().copied()).collect();
+        let again = own.iter().any(|&f| !sharp.kept(f));
+        let sharp = if again { crate::sharp::sharp_but(&model, &blends, tol, &own) } else { sharp };
         let part = Part::new(&mesh, &model, &sharp, &blends, tol);
-        let mut candidates = crate::recognise::candidates(&part, 6);
+        if again {
+            candidates = crate::recognise::candidates(&part, 6);
+        }
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
         step(crate::time_up::Stage::Search, "lettering");
         let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);

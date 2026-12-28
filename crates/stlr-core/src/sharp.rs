@@ -70,10 +70,20 @@ impl SharpModel {
 
 /// The sharp model of `model` with `blends` taken out, and faces narrower than `tol`.
 pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
+    sharp_but(model, blends, tol, &[])
+}
+
+/// [`sharp`], where the faces `shape` are the shape's own, whatever they look like: pieces of a curve
+/// look like rounds between their neighbours (decision 435-p6.2).
+pub fn sharp_but(model: &FaceModel, blends: &Blends, tol: f64, shape: &[u32]) -> SharpModel {
     let n = model.faces.len();
     let mut blend_of = vec![None; n];
     let area = |f: u32| model.faces.get(f as usize).map_or(0.0, |x| x.area);
-    for (i, b) in blends.blends.iter().enumerate() {
+    let mut own = vec![false; n];
+    for &f in shape {
+        own[f as usize] = true;
+    }
+    for (i, b) in blends.blends.iter().enumerate().filter(|(_, b)| !own.get(b.face as usize).copied().unwrap_or(false)) {
         // A "chamfer" joining a chamfer no bigger than itself, or cutting as far into a face as
         // the face is wide, is a face of the shape (a top between two chamfers, a hexagon's side
         // between two others), not a cut-off edge (decision 186).
@@ -105,13 +115,14 @@ pub fn sharp(model: &FaceModel, blends: &Blends, tol: f64) -> SharpModel {
     // A face a blend rounds is a face of the shape (a slot's round end), never a patch.
     let supports: Vec<u32> = blends.blends.iter().flat_map(|b| b.supports).collect();
     let mut corner_patch: Vec<bool> =
-        (0..n).map(|f| blend_of[f].is_none() && !matches!(model.faces[f].surface, Some(Surface::Plane { .. })) && model.faces[f].area < 0.02 * total && !supports.contains(&(f as u32))).collect();
+        (0..n).map(|f| blend_of[f].is_none() && !own[f] && !matches!(model.faces[f].surface, Some(Surface::Plane { .. })) && model.faces[f].area < 0.02 * total && !supports.contains(&(f as u32))).collect();
     // Unsized rounds (decision 190): a torus, cone, sphere or freeform face that runs into two or
     // more faces tangentially, which the blend finder could not size, comes out with the blends:
     // the corner it rounds is left sharp, and the face is reported as a gap.
     let round: Vec<bool> = (0..n)
         .map(|f| {
             blend_of[f].is_none()
+                && !own[f]
                 && !supports.contains(&(f as u32))
                 && !matches!(model.faces[f].surface, Some(Surface::Plane { .. } | Surface::Cylinder { .. }))
                 && model.loops.get(f).is_some_and(|ls| {
