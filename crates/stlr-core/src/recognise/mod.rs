@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+mod beside;
 pub mod block;
 pub mod bore;
 pub mod cove;
@@ -266,6 +267,8 @@ pub struct Part<'a> {
     pub outward: Vec<V3>,
     /// Each face's vertices.
     pub verts: Vec<Vec<V3>>,
+    /// The triangles along each direction a drill was tried in.
+    beside: std::cell::RefCell<Vec<std::rc::Rc<beside::Beside>>>,
 }
 
 impl<'a> Part<'a> {
@@ -293,7 +296,21 @@ impl<'a> Part<'a> {
             outward.push(geom::unit(sum).unwrap_or([0.0; 3]));
             verts.push(vs);
         }
-        Part { mesh, model, sharp, blends, tol, size, outward, verts }
+        Part { mesh, model, sharp, blends, tol, size, outward, verts, beside: Default::default() }
+    }
+
+    /// The mesh's triangles by where they lie across `dir`: made once for each direction.
+    pub(crate) fn beside(&self, dir: V3) -> std::rc::Rc<beside::Beside> {
+        let mut all = self.beside.borrow_mut();
+        if let Some(b) = all.iter().find(|b| b.serves(dir)) {
+            return b.clone();
+        }
+        // A part whose drills all go other ways needs no more than the last few.
+        if all.len() >= 8 {
+            all.remove(0);
+        }
+        all.push(std::rc::Rc::new(beside::Beside::new(self.mesh, dir)));
+        all[all.len() - 1].clone()
     }
 
     pub fn surface(&self, f: u32) -> Option<&Surface> {

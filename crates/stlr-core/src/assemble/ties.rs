@@ -2,7 +2,7 @@
 //! well as the one built, that no convention puts behind it, and that a person would see is
 //! another design. Only such a pair is worth a question.
 
-use super::{Ctx, FITS, Reading, Tree, Typed, build_with, choose, cover_of, filled};
+use super::{Ctx, FITS, Reading, Tree, Typed, build_with, cover_of, filled};
 use crate::recognise::{Candidate, Kind, Part, Shape};
 
 /// The most rivals the tester scores.
@@ -81,8 +81,8 @@ impl Reading {
         // Without its threads and what follows the candidates, as the others are built.
         let own = build_with(&part, all, body_name, tree.chosen.clone(), &mut typed);
         let ours = standing(&mut ctx, all, &tree.chosen, &own)?;
-        let mut others = choose(&mut ctx, all, false);
-        others.extend(choose(&mut ctx, all, true));
+        let mut others = self.once.covers(&mut ctx, all, false);
+        others.extend(self.once.covers(&mut ctx, all, true));
         // The tester last: it is nearly all of the cost, and most parts need none of it.
         let rivals: Vec<Tree> = others
             .into_iter()

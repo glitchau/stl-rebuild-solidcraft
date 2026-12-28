@@ -46,12 +46,16 @@ const CROSSING: u64 = 4;
 /// other along the base's axis joined ([`super::crosses`], decision 235-p1.1), and the nearer of
 /// the two is kept: a tree that fits without them stays as it is.
 pub fn search(part: &Part, all: &[Candidate], body_name: &str, work: u64) -> (Tree, f64, u64) {
-    let once = Once::default();
-    let (tree, off, used) = search_with(part, all, body_name, work, false, &once);
+    search_once(part, all, body_name, work, &Once::default())
+}
+
+/// [`search`], with what is made `once` of these candidates.
+pub(super) fn search_once(part: &Part, all: &[Candidate], body_name: &str, work: u64, once: &Once) -> (Tree, f64, u64) {
+    let (tree, off, used) = search_with(part, all, body_name, work, false, once);
     if off <= FITS || !super::any_cross(all) || is_up(Stage::Search) {
         return (tree, off, used);
     }
-    let (joined, nearer, more) = search_with(part, all, body_name, work.saturating_sub(used).max(work / CROSSING), true, &once);
+    let (joined, nearer, more) = search_with(part, all, body_name, work.saturating_sub(used).max(work / CROSSING), true, once);
     let used = used.saturating_add(more);
     if nearer < off - FITS { (joined, nearer, used) } else { (tree, off, used) }
 }
@@ -328,7 +332,7 @@ fn grown_by_one(ctx: &mut Ctx, all: &[Candidate], chosen: &[usize], most: usize)
     let cover = cover_of(ctx, all, chosen);
     let from = chosen.first().and_then(|&b| axis_of(&all[b]));
     let open: Vec<usize> = (0..all.len()).filter(|&i| addable(ctx, all, chosen, &cover, i, from)).collect();
-    let mut options: Vec<(usize, f64)> = open.into_iter().filter_map(|i| Some((i, gain(ctx, &cover, &all[i]))).filter(|&(_, g)| g > super::least(ctx, all, &all[i]))).collect();
+    let mut options: Vec<(usize, f64)> = open.into_iter().filter_map(|i| Some((i, gain(ctx, &cover, &all[i]))).filter(|&(_, g)| g > super::least(ctx, all, i))).collect();
     options.sort_by(|a, b| b.1.total_cmp(&a.1));
     options.into_iter().take(most).map(|(i, _)| chosen.iter().copied().chain([i]).collect()).collect()
 }
@@ -408,7 +412,7 @@ fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score
         let cover = cover_of(ctx, all, &best.0);
         // A cut that explained something from the start was the search's to try. One that does so only
         // since a cut was added here, as the other corner beside the same round, is tried (9-p16i.2).
-        let was_tried = best.0.len() == cuts.len() && gain(ctx, &cover, &all[i]) > super::least(ctx, all, &all[i]);
+        let was_tried = best.0.len() == cuts.len() && gain(ctx, &cover, &all[i]) > super::least(ctx, all, i);
         if !addable(ctx, all, &best.0, &cover, i, from) || was_tried {
             continue;
         }
@@ -426,7 +430,7 @@ fn cut_free(ctx: &mut Ctx, all: &[Candidate], mut best: (Vec<usize>, f64), score
         for i in cuts.into_iter().skip(1).filter(|&i| all[i].kind == Kind::Step && !all[i].adds()) {
             let less: Vec<usize> = best.0.iter().copied().filter(|&k| k != i).collect();
             let cover = cover_of(ctx, all, &less);
-            if more() && gain(ctx, &cover, &all[i]) <= super::least(ctx, all, &all[i]) && valid(ctx, all, &less) && score(&less) <= best.1 + 0.1 * FITS {
+            if more() && gain(ctx, &cover, &all[i]) <= super::least(ctx, all, i) && valid(ctx, all, &less) && score(&less) <= best.1 + 0.1 * FITS {
                 best.0 = less;
             }
         }
@@ -686,7 +690,7 @@ mod tests {
         assert!(freed.len() == 4 && nearer < 0.2 * off, "{freed:?} {off} {nearer}");
         // The second corner's cut explains a face by itself, once the first is in the tree.
         let second = freed[3];
-        let own = (0..model.faces.len() as u32).find(|&f| part.area(f) > super::super::least(&ctx, &all, &all[second]) && !all[second].faces.contains(&f)).expect("a face");
+        let own = (0..model.faces.len() as u32).find(|&f| part.area(f) > super::super::least(&ctx, &all, second) && !all[second].faces.contains(&f)).expect("a face");
         for c in &mut all {
             c.faces.retain(|&f| f != own);
             c.walls.retain(|w| w.face != own);
