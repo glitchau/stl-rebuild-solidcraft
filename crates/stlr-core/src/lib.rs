@@ -30,6 +30,7 @@ pub mod revolve;
 pub mod rings;
 pub mod sample;
 pub mod segment;
+pub mod settle;
 pub mod sharp;
 pub mod slice;
 pub mod stl;
