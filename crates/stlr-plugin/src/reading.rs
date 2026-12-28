@@ -18,7 +18,7 @@ pub fn read(params: &Value) -> Result<Value, PluginError> {
     host::progress(0.0, "Reading the STL");
     let (mut mesh, name) = if file.is_empty() {
         let body = entries::mesh_body(params)?;
-        (entries::load_body(&body)?, crate::rebuild::part_name(&body).to_string())
+        (entries::load_mesh(&body, params)?, crate::rebuild::part_name(&body).to_string())
     } else {
         (entries::load(params)?.0, file.to_string())
     };

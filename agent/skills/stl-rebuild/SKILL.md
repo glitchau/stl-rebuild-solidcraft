@@ -64,6 +64,8 @@ better than it is.
    - `flex_test`: whether the tree rebuilds with each parameter 10% larger. `results` has those tried
      alone. On a large part, `together` names those that held when changed several at a time: likely
      safe, but not proven one by one. `untried` names those there was no time for;
+   - `mended`: only when the STL had small faults: what was mended before it was read, and where
+     holes were closed. Tell the user;
    - `choices`: `null`, or two designs that fit the STL equally well (see "When two designs fit");
    - `program`: the tree as data (schema `stl-rebuild.program/1`).
 3. If `gaps` isn't empty, finish the design first.
