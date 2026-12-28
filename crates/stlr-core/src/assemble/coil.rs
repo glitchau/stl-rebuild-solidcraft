@@ -88,6 +88,61 @@ fn cut(t: &mut Tree, track: &Track, key: String, tol: f64) -> (Op, program::Axis
     (Op::Coil(program::Coiled { sketch, pitch, height, left, operation: Operation::Cut }), program::Axis { origin, dir: m.dir })
 }
 
+/// The tree of a part that is one spring (decision 440-p3.1).
+pub(super) fn spring_tree(s: &crate::helix::Spring, body_name: &str, tol: f64) -> Tree {
+    let m = &s.motion;
+    let left = m.lead < 0.0;
+    let (first, out) = if left { (s.first + m.lead * s.turns, crate::evaluate::rotate(s.out, [0.0; 3], m.dir, TAU * s.turns)) } else { (s.first, s.out) };
+    let origin = geom::add(m.origin, geom::scale(m.dir, first)).map(|v| round6(profile::snap(v, 0.002)));
+    let mut program = program::Program::new(body_name);
+    let mut size = |name: &str, v: f64| add_param(&mut program.parameters, name.to_string(), v, &format!("spring.{name}"), Unit::Mm);
+    let typed = |v: f64| profile::snap(v, 0.2 * tol);
+    let out = out.map(|v| if v.abs() < 2e-3 / s.section[0][0].abs().max(1.0) { 0.0 } else { v });
+    let plane = Plane::Frame { origin, x_dir: geom::unit(out).unwrap_or(s.out).map(round6), y_dir: m.dir };
+    let round = circle_fit(&s.section).filter(|(c, r)| s.section.len() >= 6 && s.section.iter().all(|q| ((q[0] - c[0]).hypot(q[1] - c[1]) - r).abs() <= 0.5 * tol));
+    let sketch = if let Some((c, r)) = round {
+        let (wire, middle) = (typed(2.0 * r), typed(2.0 * c[0]));
+        let mut sketch = program::Sketch::new(plane, vec![vec![Curve::Circle { center: [round6(0.5 * middle), 0.0], radius: round6(0.5 * wire) }]]);
+        let (wire, middle) = (size("wire_diameter", wire), size("coil_diameter", middle));
+        let dimension = |name: String, kind: DimensionKind| Dimension { name, kind, curve: 0, to: None, along: None };
+        sketch.dimensions = vec![dimension(wire, DimensionKind::Diameter), dimension(format!("{middle} / 2"), DimensionKind::Distance)];
+        sketch
+    } else {
+        // Its corners, from the farthest one on.
+        let far = |a: &P2| a[0].hypot(a[1]);
+        let k = (0..s.section.len()).max_by(|a, b| far(&s.section[*a]).total_cmp(&far(&s.section[*b]))).unwrap_or(0);
+        let mut ring: Vec<P2> = s.section[k..].iter().chain(&s.section[..=k]).copied().collect();
+        let across = (0..ring.len()).max_by(|a, b| (ring[*a][0] - ring[0][0]).hypot(ring[*a][1] - ring[0][1]).total_cmp(&(ring[*b][0] - ring[0][0]).hypot(ring[*b][1] - ring[0][1]))).unwrap_or(0);
+        let mut corners = crate::helix::corners_of(&ring[..=across], 0.2 * tol);
+        corners.pop();
+        corners.extend(crate::helix::corners_of(&ring.split_off(across), 0.2 * tol));
+        corners.pop();
+        let corners: Vec<P2> = corners.into_iter().map(|q| q.map(|v| round6(typed(v)))).collect();
+        let n = corners.len();
+        let mut sketch = program::Sketch::new(plane, vec![(0..n).map(|i| Curve::Line([corners[i], corners[(i + 1) % n]])).collect()]);
+        let line = |upright: bool| (0..n).find(|i| (corners[*i][usize::from(!upright)] - corners[(*i + 1) % n][usize::from(!upright)]).abs() < 1e-6);
+        // A bar's section, square to the axis.
+        if n == 4
+            && let (Some(side), Some(end)) = (line(true), line(false))
+        {
+            let inner = (0..4).filter(|i| i % 2 == side % 2).min_by(|a, b| corners[*a][0].total_cmp(&corners[*b][0])).unwrap_or(side);
+            let long = |i: usize| (corners[i][0] - corners[(i + 1) % 4][0]).hypot(corners[i][1] - corners[(i + 1) % 4][1]);
+            let (wide, high, bore) = (size("wire_width", long(end)), size("wire_height", long(side)), size("coil_inside_diameter", 2.0 * corners[inner][0]));
+            let dimension = |name: String, kind: DimensionKind, curve: usize| Dimension { name, kind, curve, to: None, along: None };
+            sketch.dimensions = vec![dimension(wide, DimensionKind::Length, end), dimension(high, DimensionKind::Length, side), dimension(format!("{bore} / 2"), DimensionKind::Distance, inner)];
+            sketch.constraints = vec![Constraint::Symmetric { curves: [end, (end + 2) % 4], about: SketchAxis::XAxis }];
+        }
+        sketch
+    };
+    let (pitch, height) = (m.lead.abs(), m.lead.abs() * s.turns);
+    let pitch = Size::Expr(size("coil_pitch", profile::snap(pitch, 0.2 * tol / s.turns.max(1.0))));
+    let height = Size::Expr(size("coil_height", typed(height)));
+    let op = Op::Coil(program::Coiled { sketch, pitch, height, left, operation: Operation::New });
+    let id = "Base".to_string();
+    program.features.push(Feature { id: id.clone(), name: Some(id.clone()), after: Vec::new(), op, explains: None, confidence: 1.0 });
+    Tree { program, gaps: Vec::new(), explained: 1.0, kinds: vec![(id, "coil")], chosen: Vec::new() }
+}
+
 /// The sketch of a track's section, closed in the air past the wall `mouth` from the axis (`way`: out
 /// or in from it), which `wall` names where a size gives it.
 fn drawn(section: &[P2], (mouth, way, wall): (f64, f64, Option<&str>), pitch: f64, tol: f64, size: &mut dyn FnMut(&str, f64) -> String) -> program::Sketch {
