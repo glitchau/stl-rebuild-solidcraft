@@ -11,8 +11,10 @@ fn main() {
         let mut took = Vec::new();
         let mut start = std::time::Instant::now();
         let mut lap = || took.push((std::mem::replace(&mut start, std::time::Instant::now()).elapsed().as_secs_f64() * 1e3).round());
+        let spring = helix::spring(&mesh, 0.05);
+        lap();
         let tracks = helix::tracks(&mesh, 0.05);
         lap();
-        println!("{file}: {} triangles, {} tracks, ms {took:?}", mesh.triangles.len(), tracks.len());
+        println!("{file}: {} triangles, spring {}, {} tracks, ms {took:?}", mesh.triangles.len(), spring.is_some(), tracks.len());
     }
 }

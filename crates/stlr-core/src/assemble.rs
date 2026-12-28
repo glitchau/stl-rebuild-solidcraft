@@ -4115,6 +4115,8 @@ pub struct Reading {
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
     tracks: Vec<crate::helix::Track>,
+    /// The whole part is this one spring: nothing else is read of it.
+    spring: Option<crate::helix::Spring>,
     /// The mesh before its tracks were filled, to compare trees with.
     as_is: Option<crate::mesh::Mesh>,
     tol: f64,
@@ -4153,7 +4155,7 @@ impl Reading {
         let step = |stage, name| crate::time_up::at(stage, name);
         // Points a little off their surfaces are put back on them first, but not where that bends
         // what is wound round an axis, which has no such surfaces (decision 440-p2.2).
-        let wound = |m: &crate::mesh::Mesh| crate::helix::tracks(m, tol).len();
+        let wound = |m: &crate::mesh::Mesh| usize::from(crate::helix::spring(m, tol).is_some()) + crate::helix::tracks(m, tol).len();
         let settled = crate::settle::settled(mesh, tol).filter(|s| {
             let found = wound(mesh);
             found == 0 || wound(s) >= found
@@ -4162,6 +4164,16 @@ impl Reading {
         let frame = crate::frame::Frame::of(mesh);
         let own = frame.as_ref().map(|f| f.read(mesh));
         let mesh = own.as_ref().unwrap_or(mesh);
+        step(crate::time_up::Stage::Faces, "spring");
+        if let Some(spring) = crate::helix::spring(mesh, tol) {
+            let area = mesh.stats().area;
+            let face = crate::faces::Face { surface: None, triangles: (0..mesh.triangles.len() as u32).collect(), area };
+            let model = crate::faces::FaceModel { faces: vec![face], of: vec![0; mesh.triangles.len()], loops: vec![Vec::new()], complete: true, ..Default::default() };
+            let blends = crate::blends::Blends::default();
+            let sharp = crate::sharp::sharp(&model, &blends, tol);
+            let whole = mesh.triangles.len();
+            return Reading { mesh: mesh.clone(), threads: Vec::new(), knurl: None, tracks: Vec::new(), spring: Some(spring), as_is: None, tol, blends, sharp, lettering: Vec::new(), model, candidates: Vec::new(), pieces: (Vec::new(), whole), once: Once::default(), frame };
+        }
         step(crate::time_up::Stage::Faces, "threads");
         let threads = crate::thread::threads(mesh, tol);
         let whole = mesh.triangles.len();
@@ -4207,7 +4219,7 @@ impl Reading {
             crate::recognise::drawn::drop_traced(&mut candidates, &more);
             candidates.extend(more);
         }
-        Reading { mesh, threads, knurl, tracks, as_is, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
+        Reading { mesh, threads, knurl, tracks, spring: None, as_is, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -4266,6 +4278,12 @@ impl Reading {
     /// [`Reading::candidates`]): by the search within `work`, or `assemble`'s. With how far off the
     /// search's tree is, and the work it took.
     pub fn tree(&self, work: Option<u64>, body_name: &str, without: &[usize]) -> (Tree, Option<(f64, u64)>) {
+        if let Some(s) = &self.spring {
+            let mut t = coil::spring_tree(s, body_name, self.tol);
+            let off = self.off_read(&t.program);
+            self.place(&mut t);
+            return (t, work.map(|_| (off, 0)));
+        }
         let part = Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol);
         let places: Vec<usize> = (0..self.candidates.len()).filter(|i| !without.contains(i)).collect();
         let fewer: Vec<Candidate>;

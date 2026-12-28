@@ -126,6 +126,20 @@ pub struct Track {
     pub vertices: Vec<u32>,
 }
 
+/// A body that is one section wound round an axis (decision 440-p3.1): a spring.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spring {
+    pub motion: Motion,
+    /// Its section in a plane through the axis, round and closed: the distance from the axis, and the
+    /// height from its middle.
+    pub section: Vec<P2>,
+    /// The middle's height along the axis from `motion.origin` where it starts, the way out from the
+    /// axis there, and its turns.
+    pub first: f64,
+    pub out: V3,
+    pub turns: f64,
+}
+
 /// Most a facet of a helical wall leans out of its motion, as a sine: its chords are flat.
 const LEAN: f64 = 0.05;
 /// The share of a wall's area that may lean out further.
@@ -162,6 +176,120 @@ pub fn tracks(mesh: &Mesh, tol: f64) -> Vec<Track> {
         }
     }
     found
+}
+
+/// `mesh` as a [`Spring`], when all of it but its two ends follows one screw motion.
+pub fn spring(mesh: &Mesh, tol: f64) -> Option<Spring> {
+    let all: Vec<Facet> = (0..mesh.triangles.len() as u32).filter_map(|t| facet(mesh, t)).collect();
+    let total: f64 = all.iter().map(|f| f.2).sum();
+    let mut m = motion(&all)?;
+    // Its ends don't follow: left out, a few at a time.
+    for most in [0.5, 0.2, LEAN, LEAN] {
+        let on: Vec<Facet> = all.iter().filter(|f| m.off(f) <= most).copied().collect();
+        if on.iter().map(|f| f.2).sum::<f64>() < 0.7 * total {
+            return None;
+        }
+        m = motion(&on)?;
+    }
+    if m.lead.abs() < 0.2 || m.share_off(&all, LEAN) > 0.2 {
+        return None;
+    }
+    // Up a world axis where it runs along one.
+    let k = (0..3).max_by(|a, b| m.dir[*a].abs().total_cmp(&m.dir[*b].abs()))?;
+    let dir = if m.dir[k].abs() > 0.999_99 { std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 }) } else { geom::scale(m.dir, m.dir[k].signum()) };
+    let on: Vec<Facet> = all.iter().filter(|f| m.off(f) <= LEAN).copied().collect();
+    let mut m = motion_along(&on, dir)?;
+    // The turn of each corner, counted on from its neighbour's over the walls.
+    let (x, y) = geom::frame(dir);
+    let polar = |v: u32, m: &Motion| {
+        let q = geom::sub(mesh.vertices[v as usize], m.origin);
+        let (u, w) = (geom::dot(q, x), geom::dot(q, y));
+        (u.hypot(w), geom::dot(q, dir), w.atan2(u) / TAU)
+    };
+    let near = mesh.neighbours();
+    let wall: Vec<bool> = (0..mesh.triangles.len() as u32).map(|t| facet(mesh, t).is_some_and(|f| m.off(&f) <= 0.3)).collect();
+    let start = wall.iter().position(|w| *w)? as u32;
+    let mut turn: Vec<f64> = vec![f64::NAN; mesh.vertices.len()];
+    let mut seen = vec![false; mesh.triangles.len()];
+    let first = mesh.triangles[start as usize][0];
+    turn[first as usize] = polar(first, &m).2;
+    seen[start as usize] = true;
+    let mut stack = vec![start];
+    while let Some(t) = stack.pop() {
+        let c = mesh.triangles[t as usize];
+        let known = c.iter().map(|v| turn[*v as usize]).find(|t| !t.is_nan())?;
+        for v in c {
+            if turn[v as usize].is_nan() {
+                let own = polar(v, &m).2;
+                turn[v as usize] = own + (known - own).round();
+            }
+        }
+        stack.extend(near[t as usize].iter().flatten().copied().filter(|u| wall[*u as usize] && !std::mem::replace(&mut seen[*u as usize], true)));
+    }
+    let on: Vec<u32> = (0..mesh.vertices.len() as u32).filter(|v| !turn[*v as usize].is_nan()).collect();
+    if seen.iter().zip(&wall).any(|(s, w)| *w && !s) {
+        return None;
+    }
+    // Roughly by its middle line first, which no corner has to be told from the next for.
+    let line = on.iter().fold([0.0; 5], |s, v| {
+        let (t, z) = (turn[*v as usize], polar(*v, &m).1);
+        [s[0] + 1.0, s[1] + t, s[2] + z, s[3] + t * t, s[4] + t * z]
+    });
+    let [n, t, z, tt, tz] = line;
+    if tt - t * t / n > 0.0 {
+        m.lead = (tz - t * z / n) / (tt - t * t / n);
+    }
+    // Exactly: a point of the section keeps its height turn after turn, so what the lead is off by
+    // shows as a drift of the heights round each corner of the section over the turns.
+    for wide in [6.0 * tol, 2.0 * tol] {
+        let place = |v: u32| [polar(v, &m).0, polar(v, &m).1 - m.lead * turn[v as usize]];
+        let corners = spots(on.iter().map(|v| place(*v)), wide);
+        let mut sums = vec![[0.0; 5]; corners.len()];
+        // And its distance from the axis: what the axis is off by shows as a swing of it each turn.
+        let (mut swing, mut to) = ([[0.0; 2]; 2], [0.0; 2]);
+        for v in &on {
+            let (q, t) = (place(*v), turn[*v as usize]);
+            let off = |c: &P2| (c[0] - q[0]).hypot(c[1] - q[1]);
+            let Some(k) = (0..corners.len()).min_by(|a, b| off(&corners[*a]).total_cmp(&off(&corners[*b]))).filter(|k| off(&corners[*k]) <= wide) else { continue };
+            for (a, b) in sums[k].iter_mut().zip([1.0, t, q[1], t * t, t * q[1]]) {
+                *a += b;
+            }
+            let (sin, cos) = (TAU * t).sin_cos();
+            let far = q[0] - corners[k][0];
+            for (i, a) in [cos, sin].into_iter().enumerate() {
+                to[i] += a * far;
+                for (j, b) in [cos, sin].into_iter().enumerate() {
+                    swing[i][j] += a * b;
+                }
+            }
+        }
+        let det = swing[0][0] * swing[1][1] - swing[0][1] * swing[1][0];
+        if det > 1e-9 {
+            let by = [(to[0] * swing[1][1] - to[1] * swing[0][1]) / det, (to[1] * swing[0][0] - to[0] * swing[1][0]) / det];
+            m.origin = geom::add(m.origin, geom::add(geom::scale(x, by[0]), geom::scale(y, by[1])));
+        }
+        let (up, down) = sums.iter().filter(|s| s[0] > 2.0).fold((0.0, 0.0), |(u, d), [n, t, h, tt, th]| (u + th - t * h / n, d + tt - t * t / n));
+        if down > 0.0 {
+            m.lead += up / down;
+        }
+    }
+    let (lo, hi) = on.iter().map(|v| turn[*v as usize]).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
+    let heights = |v: u32| polar(v, &m).1 - m.lead * turn[v as usize];
+    let (low, high) = on.iter().map(|v| heights(*v)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), z| (l.min(z), h.max(z)));
+    let middle = 0.5 * (low + high);
+    if hi - lo < 0.5 || (hi - lo > 1.0 && high - low >= m.lead.abs()) {
+        return None;
+    }
+    let mut points: Vec<P2> = spots(on.iter().map(|v| [polar(*v, &m).0, heights(*v) - middle]), tol);
+    let n = points.len().max(1) as f64;
+    let c = points.iter().fold([0.0; 2], |c, q| [c[0] + q[0] / n, c[1] + q[1] / n]);
+    let angle = |q: &P2| (q[1] - c[1]).atan2(q[0] - c[0]);
+    points.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    if !(3..=400).contains(&points.len()) {
+        return None;
+    }
+    let (sin, cos) = (TAU * lo).sin_cos();
+    Some(Spring { motion: m, section: points, first: middle + m.lead * lo, out: geom::add(geom::scale(x, cos), geom::scale(y, sin)), turns: hi - lo })
 }
 
 /// The places that many of `points` share, each the mean of those within `tol` of it.
@@ -443,5 +571,43 @@ mod tests {
     fn a_plain_shaft_has_no_track() {
         let mesh = cam(20.0, 0.01);
         assert!(tracks(&mesh, 0.05).is_empty());
+    }
+
+    /// A wire with the section `wire` (its distance from the axis and its height) wound `turns` times.
+    fn wound(wire: &[P2], lead: f64, turns: f64) -> Mesh {
+        let steps = (48.0 * turns) as usize;
+        let rings: Vec<Vec<V3>> = (0..=steps).map(|k| turns * k as f64 / steps as f64).map(|t| wire.iter().map(|q| round([q[0], t], q[1] + lead * t)).collect()).collect();
+        let mut out = Vec::new();
+        quads(&rings, true, &mut out);
+        for i in 1..wire.len() - 1 {
+            let (a, b) = (&rings[0], &rings[steps]);
+            out.push([a[0], a[i], a[i + 1]]);
+            out.push([b[0], b[i + 1], b[i]]);
+        }
+        meshed(out)
+    }
+
+    #[test]
+    fn a_spring_is_one_wound_wire() {
+        let wire: Vec<P2> = (0..24).map(|k| TAU * f64::from(k) / 24.0).map(|a| [10.0 + 1.5 * a.cos(), 1.5 * a.sin()]).collect();
+        let mesh = wound(&wire, 5.0, 4.0);
+        let (names, program, off) = sizes(&mesh);
+        near(&names, &[("coil_diameter", 20.0), ("coil_height", 20.0), ("coil_pitch", 5.0), ("wire_diameter", 3.0)]);
+        assert!(program.features.len() == 1 && off < 0.02, "{off}");
+        // Its points a little off, it has the same pitch.
+        let mut n = 0.0_f64;
+        let mut some = || {
+            n += 1.0;
+            0.005 * (n * 12.9898).sin()
+        };
+        let rough = mesh.moved(mesh.vertices.iter().map(|p| p.map(|v| v + some())).collect());
+        let (names, _, _) = sizes(&rough);
+        assert!(names.iter().any(|n| n.0 == "coil_pitch" && (n.1 - 5.0).abs() < 0.011), "{names:?}");
+    }
+
+    #[test]
+    fn a_ring_is_no_spring() {
+        let wire: Vec<P2> = (0..24).map(|k| TAU * f64::from(k) / 24.0).map(|a| [10.0 + 1.5 * a.cos(), 1.5 * a.sin()]).collect();
+        assert!(spring(&wound(&wire, 0.0, 0.8), 0.05).is_none());
     }
 }
