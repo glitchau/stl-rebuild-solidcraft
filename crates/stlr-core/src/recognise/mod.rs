@@ -443,38 +443,56 @@ fn typed_way(d: V3) -> V3 {
 
 /// Every candidate the recognisers find, over the first `max_dirs` directions.
 pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
+    let step = |name| crate::time_up::at(crate::time_up::Stage::Search, name);
     let mut out = Vec::new();
     for d in directions(part).into_iter().take(max_dirs) {
+        step("along");
         out.extend(extrude::along(part, d));
+        step("along");
         out.extend(loft::along(part, d));
+        step("walled");
         out.extend(extrude::walled(part, d));
+        step("tapered");
         let mut tapered = extrude::tapered(part, d);
+        step("towers");
         out.extend(tower::towers(part, d, &mut tapered));
         out.extend(tapered);
+        step("ringed");
         out.extend(ring::ringed(part, d));
+        step("blocks");
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
     }
     for d in directions(part).into_iter().take(max_dirs) {
+        step("rooms");
         let rooms = room::rooms(part, d, &out);
         out.extend(rooms);
     }
     // A leaning side of a solid already proposed (a drafted bar's) is no channel's floor.
+    step("channels");
     let mut channels = extrude::channels(part);
     channels.retain(|c| !out.iter().any(|o| o.adds() && o.walls.iter().any(|w| c.faces.contains(&w.face))));
     out.extend(channels);
+    step("wall cuts");
     out.extend(extrude::wall_cuts(part));
+    step("flats");
     out.extend(flat::flats(part));
+    step("troughs");
     let troughs = trough::troughs(part, &out);
     out.extend(troughs);
+    step("notches");
     out.extend(notch::notches(part));
+    step("grooves");
     let grooves = groove::grooves(part, &out);
     out.extend(grooves);
+    step("full rounds");
     let rounds = full_round::full_rounds(part, &out);
+    step("posts");
     let posts = slope::posts(part, &out);
     out.retain(|c| !slope::without_slope(c, &posts, part.tol));
     out.extend(rounds);
     out.extend(posts);
+    step("rails");
     let rails = rail::rails(part);
     out.retain(|c| !rail::traces(c, &rails, part.tol));
     let bars: Vec<u32> = rails.iter().flat_map(|r| r.faces.iter().copied()).collect();
@@ -482,43 +500,62 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         rail::split_walls(part, c, &bars);
     }
     out.extend(rails);
+    step("holes");
     out.extend(hole::holes(part));
+    step("rim holes");
     let rims = rim::rim_holes(part, &out);
     out.extend(rims);
+    step("stepped bores");
     out.extend(bore::stepped_bores(part));
+    step("shell");
     out.extend(shell::shell(part));
+    step("revolves");
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
+    step("sweeps");
     out.extend(sweep::sweeps(part));
+    step("crests");
     let crests = crest::crests(part, &mut out);
     out.extend(crests);
+    step("corner cuts");
     out.extend(revolve::corner_cuts(part));
     drop_sideways(&mut out);
+    step("slots");
     let slots = obround::slots(part, &out);
     obround::drop_steps(&mut out, &slots);
     out.extend(slots);
+    step("webs");
     let webs = web::webs(part, &out);
     out.extend(webs);
+    step("pins");
     let pins = pin::pins(part, &out);
     pin::drop_pieces(&mut out, &pins);
     out.extend(pins);
+    step("spokes");
     let spokes = spoke::spokes(part, &out);
     out.extend(spokes);
+    step("ridge slots");
     let slots = region::ridge_slots(part, &out);
     let sides: Vec<u32> = slots.iter().flat_map(|c| c.walls.iter().map(|w| w.face)).collect();
     for c in &mut out {
         rail::split_walls(part, c, &sides);
     }
     out.extend(slots);
+    step("levels");
     out.extend(level::levels(part));
+    step("coves");
     let coves = cove::coves(part, &out);
     out.extend(coves);
+    step("fits");
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
+    step("root");
     foot::root(part, &mut out);
+    step("hollowed");
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
+    step("undercuts");
     let slots = undercut::undercuts(part, &mut out);
     out.extend(slots);
     out

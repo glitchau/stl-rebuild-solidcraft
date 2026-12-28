@@ -13,7 +13,7 @@
 use super::{Ctx, FITS, Once, TESTED_STARTS, Tree, addable, axis_of, build_with, clean_up, cover_of, gain, starts, valid};
 use crate::program::Op;
 use crate::recognise::{Candidate, Kind, Part};
-use crate::time_up::{Stage, is_up};
+use crate::time_up::{Stage, at, is_up};
 
 /// The trees kept from one step to the next.
 pub const WIDTH: usize = 3;
@@ -65,12 +65,16 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     let wanted = super::wanted(part, all);
     let total: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum::<f64>().max(1e-12);
     let mut ctx = Ctx { part, dirs: Vec::new(), total, wanted, meets: super::Meets { joining: crossing, ..Default::default() } };
+    at(Stage::Search, "test points");
     let (pts, volume) = (&once.points(part).0, once.points(part).1);
     // The tester's answers after the steps the trees share (the same scores, sooner).
     let prefixes = std::cell::RefCell::new(crate::evaluate::Prefixes::default());
     // The candidates' prisms typed, and their regions' points, once for every tree built.
     let typed = std::cell::RefCell::new(super::Typed::default());
+    // The search's own steps, and what finishes its tree.
+    let doing = std::cell::Cell::new((Stage::Search, "search"));
     let score = |chosen: &[usize]| -> f64 {
+        at(doing.get().0, doing.get().1);
         let tree = build_with(part, all, body_name, chosen.to_vec(), &mut typed.borrow_mut());
         crate::evaluate::off(&tree.program, pts, volume, part.tol, &mut prefixes.borrow_mut())
     };
@@ -162,6 +166,7 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
             break;
         }
     }
+    doing.set((Stage::Finish, "finishing"));
     let last = work.saturating_add(work / FINISH);
     if spent() {
         best = best.map(|b| finish(&mut ctx, all, b, BRANCH, &score, &|| prefixes.borrow().work() < last && !ended()));
@@ -199,12 +204,14 @@ fn search_with(part: &Part, all: &[Candidate], body_name: &str, work: u64, cross
     });
     // `assemble`'s tree, unless the search's is nearer: its trees from a solid base under a shell
     // (decision 234) are not among the search's moves.
+    at(Stage::Finish, "greedy trees");
     let greedy = once.greedy(part, all, body_name);
     let greedy_off = crate::evaluate::off(&greedy.program, pts, volume, part.tol, &mut prefixes.borrow_mut());
     let (tree, off) = match found {
         Some((tree, off)) if off < greedy_off - FITS => (tree, off),
         _ => (greedy, greedy_off),
     };
+    at(Stage::Finish, "leaner and small");
     let (tree, off) = if off <= FITS { leaner(&mut ctx, all, tree, off, &mut |chosen| {
         let tree = build_with(part, all, body_name, chosen, &mut typed.borrow_mut());
         let off = crate::evaluate::off(&tree.program, pts, volume, part.tol, &mut prefixes.borrow_mut());
