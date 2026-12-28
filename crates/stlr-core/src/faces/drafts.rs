@@ -266,6 +266,38 @@ pub(crate) mod tests {
         Mesh::weld(&soup, 1e-9)
     }
 
+    /// Rings of a rounded rectangle moved out by `by` at height `z`, in four rows from `from` to `to`.
+    fn rows(half: [f64; 2], r: f64, from: (f64, f64), to: (f64, f64)) -> impl Iterator<Item = Vec<V3>> {
+        (0..=4).map(move |k| {
+            let t = f64::from(k) / 4.0;
+            let (z, by) = (from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1));
+            outline(half, r, by, 12).into_iter().map(|q| [q[0], q[1], z]).collect()
+        })
+    }
+
+    /// The design of `mesh`: each feature's kind, and its named sizes.
+    fn design(mesh: &Mesh) -> (Vec<&'static str>, Vec<(String, f64)>) {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, ..) = crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part");
+        let kinds = tree.kinds.iter().map(|k| k.1).collect();
+        (kinds, tree.program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect())
+    }
+
+    fn has(sizes: &[(String, f64)], name: &str, value: f64) -> bool {
+        sizes.iter().any(|s| s.0 == name && (s.1 - value).abs() < 1e-6)
+    }
+
+    #[test]
+    fn a_drafted_tray_is_one_extrude_and_its_shell() {
+        let lean = 3f64.to_radians();
+        let inside = |z: f64| z * lean.tan() - 2.0 / lean.cos();
+        let mut rings: Vec<_> = rows([30.0, 20.0], 5.0, (0.0, 0.0), (20.0, 20.0 * lean.tan())).collect();
+        rings.extend(rows([30.0, 20.0], 5.0, (20.0, inside(20.0)), (2.0, inside(2.0))));
+        let (kinds, sizes) = design(&stack(&rings));
+        assert_eq!(kinds.len(), 2, "{kinds:?}");
+        assert!(kinds[1] == "shell" && has(&sizes, "wall_thickness", 2.0) && has(&sizes, "base_draft_angle", 3.0), "{kinds:?} {sizes:?}");
+    }
+
     #[test]
     fn a_drafted_blocks_corners_are_cones_along_the_pull() {
         for degrees in [3.0, -3.0, 1.0, 12.0] {
