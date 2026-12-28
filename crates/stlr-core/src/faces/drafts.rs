@@ -299,6 +299,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_drafted_post_is_a_boss_and_a_hole() {
+        let circle = |r: f64, z: f64| (0..52).map(|i| (f64::from(i) / 52.0 * std::f64::consts::TAU).sin_cos()).map(|(s, c)| [r * c, r * s, z]).collect::<Vec<V3>>();
+        let plate = |z: f64| outline([30.0, 20.0], 5.0, 0.0, 12).into_iter().map(|q| [q[0], q[1], z]).collect::<Vec<V3>>();
+        let top = 4.0 - 15.0 * 1f64.to_radians().tan();
+        let (kinds, sizes) = design(&stack(&[plate(0.0), plate(5.0), circle(4.0, 5.0), circle(top, 20.0), circle(1.25, 20.0), circle(1.25, 8.0)]));
+        assert!(!kinds.contains(&"revolve") && kinds.contains(&"hole"), "{kinds:?}");
+        assert!(has(&sizes, "boss_1_diameter", 8.0) && has(&sizes, "boss_1_draft_angle", 1.0) && has(&sizes, "hole_1_diameter", 2.5), "{sizes:?}");
+    }
+
+    #[test]
     fn a_drafted_blocks_corners_are_cones_along_the_pull() {
         for degrees in [3.0, -3.0, 1.0, 12.0] {
             let mesh = block(degrees, 20.0, 4);

@@ -366,7 +366,15 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             // Square steps are bosses and holes, as a designer draws a screw boss (golden
             // enclosure-lid's came back as revolves): only what they can't make is turned.
             let square = |s: &Seg| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() <= 1e-3 || (a[1] - b[1]).abs() <= 1e-3);
-            if half.iter().flat_map(|l| &l.segs).all(square) {
+            // So is a drafted post: its one wall leans, from its foot up, no more than a taper's does
+            // (decision 436-p4.1).
+            let drafted = |s: &Seg| {
+                let (a, b) = (s.start(), s.end());
+                let lean = ((a[0] - b[0]) / (a[1] - b[1])).abs();
+                matches!(s, Seg::Line { .. }) && lean <= 15f64.to_radians().tan() && [a, b].iter().any(|p| (p[1] - root).abs() <= 1e-3)
+            };
+            let slopes: Vec<&Seg> = half.iter().flat_map(|l| &l.segs).filter(|s| !square(s)).collect();
+            if slopes.is_empty() || !behind && matches!(slopes[..], [s] if drafted(s)) {
                 continue;
             }
             // Solid where it has a straight bore: the hole through it is a feature of its own, and
