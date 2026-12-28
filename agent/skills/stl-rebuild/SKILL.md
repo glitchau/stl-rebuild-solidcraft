@@ -119,7 +119,9 @@ Without `undone`, look in the `program` for features that reach into the gap's `
 **3. Otherwise work out the feature.** `bbox` gives its size and place, and `at` a point on its surface.
 Where `text` names two features, they are two: add them one after the other.
 `stl-rebuild.analyse` changes nothing, and its `candidates` list the shapes the plugin read,
-some of which may be the missing one. An extrude or a hole comes with its levels or diameter; a turned
+some of which may be the missing one. With `candidates_frame` in the reply, the part lies askew or off
+the origin, and the candidates' points and directions are in that frame: its `origin`, `x`, `y` and `z`
+are in the design's coordinates. An extrude or a hole comes with its levels or diameter; a turned
 shape (`axis_direction`) with its `diameters_mm`, its place `along_axis_mm` from `axis_origin`, its
 `angle_deg` if it goes part of the way round, and its outline in `profile_mm`. For any other size,
 measure the STL's mesh body: it is hidden in the design under the name in `reference`. If you still

@@ -92,11 +92,12 @@ impl Reading {
             })
             .take(RIVALS)
             .collect();
-        if rivals.is_empty() || self.off(&own, &[]) > FITS {
+        if rivals.is_empty() || self.off_read(&own.program) > FITS {
             return None;
         }
-        let mut rival = rivals.into_iter().find(|t| self.off(t, &[]) <= FITS)?;
+        let mut rival = rivals.into_iter().find(|t| self.off_read(&t.program) <= FITS)?;
         self.finish(&mut rival);
+        self.place(&mut rival);
         Some(rival)
     }
 }
