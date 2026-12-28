@@ -4,10 +4,14 @@
 //!
 //! The bends are rings of torus faces that share a centre, an axis and a major radius. A leg is
 //! a cylinder of the bend's minor radius whose axis runs on from a bend's end, along the bend's
-//! direction there. Legs and bends chain end to end in one plane; the path starts at a free end.
+//! direction there. Legs and bends chain end to end, each bend in a plane of its own if need be
+//! (decision 439-p3.1); the path starts at a free end.
+//!
+//! A round-bottomed groove is the same seen from inside, half a section or so, and often closed: a
+//! cut along the path (decision 439-p1.1).
 
 use crate::geom::{self, V3};
-use crate::program::{Curve, Plane};
+use crate::program::{Curve, Plane, WorldPlane};
 use crate::surface::Surface;
 
 use super::{Candidate, Kind, Part, Shape};
@@ -22,11 +26,65 @@ pub struct SweepShape {
     pub normal: V3,
     /// Lines and arcs in the path plane's coordinates, from (0, 0) along +x.
     pub path: Vec<Curve>,
+    /// Where the path goes on in other planes, in order.
+    pub then: Vec<Flat>,
     /// The section's circles, largest first: a tube's outside and its bore, or a rod's outside.
     pub radii: Vec<f64>,
+    /// Whether it cuts a groove.
+    pub cuts: bool,
+}
+
+/// A stretch of a path in one plane: as [`SweepShape`]'s own.
+#[derive(Debug, Clone)]
+pub struct Flat {
+    pub start: V3,
+    pub dir: V3,
+    pub normal: V3,
+    pub path: Vec<Curve>,
+}
+
+impl Flat {
+    fn world(&self, q: [f64; 2]) -> V3 {
+        geom::add(self.start, self.along(q))
+    }
+
+    /// `q` as a direction.
+    fn along(&self, q: [f64; 2]) -> V3 {
+        geom::add(geom::scale(self.dir, q[0]), geom::scale(geom::cross(self.normal, self.dir), q[1]))
+    }
+
+    pub fn plane(&self) -> Plane {
+        Plane::Frame { origin: self.start, x_dir: self.dir, y_dir: geom::cross(self.normal, self.dir) }
+    }
 }
 
 impl SweepShape {
+    /// Every stretch of the path.
+    fn flats(&self) -> Vec<Flat> {
+        let first = Flat { start: self.start, dir: self.dir, normal: self.normal, path: self.path.clone() };
+        std::iter::once(first).chain(self.then.iter().cloned()).collect()
+    }
+
+    /// The path drawn on the world plane it lies in, if it lies in one: so that it can follow the
+    /// face it is cut into.
+    pub fn on_world_plane(&self) -> Option<(Plane, Vec<Curve>)> {
+        let world = [WorldPlane::XY, WorldPlane::XZ, WorldPlane::YZ].into_iter().find(|w| geom::dot(w.axes().0, self.normal).abs() > 1.0 - 1e-9)?;
+        let (n, x, y) = world.axes();
+        let flat = Flat { start: self.start, dir: self.dir, normal: self.normal, path: Vec::new() };
+        let round = |v: f64| (v * 1e9).round() / 1e9 + 0.0;
+        let at = |q: [f64; 2]| {
+            let p = flat.world(q);
+            [round(geom::dot(p, x)), round(geom::dot(p, y))]
+        };
+        let same = geom::dot(n, self.normal) > 0.0;
+        let path = self.path.iter().map(|c| match c {
+            Curve::Line([a, b]) => Curve::Line([at(*a), at(*b)]),
+            Curve::Arc { center, radius, start, end, ccw } => Curve::Arc { center: at(*center), radius: *radius, start: at(*start), end: at(*end), ccw: *ccw == same },
+            Curve::Circle { center, radius } => Curve::Circle { center: at(*center), radius: *radius },
+        });
+        Some((Plane::World { world, offset: round(geom::dot(self.start, n)).into() }, path.collect()))
+    }
+
     /// The path's plane: x along the start's direction, y = normal × x.
     pub fn path_plane(&self) -> Plane {
         Plane::Frame { origin: self.start, x_dir: self.dir, y_dir: geom::cross(self.normal, self.dir) }
@@ -49,6 +107,20 @@ struct Ring {
     minor: f64,
     a0: f64,
     span: f64,
+    /// Whether it is a groove's: seen from inside, with part of its section open.
+    groove: bool,
+}
+
+/// How much of its section a groove shows, in radians: half when its middle is on the face it is
+/// cut into.
+const GROOVE: std::ops::RangeInclusive<f64> = 0.7 * std::f64::consts::PI..=1.5 * std::f64::consts::PI;
+
+/// Whether the cylinder `f` about `axis` is seen from outside.
+fn outside(part: &Part, f: u32, origin: V3, axis: V3) -> Option<bool> {
+    let t = *part.model.faces[f as usize].triangles.first()? as usize;
+    let (normal, _) = part.mesh.normal_area(t)?;
+    let from = geom::sub(part.mesh.corners(t)?[0], origin);
+    Some(geom::dot(normal, geom::sub(from, geom::scale(axis, geom::dot(from, axis)))) > 0.0)
 }
 
 impl Ring {
@@ -108,19 +180,86 @@ fn rings(part: &Part, tol: f64) -> Vec<Ring> {
         }
         let (widest, gap) = widest_gap(&angles);
         let span = tau - gap;
-        // A bend goes all round its section; a round along an edge (a blend) a quarter at most.
-        if span < 1e-2 || gap < 1e-2 || widest_gap(&round).1 > std::f64::consts::FRAC_PI_2 {
+        // A bend goes all round its section, a groove's about half; a round along an edge (a blend)
+        // a quarter at most.
+        let open = widest_gap(&round).1;
+        let inside = || {
+            let t = part.model.faces[faces[0] as usize].triangles[0] as usize;
+            part.mesh.normal_area(t).zip(part.mesh.corners(t)).is_some_and(|((n, _), c)| {
+                let w = geom::sub(c[0], centre);
+                let out = geom::sub(w, geom::scale(axis, geom::dot(w, axis)));
+                let middle = geom::scale(out, major / geom::norm(out).max(1e-12));
+                geom::dot(n, geom::sub(w, middle)) < 0.0
+            })
+        };
+        let groove = open > std::f64::consts::FRAC_PI_2;
+        if span < 1e-2 || gap < 1e-2 || groove && !(GROOVE.contains(&(tau - open)) && inside()) {
             continue;
         }
-        let ring = Ring { centre, axis, ex, ey, major, minor, a0: angles[(widest + 1) % angles.len()], span };
+        let ring = Ring { centre, axis, ex, ey, major, minor, a0: angles[(widest + 1) % angles.len()], span, groove };
         // A tube's bore is a smaller ring on the same centre: the outside's is the bend.
-        match out.iter_mut().find(|r| geom::norm(geom::sub(r.centre, centre)) <= 2.0 * tol && geom::dot(r.axis, axis).abs() >= 1.0 - 1e-4 && (r.major - major).abs() <= 2.0 * tol) {
+        match out.iter_mut().find(|r| r.groove == groove && geom::norm(geom::sub(r.centre, centre)) <= 2.0 * tol && geom::dot(r.axis, axis).abs() >= 1.0 - 1e-4 && (r.major - major).abs() <= 2.0 * tol) {
             Some(r) if r.minor < minor => *r = ring,
             Some(_) => {}
             None => out.push(ring),
         }
     }
     out
+}
+
+/// The legs a path can be read from: whole cylinders seen from outside, or a groove's (the last of the
+/// five), each with its face, a point on its axis, the axis and the radius.
+fn whole_legs(part: &Part) -> Vec<(u32, V3, V3, f64, bool)> {
+    (0..part.model.faces.len() as u32)
+        .filter_map(|f| {
+            let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { return None };
+            let outside = outside(part, f, *origin, *axis)?;
+            let round = turn(&part.verts[f as usize], *origin, *axis);
+            let whole = if outside { round >= 1.5 * std::f64::consts::PI } else { GROOVE.contains(&round) };
+            whole.then_some((f, *origin, *axis, *radius, !outside))
+        })
+        .collect()
+}
+
+/// Moves each end of a bend to where the leg or the bend after it touches it (decision 439-p3.2). A
+/// facet or two of a bend can be read as the next piece's: where no leg parts two bends, both then
+/// seem to end some degrees early, each along a line of its own.
+fn tangent_ends(part: &Part, rings: &mut [Ring], tol: f64) {
+    // How far an end is moved, in radians: less is as read, and more is another bend.
+    const MOVED: std::ops::Range<f64> = 0.01..0.3;
+    let legs = whole_legs(part);
+    let old = rings.to_vec();
+    for (i, g) in rings.iter_mut().enumerate() {
+        let on = |p: V3| (geom::norm(geom::sub(p, g.centre)) - g.major).abs() <= 2.0 * tol;
+        let mut at: Vec<V3> = Vec::new();
+        for (_, o, a, ..) in legs.iter().filter(|l| l.4 == g.groove && (l.3 - g.minor).abs() <= 2.0 * tol && geom::dot(l.2, g.axis).abs() <= 1e-3) {
+            at.push(geom::add(*o, geom::scale(*a, geom::dot(geom::sub(g.centre, *o), *a))));
+        }
+        for (_, h) in old.iter().enumerate().filter(|(k, h)| *k != i && h.groove == g.groove && (h.minor - g.minor).abs() <= 2.0 * tol) {
+            // Two circles that touch do so along the line both planes share, or, in one plane, on the
+            // line through both centres.
+            let along = geom::unit(geom::cross(g.axis, h.axis)).filter(|_| geom::dot(g.axis, h.axis).abs() < 1.0 - 1e-4);
+            let out = along.map(|t| geom::cross(t, g.axis)).or_else(|| geom::unit(geom::sub(h.centre, g.centre)));
+            let Some(out) = out else { continue };
+            let touch = [1.0, -1.0].map(|s| geom::add(g.centre, geom::scale(out, s * g.major)));
+            at.extend(touch.into_iter().filter(|p| {
+                let w = geom::sub(*p, h.centre);
+                (geom::norm(w) - h.major).abs() <= 2.0 * tol && geom::dot(w, h.axis).abs() <= 2.0 * tol && along.is_none_or(|t| geom::dot(w, t).abs() <= 2.0 * tol)
+            }));
+        }
+        for p in at.into_iter().filter(|p| on(*p)) {
+            let w = geom::sub(p, g.centre);
+            let a = geom::dot(w, g.ey).atan2(geom::dot(w, g.ex));
+            let near = |b: f64| (a - b + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+            let (from, to) = (near(g.a0), near(g.a0 + g.span));
+            if MOVED.contains(&from.abs()) {
+                g.a0 += from;
+                g.span -= from;
+            } else if MOVED.contains(&to.abs()) {
+                g.span += to;
+            }
+        }
+    }
 }
 
 /// The widest gap between sorted angles in `[0, 2π)`: the angle it follows, and its size.
@@ -146,15 +285,15 @@ fn off_line(p: V3, origin: V3, axis: V3) -> f64 {
 }
 
 /// The cylinders of radius `r` whose axis runs through `at` along `dir`: how far past `at` they
-/// reach along `dir`, if they do.
-fn leg(part: &Part, at: V3, dir: V3, r: f64, tol: f64) -> Option<f64> {
+/// reach along `dir`, if they do. A groove's are seen from inside.
+fn leg(part: &Part, at: V3, dir: V3, (r, groove): (f64, bool), tol: f64) -> Option<f64> {
     let mut reach: Option<f64> = None;
     for f in 0..part.model.faces.len() as u32 {
         let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { continue };
         if (radius - r).abs() > 2.0 * tol || geom::dot(*axis, dir).abs() < 1.0 - 1e-4 {
             continue;
         }
-        if off_line(at, *origin, *axis) > 2.0 * tol {
+        if off_line(at, *origin, *axis) > 2.0 * tol || groove && outside(part, f, *origin, *axis) != Some(false) {
             continue;
         }
         let far = part.verts[f as usize].iter().map(|p| geom::dot(geom::sub(*p, at), dir)).fold(f64::NEG_INFINITY, f64::max);
@@ -169,6 +308,7 @@ fn leg(part: &Part, at: V3, dir: V3, r: f64, tol: f64) -> Option<f64> {
 pub fn sweeps(part: &Part) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
     let mut rings = rings(part, tol);
+    tangent_ends(part, &mut rings, tol);
     between_legs(part, &mut rings, tol);
     let mut used = vec![false; rings.len()];
     let mut out = Vec::new();
@@ -178,51 +318,72 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
             seed += 1;
             continue;
         }
-        let normal = rings[seed].axis;
-        let level = geom::dot(rings[seed].centre, normal);
         used[seed] = true;
-        let r = rings[seed].minor;
+        let (r, groove) = (rings[seed].minor, rings[seed].groove);
         let first = seed;
         seed += 1;
         // From each end of the seed outwards: a leg, then a bend that starts on its line, and on.
         let mut sides: Vec<Vec<Piece>> = Vec::new();
+        let mut closed = false;
         for end in 0..2 {
             let mut pieces = Vec::new();
             let (mut at, mut dir) = rings[first].ends()[end];
-            while let Some(reach) = leg(part, at, dir, r, tol) {
+            let mut normal = rings[first].axis;
+            loop {
+                // Two bends can meet with no leg between them.
+                let straight = leg(part, at, dir, (r, groove), tol);
+                let reach = straight.unwrap_or(0.0);
+                let least = if straight.is_some() { tol } else { -2.0 * tol };
                 // A leg's cylinder may run a little into the next bend, where the two touch
                 // within the tolerance: the bend's end on the leg's line, not the cylinder's
                 // end, is where the leg stops.
-                let flat = |g: &Ring| geom::dot(g.axis, normal).abs() >= 1.0 - 1e-4 && (geom::dot(g.centre, normal) - level).abs() <= 2.0 * tol && (g.minor - r).abs() <= 2.0 * tol;
                 let next = (0..rings.len())
-                    .filter(|&k| !used[k] && flat(&rings[k]))
+                    .filter(|&k| rings[k].groove == groove && (rings[k].minor - r).abs() <= 2.0 * tol)
                     .flat_map(|k| (0..2).map(move |e| (k, e)))
+                    // Round to the other end of the first bend, the path is closed.
+                    .filter(|&(k, e)| !used[k] || k == first && e != end && !pieces.is_empty())
                     .filter_map(|(k, e)| {
                         let (p, away) = rings[k].ends()[e];
                         let t = geom::dot(geom::sub(p, at), dir);
-                        (off_line(p, at, dir) <= 2.0 * tol && t > tol && t <= reach + 5.0 * tol && geom::dot(away, dir) <= -(1.0 - 1e-3)).then_some((k, e, t))
+                        (off_line(p, at, dir) <= 2.0 * tol && t > least && t <= reach + 5.0 * tol && geom::dot(away, dir) <= -(1.0 - 1e-3)).then_some((k, e, t))
                     })
                     .min_by(|a, b| a.2.total_cmp(&b.2));
                 // Else a bend the face model left in pieces, between this leg and the next.
                 let next = next.or_else(|| {
-                    let (g, entry) = corner(part, at, dir, reach, r, normal, level, tol)?;
+                    straight?;
+                    let (g, entry) = planes_through(part, dir, normal, r, tol).into_iter().find_map(|n| corner(part, at, dir, reach, (r, groove), n, geom::dot(at, n), tol))?;
                     let t = geom::dot(geom::sub(g.ends()[entry].0, at), dir);
                     rings.push(g);
                     used.push(false);
                     Some((rings.len() - 1, entry, t))
                 });
                 let Some((k, entry, len)) = next else {
-                    pieces.push(Piece::Leg { from: at, dir, len: reach });
+                    pieces.extend(straight.map(|len| Piece::Leg { from: at, dir, len }));
                     break;
                 };
-                pieces.push(Piece::Leg { from: at, dir, len });
-                used[k] = true;
+                if straight.is_some() {
+                    pieces.push(Piece::Leg { from: at, dir, len });
+                }
                 pieces.push(Piece::Bend { ring: k, entry });
+                if used[k] {
+                    closed = true;
+                    break;
+                }
+                used[k] = true;
                 (at, dir) = rings[k].ends()[1 - entry];
+                normal = rings[k].axis;
             }
             sides.push(pieces);
+            if closed {
+                break;
+            }
         }
         if sides.iter().all(Vec::is_empty) {
+            continue;
+        }
+        if closed {
+            // All the way round from the seed, and through it last.
+            out.extend(candidate(part, &rings, &sides[0], tol, true));
             continue;
         }
         // The path from the free end of side 0, back through the seed, out along side 1.
@@ -235,9 +396,26 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
         }
         path.push(Piece::Bend { ring: first, entry: 0 });
         path.extend(sides[1].iter().copied());
-        if let Some(c) = candidate(part, &rings, &path, normal, tol) {
+        if let Some(c) = candidate(part, &rings, &path, tol, false) {
             out.extend(standing(part, &c, tol));
             out.push(c);
+        }
+    }
+    out
+}
+
+/// The normals of the planes a bend from the leg along `dir` can lie in: `normal` first, then those of
+/// the other legs of radius `r`.
+fn planes_through(part: &Part, dir: V3, normal: V3, r: f64, tol: f64) -> Vec<V3> {
+    let mut out = vec![normal];
+    for f in 0..part.model.faces.len() as u32 {
+        if let Some(Surface::Cylinder { axis, radius, .. }) = part.surface(f)
+            && (radius - r).abs() <= 2.0 * tol
+            && geom::dot(*axis, dir).abs() < 0.9998
+            && let Some(n) = geom::unit(geom::cross(dir, *axis))
+            && out.iter().all(|m| geom::dot(*m, n).abs() < 1.0 - 1e-4)
+        {
+            out.push(n);
         }
     }
     out
@@ -248,11 +426,14 @@ pub fn sweeps(part: &Part) -> Vec<Candidate> {
 fn standing(part: &Part, c: &Candidate, tol: f64) -> Option<Candidate> {
     let Shape::Sweep(s) = &c.shape else { return None };
     let [r] = s.radii.as_slice() else { return None };
-    let y = geom::cross(s.normal, s.dir);
-    let turned = |q: [f64; 2]| geom::add(geom::scale(s.dir, q[0]), geom::scale(y, q[1]));
-    let last = s.path.last()?;
+    if s.cuts {
+        return None;
+    }
+    let flats = s.flats();
+    let end = flats.last()?;
+    let last = end.path.last()?;
     // Each end, with the way out of the rod there.
-    let ends = [(s.start, geom::scale(s.dir, -1.0)), (geom::add(s.start, turned(last.end())), turned(last.tangents()?.1))];
+    let ends = [(s.start, geom::scale(s.dir, -1.0)), (end.world(last.end()), end.along(last.tangents()?.1))];
     let under = |(p, out): (V3, V3)| {
         (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f) && !c.faces.contains(&f)).find(|&f| {
             // It looks back along the rod, at the rod's end, and reaches past the rod on every side.
@@ -268,33 +449,24 @@ fn standing(part: &Part, c: &Candidate, tol: f64) -> Option<Candidate> {
 
 /// Bends for the planes where the face model left every bend in pieces, one a plane, so that the
 /// chain has somewhere to start (decision 129-p8b.1): each between two legs, whole cylinders of
-/// one radius seen from outside, whose lines meet. The rest of the chain follows from it.
+/// one radius seen from outside, or a groove's, whose lines meet. The rest of the chain follows from it.
 fn between_legs(part: &Part, rings: &mut Vec<Ring>, tol: f64) {
-    let legs: Vec<(u32, V3, V3, f64)> = (0..part.model.faces.len() as u32)
-        .filter_map(|f| {
-            let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f) else { return None };
-            let t = *part.model.faces[f as usize].triangles.first()? as usize;
-            let (normal, _) = part.mesh.normal_area(t)?;
-            let from = geom::sub(part.mesh.corners(t)?[0], *origin);
-            let outside = geom::dot(normal, geom::sub(from, geom::scale(*axis, geom::dot(from, *axis)))) > 0.0;
-            (outside && turn(&part.verts[f as usize], *origin, *axis) >= 1.5 * std::f64::consts::PI).then_some((f, *origin, *axis, *radius))
-        })
-        .collect();
-    for (i, &(f, o, a, r)) in legs.iter().enumerate() {
-        for &(_, p, b, q) in &legs[i + 1..] {
+    let legs = whole_legs(part);
+    for (i, &(f, o, a, r, groove)) in legs.iter().enumerate() {
+        for &(_, p, b, q, _) in legs[i + 1..].iter().filter(|l| l.4 == groove) {
             let Some(normal) = geom::unit(geom::cross(a, b)) else { continue };
             let level = geom::dot(o, normal);
             if (r - q).abs() > 2.0 * tol || geom::dot(a, b).abs() > 0.9998 || (geom::dot(p, normal) - level).abs() > 2.0 * tol {
                 continue;
             }
-            if rings.iter().any(|g| geom::dot(g.axis, normal).abs() >= 1.0 - 1e-4 && geom::dot(geom::sub(g.centre, o), normal).abs() <= 2.0 * tol && (g.minor - r).abs() <= 2.0 * tol) {
+            if rings.iter().any(|g| g.groove == groove && geom::dot(g.axis, normal).abs() >= 1.0 - 1e-4 && geom::dot(geom::sub(g.centre, o), normal).abs() <= 2.0 * tol && (g.minor - r).abs() <= 2.0 * tol) {
                 continue;
             }
             // From the first leg's far end towards where the two lines meet.
             let meet = geom::dot(geom::cross(geom::sub(p, o), b), normal) / geom::dot(geom::cross(a, b), normal);
             let (lo, hi) = part.verts[f as usize].iter().map(|v| geom::dot(geom::sub(*v, o), a)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
             let (at, dir) = if meet > 0.5 * (lo + hi) { (geom::add(o, geom::scale(a, lo)), a) } else { (geom::add(o, geom::scale(a, hi)), geom::scale(a, -1.0)) };
-            if let Some((g, _)) = corner(part, at, dir, hi - lo, r, normal, level, tol) {
+            if let Some((g, _)) = corner(part, at, dir, hi - lo, (r, groove), normal, level, tol) {
                 rings.push(g);
             }
         }
@@ -307,12 +479,13 @@ fn between_legs(part: &Part, rings: &mut Vec<Ring>, tol: f64) {
 /// line ahead (decision 9-p8b3.1). Its major radius is the one that puts the pieces' vertices
 /// on the torus; with the end the leg enters it at.
 #[allow(clippy::too_many_arguments)]
-fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f64, tol: f64) -> Option<(Ring, usize)> {
+fn corner(part: &Part, at: V3, dir: V3, reach: f64, (r, groove): (f64, bool), normal: V3, level: f64, tol: f64) -> Option<(Ring, usize)> {
     // The section's circles: a tube's bore is in pieces too, or a whole torus of its own.
     let mut radii = vec![r];
     for f in 0..part.model.faces.len() as u32 {
         if let Some(Surface::Cylinder { origin, axis, radius }) = part.surface(f)
             && geom::dot(*axis, dir).abs() >= 1.0 - 1e-4
+            && !groove
             && off_line(at, *origin, *axis) <= 2.0 * tol
             && radii.iter().all(|q| (q - radius).abs() > 2.0 * tol)
             && *radius < r
@@ -373,7 +546,7 @@ fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f
             // at end 0 when the path turns that way, else at end 1.
             let ccw = geom::dot(geom::cross(dir, d2), normal) > 0.0;
             let a0 = if ccw { ang(t1) } else { ang(t2) };
-            (Ring { centre, axis: normal, ex, ey, major, minor: r, a0, span: turn }, usize::from(!ccw))
+            (Ring { centre, axis: normal, ex, ey, major, minor: r, a0, span: turn, groove }, usize::from(!ccw))
         };
         let worst = |major: f64| {
             let c = geom::add(x, geom::scale(bis, major / (0.5 * turn).cos()));
@@ -410,8 +583,10 @@ fn corner(part: &Part, at: V3, dir: V3, reach: f64, r: f64, normal: V3, level: f
 
 /// The sweep along `path`: its curves typed as a designer types them (lengths and radii snapped,
 /// angles to 0.01 degrees), its section's circles, and the faces it makes.
-fn candidate(part: &Part, rings: &[Ring], path: &[Piece], normal: V3, tol: f64) -> Option<Candidate> {
+fn candidate(part: &Part, rings: &[Ring], path: &[Piece], tol: f64, closed: bool) -> Option<Candidate> {
     let snap_tol = (0.2 * part.tol).min(0.01);
+    let first = path.iter().find_map(|p| if let Piece::Bend { ring, .. } = p { Some(&rings[*ring]) } else { None })?;
+    let (outer, groove) = (first.minor, first.groove);
     let (start, dir) = match path[0] {
         Piece::Leg { from, dir, .. } => (from, dir),
         Piece::Bend { ring, entry } => {
@@ -419,22 +594,35 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], normal: V3, tol: f64) 
             (p, geom::scale(d, -1.0))
         }
     };
-    let mut curves = Vec::new();
+    // Placed as a designer places it: the start at typed coordinates, the planes on world axes
+    // when within the cap angle of one (else SolidCraft measures 49.999999672 for 50).
+    let world = |v: V3| [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, v).abs() >= super::CAP_COS).map_or(v, |w| geom::scale(w, geom::dot(w, v).signum()));
+    let mut flats = vec![Flat { start: start.map(|c| crate::profile::snap(c, snap_tol)), dir: world(dir), normal: world(first.axis), path: Vec::new() }];
     let (mut pos, mut head) = ([0.0, 0.0], [1.0, 0.0]);
     for p in path {
+        let flat = flats.last_mut()?;
         match *p {
             Piece::Leg { len, .. } => {
                 let len = crate::profile::snap(len, snap_tol);
                 let end = [pos[0] + head[0] * len, pos[1] + head[1] * len];
-                curves.push(Curve::Line([pos, end]));
+                flat.path.push(Curve::Line([pos, end]));
                 pos = end;
             }
             Piece::Bend { ring, entry } => {
                 let g = &rings[ring];
+                if geom::dot(g.axis, flat.normal).abs() < 1.0 - 1e-4 {
+                    // It turns out of the plane: the path goes on in the bend's own.
+                    let (at, dir) = (flat.world(pos), world(flat.along(head)));
+                    let normal = world(g.axis);
+                    let normal = geom::unit(geom::sub(normal, geom::scale(dir, geom::dot(normal, dir))))?;
+                    flats.push(Flat { start: at, dir, normal, path: Vec::new() });
+                    (pos, head) = ([0.0, 0.0], [1.0, 0.0]);
+                }
+                let flat = flats.last_mut()?;
                 let (p0, d0) = g.ends()[entry];
                 // Which way it turns about the normal, seen from the path's way in.
                 let toward = geom::sub(g.centre, p0);
-                let turn = geom::dot(geom::cross(geom::scale(d0, -1.0), toward), normal).signum();
+                let turn = geom::dot(geom::cross(geom::scale(d0, -1.0), toward), flat.normal).signum();
                 let r = crate::profile::snap(g.major, snap_tol);
                 let angle = crate::profile::snap(g.span.to_degrees(), 0.01).to_radians() * turn;
                 let left = [-head[1] * turn, head[0] * turn];
@@ -443,52 +631,111 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], normal: V3, tol: f64) 
                 let rot = |v: [f64; 2]| [v[0] * c - v[1] * s, v[0] * s + v[1] * c];
                 let v = rot([pos[0] - centre[0], pos[1] - centre[1]]);
                 let end = [centre[0] + v[0], centre[1] + v[1]];
-                curves.push(Curve::Arc { center: centre, radius: r, start: pos, end, ccw: turn > 0.0 });
+                flat.path.push(Curve::Arc { center: centre, radius: r, start: pos, end, ccw: turn > 0.0 });
                 pos = end;
                 head = rot(head);
             }
         }
     }
-    let outer = path.iter().find_map(|p| if let Piece::Bend { ring, .. } = p { Some(rings[*ring].minor) } else { None })?;
+    if closed {
+        // One that closes in several planes is nobody's groove.
+        let [flat] = flats.as_mut_slice() else { return None };
+        close(&mut flat.path, head, 5.0 * tol)?;
+    }
     // A tube's bore: the largest smaller cylinder along a leg.
     let legs = path.iter().filter_map(|p| if let Piece::Leg { from, dir, .. } = *p { Some((from, dir)) } else { None });
-    let bore = legs
-        .flat_map(|(from, d)| (0..part.model.faces.len() as u32).map(move |f| (from, d, f)))
-        .filter_map(|(from, d, f)| match part.surface(f) {
-            Some(Surface::Cylinder { origin, axis, radius }) if *radius < outer - 2.0 * tol && geom::dot(*axis, d).abs() >= 1.0 - 1e-4 && off_line(from, *origin, *axis) <= 2.0 * tol => Some(*radius),
-            _ => None,
-        })
-        .reduce(f64::max);
+    let along = |from: V3, d: V3, f: u32| match part.surface(f) {
+        Some(Surface::Cylinder { origin, axis, radius }) if geom::dot(*axis, d).abs() >= 1.0 - 1e-4 && off_line(from, *origin, *axis) <= 2.0 * tol => Some(*radius),
+        _ => None,
+    };
+    let on_legs = legs.flat_map(|(from, d)| (0..part.model.faces.len() as u32).filter_map(move |f| Some((from, d, f, along(from, d, f)?))));
+    let bore = if groove { None } else { on_legs.clone().map(|l| l.3).filter(|r| *r < outer - 2.0 * tol).reduce(f64::max) };
     let radii: Vec<f64> = std::iter::once(outer).chain(bore).map(|r| crate::profile::snap(r, snap_tol)).collect();
-    // Placed as a designer places it: the start at typed coordinates, the planes on world axes
-    // when within the cap angle of one (else SolidCraft measures 49.999999672 for 50).
-    let world = |v: V3| [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, v).abs() >= super::CAP_COS).map_or(v, |w| geom::scale(w, geom::dot(w, v).signum()));
-    let start = start.map(|c| crate::profile::snap(c, snap_tol));
-    let shape = SweepShape { start, dir: world(dir), normal: world(normal), path: curves, radii };
-    // Material between the circles, at the start.
-    let mid = if shape.radii.len() > 1 { 0.5 * (shape.radii[0] + shape.radii[1]) } else { 0.5 * shape.radii[0] };
-    let q = geom::add(geom::add(start, geom::scale(dir, tol.max(0.01) * 10.0)), geom::scale(normal, mid));
-    if !part.mesh.contains(q) {
+    let mut flats = flats.into_iter();
+    let Flat { start, dir: to, normal, path } = flats.next()?;
+    let shape = SweepShape { start, dir: to, normal, path, then: flats.collect(), radii, cuts: groove };
+    let solid = if groove {
+        // Empty up to the wall of a leg, and material behind it.
+        on_legs.clone().any(|(from, d, f, r)| {
+            let Some(c) = part.model.faces[f as usize].triangles.iter().find_map(|&t| part.mesh.corners(t as usize)) else { return false };
+            let w = geom::sub(geom::scale(geom::add(c[0], geom::add(c[1], c[2])), 1.0 / 3.0), from);
+            let (on, out) = (geom::scale(d, geom::dot(w, d)), geom::unit(geom::sub(w, geom::scale(d, geom::dot(w, d)))));
+            let at = |k: f64| out.map(|o| geom::add(from, geom::add(on, geom::scale(o, k * r))));
+            (r - outer).abs() <= 2.0 * tol && at(0.9).is_some_and(|q| !part.mesh.contains(q)) && at(1.1).is_some_and(|q| part.mesh.contains(q))
+        })
+    } else {
+        // Material between the circles, at the start.
+        let mid = if shape.radii.len() > 1 { 0.5 * (shape.radii[0] + shape.radii[1]) } else { 0.5 * shape.radii[0] };
+        part.mesh.contains(geom::add(geom::add(start, geom::scale(dir, tol.max(0.01) * 10.0)), geom::scale(first.axis, mid)))
+    };
+    if !solid {
         return None;
     }
-    let faces = made(part, &shape, tol);
-    Some(Candidate { kind: Kind::Sweep, shape: Shape::Sweep(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 0.85 })
+    let faces = made(part, &shape, tol, closed);
+    let kind = if groove { Kind::Channel } else { Kind::Sweep };
+    Some(Candidate { kind, shape: Shape::Sweep(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 0.85 })
+}
+
+/// Makes the closed `path`, whose last curve leaves along `head`, end exactly where it starts: what
+/// the typed sizes leave open, `most` at most, goes into two legs that aren't parallel.
+fn close(path: &mut [Curve], head: [f64; 2], most: f64) -> Option<()> {
+    let end = path.last()?.end();
+    let gap = [path[0].start()[0] - end[0], path[0].start()[1] - end[1]];
+    if head[0] < 1.0 - 1e-9 || gap[0].hypot(gap[1]) > most {
+        return None;
+    }
+    let legs: Vec<(usize, [f64; 2])> = path.iter().enumerate().filter(|(_, c)| matches!(c, Curve::Line(_))).filter_map(|(i, c)| Some((i, c.tangents()?.0))).collect();
+    let mut by = vec![0.0; path.len()];
+    if gap[0].hypot(gap[1]) > 1e-9 {
+        let (i, a) = *legs.last()?;
+        let (j, b, det) = legs.iter().map(|(j, b)| (*j, *b, a[0] * b[1] - a[1] * b[0])).max_by(|x, y| x.2.abs().total_cmp(&y.2.abs()))?;
+        if det.abs() < 0.1 {
+            return None;
+        }
+        by[i] = (gap[0] * b[1] - gap[1] * b[0]) / det;
+        by[j] = (a[0] * gap[1] - a[1] * gap[0]) / det;
+    }
+    let mut shift = [0.0, 0.0];
+    let first = path[0].start();
+    let last = path.len() - 1;
+    for (k, c) in path.iter_mut().enumerate() {
+        let t = c.tangents()?.0;
+        let go = |p: &mut [f64; 2], s: [f64; 2]| *p = [p[0] + s[0], p[1] + s[1]];
+        let on = [shift[0] + t[0] * by[k], shift[1] + t[1] * by[k]];
+        match c {
+            Curve::Line([a, b]) => {
+                go(a, shift);
+                go(b, on);
+                shift = on;
+                if k == last {
+                    *b = first;
+                }
+            }
+            Curve::Arc { center, start, end, .. } => {
+                [center, start].into_iter().for_each(|p| go(p, shift));
+                go(end, shift);
+                if k == last {
+                    *end = first;
+                }
+            }
+            Curve::Circle { .. } => return None,
+        }
+    }
+    Some(())
 }
 
 /// The faces the sweep makes: every facet on one of its circles carried along the path, or on a cap
-/// at either end. A facet from the circle to the cap is on neither: a chamfer round the
+/// at either end of an open one. A facet from the circle to the cap is on neither: a chamfer round the
 /// mouth, which on a coarse mesh has no points but those on its two edges (golden elbow-90-bayonet).
-fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
-    let x = s.dir;
-    let y = geom::cross(s.normal, s.dir);
-    let w = |q: [f64; 2]| geom::add(s.start, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
+fn made(part: &Part, s: &SweepShape, tol: f64, closed: bool) -> Vec<u32> {
+    let flats = s.flats();
     // Each piece: its distance from a point to the path, where the point lies beside it.
     let beside = |p: V3| -> f64 {
         let mut best = f64::INFINITY;
-        for c in &s.path {
+        for (flat, c) in flats.iter().flat_map(|f| f.path.iter().map(move |c| (f, c))) {
             match c {
                 Curve::Line([a, b]) => {
-                    let (a, b) = (w(*a), w(*b));
+                    let (a, b) = (flat.world(*a), flat.world(*b));
                     let d = geom::sub(b, a);
                     let len = geom::norm(d);
                     let t = geom::dot(geom::sub(p, a), d) / len.max(1e-12);
@@ -497,15 +744,16 @@ fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
                     }
                 }
                 Curve::Arc { center, radius, start, end, ccw } => {
-                    let c = w(*center);
+                    let c = flat.world(*center);
                     let v = geom::sub(p, c);
-                    let h = geom::dot(v, s.normal);
-                    let flat = geom::sub(v, geom::scale(s.normal, h));
-                    let ang = |q: V3| geom::dot(q, y).atan2(geom::dot(q, x));
-                    let (a0, a1, a) = (ang(geom::sub(w(*start), c)), ang(geom::sub(w(*end), c)), ang(flat));
+                    let h = geom::dot(v, flat.normal);
+                    let level = geom::sub(v, geom::scale(flat.normal, h));
+                    let y = geom::cross(flat.normal, flat.dir);
+                    let ang = |q: V3| geom::dot(q, y).atan2(geom::dot(q, flat.dir));
+                    let (a0, a1, a) = (ang(geom::sub(flat.world(*start), c)), ang(geom::sub(flat.world(*end), c)), ang(level));
                     let (from, sweep) = if *ccw { (a0, (a1 - a0).rem_euclid(std::f64::consts::TAU)) } else { (a1, (a0 - a1).rem_euclid(std::f64::consts::TAU)) };
                     if (a - from).rem_euclid(std::f64::consts::TAU) <= sweep + 1e-3 {
-                        best = best.min((geom::norm(flat) - radius).hypot(h));
+                        best = best.min((geom::norm(level) - radius).hypot(h));
                     }
                 }
                 Curve::Circle { .. } => {}
@@ -513,9 +761,8 @@ fn made(part: &Part, s: &SweepShape, tol: f64) -> Vec<u32> {
         }
         best
     };
-    let last = s.path.last().map(|c| c.end()).unwrap_or([0.0, 0.0]);
-    let last_dir = s.path.last().and_then(Curve::tangents).map_or(x, |(_, t)| geom::add(geom::scale(x, t[0]), geom::scale(y, t[1])));
-    let caps = [(s.start, x), (w(last), last_dir)];
+    let end = flats.last().and_then(|f| f.path.last().map(|c| (f.world(c.end()), c.tangents().map_or(f.dir, |(_, t)| f.along(t)))));
+    let caps: Vec<(V3, V3)> = if closed { Vec::new() } else { std::iter::once((s.start, s.dir)).chain(end).collect() };
     let band = 3.0 * tol;
     (0..part.model.faces.len() as u32)
         .filter(|&f| {
@@ -717,6 +964,114 @@ mod tests {
         assert!(all[0].2);
     }
 
+    /// The section `q` (its corners in order, across and up) carried from the origin, first along +X
+    /// with +Y across to its left and +Z up. Each step of the path is a leg, or a quarter turn about
+    /// the way up (`true`: to the left) or about the way across (`false`: down), of the radius given.
+    fn carried(path: &[(f64, Option<bool>)], q: &[[f64; 2]], closed: bool) -> crate::mesh::Mesh {
+        let mut st: Vec<[V3; 4]> = vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]];
+        for &(size, turn) in path {
+            let [p, t, a, u] = st[st.len() - 1];
+            let Some(left) = turn else {
+                let n = (size / 2.0).ceil();
+                st.extend((1..=n as usize).map(|k| [geom::add(p, geom::scale(t, size * k as f64 / n)), t, a, u]));
+                continue;
+            };
+            let (axis, centre) = if left { (u, geom::add(p, geom::scale(a, size))) } else { (a, geom::sub(p, geom::scale(u, size))) };
+            st.extend((1..=24).map(|k| {
+                let angle = std::f64::consts::FRAC_PI_2 * k as f64 / 24.0;
+                let turned = |v: V3| crate::evaluate::rotate(v, [0.0; 3], axis, angle);
+                [crate::evaluate::rotate(p, centre, axis, angle), turned(t), turned(a), turned(u)]
+            }));
+        }
+        let at = |k: usize, j: usize| {
+            let ([p, _, a, u], [x, y]) = (st[k], q[j % q.len()]);
+            geom::add(p, geom::add(geom::scale(a, x), geom::scale(u, y)))
+        };
+        let mut soup = Soup::default();
+        for j in 0..q.len() {
+            for k in 0..st.len() - 1 {
+                let (a, b, c, d) = (at(k, j), at(k, j + 1), at(k + 1, j + 1), at(k + 1, j));
+                soup.triangles.extend([[a, b, c], [a, c, d]]);
+            }
+            for (k, end) in [(0, false), (st.len() - 1, true)].into_iter().filter(|_| !closed) {
+                let (m, a, b) = (st[k][0], at(k, j), at(k, j + 1));
+                soup.triangles.push(if end { [m, a, b] } else { [m, b, a] });
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-6)
+    }
+
+    fn circle(r: f64, from: f64, to: f64, n: usize) -> Vec<[f64; 2]> {
+        (0..n).map(|k| (from + (to - from) * k as f64 / n as f64).to_radians()).map(|a| [r * a.cos(), r * a.sin()]).collect()
+    }
+
+    #[test]
+    fn a_rod_bent_in_two_planes_is_one_sweep() {
+        let path = [(30.0, None), (12.0, Some(true)), (40.0, None), (15.0, Some(false)), (25.0, None)];
+        let mesh = carried(&path, &circle(4.0, 0.0, 360.0, 48), false);
+        for all in [found(&mesh), found_with(&mesh, no_tori)] {
+            assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+            let (s, _, every) = &all[0];
+            assert!(*every && s.then.len() == 1 && !s.cuts, "{s:?}");
+            assert!(geom::dot(s.normal, s.then[0].normal).abs() < 1e-9);
+        }
+        let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
+        assert_eq!((tree.program.features.len(), tree.program.check()), (1, Ok(())));
+    }
+
+    #[test]
+    fn two_bends_that_touch_are_one_sweep() {
+        let mesh = carried(&[(30.0, None), (15.0, Some(true)), (15.0, Some(false)), (30.0, None)], &circle(4.0, 0.0, 360.0, 48), false);
+        let all = found(&mesh);
+        assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+        assert!(all[0].2 && all[0].0.then.len() == 1, "{:?}", all[0].0);
+        // The same with the tenth of a bend that is next to the other one read as nothing.
+        let mesh = carried(&[(30.0, None), (15.0, Some(true)), (25.0, Some(true)), (30.0, None)], &circle(4.0, 0.0, 360.0, 48), false);
+        let (_, mut model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
+        for f in model.faces.iter_mut().filter(|f| matches!(f.surface, Some(Surface::Torus { .. }))) {
+            f.triangles.retain(|&t| mesh.corners(t as usize).is_none_or(|c| c.iter().all(|p| p[1] < 13.0 || p[1] > 18.0)));
+        }
+        let (blends, sharp) = (crate::blends::blends(&mesh, &model), crate::sharp::sharp(&model, &crate::blends::blends(&mesh, &model), 0.05));
+        let all = sweeps(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+        assert_eq!(all.len(), 1);
+        let Shape::Sweep(s) = &all[0].shape else { panic!() };
+        let turned: Vec<f64> = s.path.iter().filter(|c| matches!(c, Curve::Arc { .. })).map(|c| c.tangents().unwrap()).map(|(a, b)| (a[0] * b[0] + a[1] * b[1]).acos().to_degrees()).collect();
+        assert!(turned.len() == 2 && turned.iter().all(|a| (a - 90.0).abs() < 0.1), "{turned:?}");
+    }
+
+    #[test]
+    fn a_round_bottomed_groove_round_a_frame_is_one_closed_cut() {
+        // A frame 16 wide and 6 high round 60 x 40, with a groove R2 along the middle of its top.
+        let mut section = vec![[-8.0, 6.0], [-8.0, 0.0], [8.0, 0.0], [8.0, 6.0]];
+        section.extend(circle(2.0, 0.0, -180.0, 24).into_iter().map(|q| [q[0], q[1] + 6.0]));
+        section.push([-2.0, 6.0]);
+        let path: Vec<_> = [30.0, 10.0].iter().cycle().take(4).flat_map(|&l| [(l, None), (14.0, Some(true))]).collect();
+        let mesh = carried(&path, &section, true);
+        for all in [found(&mesh), found_with(&mesh, no_tori)] {
+            assert_eq!(all.len(), 1, "{:?}", all.iter().map(|a| &a.1).collect::<Vec<_>>());
+            let (s, pieces, _) = &all[0];
+            assert!(s.cuts && s.radii == [2.0] && s.then.is_empty(), "{s:?}");
+            assert_eq!((pieces.len(), pieces.iter().filter(|p| *p == "arc 14.00").count()), (8, 4), "{pieces:?}");
+            assert_eq!(s.path[7].end(), s.path[0].start());
+        }
+        let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Frame");
+        let p = tree.program;
+        assert_eq!(p.check(), Ok(()));
+        let groove = p.features.iter().find_map(|f| if let crate::program::Op::Sweep(sw) = &f.op { Some(sw) } else { None }).expect("a groove");
+        assert_eq!(groove.operation, crate::program::Operation::Cut);
+        // It goes up and down with the frame's top.
+        assert_eq!(groove.path.plane, Plane::World { world: WorldPlane::XY, offset: "base_height".into() });
+    }
+
+    #[test]
+    fn a_closed_path_ends_where_it_starts() {
+        let mut p = vec![Curve::Line([[0.0, 0.0], [10.0, 0.0]]), Curve::Line([[10.0, 0.0], [10.0, 5.0]]), Curve::Line([[10.0, 5.0], [0.01, 5.0]]), Curve::Line([[0.01, 5.0], [0.01, 0.02]])];
+        close(&mut p, [1.0, 0.0], 0.1).unwrap();
+        assert_eq!(p[3].end(), [0.0, 0.0]);
+        assert!(p.windows(2).all(|w| w[0].end() == w[1].start()) && p[3].start()[0].abs() < 1e-12, "{p:?}");
+        assert!(close(&mut p, [0.0, 1.0], 0.1).is_none(), "one that meets its start at a corner");
+    }
+
     #[test]
     fn a_mitred_corner_is_no_bend() {
         // A 10 mm rod 40 up Z, then 50 along X, the two cut off at 45 degrees where they meet: two
@@ -755,8 +1110,8 @@ mod tests {
         let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
         // Along the grip from the first bend's end, at (20, 0, 50).
         let (at, dir) = ([20.0, 0.0, 50.0], [1.0, 0.0, 0.0]);
-        let reach = leg(&part, at, dir, 5.0, 0.05).expect("the grip");
-        let (g, entry) = corner(&part, at, dir, reach, 5.0, [0.0, 1.0, 0.0], 0.0, 0.05).expect("the bend");
+        let reach = leg(&part, at, dir, (5.0, false), 0.05).expect("the grip");
+        let (g, entry) = corner(&part, at, dir, reach, (5.0, false), [0.0, 1.0, 0.0], 0.0, 0.05).expect("the bend");
         assert!((g.major - 20.0).abs() < 1e-9 && (g.span - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{} {}", g.major, g.span);
         let (start, _) = g.ends()[entry];
         assert!(geom::norm(geom::sub(start, [80.0, 0.0, 50.0])) < 1e-6, "{start:?}");

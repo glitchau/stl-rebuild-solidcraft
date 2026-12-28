@@ -100,7 +100,7 @@ impl Frame {
                 Op::Loft(l) => l.sections.iter_mut().for_each(|s| self.sketch(s)),
                 Op::Sweep(s) => {
                     self.sketch(&mut s.sketch);
-                    self.plane(&mut s.path.plane);
+                    s.paths_mut().for_each(|p| self.plane(&mut p.plane));
                 }
                 Op::Knurl(k) => {
                     point(&mut k.from);

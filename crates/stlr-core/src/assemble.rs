@@ -2289,7 +2289,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         Kind::Prism | Kind::Revolve | Kind::Sweep => 0,
         Kind::Shell | Kind::Hollow => 1,
         Kind::Boss | Kind::Loft => 2,
-        Kind::Pocket | Kind::Step | Kind::Through => 3,
+        Kind::Pocket | Kind::Step | Kind::Through | Kind::Channel => 3,
         Kind::Hole => 4,
     };
     let mut order: Vec<usize> = chosen.clone();
@@ -3076,9 +3076,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 // A bent tube or rod: the section's circles swept along the path's legs and bends
                 // (decision 9-p8b2.1).
                 let first = prog.features.is_empty();
-                let k = counts.entry("sweep").or_default();
+                let (word, key) = if sw.cuts { ("Groove", "groove") } else { ("Sweep", "sweep") };
+                let k = counts.entry(key).or_default();
                 *k += 1;
-                let (label, key) = if first { ("Base".to_string(), "base".to_string()) } else { (format!("Sweep {k}"), format!("sweep_{k}")) };
+                let (label, key) = if first { ("Base".to_string(), "base".to_string()) } else { (format!("{word} {k}"), format!("{key}_{k}")) };
                 let mut sk = program::Sketch::new(sw.section_plane(), sw.radii.iter().map(|&r| vec![Curve::Circle { center: [0.0, 0.0], radius: r }]).collect());
                 sk.name = Some(format!("{label} sketch"));
                 let mut outside = String::new();
@@ -3097,8 +3098,15 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     }
                     sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None, along: None });
                 }
-                let path = program::SweepPath { plane: sw.path_plane(), curves: sw.path.clone() };
-                let op = Op::Sweep(program::Swept { sketch: sk, path, operation: if first { Operation::New } else { Operation::Join } });
+                // A groove's path is on the world plane of the face it is cut into, to follow it.
+                let (plane, curves) = Some(sw).filter(|s| s.cuts).and_then(|s| s.on_world_plane()).unwrap_or_else(|| (sw.path_plane(), sw.path.clone()));
+                let then = sw.then.iter().map(|f| program::SweepPath { plane: f.plane(), curves: f.path.clone() }).collect();
+                let operation = match (first, sw.cuts) {
+                    (true, _) => Operation::New,
+                    (_, true) => Operation::Cut,
+                    _ => Operation::Join,
+                };
+                let op = Op::Sweep(program::Swept { sketch: sk, path: program::SweepPath { plane, curves }, then, operation });
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op, explains: Some(explains(c)), confidence: c.confidence });
                 kinds.push((label, "sweep"));
             }
@@ -4523,7 +4531,9 @@ fn numbered(parameters: &[Parameter], plane: &program::Plane) -> program::Plane 
 pub(crate) fn cut_from(program: &mut Program) {
     let mut names: Vec<String> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
-        if let Op::Sweep(sw) = &f.op {
+        if let Op::Sweep(sw) = &f.op
+            && sw.operation != program::Operation::Cut
+        {
             names.extend(swept_from(sw, &program.features[k + 1..]));
         }
         let Op::Revolve { sketch: rs, axis, .. } = &f.op else { continue };

@@ -163,9 +163,8 @@ enum Tool {
     Loft(Lofted),
     /// Not known inside the box, out of the body outside it.
     Hull { lo: V3, hi: V3 },
-    /// The profile's plane, the path's pieces and its plane's normal `b`, and where the path starts
-    /// (`p0`) with the direction across it there in its plane (`n0`, `b` × the tangent).
-    Sweep { frame: Frame, region: Region, pieces: Vec<Piece>, b: V3, p0: V3, n0: V3 },
+    /// The profile's plane, the path's pieces, where the path starts, and whether it ends there too.
+    Sweep { frame: Frame, region: Region, pieces: Vec<Across>, p0: V3, closed: bool },
 }
 
 /// A loft through parallel sections, in the first section's frame (decision 9-p7a.1).
@@ -185,6 +184,16 @@ struct Span {
     /// How far SolidCraft's walls may stand from the ruled walls drawn here, halfway along: 0 where
     /// the pairing is SolidCraft's (as many segments in each loop, corner to corner).
     slack: f64,
+}
+
+/// A piece of a sweep's path with its plane's normal `b`, and what lies along `b` and along `b` × the
+/// path's direction carried back to the path's start (`up`, `side`).
+#[derive(Clone, Copy, Debug)]
+struct Across {
+    piece: Piece,
+    b: V3,
+    up: V3,
+    side: V3,
 }
 
 /// A piece of a sweep's path, in the world.
@@ -484,32 +493,56 @@ impl Tester {
             }
             Op::Sweep(sw) => {
                 let frame = Self::frame(&sw.sketch.plane, size)?;
-                let pf = Self::frame(&sw.path.plane, size)?;
-                let w = |q: P2| geom::add(pf.o, geom::add(geom::scale(pf.x, q[0]), geom::scale(pf.y, q[1])));
-                let mut pieces = Vec::new();
-                for c in &sw.path.curves {
-                    pieces.push(match c {
-                        Curve::Line([a, e]) => {
-                            let (a, e) = (w(*a), w(*e));
-                            Piece::Line { a, t: geom::unit(geom::sub(e, a)).ok_or("a sweep's path has a line of no length")?, len: geom::norm(geom::sub(e, a)) }
-                        }
-                        Curve::Arc { center, radius, start, end, ccw } => {
-                            let angle = |q: &P2| (q[1] - center[1]).atan2(q[0] - center[0]);
-                            let sweep = (angle(end) - angle(start)).rem_euclid(std::f64::consts::TAU);
-                            let phi = if *ccw { sweep } else { sweep - std::f64::consts::TAU };
-                            let c = w(*center);
-                            Piece::Arc { c, r: *radius, u0: geom::unit(geom::sub(w(*start), c)).ok_or("a sweep's arc starts at its centre")?, phi }
-                        }
-                        Curve::Circle { .. } => return Err(format!("{}: a sweep's path has a circle", f.id)),
-                    });
+                let mut pieces: Vec<Across> = Vec::new();
+                let mut end: Option<(V3, V3)> = None;
+                for part in sw.paths() {
+                    let pf = Self::frame(&part.plane, size)?;
+                    let w = |q: P2| geom::add(pf.o, geom::add(geom::scale(pf.x, q[0]), geom::scale(pf.y, q[1])));
+                    for c in &part.curves {
+                        let piece = match c {
+                            Curve::Line([a, e]) => {
+                                let (a, e) = (w(*a), w(*e));
+                                Piece::Line { a, t: geom::unit(geom::sub(e, a)).ok_or("a sweep's path has a line of no length")?, len: geom::norm(geom::sub(e, a)) }
+                            }
+                            Curve::Arc { center, radius, start, end, ccw } => {
+                                let angle = |q: &P2| (q[1] - center[1]).atan2(q[0] - center[0]);
+                                let sweep = (angle(end) - angle(start)).rem_euclid(std::f64::consts::TAU);
+                                let phi = if *ccw { sweep } else { sweep - std::f64::consts::TAU };
+                                let c = w(*center);
+                                Piece::Arc { c, r: *radius, u0: geom::unit(geom::sub(w(*start), c)).ok_or("a sweep's arc starts at its centre")?, phi }
+                            }
+                            Curve::Circle { .. } => return Err(format!("{}: a sweep's path has a circle", f.id)),
+                        };
+                        let from = w(c.start());
+                        let t = piece.beside(from, pf.n).3;
+                        // Between two planes the path's own direction stays, and what is across it turns.
+                        let (up, side) = match (pieces.last(), end) {
+                            (Some(before), Some((at, along))) => {
+                                if geom::norm(geom::sub(from, at)) > 1e-4 || geom::dot(along, t) < 1.0 - 1e-6 {
+                                    return Err(format!("{}: a sweep's path is broken or turns a corner", f.id));
+                                }
+                                let (c, s) = (geom::dot(pf.n, before.b), geom::dot(pf.n, geom::cross(before.b, along)));
+                                let mix = |c: f64, s: f64| geom::add(geom::scale(before.up, c), geom::scale(before.side, s));
+                                (mix(c, s), mix(-s, c))
+                            }
+                            _ => (pf.n, geom::cross(pf.n, t)),
+                        };
+                        let to = w(c.end());
+                        end = Some((to, piece.beside(to, pf.n).3));
+                        pieces.push(Across { piece, b: pf.n, up, side });
+                    }
                 }
-                let first = sw.path.curves.first().ok_or_else(|| format!("{}: a sweep with no path", f.id))?;
-                let p0 = w(first.start());
-                let (_, _, _, t0) = pieces[0].beside(p0, pf.n);
+                let (Some(first), Some((to, _))) = (pieces.first(), end) else { return Err(format!("{}: a sweep with no path", f.id)) };
+                let p0 = match first.piece {
+                    Piece::Line { a, .. } => a,
+                    Piece::Arc { c, r, u0, .. } => geom::add(c, geom::scale(u0, r)),
+                };
+                let t0 = first.piece.beside(p0, first.b).3;
                 if geom::dot(t0, frame.n).abs() < 1.0 - 1e-6 || frame.local(p0).1.abs() > 1e-4 {
                     return Err(format!("{}: a sweep's profile is not square to its path at the path's start", f.id));
                 }
-                Step { tool: Tool::Sweep { frame, region: self.region(&sw.sketch), pieces, b: pf.n, p0, n0: geom::cross(pf.n, t0) }, op: sw.operation }
+                let closed = geom::norm(geom::sub(to, p0)) <= 1e-4;
+                Step { tool: Tool::Sweep { frame, region: self.region(&sw.sketch), pieces, p0, closed }, op: sw.operation }
             }
             Op::Hole(h) => {
                 let d = h.direction.and_then(geom::unit).ok_or_else(|| format!("{}: a hole without a direction", f.id))?;
@@ -1117,23 +1150,23 @@ impl Tester {
                 let inside = (0..3).all(|k| p[k] >= lo[k] - band && p[k] <= hi[k] + band);
                 if inside { Tri::Unknown } else { Tri::Out }
             }
-            Tool::Sweep { frame, region, pieces, b, p0, n0 } => {
+            Tool::Sweep { frame, region, pieces, p0, closed } => {
                 if region.unknown {
                     return Tri::Unknown;
                 }
                 let last = pieces.len() - 1;
                 let mut out = Tri::Out;
-                for (k, piece) in pieces.iter().enumerate() {
+                for (k, Across { piece, b, up, side }) in pieces.iter().enumerate() {
                     let (s, len, on, t) = piece.beside(p, *b);
                     // Across the path here, carried back to its start: up off the path's plane, and
                     // sideways in it.
                     let v = geom::sub(p, on);
-                    let back = geom::add(*p0, geom::add(geom::scale(*b, geom::dot(v, *b)), geom::scale(*n0, geom::dot(v, geom::cross(*b, t)))));
+                    let back = geom::add(*p0, geom::add(geom::scale(*up, geom::dot(v, *b)), geom::scale(*side, geom::dot(v, geom::cross(*b, t)))));
                     let (q, _) = frame.local(back);
                     let (holds, edge) = self.region_at(region, q, band);
                     let here = if edge <= band { Tri::Unknown } else { Tri::of(holds) };
                     // The path's own ends are caps; between pieces the next piece takes over.
-                    let at_end = (k == 0 && s.abs() <= band) || (k == last && (s - len).abs() <= band);
+                    let at_end = !closed && ((k == 0 && s.abs() <= band) || (k == last && (s - len).abs() <= band));
                     out = out.or(if at_end && here != Tri::Out {
                         Tri::Unknown
                     } else if (0.0..=len).contains(&s) {
@@ -2243,6 +2276,39 @@ mod tests {
                 assert_eq!(t.classify(at), want, "{at:?} left {left}");
             }
         }
+    }
+
+    #[test]
+    fn a_sweep_goes_on_in_another_plane() {
+        // The bent rod (from (0, 0, 0) up to (35, 0, 35)), then a bend towards +Y and a leg.
+        let bar = |section: &str| {
+            let mut p: serde_json::Value = serde_json::from_str(crate::program::BENT_ROD).unwrap();
+            let f = &mut p["features"][0];
+            f["then"] = serde_json::json!([{"plane": {"origin": [35, 0, 35], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]},
+                "curves": [{"arc": {"center": [0, 10], "radius": 10, "start": [0, 0], "end": [10, 10], "ccw": true}}, {"line": [[10, 10], [10, 30]]}]}]);
+            f["sketch"]["loops"] = serde_json::from_str(section).unwrap();
+            f["sketch"]["dimensions"] = serde_json::json!([]);
+            Program::from_json(&p.to_string()).unwrap()
+        };
+        let rod = bar(r#"[[{"circle": {"center": [0, 0], "radius": 4}}]]"#);
+        assert_eq!(rod.check(), Ok(()));
+        let t = Tester::new(&rod, 0.01).unwrap();
+        for (q, want) in [([35.0, 0.0, 35.0], Tri::In), ([42.071, 2.929, 35.0], Tri::In), ([45.0, 20.0, 38.5], Tri::In), ([45.0, 20.0, 39.5], Tri::Out), ([45.0, 41.0, 35.0], Tri::Out), ([45.0, 0.0, 35.0], Tri::Out)] {
+            assert_eq!(t.classify(q), want, "{q:?}");
+        }
+        // A flat bar, 6 across the first plane and 2 along it: seen along the last leg it lies in the
+        // second plane.
+        let flat = bar(r#"[[{"line": [[-1, -3], [1, -3]]}, {"line": [[1, -3], [1, 3]]}, {"line": [[1, 3], [-1, 3]]}, {"line": [[-1, 3], [-1, -3]]}]]"#);
+        let t = Tester::new(&flat, 0.01).unwrap();
+        let wide = |a: V3, b: V3| (t.classify(a), t.classify(b));
+        let (first, last) = (wide([2.5, 0.0, 10.0], [0.0, 2.5, 10.0]), wide([45.0, 20.0, 37.5], [47.5, 20.0, 35.0]));
+        assert_ne!(first.0, first.1);
+        assert_eq!(first, last);
+        // Its second plane must go on where the first one ends.
+        let mut broken = rod.clone();
+        let Op::Sweep(sw) = &mut broken.features[0].op else { panic!() };
+        sw.then[0].plane = crate::program::Plane::Frame { origin: [35.0, 0.0, 36.0], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 1.0, 0.0] };
+        assert!(Tester::new(&broken, 0.01).is_err());
     }
 
     #[test]
