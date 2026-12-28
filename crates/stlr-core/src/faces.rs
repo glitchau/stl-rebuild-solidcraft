@@ -127,7 +127,7 @@ impl FaceModel {
 /// surface does not.
 pub fn eps(mesh: &Mesh) -> f64 {
     let s = mesh.stats();
-    (2e-5 * geom::norm(geom::sub(s.bbox_max, s.bbox_min))).max(1e-4)
+    (2e-5 * geom::norm(geom::sub(s.bbox_max, s.bbox_min))).max(1e-4).max(mesh.off)
 }
 
 /// The vertices fitted at most: a big face's fit uses an even sample of them (every vertex is
