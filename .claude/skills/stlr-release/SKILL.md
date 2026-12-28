@@ -13,7 +13,7 @@ The maintainer asks for a release when they want `master`'s numbers current: aft
 
 - **Is there anything to release?** `python -I tools/release_plan.py` lists the pull requests merged since the last version change, each with its `Version:` answer, and prints the next version. It exits 1 when nothing has merged.
 - **Read every `unknown`.** A PR with no `Version:` line (from before #54, or merged with an edited message): read its description and decide minor (a new ability), patch (a fix to what the plugin builds or replies) or none (tooling, documents, refactors). Say what you decided in the release PR.
-- **The newest SolidCraft.** `gh release list --repo tangency-labs/solidcraft`. If a release is newer than the CLI `build.sh` uses, switching is its own issue and PR first (decision 214); a release measures what `master` uses, it doesn't switch.
+- **The newest SolidCraft.** `gh release list --repo tangency-labs/solidcraft`. If a release is newer than the CLI `build.sh` uses, switching is its own issue and PR first (decision 214); a release measures what `master` uses, it doesn't switch. The PR that switches the CLI also moves `min_host_version` in `stl-rebuild/plugin.json` and `min_app_version` in `solidcraft-workshop.json`: the floor is the version the goldens ran on (decision 445-p1.1).
 - **Nothing else heavy runs.** The release run takes the machine for about 40 minutes. Wrap it in the shared lock if the machine has one (one build or golden run at a time, AGENTS.md).
 
 ## 2. The release issue
@@ -41,7 +41,7 @@ Change `"version"` in `stl-rebuild/plugin.json`, and the same number in `solidcr
 Each step one at a time, `--jobs 14` on a 16-core machine (fewer elsewhere). In order:
 
 1. `./build.sh --zip`: the tests, clippy, the WASM build, `plugin check`, the plugin's test cases, and `dist/stl-rebuild-0.N.M.zip`, which the runners install.
-2. `python -I golden/run.py --jobs 14`: every tier. It writes `golden/reports/REPORT.md` and `results.json`, and compares with `origin/master`'s committed results.
+2. `cargo build --release -p stlr-core --example compare` (every golden fails without it), then `python -I golden/run.py --jobs 14`: every tier. It writes `golden/reports/REPORT.md` and `results.json`, and compares with `origin/master`'s committed results.
 3. `python -I golden/run.py --held --jobs 5`: the parts in `golden/holds.json`. A held part that now passes comes off hold in a PR of its own, never in the release.
 4. `cargo build --release -p stlr-core --example tree --example tester`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`.
 5. `python -I golden/tester_check.py --jobs 14`: `golden/reports/tester.json`.
