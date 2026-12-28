@@ -320,6 +320,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_last_digit_of_a_foot_at_45_degrees_decides_nothing() {
+        // Windows and Linux differ in the last digit of a sine: the foot above had its corners read as
+        // rounds on one of them.
+        for seed in 1..=6u32 {
+            let mut n = f64::from(seed);
+            let mut nudge = |v: f64| {
+                n += 1.0;
+                v * (1.0 + (n * 12.9898).sin().signum() * f64::EPSILON)
+            };
+            let rings = [plate_ring(0.0, 0.0), plate_ring(2.6, 0.0)].into_iter().chain(rows([17.8, 17.8], 1.6, (2.6, 0.0), (4.75, 2.15))).chain([plate_ring(12.0, 2.15)]);
+            let rings: Vec<Vec<V3>> = rings.map(|r| r.into_iter().map(|p| [nudge(p[0]), nudge(p[1]), p[2]]).collect()).collect();
+            let mesh = stack(&rings);
+            assert_eq!(crate::blends::blends(&mesh, &crate::faces::faces(&mesh)).drafted.len(), 4, "{seed}");
+        }
+    }
+
+    /// A ring of the foot's outline at height `z`, moved out by `by`.
+    fn plate_ring(z: f64, by: f64) -> Vec<V3> {
+        outline([17.8, 17.8], 1.6, by, 12).into_iter().map(|q| [q[0], q[1], z]).collect()
+    }
+
+    #[test]
     fn a_drafted_blocks_corners_are_cones_along_the_pull() {
         for degrees in [3.0, -3.0, 1.0, 12.0] {
             let mesh = block(degrees, 20.0, 4);
