@@ -342,6 +342,10 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             // the face to the thread's size first (decision 9-p5b.1).
             let mut def = json!({"type": "thread", "name": name, "face": round3(t.face), "target_bodies": [body], "designation": t.size, "modeled": true, "from": round3(t.from),
                                  "extent": "length", "length": format!("{}", (t.length * 1000.0).round() / 1000.0)});
+            // Without its series SolidCraft takes any size for ISO metric coarse, and refuses others.
+            if let Some(series) = series(&t.size) {
+                def["series"] = json!(series);
+            }
             if t.left {
                 def["hand"] = json!("left");
             }
@@ -373,6 +377,12 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
     };
     record(params, feature, &sizes, done.features.clone(), Vec::new());
     Ok(outcome)
+}
+
+/// The series of SolidCraft's thread catalogue that the size `designation` belongs to, or `None` for
+/// a metric one, whose name says enough.
+fn series(designation: &str) -> Option<&'static str> {
+    designation.starts_with("Custom ").then_some("custom")
 }
 
 /// Log `feature` as made: in the Program with its parameters as SolidCraft named them (and an
