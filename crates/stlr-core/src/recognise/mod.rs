@@ -593,6 +593,24 @@ pub(crate) mod tests {
         f(&Part::new(mesh, &model, &sharp, &blends, 0.05))
     }
 
+    /// A tube round Z of `radius` and `length`, closed at both ends and hollow, its wall `t`.
+    pub(crate) fn closed_tube(radius: f64, length: f64, t: f64) -> Mesh {
+        let mut soup = crate::stl::Soup::default();
+        for (r, z0, z1, out) in [(radius, 0.0, length, true), (radius - t, t, length - t, false)] {
+            let at = |k: usize, r: f64, z: f64| {
+                let a = std::f64::consts::TAU * (k % 48) as f64 / 48.0;
+                [r * a.cos(), r * a.sin(), z]
+            };
+            for k in 0..48 {
+                let (a, b, c, d) = (at(k, r, z0), at(k + 1, r, z0), at(k + 1, r, z1), at(k, r, z1));
+                for [p, q, s] in [[a, b, c], [a, c, d], [[0.0, 0.0, z0], b, a], [[0.0, 0.0, z1], d, c]] {
+                    soup.triangles.push(if out { [p, q, s] } else { [p, s, q] });
+                }
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
     /// The least and greatest x and y of a loop's corners.
     pub(crate) fn bounds(l: &Loop) -> [f64; 4] {
         l.segs.iter().map(|s| s.start()).fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])])
