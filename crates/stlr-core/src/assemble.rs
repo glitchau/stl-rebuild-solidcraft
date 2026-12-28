@@ -457,19 +457,18 @@ fn cuts_nothing(ctx: &Ctx, all: &[Candidate], chosen: &[usize], i: usize) -> boo
     // once their windows are cut (decision 9-p21.5).
     let mut within = ctx.meets.within.borrow_mut();
     let mut at = |k: usize, p: &crate::recognise::Prism| *within.entry((i, k)).or_insert_with(|| grid_within(cut, p));
+    let cuts: Vec<(usize, _)> = chosen.iter().filter_map(|&k| if let Shape::Prism(p) = &all[k].shape { (!p.adds && p.taper == 0.0).then(|| (k, at(k, p))) } else { None }).collect();
     let mut left = [0u64; GRID_WORDS];
     for &k in chosen {
         if let Shape::Prism(p) = &all[k].shape
             && p.adds
         {
-            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l |= m);
-        }
-    }
-    for &k in chosen {
-        if let Shape::Prism(p) = &all[k].shape
-            && !p.adds && p.taper == 0.0
-        {
-            at(k, p).iter().zip(&mut left).for_each(|(m, l)| *l &= !m);
+            let mut own = at(k, p);
+            // What stands on a cut's floor is joined after that cut, which takes nothing from it.
+            for (_, m) in cuts.iter().filter(|(j, _)| !all[k].needs.iter().any(|f| all[*j].faces.contains(f))) {
+                own.iter_mut().zip(m).for_each(|(o, m)| *o &= !m);
+            }
+            own.iter().zip(&mut left).for_each(|(m, l)| *l |= m);
         }
     }
     left.iter().all(|w| *w == 0)
@@ -4989,6 +4988,23 @@ mod tests {
             assert!(!cuts_nothing(ctx, &all, &[0, 1], 3));
             // Without the channel it does cut.
             assert!(!cuts_nothing(ctx, &all, &[0], 2));
+        });
+    }
+
+    #[test]
+    fn a_cut_in_what_stands_on_a_pockets_floor_does_something() {
+        let mut all = [
+            block([0.0, 40.0], [0.0, 40.0], [0.0, 20.0], true),
+            block([5.0, 35.0], [5.0, 35.0], [15.0, 20.0], false),
+            // A letter on that pocket's floor, as high as its rim, and the hole in the letter.
+            block([10.0, 30.0], [10.0, 30.0], [15.0, 20.0], true),
+            block([15.0, 25.0], [15.0, 25.0], [15.0, 20.0], false),
+        ];
+        all[1].faces = vec![7];
+        all[2].needs = vec![7];
+        with_ctx(|ctx| {
+            assert!(cuts_nothing(ctx, &all, &[0, 1], 3));
+            assert!(!cuts_nothing(ctx, &all, &[0, 1, 2], 3));
         });
     }
 
