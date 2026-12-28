@@ -196,7 +196,7 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
     let Some(gaps) = reply["gaps"].as_array_mut().filter(|g| g.iter().any(undescribed)) else { return reply };
     let mesh = match source {
         Source::File => entries::load(params).ok().map(|m| m.0),
-        Source::Body(name) => entries::load_body(name).ok(),
+        Source::Body(name) => entries::load_mesh(name, params).ok(),
         Source::Part(_) => None,
     };
     if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
@@ -497,10 +497,7 @@ struct Built {
 pub fn sound(mesh: &Mesh) -> Result<stlr_core::mesh::Stats, PluginError> {
     let stats = mesh.stats();
     if !stats.closed() {
-        return Err(PluginError::Unsupported(format!(
-            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
-            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
-        )));
+        return Err(crate::mended::not_closed(mesh));
     }
     entries::size_problem(&stats).map_or(Ok(stats), |why| Err(PluginError::Unsupported(why)))
 }
@@ -526,7 +523,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     host::progress(0.0, "Reading the STL");
     let mut mesh = match source {
         Source::File => entries::load(params)?.0,
-        Source::Body(name) => entries::load_body(name)?,
+        Source::Body(name) => entries::load_mesh(name, params)?,
         Source::Part(part) => part.mesh.clone(),
     };
     outward(&mut mesh);

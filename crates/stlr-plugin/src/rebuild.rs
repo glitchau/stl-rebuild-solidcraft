@@ -207,7 +207,7 @@ fn places_off(reply: &Value, params: &Value, source: &Source) -> Result<(Vec<Val
     let said = |e: PluginError| format!("{e:?}").chars().take(300).collect::<String>();
     let mesh = match source {
         Source::File => entries::load(params).map_err(said)?.0,
-        Source::Body(name) => entries::load_body(name).map_err(said)?,
+        Source::Body(name) => entries::load_mesh(name, params).map_err(said)?,
         Source::Part(_) => return Err(ONE_BODY.to_string()),
     };
     let (Some(body), Some(tolerance)) = (reply["body"].as_str(), reply["check"]["tolerance_mm"].as_f64()) else {
@@ -426,7 +426,7 @@ pub fn part_name(name: &str) -> &str {
 
 /// The mesh body among `bodies` that is `mesh`, corner for corner, as an earlier run left it
 /// (decision 160-p4b.1). One of more triangles than a plugin can read is never taken for it.
-fn already_there(bodies: &[Value], mesh: &Mesh) -> Option<String> {
+fn already_there(bodies: &[Value], mesh: &Mesh, params: &Value) -> Option<String> {
     let size = geom::norm(geom::sub(mesh.stats().bbox_max, mesh.stats().bbox_min));
     let near = |a: V3, b: V3| geom::norm(geom::sub(a, b)) <= 1e-6 * size.max(1.0);
     let same = |b: &Mesh| b.triangles.len() == mesh.triangles.len() && (0..mesh.triangles.len()).all(|t| b.corners(t).zip(mesh.corners(t)).is_some_and(|(x, y)| (0..3).all(|k| near(x[k], y[k]))));
@@ -440,6 +440,8 @@ fn already_there(bodies: &[Value], mesh: &Mesh) -> Option<String> {
         .filter_map(|b| b["name"].as_str())
         .find(|name| {
             entries::load_body(name).is_ok_and(|mut b| {
+                // As the STL was when it was read.
+                stlr_core::mend::mend(&mut b, crate::mended::near(params));
                 crate::designer::outward(&mut b);
                 same(&b)
             })
@@ -462,7 +464,7 @@ pub fn reference_mesh(params: &Value, source: &Source, file: &str, body_name: &s
         Source::Body(name) => name.clone(),
         Source::File => {
             taken = host::run("document.inspect", &json!({"measure": true, "timeline": "summary", "bodies": true}))?["bodies"].take();
-            if let Some(there) = already_there(taken.as_array().map_or(&[][..], Vec::as_slice), mesh) {
+            if let Some(there) = already_there(taken.as_array().map_or(&[][..], Vec::as_slice), mesh, params) {
                 return Ok(there);
             }
             let units = params.get("units").and_then(Value::as_str).unwrap_or("mm");
@@ -957,15 +959,12 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     host::progress(0.0, "Reading the STL for the older way of building it");
     let mesh = match source {
         Source::File => entries::load(params)?.0,
-        Source::Body(name) => entries::load_body(name)?,
+        Source::Body(name) => entries::load_mesh(name, params)?,
         Source::Part(_) => return Err(PluginError::Unsupported(ONE_BODY.to_string())),
     };
     let stats = mesh.stats();
     if !stats.closed() {
-        return Err(PluginError::Unsupported(format!(
-            "the STL's surface is not closed ({} open, {} non-manifold, {} flipped edges); repair it first",
-            stats.open_edges, stats.nonmanifold_edges, stats.misoriented_edges
-        )));
+        return Err(crate::mended::not_closed(&mesh));
     }
     if let Some(why) = entries::size_problem(&stats) {
         return Err(PluginError::Unsupported(why));

@@ -119,10 +119,11 @@ pub fn load(params: &Value) -> Result<(Mesh, bool), PluginError> {
             *p = p.map(|v| v * s);
         }
     }
-    let mesh = Mesh::weld(&soup, 1e-9);
+    let mut mesh = Mesh::weld(&soup, 1e-9);
     if mesh.triangles.is_empty() {
         return Err(host::invalid("file", format!("all {} triangles in the file have no area", soup.triangles.len())));
     }
+    crate::mended::mend(&mut mesh, params);
     Ok((mesh, soup.ascii))
 }
 
@@ -195,6 +196,13 @@ pub fn mesh_body(params: &Value) -> Result<String, PluginError> {
 /// The mesh of a body in the design, welded as an STL's would be.
 pub fn load_body(name: &str) -> Result<Mesh, PluginError> {
     load_body_at(name, None)
+}
+
+/// The mesh body a run rebuilds, mended as an STL's file is.
+pub fn load_mesh(name: &str, params: &Value) -> Result<Mesh, PluginError> {
+    let mut mesh = load_body(name)?;
+    crate::mended::mend(&mut mesh, params);
+    Ok(mesh)
 }
 
 /// As [`load_body`], at a chord in mm (SolidCraft's default, 0.05 mm, when `None`).

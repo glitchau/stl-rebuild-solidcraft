@@ -17,6 +17,7 @@ mod group;
 mod host;
 mod intent;
 mod marks;
+mod mended;
 mod multi;
 mod reading;
 mod rebuild;
@@ -42,7 +43,7 @@ impl Guest for Plugin {
                 _ => host::Job::Rebuild,
             });
         }
-        let reply = match entry.as_str() {
+        let mut reply = match entry.as_str() {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
             "rebuild" => rebuild::rebuild(&params)?,
@@ -52,6 +53,7 @@ impl Guest for Plugin {
             "build" => rebuild::build(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };
+        mended::tell(&mut reply);
         Ok(reply.to_string())
     }
 }
