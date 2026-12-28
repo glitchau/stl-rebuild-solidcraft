@@ -38,6 +38,8 @@ FIELDS = [
     "explained_share", "gaps", "gap_area_mm2", "kinds", "questions",
     # The sketch dimensions, and those with more than 2 decimal places (tools/long_dims.py).
     "sketch_dims", "long_dims",
+    # The sizes that were only tried together with others, and those not tried at all (#430).
+    "flex_together", "flex_untried",
     # The most memory the plugin held, in MiB (issue #423).
     "memory_peak_mib",
 ]
@@ -123,6 +125,7 @@ def main():
                     fillets_refused=sum(1 for x in feats if x.get("kind") == "fillet (not made)"),
                     parameters=len(r.get("parameters", [])),
                     flex_ok=f"{sum(1 for x in flex if x.get('ok'))}/{len(flex)}" if flex else "",
+                    flex_together=len((r.get("flex_test") or {}).get("together", [])), flex_untried=len((r.get("flex_test") or {}).get("untried", [])),
                     fallback=r.get("fallback_reason") or "",
                 )
                 area = check.get("beyond_area") or {}

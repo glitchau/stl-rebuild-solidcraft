@@ -12,6 +12,7 @@ mod dimensions;
 mod edge_sets;
 mod entries;
 mod features;
+mod flex;
 mod group;
 mod host;
 mod intent;
