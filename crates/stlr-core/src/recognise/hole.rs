@@ -115,7 +115,7 @@ pub(crate) fn first_crossing(part: &Part, p: V3, dir: V3, r: f64, skip: f64) -> 
     let (u, v) = geom::frame(dir);
     let starts = [p, geom::add(p, geom::scale(u, 0.9 * r)), geom::sub(p, geom::scale(u, 0.9 * r)), geom::add(p, geom::scale(v, 0.9 * r)), geom::sub(p, geom::scale(v, 0.9 * r))];
     let mut best: Option<f64> = None;
-    for t in 0..part.mesh.triangles.len() {
+    for t in part.beside(dir).near(p, r) {
         let Some([a, b, c]) = part.mesh.corners(t) else { continue };
         let (e1, e2) = (geom::sub(b, a), geom::sub(c, a));
         let h = geom::cross(dir, e2);

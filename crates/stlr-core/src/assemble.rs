@@ -89,6 +89,8 @@ struct Meets {
     joining: bool,
     /// The cuts that have a wider form among the proposals, with it ([`wider_forms`]).
     wider: std::cell::OnceCell<HashMap<usize, usize>>,
+    /// For each candidate, how many are one hole feature's with it, itself among them ([`least`]).
+    equal: std::cell::OnceCell<Vec<usize>>,
 }
 
 /// The step cuts proposed twice, with the wider form each has: the same floor and depth, but drawn
@@ -159,6 +161,13 @@ impl Cover {
         best
     }
 
+    /// What it knows of `faces`: enough to weigh a candidate that touches no others, without a copy
+    /// of every face's spans (decision 424-p7.1).
+    fn of(&self, ctx: &Ctx, faces: &[u32]) -> Cover {
+        let spans = faces.iter().flat_map(|&f| (0..ctx.dirs.len()).map(move |k| (f, k))).filter_map(|key| Some((key, self.spans.get(&key)?.clone()))).collect();
+        Cover { whole: self.whole.clone(), spans }
+    }
+
     fn explained(&self, ctx: &Ctx, f: u32) -> bool {
         self.share(ctx, f) >= 1.0
     }
@@ -198,21 +207,23 @@ fn gain(ctx: &mut Ctx, cover: &Cover, c: &Candidate) -> f64 {
     touched.sort_unstable();
     touched.dedup();
     let before: f64 = touched.iter().filter(|&&f| ctx.wanted[f as usize]).map(|&f| ctx.part.area(f) * cover.share(ctx, f)).sum();
-    let mut next = cover.clone();
+    let mut next = cover.of(ctx, &touched);
     next.add(ctx, c);
     let after: f64 = touched.iter().filter(|&&f| ctx.wanted[f as usize]).map(|&f| ctx.part.area(f) * next.share(ctx, f)).sum();
     after - before
 }
 
-/// What `c` must explain more to be a feature of its own: a ten-thousandth of the part's surface.
+/// What candidate `i` must explain more to be a feature of its own: a ten-thousandth of the part's surface.
 /// Equal holes in one plane are one feature, so each needs only its part of that (decision
 /// 9-p17.3).
-fn least(ctx: &Ctx, all: &[Candidate], c: &Candidate) -> f64 {
-    let equal = match &c.shape {
-        Shape::Hole(h) => all.iter().filter(|o| matches!(&o.shape, Shape::Hole(k) if like(h, k, ctx.part.tol))).count(),
-        _ => 1,
-    };
-    1e-4 * ctx.total / equal.max(1) as f64
+fn least(ctx: &Ctx, all: &[Candidate], i: usize) -> f64 {
+    let equal = ctx.meets.equal.get_or_init(|| {
+        all.iter().map(|c| match &c.shape {
+            Shape::Hole(h) => all.iter().filter(|o| matches!(&o.shape, Shape::Hole(k) if like(h, k, ctx.part.tol))).count(),
+            _ => 1,
+        }).collect()
+    });
+    1e-4 * ctx.total / equal[i].max(1) as f64
 }
 
 /// Whether two holes are one feature's: the same size and depth, drilled the same way from one plane.
@@ -623,14 +634,17 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
     // part (decision 233), not a second body.
     let base_dir = start.first().and_then(|&b| axis_of(&all[b]));
     let mut cover = cover_of(ctx, all, &chosen);
+    // Each candidate's gain, until one that touches the same faces is chosen (decision 424-p7.1).
+    let mut gains: Vec<Option<f64>> = vec![None; all.len()];
+    let touches = |c: &Candidate| -> Vec<u32> { c.faces.iter().copied().chain(c.walls.iter().map(|w| w.face)).collect() };
     loop {
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in all.iter().enumerate() {
             if !addable(ctx, all, &chosen, &cover, i, branches.then_some(base_dir).flatten()) {
                 continue;
             }
-            let g = gain(ctx, &cover, c);
-            if g <= least(ctx, all, c) {
+            let g = *gains[i].get_or_insert_with(|| gain(ctx, &cover, c));
+            if g <= least(ctx, all, i) {
                 continue;
             }
             let better = match best {
@@ -660,6 +674,12 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
         let Some((i, _)) = best else { break };
         chosen.push(i);
         cover.add(ctx, &all[i]);
+        let new = touches(&all[i]);
+        for (k, g) in gains.iter_mut().enumerate().filter(|(_, g)| g.is_some()) {
+            if touches(&all[k]).iter().any(|f| new.contains(f)) {
+                *g = None;
+            }
+        }
     }
     // Drop what the rest explain anyway (the base stays).
     let full = cover_of(ctx, all, &chosen).area(ctx);
@@ -670,7 +690,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
         let gone = without.remove(k);
         let area = cover_of(ctx, all, &without).area(ctx);
         let needs_ok = without.iter().all(|&i| all[i].needs.iter().all(|&f| without.iter().any(|&j| j != i && (all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))));
-        if area >= full - least(ctx, all, &all[gone]) && needs_ok {
+        if area >= full - least(ctx, all, gone) && needs_ok {
             chosen = without;
         }
     }
@@ -1945,7 +1965,8 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
 struct Once {
     points: std::cell::OnceCell<(Vec<crate::sample::Point>, f64)>,
     covers: [std::cell::OnceCell<Vec<Vec<usize>>>; 2],
-    greedy: std::cell::OnceCell<Tree>,
+    /// By the body's name in it.
+    greedy: std::cell::OnceCell<(String, Tree)>,
 }
 
 impl Once {
@@ -1965,7 +1986,8 @@ impl Once {
 
     /// [`assemble`]'s tree.
     fn greedy(&self, part: &Part, all: &[Candidate], body_name: &str) -> Tree {
-        self.greedy.get_or_init(|| assemble_with(part, all, body_name, self)).clone()
+        let (name, tree) = self.greedy.get_or_init(|| (body_name.to_string(), assemble_with(part, all, body_name, self)));
+        if name == body_name { tree.clone() } else { assemble_with(part, all, body_name, self) }
     }
 }
 
@@ -3876,6 +3898,8 @@ pub struct Reading {
     /// The STL's triangle that each of `mesh`'s is a piece of, where some were cut (else empty), and
     /// how many the STL has.
     pieces: (Vec<u32>, usize),
+    /// What choosing a tree from all the candidates makes once, and asking for its rival needs too.
+    once: Once,
 }
 
 impl Reading {
@@ -3919,7 +3943,7 @@ impl Reading {
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
         step(crate::time_up::Stage::Search, "lettering");
         let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
-        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole) }
+        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default() }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -3980,12 +4004,14 @@ impl Reading {
             fewer = places.iter().map(|&i| self.candidates[i].clone()).collect();
             &fewer
         };
+        let own = Once::default();
+        let once = if without.is_empty() { &self.once } else { &own };
         let (mut t, searched) = match work {
             Some(work) => {
-                let (t, off, used) = search::search(&part, all, body_name, work);
+                let (t, off, used) = search::search_once(&part, all, body_name, work, once);
                 (t, Some((off, used)))
             }
-            None => (assemble(&part, all, body_name), None),
+            None => (assemble_with(&part, all, body_name, once), None),
         };
         for i in &mut t.chosen {
             *i = places[*i];
