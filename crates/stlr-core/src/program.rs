@@ -164,6 +164,8 @@ pub enum Op {
     Sweep(Swept),
     /// A knurl cut into a round outside (decision 9-p20.13).
     Knurl(Knurled),
+    /// A section wound round an axis: a track or an oil groove.
+    Coil(Coiled),
 }
 
 /// A knurl: V grooves evenly round an axis, cut in one twisted sweep along it for each way they wind.
@@ -226,6 +228,21 @@ pub struct Groove {
     /// On a plane through the axis: its origin on the axis, x out from it and y along it.
     pub sketch: Sketch,
     pub turns: f64,
+}
+
+/// A section wound round an axis and up it (decision 440-p2.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coiled {
+    /// On a plane through the axis, where the coil starts: its origin on the axis, x out from it and
+    /// y along it, the way the coil goes.
+    pub sketch: Sketch,
+    /// How far up a whole turn goes, and how far up the coil goes in all.
+    pub pitch: Size,
+    pub height: Size,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left: bool,
+    pub operation: Operation,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -823,6 +840,7 @@ impl Feature {
             Op::Draft(d) => out.push(&mut d.angle),
             Op::Thread(_) => {}
             Op::Knurl(n) => out.extend([&mut n.length, &mut n.diameter, &mut n.depth, &mut n.lead]),
+            Op::Coil(c) => out.extend([&mut c.pitch, &mut c.height]),
             Op::Loft(l) => {
                 for sk in &mut l.sections {
                     out.extend(plane(&mut sk.plane));
@@ -931,6 +949,7 @@ impl Program {
                 Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => vec![sketch],
                 Op::Loft(l) => l.sections.iter_mut().collect(),
                 Op::Sweep(s) => vec![&mut s.sketch],
+                Op::Coil(c) => vec![&mut c.sketch],
                 _ => Vec::new(),
             };
             for s in sketches {
@@ -1110,6 +1129,16 @@ impl Program {
                         if g.turns <= 0.0 || !matches!(g.sketch.plane, Plane::Frame { .. }) {
                             bad.push(format!("{at}: a thread's groove needs its turns and a plane of its own"));
                         }
+                    }
+                }
+                Op::Coil(c) => {
+                    sizes.extend([&c.pitch, &c.height]);
+                    check_sketch(&c.sketch, &names, &at, &mut bad, &mut sizes);
+                    if !matches!(c.sketch.plane, Plane::Frame { .. }) || c.sketch.section || !c.sketch.curves.is_empty() || !c.sketch.regions.is_empty() || c.sketch.loops.len() != 1 {
+                        bad.push(format!("{at}: a coil's section is one loop on a plane of its own"));
+                    }
+                    if (k == 0) != (c.operation == Operation::New) || c.operation == Operation::Trim {
+                        bad.push(format!("{at}: only the first feature makes the body (operation new), and a coil doesn't trim"));
                     }
                 }
                 Op::Sweep(sw) => {
@@ -1582,7 +1611,7 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!("../../../schemas/program-1.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["$id"], SCHEMA);
         let kinds = &schema["$defs"]["feature"]["properties"]["kind"]["enum"];
-        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep", "knurl"]));
+        assert_eq!(kinds, &serde_json::json!(["extrude", "revolve", "hole", "fillet", "chamfer", "pattern", "mirror", "shell", "draft", "loft", "sweep", "knurl", "coil"]));
         assert_eq!(schema["$defs"]["operation"]["enum"], serde_json::json!(["new", "join", "cut", "intersect", "trim"]));
         // Each kind's JSON, made by the types, uses only the properties the schema gives it.
         let p = Program::from_json(E14).expect("parses");

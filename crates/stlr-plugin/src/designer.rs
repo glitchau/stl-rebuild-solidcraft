@@ -1110,7 +1110,7 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value
 
 /// Whether `f` makes the body (the first feature).
 fn first_makes(f: &Feature) -> bool {
-    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. }) || matches!(&f.op, Op::Loft(l) if l.operation == Operation::New) || matches!(&f.op, Op::Sweep(sw) if sw.operation == Operation::New)
+    matches!(&f.op, Op::Extrude { operation: Operation::New, .. } | Op::Revolve { operation: Operation::New, .. }) || matches!(&f.op, Op::Loft(l) if l.operation == Operation::New) || matches!(&f.op, Op::Sweep(sw) if sw.operation == Operation::New) || matches!(&f.op, Op::Coil(c) if c.operation == Operation::New)
 }
 
 /// A made SolidCraft feature's kind, for the reply: a cut extrude is a cut, a patterned hole's
@@ -1132,6 +1132,7 @@ fn kind_of(f: &Feature, made: &Value, all: &[Value]) -> &'static str {
         Op::Knurl(_) => "knurl",
         Op::Loft(_) => "loft",
         Op::Sweep(_) => "sweep",
+        Op::Coil(_) => "coil",
     }
 }
 
@@ -1144,6 +1145,7 @@ fn whole_body_kept(built: &mut Params, body: &str, feature: &Feature, program: &
         Op::Extrude { operation, .. } | Op::Revolve { operation, .. } => Some(*operation),
         Op::Loft(l) => Some(l.operation),
         Op::Sweep(sw) => Some(sw.operation),
+        Op::Coil(c) => Some(c.operation),
         _ => None,
     };
     if !matches!(operation, Some(Operation::Cut | Operation::Join)) || body.is_empty() {

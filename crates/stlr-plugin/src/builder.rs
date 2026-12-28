@@ -353,6 +353,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             tried(def, &name)?
         }
         Op::Knurl(n) => knurl(params, body, &name, n, &mut sizes)?,
+        Op::Coil(c) => wound(params, body, &name, c, &mut sizes)?,
         Op::Mirror(m) => {
             let mut copied = Vec::new();
             for of in &m.features {
@@ -856,6 +857,12 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
                 continue;
             }
             entities.insert(0, "origin".to_string());
+            // A circle's is its middle's.
+            if let Curve::Circle { center, .. } = c {
+                let Some(middle) = drawn.iter().find(|x| x["id"].as_str() == Some(entities[1].as_str())).and_then(|x| x["center"].as_str()) else { continue };
+                entities[1] = middle.to_string();
+                debug_assert!(center[1].abs() < 1e-6);
+            }
         }
         let kind = match d.kind {
             program::DimensionKind::Length => "length",
@@ -1308,6 +1315,29 @@ fn coil(params: &mut Params, body: &str, f: &Feature, g: &program::Groove, sizes
     let args = json!({"sketch": id, "base": origin, "axis": y, "turns": g.turns, "pitch": t.pitch, "clockwise": t.left, "operation": "cut", "targets": [body], "name": name});
     let made = step("solid.coil", args)?;
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+}
+
+/// A section wound round an axis (decision 440-p2.1).
+fn wound(params: &mut Params, body: &str, name: &str, c: &program::Coiled, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let (base, _, axis) = frame(params, sizes, &c.sketch.plane)?;
+    let (id, dof, profiles, _) = draw(params, sizes, &c.sketch, name, None, None)?;
+    if profiles == 0 {
+        step("timeline.delete", json!({"feature": id}))?;
+        return Ok(Outcome::NoProfile);
+    }
+    let mut def = json!({"sketch": id, "base": base, "axis": axis, "pitch": sizes.get(params, &c.pitch)?, "height": sizes.get(params, &c.height)?, "clockwise": c.left, "name": name});
+    match c.operation {
+        Operation::New => def["body_name"] = json!(params.1.program.body_name),
+        _ => def["targets"] = json!([body]),
+    }
+    def["operation"] = json!(match c.operation {
+        Operation::New => "new",
+        Operation::Join => "join",
+        Operation::Intersect => "intersect",
+        Operation::Cut | Operation::Trim => "cut",
+    });
+    let made = step("solid.coil", def)?;
+    Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: if c.operation == Operation::New { created(&made) } else { Vec::new() }, removed: Vec::new(), curves: 0 }))
 }
 
 fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {

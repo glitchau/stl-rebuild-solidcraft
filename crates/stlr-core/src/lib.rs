@@ -14,6 +14,7 @@ pub mod fit3d;
 pub mod frame;
 pub mod free_curve;
 pub mod geom;
+pub mod helix;
 pub mod index;
 mod inside;
 pub mod kept;
