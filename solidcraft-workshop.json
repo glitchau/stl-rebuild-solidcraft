@@ -44,6 +44,18 @@
     {
       "path": "docs/workshop/cover.png",
       "role": "image"
+    },
+    {
+      "path": "docs/workshop/pump-impeller.png",
+      "role": "image"
+    },
+    {
+      "path": "docs/workshop/bulkhead-fitting.png",
+      "role": "image"
+    },
+    {
+      "path": "docs/workshop/tower-segment.png",
+      "role": "image"
     }
   ]
 }
