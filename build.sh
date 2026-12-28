@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 CLI="${SOLIDCRAFT_CLI:-../solidcraft-0.75.0/cli/solidcraft-cli-0.75.0-windows-x64/solidcraft-cli.exe}"
-# The plugin asks for more fuel than SolidCraft allows by default (tools/plugin-limits.json).
+# The plugin asks for more fuel and memory than SolidCraft allows by default (tools/plugin-limits.json).
 CLI_LIMITS=(--plugin-limits tools/plugin-limits.json)
 
 python -I tools/tests/test_long_dims.py

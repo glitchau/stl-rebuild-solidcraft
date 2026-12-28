@@ -32,6 +32,7 @@ If a rebuild runs out of SolidCraft's ten minutes, **Read STL only** opens by it
 - **The clock:** to finish with a design before SolidCraft's time limit.
 - **Commands:** to insert the mesh, build the features and measure the result.
 - **More plugin fuel than SolidCraft's default:** recognising a part takes a lot of computing, so the install asks you to allow it.
+- **More plugin memory than SolidCraft's default:** 512 MiB instead of 128, for parts with much curved surface.
 
 No network access.
 
