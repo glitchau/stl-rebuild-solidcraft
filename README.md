@@ -21,12 +21,12 @@ Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glit
 
 | Entry | Where | What it does |
 |---|---|---|
-| Rebuild open STL | Model ribbon, menu | Rebuilds the mesh body that's open or selected (File › Open, or File › Insert › Mesh…). |
-| Rebuild STL file | STL files group, menu | Rebuilds an STL from a folder you grant read access to. |
-| Read STL only | STL files group, menu | For an STL that a slow computer can't rebuild in SolidCraft's ten minutes: only reads it, and then opens Build with what it found. Its form opens by itself after a rebuild that ran out of time. |
-| Analyse STL | STL files group, menu | Shows how it would build the part. Changes nothing. |
-| Build | STL files group | Builds what it is given: what Read STL only found, or a Program (for agents). |
-| STL Rebuild Help | STL files group, menu | The workflow, for people and agents. |
+| Rebuild open STL | Model ribbon, STL Rebuild group, menu | Rebuilds the mesh body that's open or selected (File › Open, or File › Insert › Mesh…). |
+| Rebuild STL file | STL Rebuild group, menu | Rebuilds an STL from a folder you grant read access to. |
+| Read STL only | STL Rebuild group, menu | For an STL that a slow computer can't rebuild in SolidCraft's ten minutes: only reads it, and then opens Build with what it found. Its form opens by itself after a rebuild that ran out of time. |
+| Analyse STL | STL Rebuild group, menu | Shows how it would build the part. Changes nothing. |
+| Build | STL Rebuild group | Builds what it is given: what Read STL only found, or a Program (for agents). |
+| STL Rebuild Help | STL Rebuild group, menu | The workflow, for people and agents. |
 
 Each run has a tolerance, 0.05 mm by default. The reply lists the features made, the volume difference and the largest deviation in both directions. Agents working through SolidCraft's MCP server should call `stl-rebuild.help` first.
 

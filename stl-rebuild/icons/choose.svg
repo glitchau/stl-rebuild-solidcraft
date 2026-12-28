@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Two designs</title>
+  <path d="M6.01 17.5L19 25L19 40L6.01 32.5Z" fill="#b8c3cf"/>
+  <path d="M31.99 17.5L19 25L19 40L31.99 32.5Z" fill="#8e9faf"/>
+  <path d="M19 10L31.99 17.5L19 25L6.01 17.5Z" fill="#e2e8ef"/>
+  <path d="M19 10L31.99 17.5L31.99 32.5L19 40L6.01 32.5L6.01 17.5Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M6.01 17.5L19 25L31.99 17.5" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19 25L19 40" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.28 30.5L43 39L43 56L28.28 47.5Z" fill="#328bd3"/>
+  <path d="M57.72 30.5L43 39L43 56L57.72 47.5Z" fill="#236ead"/>
+  <path d="M43 22L57.72 30.5L43 39L28.28 30.5Z" fill="#b9ddf8"/>
+  <path d="M43 22L57.72 30.5L57.72 47.5L43 56L28.28 47.5L28.28 30.5Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.28 30.5L43 39L57.72 30.5" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M43 39L43 56" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

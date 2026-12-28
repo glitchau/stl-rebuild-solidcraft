@@ -20,7 +20,7 @@ The full results are in [STATUS.md](https://github.com/glitchau/stl-rebuild-soli
 
 ## Using it
 
-1. Open the STL in SolidCraft and choose **Rebuild open STL** on the Model ribbon. For a mesh of more than 16,384 triangles, use **Rebuild STL file** instead and choose its folder.
+1. Open the STL in SolidCraft and choose **STL Rebuild > Rebuild open STL** on the Model ribbon. For a mesh of more than 16,384 triangles, use **Rebuild STL file** instead and choose its folder.
 2. Wait. A simple part takes seconds. A complex one takes several minutes.
 3. Read the reply. If the design is unfinished, follow the notes on the "Missing features" plane.
 

@@ -99,6 +99,7 @@
         ],
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/rebuild-mesh.svg",
           "x-solidcraft-field-order": "declared",
           "properties": {
             "mesh": {
@@ -161,6 +162,7 @@
         "job": true,
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/rebuild.svg",
           "required": [
             "file"
           ],
@@ -250,6 +252,7 @@
         "job": true,
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/read.svg",
           "title": "Read STL only: for one whose rebuild ran out of time",
           "x-solidcraft-field-order": "declared",
           "properties": {
@@ -327,6 +330,7 @@
         "job": true,
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/choose.svg",
           "title": "Two designs fit this STL",
           "x-solidcraft-field-order": "declared",
           "required": [
@@ -378,6 +382,7 @@
         "job": true,
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/build.svg",
           "required": [
             "file"
           ],
@@ -466,6 +471,7 @@
         "effect": "read",
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/analyse.svg",
           "required": [
             "file"
           ],
@@ -525,6 +531,7 @@
         "effect": "read",
         "input_schema": {
           "type": "object",
+          "x-solidcraft-icon": "icons/help.svg",
           "properties": {}
         },
         "slots": [
@@ -555,13 +562,17 @@
     "data_format": 1,
     "ribbon_groups": [
       {
-        "label": "STL files",
+        "label": "STL Rebuild",
+        "icon": "icons/rebuild-mesh.svg",
         "entries": [
+          "rebuild-mesh",
           "rebuild",
+          "-",
           "read",
-          "choose",
           "analyse",
           "build",
+          "choose",
+          "-",
           "help"
         ]
       }
