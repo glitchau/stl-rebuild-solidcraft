@@ -3557,13 +3557,23 @@ fn same_draft(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool 
     }
 }
 
+/// Whether two prisms taper alike: their far ends differ by no more than two copies' sizes may. A
+/// drafted post's angle comes from a cone fitted to its facets (decision 436-p4.2).
+fn same_taper(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
+    let apart = (a.taper.to_radians().tan() - b.taper.to_radians().tan()).abs();
+    match a.to {
+        Some(to) => apart * (to - a.sketch).abs() <= 1e-3,
+        None => apart <= 1e-6,
+    }
+}
+
 /// Whether two prisms are copies of each other: the same kind of feature, levels, extent and
 /// profile up to a move or a turn (the same curves, the same sizes).
 fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
     let close = |x: f64, y: f64| (x - y).abs() <= 1e-3;
     geom::dot(a.frame.normal, b.frame.normal) > 1.0 - 1e-9
         && a.adds == b.adds
-        && (a.taper - b.taper).abs() <= 1e-6
+        && same_taper(a, b)
         && same_draft(a, b)
         && close(a.sketch, b.sketch)
         && match (a.to, b.to) {
@@ -3574,7 +3584,9 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
         && a.islands.is_empty()
         && b.islands.is_empty()
         && a.outer.segs.len() == b.outer.segs.len()
-        && close(a.outer.area(), b.outer.area())
+        // A tapered one's outline is where fitted walls cross its level: as far apart as an outline of
+        // that size with its edge moved that much.
+        && (a.outer.area() - b.outer.area()).abs() <= if a.taper == 0.0 { 1e-3 } else { 1e-3 * (2.0 * (std::f64::consts::PI * a.outer.area()).sqrt()).max(1.0) }
         && {
             // The same sizes: sorted lengths and radii.
             let sizes = |l: &Loop| {
@@ -3620,7 +3632,7 @@ fn row_behind(i: usize, prisms: &[(usize, &crate::recognise::Prism)]) -> Option<
 fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3, d: V3, eps: f64) -> Option<f64> {
     let close = |x: f64, y: f64| (x - y).abs() <= eps;
     if p.adds != q.adds
-        || (p.taper - q.taper).abs() > 1e-6
+        || !same_taper(p, q)
         || !same_draft(p, q)
         || p.to.is_none() && (p.towards - q.towards).abs() > 1e-9
         || !p.islands.is_empty()
@@ -5697,6 +5709,24 @@ mod tests {
         let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
         assert!(one.exact.segs.iter().zip(&outline(6.0).segs).all(|(s, t)| near(s.start(), t.start()) && near(s.end(), t.end())), "{:?}", one.exact);
         assert!(rounded_rectangle(&outline(5.0), 0.01).is_none(), "two radii");
+    }
+
+    #[test]
+    fn a_taper_differs_by_what_it_moves_the_far_end() {
+        let post = |taper: f64, high: f64| crate::recognise::Prism {
+            frame: crate::recognise::Frame::along([0.0, 0.0, 1.0]),
+            outer: Loop { segs: vec![Seg::Circle { c: [0.0, 0.0], r: 4.0 }] },
+            islands: Vec::new(),
+            sketch: 0.0,
+            to: Some(high),
+            towards: 1.0,
+            adds: true,
+            face_point: None,
+            taper,
+            draft: None,
+        };
+        assert!(same_taper(&post(-1.0, 15.0), &post(-1.0001, 15.0)));
+        assert!(!same_taper(&post(-1.0, 15.0), &post(-1.1, 15.0)));
     }
 
     /// (name, curve, value, along) of each size, the value to 0.001.
