@@ -1935,6 +1935,40 @@ fn same_axis(o: V3, d: V3, p: V3, e: V3) -> bool {
 /// the better cover (decision 224). A cover can explain every face and still fill the space
 /// between ribs (golden ribbed-tray's base drawn from an end rib's outline): the test sees it.
 pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
+    assemble_with(part, all, body_name, &Once::default())
+}
+
+/// What the search and [`assemble`], its fallback, both need of one part and its candidates: each
+/// is made once, by whichever asks first (decision 424-p1.1).
+#[derive(Default)]
+struct Once {
+    points: std::cell::OnceCell<(Vec<crate::sample::Point>, f64)>,
+    covers: [std::cell::OnceCell<Vec<Vec<usize>>>; 2],
+    greedy: std::cell::OnceCell<Tree>,
+}
+
+impl Once {
+    /// The STL's test points (the winding numbers are most of the cost), and its volume.
+    fn points(&self, part: &Part) -> &(Vec<crate::sample::Point>, f64) {
+        self.points.get_or_init(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()))
+    }
+
+    /// The greedy covers, without or with branches. Those with crossing prisms joined are others,
+    /// and only one search asks for them.
+    fn covers(&self, ctx: &mut Ctx, all: &[Candidate], branches: bool) -> Vec<Vec<usize>> {
+        if ctx.meets.joining {
+            return choose(ctx, all, branches);
+        }
+        self.covers[usize::from(branches)].get_or_init(|| choose(ctx, all, branches)).clone()
+    }
+
+    /// [`assemble`]'s tree.
+    fn greedy(&self, part: &Part, all: &[Candidate], body_name: &str) -> Tree {
+        self.greedy.get_or_init(|| assemble_with(part, all, body_name, self)).clone()
+    }
+}
+
+fn assemble_with(part: &Part, all: &[Candidate], body_name: &str, once: &Once) -> Tree {
     let n = part.model.faces.len();
     let wanted = wanted(part, all);
     let total_kept: f64 = (0..n as u32).filter(|&f| wanted[f as usize]).map(|f| part.area(f)).sum();
@@ -1942,13 +1976,10 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     // The trees grown as before (the best four starts), then the two best grown with branches: a
     // prism on another axis than the base's, joined (decision 233). The plain trees come first,
     // so a branch tree wins only by fitting nearer.
-    let plain = choose(&mut ctx, all, false);
-    let branched = choose(&mut ctx, all, true);
+    let plain = once.covers(&mut ctx, all, false);
+    let branched = once.covers(&mut ctx, all, true);
     let ranked: Vec<(Vec<usize>, bool)> = plain.into_iter().take(TESTED_STARTS).map(|c| (c, false)).chain(branched.into_iter().take(TESTED_BRANCHED).map(|c| (c, true))).collect();
     let total = ctx.total;
-    // The STL's test points, sampled once for every tree tried (the winding numbers are most of
-    // the cost).
-    let mut points: Option<(Vec<crate::sample::Point>, f64)> = None;
     // The tester's answers after the steps the trees share (the same scores, sooner).
     let mut prefixes = crate::evaluate::Prefixes::default();
     let mut tested: Vec<(Tree, f64, bool)> = Vec::new();
@@ -1976,7 +2007,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
         if tested.iter().any(|(t, _, _)| same(t, &tree)) {
             continue;
         }
-        let (pts, volume) = points.get_or_insert_with(|| (crate::sample::points(part.mesh, part.tol, 1500, 1000, 1.5e8), part.mesh.stats().volume.abs()));
+        let (pts, volume) = once.points(part);
         let off = crate::evaluate::off(&tree.program, pts, *volume, part.tol, &mut prefixes);
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
@@ -1987,7 +2018,10 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
             break;
         }
     }
-    let Some((pts, volume)) = points else { return build(part, all, body_name, Vec::new()) };
+    if tested.is_empty() {
+        return build(part, all, body_name, Vec::new());
+    }
+    let (pts, volume) = once.points(part);
     // The nearest first; on a near tie the better cover (the earlier) stays first.
     tested.sort_by(|a, b| ((a.1 / FITS).round()).total_cmp(&(b.1 / FITS).round()));
     // The nearest tree grown without branches and the nearest grown with them are each cleaned
@@ -2000,7 +2034,7 @@ pub fn assemble(part: &Part, all: &[Candidate], body_name: &str) -> Tree {
     let tested: Vec<(Tree, f64)> = tested.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, (t, o, _))| (t, o)).collect();
     let mut best: Option<(Tree, f64)> = None;
     for (tree, off) in tested {
-        let (tree, off) = if off > FITS { clean_up(part, tree, off, &pts, volume, total, &mut prefixes) } else { (tree, off) };
+        let (tree, off) = if off > FITS { clean_up(part, tree, off, pts, *volume, total, &mut prefixes) } else { (tree, off) };
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("cleaned tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
         }
