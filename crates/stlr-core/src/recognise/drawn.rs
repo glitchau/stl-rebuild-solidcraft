@@ -43,6 +43,23 @@ fn upright(part: &Part, f: u32, e: V3) -> bool {
     off <= 0.05 * all
 }
 
+/// Whether every wall that [`walls`] could go round the loop `l` of the flat `c` is in `known`: then its
+/// outline is no new one, and isn't drawn. A sieve has hundreds of such loops (decision 437-p4.1).
+fn all_known(part: &Part, e: V3, (c, l): (u32, usize), known: &HashSet<u32>, seen: &mut HashSet<u32>) -> bool {
+    seen.clear();
+    let mut faces: Vec<u32> = part.model.loops[c as usize][l].edges.iter().map(|x| x.other).collect();
+    while let Some(f) = faces.pop() {
+        if f == u32::MAX || !seen.insert(f) {
+            continue;
+        }
+        if !known.contains(&f) && part.sharp.kept(f) {
+            return false;
+        }
+        faces.extend(part.model.loops[f as usize].iter().flat_map(|l| &l.edges).map(|x| x.other).filter(|&g| g != u32::MAX && !seen.contains(&g) && part.cap_side(g, e).is_none() && upright(part, g, e)));
+    }
+    true
+}
+
 /// The walls of the loop `l` of the flat `c`, which faces `s` along the frame's normal at level `h`.
 fn walls(part: &Part, frame: &Frame, (c, s, h): (u32, f64, f64), l: usize) -> Option<Walls> {
     let e = frame.normal;
@@ -107,11 +124,15 @@ pub fn along(part: &Part, d: V3, found: &[Candidate], letters: &[Lettering]) -> 
     let same = part.same_level();
     let known: HashSet<u32> = found.iter().filter(|c| !traced_curve(c)).flat_map(|c| c.walls.iter().map(|w| w.face).chain(c.faces.iter().copied())).chain(letters.iter().flat_map(|l| l.faces.iter().copied())).collect();
     let ids = 0..part.model.faces.len() as u32;
+    let mut seen = HashSet::new();
     let mut out = Vec::new();
     for c in ids.clone().filter(|&c| part.sharp.kept(c)) {
         let Some(s) = part.cap_side(c, e) else { continue };
         let h = part.level(c, e);
         for (i, l) in part.model.loops[c as usize].iter().enumerate() {
+            if all_known(part, e, (c, i), &known, &mut seen) {
+                continue;
+            }
             let Some(w) = walls(part, &frame, (c, s, h), i) else { continue };
             // A corner's round is a Fillet's. A noisy STL has crumbs beside it that nothing explains.
             let new: f64 = w.faces.iter().filter(|f| !known.contains(f) && part.sharp.kept(**f)).map(|f| part.area(*f)).sum();
