@@ -739,6 +739,14 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
     let point_of = |q: [f64; 2]| -> Option<String> {
         drawn.iter().flat_map(|x| [("start", "start_at"), ("end", "end_at")].map(|(id, at_)| (x[id].as_str(), p2(&x[at_])))).find(|(_, p)| p.is_some_and(|p| near(p, at(q)))).and_then(|(id, _)| id.map(str::to_string))
     };
+    // A regular polygon, before its one size (decision 438-p3.1).
+    for c in &sk.constraints {
+        let program::Constraint::Regular(sides) = c else { continue };
+        let ids: Vec<String> = sides.iter().filter_map(|&i| curves.get(i).and_then(|c| id_of(c))).collect();
+        if ids.len() == sides.len() {
+            crate::dimensions::hold_polygon(&ids)?;
+        }
+    }
     // Lines held in line with each other, before the sizes that count on it (decision 9-p4d.1).
     for c in &sk.constraints {
         let program::Constraint::Collinear([a, b]) = c else { continue };

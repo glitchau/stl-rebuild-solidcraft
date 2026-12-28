@@ -1053,7 +1053,8 @@ fn tapers_shut(outer: &Loop, taper: f64, far: f64, tol: f64) -> bool {
 }
 
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
-/// a circle's diameter, else what [`profile_sizes`] dimensions. `up`: as there.
+/// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
+/// `up`: as there.
 fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
     if let Some((w, h)) = rectangle(lp) {
         let (wn, hn) = (format!("{key}_length"), format!("{key}_width"));
@@ -1077,6 +1078,16 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
     } else if let Some((_, r)) = lp.circle() {
         let dn = add_param(params, format!("{key}_diameter"), profile::typed(2.0 * r, snap_tol), "profile.diameter", Unit::Mm);
         sk.dimensions.push(Dimension { name: dn, kind: DimensionKind::Diameter, curve: 0, to: None, along: None });
+    } else if let Some(size) = lp.regular() {
+        // Across its flats, the size of the key that fits it; an odd one has a side (decision 438-p3.1).
+        let n = lp.segs.len();
+        let typed = profile::typed(size, snap_tol);
+        // Its corners aren't typed: a size that would move its sides stays as measured.
+        let value = if (typed - size).abs() <= 1e-3 { typed } else { size };
+        let (what, kind, to) = if n.is_multiple_of(2) { ("across_flats", DimensionKind::Distance, Some(n / 2)) } else { ("side", DimensionKind::Length, None) };
+        let name = add_param(params, format!("{key}_{what}"), value, "profile.size", Unit::Mm);
+        sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
+        sk.constraints.push(Constraint::Regular((0..n).collect()));
     } else {
         for (name, kind, curve, to, value) in profile_sizes(lp, up) {
             let n = add_param(params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
@@ -1936,6 +1947,7 @@ fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2
         Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
         Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
         Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
+        Constraint::Regular(curves) => Constraint::Regular(curves.into_iter().map(moved).collect()),
         Constraint::Measured { end, along, name } => Constraint::Measured { end: moved(end), along, name },
     }));
     sk.loops[l] = own.loops.remove(0);
