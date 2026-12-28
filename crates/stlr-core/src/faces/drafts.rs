@@ -1,0 +1,300 @@
+//! The corners of drafted walls (#436 part 1).
+//!
+//! An extrude with a taper turns the arc at a corner into a cone whose radius changes on the way up.
+//! It narrows by a few degrees only, so a dozen tilted cylinders and cones fit pieces of it as well as
+//! it does itself. But the two walls beside it say which cone it is: its axis runs along the pull,
+//! it leans as much as they do, and, as it touches both, its tip is on the line where they meet.
+//! How far along that line is all that is left to find.
+
+use std::collections::{BTreeMap, HashSet};
+
+use super::{Ctx, FaceModel, drop_empty, push};
+use crate::geom::{self, V3};
+use crate::recognise::WALL_SIN;
+use crate::surface::Surface;
+
+/// The most a wall leans from the pull (its normal's part along it): more is a slope. The least is
+/// a wall's own, [`WALL_SIN`].
+const STEEPEST: f64 = 0.72;
+/// Two walls lean alike within this.
+const ALIKE: f64 = 1e-3;
+/// A piece's area is at most this share of the smaller wall's.
+const PIECE: f64 = 0.5;
+
+struct Wall {
+    face: u32,
+    /// A point on it, and its normal out of the part.
+    point: V3,
+    normal: V3,
+    /// How much of the normal is along the pull.
+    lean: f64,
+}
+
+/// Joins the pieces of each such corner into one cone.
+pub(super) fn drafted(ctx: &Ctx, model: &mut FaceModel) {
+    let mut any = false;
+    for d in pulls(ctx, model) {
+        let walls = leaning(ctx, model, d);
+        for i in 0..walls.len() {
+            for j in i + 1..walls.len() {
+                if (walls[i].lean - walls[j].lean).abs() <= ALIKE
+                    && let Some((s, tris)) = corner(ctx, model, d, &walls[i], &walls[j])
+                {
+                    take(ctx, model, &tris);
+                    push(model, ctx, Some(s), tris);
+                    any = true;
+                }
+            }
+        }
+    }
+    if any {
+        drop_empty(ctx, model);
+    }
+}
+
+fn plane(model: &FaceModel, f: u32) -> Option<V3> {
+    match model.faces.get(f as usize)?.surface {
+        Some(Surface::Plane { normal, .. }) => Some(normal),
+        _ => None,
+    }
+}
+
+/// The directions that two flat walls or more lean from alike: normals of flat faces.
+fn pulls(ctx: &Ctx, model: &FaceModel) -> Vec<V3> {
+    const MOST: usize = 4;
+    let mut flats: Vec<(f64, V3)> = (0..model.faces.len() as u32).filter_map(|f| Some((model.faces[f as usize].area, plane(model, f)?))).collect();
+    flats.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out: Vec<V3> = Vec::new();
+    for (_, n) in flats.into_iter().take(32) {
+        if out.len() < MOST && !out.iter().any(|d| geom::dot(*d, n).abs() > 1.0 - 1e-6) && leaning(ctx, model, n).len() >= 2 {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The flat walls that lean from `d`, but for scraps.
+fn leaning(ctx: &Ctx, model: &FaceModel, d: V3) -> Vec<Wall> {
+    let mut out: Vec<(f64, Wall)> = Vec::new();
+    for (f, face) in model.faces.iter().enumerate() {
+        let Some(Surface::Plane { point, normal }) = face.surface else { continue };
+        let normal = if geom::dot(normal, super::outward(ctx, &face.triangles)) < 0.0 { geom::scale(normal, -1.0) } else { normal };
+        let lean = geom::dot(normal, d);
+        if lean.abs() > WALL_SIN && lean.abs() <= STEEPEST {
+            out.push((face.area, Wall { face: f as u32, point, normal, lean }));
+        }
+    }
+    let most = out.iter().map(|w| w.0).fold(0.0, f64::max);
+    out.retain(|w| w.0 >= 0.01 * most);
+    out.into_iter().map(|w| w.1).collect()
+}
+
+/// The cone between two walls that lean from `d` alike, and the triangles on it.
+fn corner(ctx: &Ctx, model: &FaceModel, d: V3, a: &Wall, b: &Wall) -> Option<(Surface, Vec<u32>)> {
+    let u = geom::unit(geom::cross(a.normal, b.normal))?;
+    // Walls that face each other or lie in one plane have no corner.
+    if geom::norm(geom::cross(a.normal, b.normal)) < 0.05 {
+        return None;
+    }
+    let small = PIECE * model.faces[a.face as usize].area.min(model.faces[b.face as usize].area);
+    let piece = |f: u32| f != a.face && f != b.face && model.faces.get(f as usize).is_some_and(|x| !x.triangles.is_empty() && x.area <= small);
+    // The pieces beside one wall, and on from there to the other.
+    let mut group: Vec<u32> = beside(ctx, model, a.face).into_iter().filter(|&f| piece(f)).collect();
+    let mut seen: HashSet<u32> = group.iter().copied().collect();
+    let mut met = false;
+    let mut k = 0;
+    while let Some(&f) = group.get(k) {
+        k += 1;
+        if k > 256 {
+            return None;
+        }
+        for g in beside(ctx, model, f) {
+            met |= g == b.face;
+            if piece(g) && seen.insert(g) {
+                group.push(g);
+            }
+        }
+    }
+    if !met {
+        return None;
+    }
+    let near = 3.0 * ctx.eps;
+    let foot = {
+        // The point of the walls' line nearest the first wall's.
+        let (na, nb) = (a.normal, b.normal);
+        let c = geom::dot(na, nb);
+        let h = geom::dot(geom::sub(b.point, a.point), nb);
+        geom::add(a.point, geom::scale(geom::sub(nb, geom::scale(na, c)), h / (1.0 - c * c)))
+    };
+    let half_angle = a.lean.abs().asin();
+    let k = 1.0 + half_angle.tan().powi(2);
+    let tris: Vec<u32> = group.iter().flat_map(|&f| model.faces[f as usize].triangles.iter().copied()).collect();
+    let points = ctx.vertices(&tris);
+    // Each point is on two of the cones that touch both walls. The corner's is the one most are on.
+    let ud = geom::dot(u, d);
+    let tips = |p: V3| {
+        let w = geom::sub(p, foot);
+        let (wu, wd) = (geom::dot(w, u), geom::dot(w, d));
+        let (a, b, c) = (1.0 - k * ud * ud, -(wu - k * wd * ud), geom::dot(w, w) - k * wd * wd);
+        let root = (b * b - a * c).max(0.0).sqrt();
+        [(-b - root) / a, (-b + root) / a]
+    };
+    let cone = |t: f64, p: V3| {
+        let apex = geom::add(foot, geom::scale(u, t));
+        let axis = if geom::dot(geom::sub(p, apex), d) >= 0.0 { d } else { geom::scale(d, -1.0) };
+        Surface::Cone { apex, axis, half_angle }
+    };
+    let on = |s: &Surface| points.iter().filter(|p| s.distance(**p) <= near).count();
+    let step = points.len().div_ceil(48).max(1);
+    let best = points
+        .iter()
+        .step_by(step)
+        .flat_map(|p| tips(*p).map(|t| (t, *p)))
+        .filter(|x| x.0.is_finite())
+        .map(|(t, p)| cone(t, p))
+        .map(|s| (on(&s), s))
+        .max_by_key(|x| x.0)?;
+    let (n, s) = best;
+    if n < 6 {
+        return None;
+    }
+    // The pieces that lie on it whole.
+    let mut mine: Vec<u32> = group.iter().copied().filter(|&f| ctx.vertices(&model.faces[f as usize].triangles).iter().all(|p| s.distance(*p) <= near)).collect();
+    // From one wall to the other through one another.
+    let ends = |f: &u32| beside(ctx, model, *f);
+    let mut reached: Vec<u32> = mine.iter().copied().filter(|f| ends(f).contains(&a.face)).collect();
+    let mut k = 0;
+    while let Some(f) = reached.get(k).copied() {
+        k += 1;
+        for g in ends(&f) {
+            if mine.contains(&g) && !reached.contains(&g) {
+                reached.push(g);
+            }
+        }
+    }
+    mine.retain(|f| reached.contains(f));
+    if !mine.iter().any(|f| ends(f).contains(&b.face)) {
+        return None;
+    }
+    // One face that is this cone already stays as it is.
+    if let [f] = mine[..]
+        && let Some(Surface::Cone { axis, .. }) = model.faces[f as usize].surface
+        && geom::dot(axis, d).abs() > 1.0 - 1e-9
+    {
+        return None;
+    }
+    let mut tris: Vec<u32> = mine.iter().flat_map(|&f| model.faces[f as usize].triangles.iter().copied()).collect();
+    tris.sort_unstable();
+    (tris.len() >= 4).then_some((s, tris))
+}
+
+fn beside(ctx: &Ctx, model: &FaceModel, f: u32) -> Vec<u32> {
+    let mut out: BTreeMap<u32, ()> = BTreeMap::new();
+    for &t in &model.faces[f as usize].triangles {
+        for n in ctx.neighbours.get(t as usize).into_iter().flatten().flatten() {
+            if let Some(&g) = model.of.get(*n as usize)
+                && g != f
+                && g != u32::MAX
+            {
+                out.insert(g, ());
+            }
+        }
+    }
+    out.into_keys().collect()
+}
+
+/// Takes `tris` out of the faces they are in.
+fn take(ctx: &Ctx, model: &mut FaceModel, tris: &[u32]) {
+    let taken: HashSet<u32> = tris.iter().copied().collect();
+    for f in &mut model.faces {
+        let gone: f64 = f.triangles.iter().filter(|t| taken.contains(t)).filter_map(|&t| ctx.facets.get(t as usize).copied().flatten()).map(|x| x.2).sum();
+        if gone > 0.0 {
+            f.triangles.retain(|t| !taken.contains(t));
+            f.area = if f.triangles.is_empty() { 0.0 } else { f.area - gone };
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::program::Op;
+
+    /// The outline of a rectangle of half sizes `half` with corners of radius `r`, moved out by `by`:
+    /// `n` lines to a corner.
+    fn outline(half: [f64; 2], r: f64, by: f64, n: usize) -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        for (k, [sx, sy]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
+            for i in 0..=n {
+                let (sin, cos) = (std::f64::consts::FRAC_PI_2 * (k as f64 + i as f64 / n as f64)).sin_cos();
+                out.push([sx * (half[0] - r) + (r + by) * cos, sy * (half[1] - r) + (r + by) * sin]);
+            }
+        }
+        out
+    }
+
+    /// A block 60 by 40 with corners of 5 at its foot, `high` high, whose walls lean out by `degrees`.
+    /// In `rows`, the lines round its corners going up by turns: a mesh as an exporter leaves it.
+    pub(crate) fn block(degrees: f64, high: f64, rows: usize) -> Mesh {
+        const N: usize = 12;
+        let ring = |k: usize| -> Vec<V3> {
+            let z = high * k as f64 / rows as f64;
+            outline([30.0, 20.0], 5.0, z * degrees.to_radians().tan(), N).into_iter().map(|q| [q[0], q[1], z]).collect()
+        };
+        stack(&(0..=rows).map(ring).collect::<Vec<_>>())
+    }
+
+    /// The solid whose skin runs from ring to ring, each of as many points, closed flat at both ends.
+    pub(crate) fn stack(rings: &[Vec<V3>]) -> Mesh {
+        let mut soup = crate::stl::Soup::default();
+        let (first, last) = (&rings[0], &rings[rings.len() - 1]);
+        let n = first.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            soup.triangles.push([[0.0, 0.0, first[0][2]], first[j], first[i]]);
+            soup.triangles.push([[0.0, 0.0, last[0][2]], last[i], last[j]]);
+            for (k, w) in rings.windows(2).enumerate() {
+                let [a, b, c, d] = [w[0][i], w[0][j], w[1][j], w[1][i]];
+                if (i + k) % 2 == 0 {
+                    soup.triangles.extend([[a, b, c], [a, c, d]]);
+                } else {
+                    soup.triangles.extend([[a, b, d], [b, c, d]]);
+                }
+            }
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_drafted_blocks_corners_are_cones_along_the_pull() {
+        for degrees in [3.0, -3.0, 1.0, 12.0] {
+            let mesh = block(degrees, 20.0, 4);
+            assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+            let model = crate::faces::faces(&mesh);
+            let cones: Vec<f64> = model
+                .faces
+                .iter()
+                .filter_map(|f| match &f.surface {
+                    Some(Surface::Cone { axis, half_angle, .. }) if axis[2].abs() > 1.0 - 1e-9 => Some(half_angle.to_degrees()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!((model.faces.len(), cones.len()), (10, 4), "{degrees}");
+            assert!(cones.iter().all(|a| (a - f64::abs(degrees)).abs() < 0.01), "{degrees}: {cones:?}");
+        }
+    }
+
+    #[test]
+    fn a_drafted_block_with_round_corners_is_one_tapered_extrude() {
+        for degrees in [3.0, -3.0] {
+            let (tree, ..) = crate::assemble::tree_and_candidates(&block(degrees, 20.0, 4), 0.05, u64::MAX, "Part");
+            let [f] = &tree.program.features[..] else { panic!("{:?}", tree.program.features) };
+            let Op::Extrude { sketch, extent, .. } = &f.op else { panic!("{:?}", f.op) };
+            assert!(extent.taper.is_some());
+            assert_eq!(sketch.loops[0].len(), 8, "four lines and four arcs");
+            let named = |v: f64| tree.program.parameters.iter().any(|p| (p.value - v).abs() < 1e-6);
+            assert!(named(3.0) && named(20.0), "{:?}", tree.program.parameters);
+        }
+    }
+}

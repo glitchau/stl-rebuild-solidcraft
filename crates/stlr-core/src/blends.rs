@@ -65,6 +65,9 @@ pub struct Blends {
     /// Rounds as deep as the step they stand in (decision 9-p21.9): nothing is left of the wall one
     /// of their sides ran up to. Their faces stay in the sharp model, as `blends`' do not.
     pub deep: Vec<Blend>,
+    /// Cones that round the corners of drafted walls: arcs of an outline that a taper widens, so
+    /// faces of the shape (decision 436-p1.1).
+    pub drafted: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -267,6 +270,17 @@ fn round_end(round: &Surface, a: &Surface, b: &Surface, sharp: &[V3]) -> bool {
     })
 }
 
+/// Whether a cone rounds the corner between two flat walls that lean from its axis as it does,
+/// square to a flat face of the part. Between two chamfers it is a chamfer's own corner.
+fn drafted(model: &FaceModel, axis: V3, half_angle: f64, around: &[(u32, Touch)], blend: &dyn Fn(u32) -> bool) -> bool {
+    let flat = |f: usize| match model.faces.get(f).and_then(|x| x.surface.as_ref()) {
+        Some(Surface::Plane { normal, .. }) => Some(geom::dot(*normal, axis).abs()),
+        _ => None,
+    };
+    let walls = around.iter().filter(|(f, t)| t.tangent && !blend(*f) && flat(*f as usize).is_some_and(|c| (c - half_angle.sin()).abs() <= 1e-3)).count();
+    half_angle <= 45f64.to_radians() && walls == 2 && (0..model.faces.len()).any(|f| flat(f).is_some_and(|c| c > 1.0 - 1e-9))
+}
+
 /// The blends of a face model.
 pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
     // Each face's neighbours.
@@ -337,6 +351,10 @@ pub fn blends(mesh: &Mesh, model: &FaceModel) -> Blends {
         // a chamfer carried round a rounded edge (golden slot-round-and-chamfer, pocket-floor-and-rim),
         // read by the chamfer arm.
         if let Surface::Cone { apex, axis, half_angle } = surface {
+            if drafted(model, *axis, *half_angle, &around, &|f| blend_of.contains_key(&f)) {
+                out.drafted.push(f as u32);
+                continue;
+            }
             let variable = (|| -> Option<Blend> {
                     let (s1, s2) = variable_fillet(&touch[f], *apex)?;
                 // It rests on two faces of the part. A cone between two blends is a chamfer or
