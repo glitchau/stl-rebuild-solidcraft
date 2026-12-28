@@ -750,7 +750,7 @@ fn bridge_broken_corners(full: &[Turn], meet: &mut Meets, close: f64) {
 
 /// The area a segment sweeps turning once about the axis (Pappus: 2π times the integral of the
 /// radius along it).
-fn turned_area(seg: &Seg) -> f64 {
+pub(crate) fn turned_area(seg: &Seg) -> f64 {
     const N: usize = 32;
     let pts: Vec<P2> = (0..=N).map(|i| point_on(seg, i as f64 / N as f64)).collect();
     pts.windows(2).map(|w| if let [p, q] = w { std::f64::consts::PI * (p[0] + q[0]) * (p[0] - q[0]).hypot(p[1] - q[1]) } else { 0.0 }).sum()

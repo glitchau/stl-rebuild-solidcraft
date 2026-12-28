@@ -26,6 +26,11 @@ fn length(c: &Curve) -> f64 {
 /// smoothly on into each other. A straight piece no longer than the arc beside it is one of them, and
 /// so is one of twice that length with an arc on either side, where the curve turns the other way.
 pub fn runs(lp: &[Curve], at: usize) -> Vec<FreeCurve> {
+    longer(lp, at, FEW)
+}
+
+/// As [`runs`], of more than `few` arcs.
+pub fn longer(lp: &[Curve], at: usize, few: usize) -> Vec<FreeCurve> {
     let n = lp.len();
     let arc = |i: usize| matches!(lp[i % n], Curve::Arc { .. });
     let smooth = |i: usize| {
@@ -40,7 +45,7 @@ pub fn runs(lp: &[Curve], at: usize) -> Vec<FreeCurve> {
         arc(i) || length(&lp[i % n]) <= most
     };
     let joined = |i: usize| bent(i) && bent(i + 1) && smooth(i);
-    if (0..n).filter(|&i| arc(i)).count() <= FEW {
+    if (0..n).filter(|&i| arc(i)).count() <= few {
         return Vec::new();
     }
     // From a joint that ends a run, or round and round.
@@ -52,7 +57,7 @@ pub fn runs(lp: &[Curve], at: usize) -> Vec<FreeCurve> {
         while i + count <= from + n && joined(i + count - 1) {
             count += 1;
         }
-        if (i..i + count).filter(|&k| arc(k)).count() > FEW {
+        if (i..i + count).filter(|&k| arc(k)).count() > few {
             out.push(FreeCurve { of: at, first: i % n, count });
         }
         i += count;

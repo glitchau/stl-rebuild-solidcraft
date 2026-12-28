@@ -162,7 +162,7 @@ pub fn drop_traced(all: &mut Vec<Candidate>, drawn: &[Candidate]) {
 /// Whether `lp` follows a curve: many arcs one after another, each of another radius. A traced
 /// outline does where the curve's wall was read in clean pieces. Two such pieces hardly turn from one
 /// to the next, so where they cross is poorly known, and the traced arcs don't meet.
-fn follows_curve(lp: &Loop) -> bool {
+pub(super) fn follows_curve(lp: &Loop) -> bool {
     const MANY: usize = 6;
     let r = |i: usize| if let Seg::Arc { r, .. } = lp.segs[i % lp.segs.len()] { r } else { f64::NAN };
     let n = lp.segs.len();

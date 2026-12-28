@@ -14,6 +14,15 @@ use crate::profile::{Loop, P2, Seg};
 /// (`x`, `y`), each counter-clockwise around material seen from `+d` (holes clockwise). `None`
 /// when a polygon does not close (an open mesh).
 pub fn polygons(mesh: &Mesh, d: V3, x: V3, y: V3, h: f64) -> Option<Vec<Vec<P2>>> {
+    polygons_by(mesh, d, h, &|a, b, t| {
+        let p = geom::add(a, geom::scale(geom::sub(b, a), t));
+        [geom::dot(p, x), geom::dot(p, y)]
+    })
+}
+
+/// [`polygons`], with the point drawn where the plane crosses the edge from one vertex to another, at
+/// a share of its length, as `place` says.
+pub fn polygons_by(mesh: &Mesh, d: V3, h: f64, place: &dyn Fn(V3, V3, f64) -> P2) -> Option<Vec<Vec<P2>>> {
     // A vertex exactly on the plane counts as above it (a symbolic shift), so each facet the
     // plane crosses has exactly two crossed edges.
     let above: Vec<bool> = mesh.vertices.iter().map(|v| geom::dot(*v, d) >= h).collect();
@@ -22,8 +31,7 @@ pub fn polygons(mesh: &Mesh, d: V3, x: V3, y: V3, h: f64) -> Option<Vec<Vec<P2>>
         let (pa, pb) = (*mesh.vertices.get(a as usize)?, *mesh.vertices.get(b as usize)?);
         let (sa, sb) = (geom::dot(pa, d) - h, geom::dot(pb, d) - h);
         let t = if (sa - sb).abs() > 0.0 { (sa / (sa - sb)).clamp(0.0, 1.0) } else { 0.5 };
-        let p = geom::add(pa, geom::scale(geom::sub(pb, pa), t));
-        Some([geom::dot(p, x), geom::dot(p, y)])
+        Some(place(pa, pb, t))
     };
     // Each crossed facet's segment, from one crossed edge to the other, along d × n (material on
     // its left seen from +d).
