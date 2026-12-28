@@ -19,6 +19,7 @@ pub mod search;
 pub(crate) mod setback;
 mod ties;
 mod open_ends;
+mod places;
 mod reach;
 mod rims;
 mod turned;
@@ -2543,6 +2544,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     };
     let stage = |m: &[usize]| if before_shell(m) { Stage::BeforeShell } else { split_rim(m).map_or(Stage::Last, Stage::After) };
     let groups: Vec<(Stage, u8, Vec<usize>)> = groups.into_iter().map(|((_, k, _, _), m)| (stage(&m), k, m)).collect();
+    let has_shell = !shell_outer.is_empty();
     let mut blend_k = (0usize, 0usize);
     // Partial revolves alike (profile, angle, cut or join) evenly round their axis: the first and
     // a circular pattern of it.
@@ -2652,11 +2654,24 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     // The rings of one group (its place in `hole_groups`) are the same size, and share it.
     let hole_groups: Vec<(usize, Vec<usize>)> = hole_groups.into_iter().enumerate().flat_map(|(k, grp)| by_ring(all, grp, snap_tol).into_iter().map(move |g| (k, g))).collect();
     let mut hole_sizes: HashMap<usize, HoleSizes> = HashMap::new();
+    let groups = {
+        // Where each candidate is made: a copy with the first of its pattern, pair or holes alike.
+        let seed = |i: usize| -> usize {
+            let ring = patterns.iter().chain(&rev_patterns).find(|(_, m, _)| m.contains(&i)).map(|(s, ..)| *s);
+            let pair = pairs.iter().find(|&&(_, b)| b == i).map(|&(a, _)| a);
+            let hole = hole_groups.iter().find(|(_, g)| g.contains(&i)).map(|(_, g)| g[0]);
+            ring.or(pair).or(hole).unwrap_or(i)
+        };
+        let made: Vec<(usize, usize)> = order.iter().enumerate().map(|(at, &i)| (i, order.iter().position(|&j| j == seed(i)).unwrap_or(at))).collect();
+        let last: Vec<usize> = groups.iter().filter(|g| g.0 == Stage::Last).flat_map(|g| g.2.iter().copied()).collect();
+        in_places(groups, &if has_shell { Vec::new() } else { places::places(part, all, &made, &last) }, &order)
+    };
+    let mut blend_sizes: HashMap<usize, Vec<String>> = HashMap::new();
 
     for (at, &i) in order.iter().enumerate() {
         if let Some(&before) = at.checked_sub(1).and_then(|k| order.get(k)) {
-            for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::After(before)) {
-                blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+            for g in groups.iter().filter(|g| g.stage == Stage::After(before)) {
+                blend_feature(part, snap_tol, g, &mut prog, &mut params, &mut kinds, &mut blend_k, blend_sizes.entry(g.of).or_default());
             }
         }
         let c = &all[i];
@@ -2980,8 +2995,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             }
             Shape::Shell(sh) => {
                 // The outer blends it offsets first.
-                for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::BeforeShell) {
-                    blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+                for g in groups.iter().filter(|g| g.stage == Stage::BeforeShell) {
+                    blend_feature(part, snap_tol, g, &mut prog, &mut params, &mut kinds, &mut blend_k, blend_sizes.entry(g.of).or_default());
                 }
                 let name = add_param(&mut params, "wall_thickness".to_string(), snap(sh.thickness, snap_tol), "shell.thickness", Unit::Mm);
                 // A solid branch's end, which the shell opens to bring its bore back (decision
@@ -3077,8 +3092,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     for members in &deep {
         deep_fillet(part, snap_tol, members, &mut prog, &mut params, &mut kinds, &mut blend_k.0);
     }
-    for (stage, kind, members) in groups.iter().filter(|g| g.0 == Stage::Last) {
-        blend_feature(part, snap_tol, *stage, *kind, members, &mut prog, &mut params, &mut kinds, &mut blend_k);
+    for g in groups.iter().filter(|g| g.stage == Stage::Last) {
+        blend_feature(part, snap_tol, g, &mut prog, &mut params, &mut kinds, &mut blend_k, blend_sizes.entry(g.of).or_default());
     }
     prog.parameters = params;
     // A bore that a shell can read is hollow by the shell, which opens its branches too.
@@ -3222,6 +3237,39 @@ enum Stage {
     Last,
 }
 
+/// The blends one feature makes.
+struct BlendGroup {
+    stage: Stage,
+    kind: u8,
+    members: Vec<usize>,
+    /// Members that another one picks, or `None` where the rim's pieces are found by their faces.
+    skip: Option<Vec<usize>>,
+    /// Groups of one size: their features share it.
+    of: usize,
+}
+
+/// Each group of one size, with those of its blends that are made before the end in features of
+/// their own (decision 429-p1.1).
+fn in_places(groups: Vec<(Stage, u8, Vec<usize>)>, places: &[places::Place], order: &[usize]) -> Vec<BlendGroup> {
+    let mut out = Vec::new();
+    for (of, (stage, kind, members)) in groups.into_iter().enumerate() {
+        if stage != Stage::Last {
+            out.push(BlendGroup { stage, kind, members, skip: None, of });
+            continue;
+        }
+        let place = |b: usize| places.iter().find(|p| p.blend == b);
+        let mut stops: Vec<Option<usize>> = members.iter().map(|&b| place(b).map(|p| p.after)).collect();
+        stops.sort_by_key(|s| s.unwrap_or(usize::MAX));
+        stops.dedup();
+        for stop in stops {
+            let here: Vec<usize> = members.iter().copied().filter(|&b| place(b).map(|p| p.after) == stop).collect();
+            let skip = here.iter().copied().filter(|&b| place(b).is_some_and(|p| p.picked)).collect();
+            out.push(BlendGroup { stage: stop.map_or(Stage::Last, |s| Stage::After(order[s])), kind, members: here, skip: Some(skip), of });
+        }
+    }
+    out
+}
+
 /// Whether two blends are pieces of one rim: between the same two faces.
 fn same_rim(a: &crate::blends::Blend, b: &crate::blends::Blend) -> bool {
     a.supports == b.supports || a.supports == [b.supports[1], b.supports[0]]
@@ -3292,9 +3340,16 @@ fn deep_fillet(part: &Part, snap_tol: f64, members: &[&crate::blends::Blend], pr
 /// The Fillet or Chamfer feature for one group of blends of one kind and size. Straight after the
 /// feature whose rims they are, each rim is still whole: it is picked once.
 #[allow(clippy::too_many_arguments)]
-fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[usize], prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize)) {
+fn blend_feature(part: &Part, snap_tol: f64, group: &BlendGroup, prog: &mut Program, params: &mut Vec<Parameter>, kinds: &mut Vec<(String, &'static str)>, k: &mut (usize, usize), sizes: &mut Vec<String>) {
     let blends = &part.blends.blends;
-    let kind = &kind;
+    let BlendGroup { stage, kind, members, skip, .. } = group;
+    // The size the features of one group share, named by the first.
+    let mut size = |params: &mut Vec<Parameter>, nth: usize, name: String, value: f64, role: &str| {
+        if sizes.len() <= nth {
+            sizes.push(add_param(params, name, value, role, Unit::Mm));
+        }
+        sizes[nth].clone()
+    };
         // Blends that make whole tangent chains are picked as a designer does: one edge of each
         // chain, the chain followed (a box's bottom round all round from one edge). Picks of
         // every piece go astray when the sizes change.
@@ -3303,7 +3358,9 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
         let chained = *kind != 2 && !whole.is_empty() && members.iter().all(|b| whole.iter().any(|c| c.blends.contains(b)));
         let length = |b: usize| blends[b].sharp_edge.windows(2).map(|w| geom::norm(geom::sub(w[1], w[0]))).sum::<f64>();
         let picked: Vec<usize> = if chained {
-            whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).collect()
+            whole.iter().filter_map(|c| c.blends.iter().copied().max_by(|&a, &b| length(a).total_cmp(&length(b)))).filter(|b| skip.as_ref().is_none_or(|s| !s.contains(b))).collect()
+        } else if let Some(skip) = skip {
+            members.iter().copied().filter(|b| !skip.contains(b)).collect()
         } else if matches!(stage, Stage::After(_)) {
             members.iter().enumerate().filter(|(k, b)| !members[..*k].iter().any(|a| one_rim(part, &blends[*a], &blends[**b]))).map(|(_, &b)| b).collect()
         } else {
@@ -3346,7 +3403,7 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 k.0 += 1;
                 let fillet_k = k.0;
                 let label = format!("Fillet {fillet_k}");
-                let name = add_param(params, format!("fillet_{fillet_k}_radius"), snap(*r, snap_tol), "fillet.radius", Unit::Mm);
+                let name = size(params, 0, format!("fillet_{fillet_k}_radius"), snap(*r, snap_tol), "fillet.radius");
                 let mut fl = Fillet::new(edges, Size::Expr(name));
                 setback::set_back(&mut fl, &set_back, fillet_k, params);
                 fl.tangent_chain = chained;
@@ -3358,8 +3415,8 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 k.0 += 1;
                 let fillet_k = k.0;
                 let label = format!("Fillet {fillet_k}");
-                let n1 = add_param(params, format!("fillet_{fillet_k}_radius"), snap(*r1, snap_tol), "fillet.radius", Unit::Mm);
-                let n2 = add_param(params, format!("fillet_{fillet_k}_radius2"), snap(*r2, snap_tol), "fillet.radius", Unit::Mm);
+                let n1 = size(params, 0, format!("fillet_{fillet_k}_radius"), snap(*r1, snap_tol), "fillet.radius");
+                let n2 = size(params, 1, format!("fillet_{fillet_k}_radius2"), snap(*r2, snap_tol), "fillet.radius");
                 let mut fl = Fillet::new(edges, Size::Expr(n1));
                 fl.radius2 = Some(Size::Expr(n2));
                 fl.start = first.sharp_edge.first().map(|p| p.map(round6));
@@ -3375,10 +3432,10 @@ fn blend_feature(part: &Part, snap_tol: f64, stage: Stage, kind: u8, members: &[
                 // `distance` is along the support facing up most.
                 let up = |s: u32| part.outward.get(s as usize).map_or(0.0, |n| n[2]);
                 let (a, b) = if up(first.supports[0]) >= up(first.supports[1]) { (*d1, *d2) } else { (*d2, *d1) };
-                let name = add_param(params, format!("chamfer_{chamfer_k}_distance"), snap(a, snap_tol), "chamfer.distance", Unit::Mm);
+                let name = size(params, 0, format!("chamfer_{chamfer_k}_distance"), snap(a, snap_tol), "chamfer.distance");
                 let mut ch = Chamfer::new(edges, Size::Expr(name));
                 if (a - b).abs() > snap_tol.max(1e-3) {
-                    ch.distance2 = Some(Size::Expr(add_param(params, format!("chamfer_{chamfer_k}_distance2"), snap(b, snap_tol), "chamfer.distance", Unit::Mm)));
+                    ch.distance2 = Some(Size::Expr(size(params, 1, format!("chamfer_{chamfer_k}_distance2"), snap(b, snap_tol), "chamfer.distance")));
                 }
                 ch.tangent_chain = false;
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op: Op::Chamfer(ch), explains: ex, confidence: 1.0 });
@@ -4998,6 +5055,15 @@ mod tests {
             soup.triangles.extend([[a, b, c], [a, c, d], [e, g, f], [e, h, g]]);
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn rounds_of_one_size_at_two_places_are_two_groups_of_one_size() {
+        let place = |blend, after| places::Place { blend, after, picked: false };
+        let groups = in_places(vec![(Stage::Last, 0, vec![4, 5, 6, 7]), (Stage::After(30), 2, vec![8])], &[place(5, 0), places::Place { picked: true, ..place(6, 0) }, place(7, 2)], &[30, 31, 32, 33]);
+        let told: Vec<_> = groups.iter().map(|g| (g.stage, g.members.clone(), g.skip.clone(), g.of)).collect();
+        // The one no place was found for stays at the end; the chamfer keeps its own.
+        assert_eq!(told, [(Stage::After(30), vec![5, 6], Some(vec![6]), 0), (Stage::After(32), vec![7], Some(vec![]), 0), (Stage::Last, vec![4], Some(vec![]), 0), (Stage::After(30), vec![8], None, 1)]);
     }
 
     #[test]
