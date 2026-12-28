@@ -69,6 +69,11 @@ impl Mesh {
         Mesh { vertices, triangles: self.triangles.clone(), dropped_degenerate: self.dropped_degenerate, weld: self.weld, ..Mesh::default() }
     }
 
+    /// Other triangles on the same vertices, with nothing cached from this mesh.
+    pub fn with(&self, triangles: Vec<[u32; 3]>) -> Mesh {
+        Mesh { triangles, ..self.moved(self.vertices.clone()) }
+    }
+
     pub fn weld(soup: &Soup, rel_tol: f64) -> Mesh {
         Mesh::weld_with(soup, rel_tol, &mut |_| ())
     }
