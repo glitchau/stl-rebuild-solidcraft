@@ -105,6 +105,7 @@ thread_local! {
 pub fn start_job(job: Job) {
     OWN.with(|o| o.set(Own { job, ..Own::new(clock::now()) }));
     stlr_core::time_up::ask_with(Some(late_and_told));
+    stlr_core::time_up::tell_with(Some(|stage, _| tell(stage, clock::now())));
 }
 
 /// Whether `stage` must end now, or not begin.
@@ -115,13 +116,18 @@ pub fn is_late(stage: Stage) -> bool {
 /// The same, for the reading: it asks all the time, so it also says how far it is.
 fn late_and_told(stage: Stage) -> bool {
     let now = clock::now();
+    tell(stage, now);
+    late_at(stage, now)
+}
+
+/// Moves the bar to where the reading is at `now`, in `stage`.
+fn tell(stage: Stage, now: u64) {
     let own = OWN.with(std::cell::Cell::get);
     let (fraction, message) = reading_bar(stage, own.at(now).saturating_sub(own.body.0));
     // Once a second is enough, and a new stage at once.
     if TOLD.with(|t| t.replace(Some((stage, now)))) != Some((stage, now)) {
         progress(fraction, message);
     }
-    late_at(stage, now)
 }
 
 /// Where the bar stands in a stage of the reading, `secs` into the body's reading, and what it

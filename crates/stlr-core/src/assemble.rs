@@ -656,6 +656,7 @@ fn grow(ctx: &mut Ctx, all: &[Candidate], start: &[usize], branches: bool) -> Ve
                 best = Some((i, g));
             }
         }
+        crate::time_up::at(crate::time_up::Stage::Search, "growing covers");
         let Some((i, _)) = best else { break };
         chosen.push(i);
         cover.add(ctx, &all[i]);
@@ -2008,6 +2009,7 @@ fn assemble_with(part: &Part, all: &[Candidate], body_name: &str, once: &Once) -
             continue;
         }
         let (pts, volume) = once.points(part);
+        crate::time_up::at(crate::time_up::Stage::Finish, "greedy trees");
         let off = crate::evaluate::off(&tree.program, pts, *volume, part.tol, &mut prefixes);
         if std::env::var("STLR_DEBUG").is_ok() {
             eprintln!("tested tree: {} features ({}), {:.4} off", tree.program.features.len(), tree.program.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", "), off);
@@ -2101,6 +2103,7 @@ fn clean_up(part: &Part, mut tree: Tree, mut off: f64, pts: &[crate::sample::Poi
                 break 'again;
             }
             tries += 1;
+            crate::time_up::at(crate::time_up::Stage::Finish, "clean-up");
             let Ok((c, u)) = crate::evaluate::score_with(&without, pts, volume, part.tol, prefixes) else { continue };
             let o = c.surface_share.max(c.volume_share);
             // Nor may the tree be one the tester can't see: with every point hidden it fits
@@ -3892,22 +3895,29 @@ impl Reading {
     fn with(mesh: &crate::mesh::Mesh, tol: f64, budget: u64, cut: bool) -> Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
+        let step = |stage, name| crate::time_up::at(stage, name);
+        step(crate::time_up::Stage::Faces, "threads");
         let threads = crate::thread::threads(mesh, tol);
         let whole = mesh.triangles.len();
         let (mesh, of) = if threads.is_empty() { (mesh.clone(), Vec::new()) } else { crate::thread::nominal(mesh, &threads, tol) };
         // A knurl too: to the cylinder it is cut into where its grooves are read (decision
         // 9-p20.13), else to its root, as a gap and not a feature (decision 9-p12.1).
+        step(crate::time_up::Stage::Faces, "knurl");
         let mut knurl = crate::knurl::knurl(&mesh, tol);
         if let Some(k) = knurl.as_mut().filter(|_| !cut) {
             k.grooves = None;
         }
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
+        step(crate::time_up::Stage::Faces, "faces");
         let model = crate::faces::faces_within(&mesh, budget);
+        step(crate::time_up::Stage::Search, "blends");
         let blends = crate::blends::blends(&mesh, &model);
+        step(crate::time_up::Stage::Search, "sharp model");
         let sharp = crate::sharp::sharp(&model, &blends, tol);
         let part = Part::new(&mesh, &model, &sharp, &blends, tol);
         let mut candidates = crate::recognise::candidates(&part, 6);
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
+        step(crate::time_up::Stage::Search, "lettering");
         let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
         Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole) }
     }
@@ -3993,6 +4003,7 @@ impl Reading {
         let off = |p: &Program| crate::evaluate::score(p, &self.mesh, self.tol).map_or((f64::INFINITY, f64::INFINITY), |(c, _)| c.wrong());
         let past_ends = |p: &mut Program| open_ends::past_open_ends(p, &|q| self.mesh.contains(q), self.tol);
         let reach = |p: &mut Program| reach::joins_reach(p, &self.mesh, self.tol);
+        crate::time_up::at(crate::time_up::Stage::Finish, "following");
         for redraw in [&from_the_axis as &dyn Fn(&mut Program) -> bool, &past_ends, &reach] {
             let mut redrawn = t.program.clone();
             if redraw(&mut redrawn) {
