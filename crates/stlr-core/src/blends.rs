@@ -278,7 +278,8 @@ fn drafted(model: &FaceModel, axis: V3, half_angle: f64, around: &[(u32, Touch)]
         _ => None,
     };
     let walls = around.iter().filter(|(f, t)| t.tangent && !blend(*f) && flat(*f as usize).is_some_and(|c| (c - half_angle.sin()).abs() <= 1e-3)).count();
-    half_angle <= 45f64.to_radians() && walls == 2 && (0..model.faces.len()).any(|f| flat(f).is_some_and(|c| c > 1.0 - 1e-9))
+    // A foot that leans by 45 degrees is there but for the last digit.
+    half_angle <= 45.01f64.to_radians() && walls == 2 && (0..model.faces.len()).any(|f| flat(f).is_some_and(|c| c > 1.0 - 1e-9))
 }
 
 /// The blends of a face model.
