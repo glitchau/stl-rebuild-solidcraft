@@ -1,11 +1,23 @@
 # STL Rebuild plugin: status and priorities
 
-As of 2026-12-28 (plugin 0.34.0, SolidCraft 0.75.0). Only a release PR updates this file (issue #54); the shared status doc follows it. Related documents:
+As of 2026-12-28 (plugin 0.35.0, SolidCraft 0.75.0). Only a release PR updates this file (issue #54); the shared status doc follows it. Related documents:
 - the design and plan: [DESIGN.md](DESIGN.md);
 - the decisions: [DECISIONS.md](DECISIONS.md) (169–250) and [decisions/](decisions/README.md);
 - SolidCraft's limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 
 ## Summary
+
+### Release 0.35.0 (28 Dec)
+
+- **Nothing got worse on the goldens or your STLs:** all 114 goldens that were run match, and all 842 of their sizes pass the flex test. Your 14 STLs give the same shapes: ten complete, four unfinished. All 43 parts the plugin had never met come back complete, as before.
+- **Shorter runs:** your 14 STLs take 11% less time together, the goldens 13%. A complete design no longer builds the older routes too (#450), and the search and the faces do less work twice (#451, #452).
+- **Threads:** inch, pipe and multi-start threads are named and built (#455, #456). **Known:** the 1/4-20 UNC bolt has the right size, but its groove starts at another angle than the STL's, so 53% of its surface is off, from 45% (#422 part 8).
+- **More shapes:** a closed hollow is cut with its real outline (#457) or is a shell without an opening (#458), and a rounded foot on a pipe or a slope is built (#459).
+- **An STL that looks like inches, centimetres or metres is said to** (#460).
+- **The plugin asks for 512 MiB of memory** (#461), so everyone who has it is asked to approve it once more. The goldens hold 72 MiB at most.
+- **On the Workshop** (#419, #445): SolidCraft finds new releases by itself, a SolidCraft older than 0.75.0 says that it is too old, each entry has an icon under one "STL Rebuild" button, the form says how long a run takes, and the bar moves through named stages.
+- **Known:** the size test still stops after about a minute on large designs (#430). The bar stands still while the features are recognised, up to half a minute (#445 part 6).
+- **Next:** the roadmap, #449.
 
 ### Release 0.34.0 (28 Dec)
 
@@ -164,19 +176,19 @@ The order of part kinds is yours (decision 174): prismatic, turned, multi-axis, 
 
 ## The gates
 
-The goldens on SolidCraft 0.75.0, 28 Dec, plugin 0.34.0. One part is on hold and left out; none failed to run. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
+The goldens on SolidCraft 0.75.0, 28 Dec, plugin 0.35.0. One part is on hold and left out; none failed to run. G1 counts the routes' slabs, sections and trims, which the combined plugin uses where the designer tree falls short.
 
-| Gate | Target | 0.34.0, all tiers (114 parts) | 0.33.0 (114 parts) |
+| Gate | Target | 0.35.0, all tiers (114 parts) | 0.34.0 (114 parts) |
 | --- | --- | --- | --- |
 | G1 no slab, section, trim or addition features | None | **All** | All |
 | G2 face-kind agreement | 0.85 | **0.942**; 99 parts at 0.85 or more | 0.942; 99 parts |
 | G3 at most 1.5× the original's features | Every part | **All** | All |
 | G4 geometry | Every part | **All** | All |
-| G5 named key dimensions | 70% | **82.8%** | 82.6% |
+| G5 named key dimensions | 70% | **82.8%** | 82.8% |
 | G6 sketches fully defined | All | **All** | All |
-| G7 flex test | All | **All** (838 sizes) | All (840 sizes) |
+| G7 flex test | All | **All** (842 sizes) | All (838 sizes) |
 | G8 questions | None | **0** | 0 |
-| G9 sketch dimensions with more than 2 decimal places | None | **0** of 890 | 0 of 892 |
+| G9 sketch dimensions with more than 2 decimal places | None | **0** of 890 | 0 of 890 |
 | Shape match (0.05 mm, 0.1% volume) | one column | **114 of 114** | 114 of 114 |
 
 By tier:
@@ -204,13 +216,13 @@ By tier:
 
 **On hold for SolidCraft fixes:** three-way-hub (SolidCraft #39425). It was run again on 0.75.0 and still differs: the chamfer on one of its three branches' rims is refused.
 
-**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.06% of the surface off and 111 fit both ways (under 0.1%), from 0.08% and 110. The other three are sensor-lid, tower-segment-ports and three-way-hub (on hold). The first two match in SolidCraft.
+**Offline** (the plugin's own tester, no SolidCraft, `golden/offline_score.py`): 114 goldens scored, mean 0.06% of the surface off and 111 fit both ways (under 0.1%), as at 0.34.0. The other three are sensor-lid, tower-segment-ports and three-way-hub (on hold). The first two match in SolidCraft.
 
-**The tester against SolidCraft** (`golden/tester_check.py`): all 414,764 points agree on 113 goldens, from 99.994% (#404).
+**The tester against SolidCraft** (`golden/tester_check.py`): all 414,764 points agree on 113 goldens, as at 0.34.0.
 
 ## Your real-world STLs
 
-Rebuilt by 0.34.0 on SolidCraft 0.75.0, 28 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, the volume the two don't share, and (from #40) the area the rebuild adds beyond tolerance. "Long" counts the sketch dimensions with more than 2 decimal places.
+Rebuilt by 0.35.0 on SolidCraft 0.75.0, 28 Dec. "Off" is measured both ways: the largest of the STL's area beyond tolerance, the area whose test points the solid gets wrong, the volume the two don't share, and (from #40) the area the rebuild adds beyond tolerance. "Long" counts the sketch dimensions with more than 2 decimal places.
 
 - **Complete:** nothing is known to be missing.
 - **Unfinished:** a usable designer tree, kept with its gaps marked in the model.
@@ -219,14 +231,14 @@ Rebuilt by 0.34.0 on SolidCraft 0.75.0, 28 Dec. "Off" is measured both ways: the
 
 The routes were not run for any of them.
 
-| STL | Result | Off | Features | Gaps | Long | Change since 0.33.0 |
+| STL | Result | Off | Features | Gaps | Long | Change since 0.34.0 |
 | --- | --- | --- | --- | --- | --- | --- |
 | Extruder Cable Holder MK3 | **complete**, within tolerance | 0% | 2 | 0 | 0 of 40 | same |
 | HYDRO_4 | **complete**, within tolerance | 0.3% | 13 | 0 | 1 of 38 | same |
 | HYDRO_5 | **complete**, within tolerance | 0.1% | 8 | 0 | 0 of 9 | same |
 | HYDRO_6_1 | **complete**, within tolerance | 0.3% | 15 | 0 | 0 of 30 | same |
 | HYDRO_7 | **complete**, within tolerance | 0.1% | 8 | 0 | 0 of 22 | same |
-| Dyson V7 wall mount | **complete**, within tolerance | 0.1% | 13 | 0 | 0 of 36 | same shape; its pocket has two named sizes |
+| Dyson V7 wall mount | **complete**, within tolerance | 0.1% | 13 | 0 | 0 of 36 | same |
 | perno stond | **complete**, within tolerance | 0% | 5 | 0 | 0 of 15 | same |
 | HYDRO_1 | **complete** | 0.4% | 16 | 0 | 0 of 33 | same |
 | Nut | **complete** | 0.4% | 4 | 0 | 0 of 14 | same |
@@ -266,3 +278,4 @@ The routes were not run for any of them.
 | #41120 | A hole on a pattern copy's face is lost when a size change splits that face | Open | One size of HYDRO_1 |
 | #41283 | A groove that ends 0.000011 to 0.00002 mm past a rod's seam is refused | Closed 27 Dec | None: directions lose the STL's rounding (#375) |
 | #42385 | The three edges at a recess's corner are refused when the radius equals the recess's depth | Open | The corners of second_box's windows stay gaps |
+| #42629 | One of two holes from sketch points is silently not made when the sketch's plane leans by a millionth | Open | None on the goldens or your STLs; found on an STL with rounded points (#433, #434) |
