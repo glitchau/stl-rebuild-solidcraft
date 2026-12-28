@@ -1,0 +1,306 @@
+//! An STL whose points are off their surfaces (#434): written with two decimals, saved far from the
+//! origin, or gone through a slicer. Its faces are found once as roughly as it is, and its points
+//! then settle on them, so that everything after that reads an exact mesh. An exact STL is left as
+//! it is.
+
+use std::collections::HashSet;
+
+mod tidy;
+
+use crate::geom::{self, V3};
+use crate::mesh::Mesh;
+use crate::surface::Surface;
+
+/// Points that are off by less than this, in mm, are as exact as an STL's 32-bit numbers.
+const EXACT: f64 = 3e-5;
+
+/// A mesh with a larger error than this share of the tolerance is left alone: what is a face and
+/// what is an error can't be told apart.
+const ROUGH: f64 = 0.25;
+
+/// How many times the error a point of a face may be off it.
+const BAND: f64 = 2.5;
+
+/// The largest triangles, whose neighbours say how exact the mesh is.
+const LOOKED_AT: usize = 200;
+
+/// A point is where its surfaces meet when it is this near each of them.
+const MEET: f64 = 2e-5;
+
+/// Two flat pieces that meet at less than this, in degrees, can be facets of one round face.
+const FACET_DEG: f64 = 35.0;
+
+/// A flat piece of the mesh.
+struct Flat {
+    triangles: Vec<u32>,
+    area: f64,
+    point: V3,
+    normal: V3,
+}
+
+/// How far the points of `mesh` are off their surfaces, in mm: by the step of its numbers, or by
+/// how far its large flat faces are from flat.
+pub fn error(mesh: &Mesh, tol: f64) -> f64 {
+    let largest = mesh.vertices.iter().flatten().fold(0.0, |a: f64, v| a.max(v.abs()));
+    let digits = largest * f64::from(f32::EPSILON) * 0.5;
+    // Every number a whole number of steps, but for the digits it is kept in.
+    let step = [0.1, 0.01, 0.001].into_iter().find(|s| mesh.vertices.iter().flatten().all(|v| (v - (v / s).round() * s).abs() <= 2.0 * digits + 1e-9));
+    let step = step.map_or(0.0, |s| 0.5 * s);
+    let mut by_area: Vec<(usize, f64)> = (0..mesh.triangles.len()).filter_map(|t| Some((t, mesh.normal_area(t)?.1))).collect();
+    by_area.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    if step > 0.0 || digits > EXACT {
+        return digits.max(step);
+    }
+    // In an exact mesh many large triangles have a neighbour in their very plane: the other half of
+    // a facet, or more of a flat face.
+    let near = mesh.neighbours();
+    let beside = by_area.iter().take(LOOKED_AT).filter_map(|&(t, _)| {
+        near[t].iter().flatten().filter_map(|u| apart(mesh, t, *u as usize)).min_by(f64::total_cmp)
+    });
+    let mut beside: Vec<f64> = beside.collect();
+    beside.sort_by(f64::total_cmp);
+    if beside.get(beside.len() / 10).is_none_or(|b| *b < EXACT) {
+        return digits;
+    }
+    // How far the points of the large flat faces are off them.
+    let mut taken = vec![false; mesh.triangles.len()];
+    let mut found: Vec<f64> = Vec::new();
+    for &(t, _) in by_area.iter().take(LOOKED_AT) {
+        let Some(flat) = (!taken[t]).then(|| grow(mesh, &near, &mut taken, t, ROUGH * tol / BAND)).flatten() else { continue };
+        let points = points(mesh, &flat.triangles);
+        if points.len() >= 6 {
+            // Twice the middle one: a few points of a round beside the face say nothing.
+            let mut off: Vec<f64> = points.iter().map(|p| geom::dot(geom::sub(*p, flat.point), flat.normal).abs()).collect();
+            off.sort_by(f64::total_cmp);
+            found.push(2.0 * off[off.len() / 2]);
+        }
+    }
+    // One face that is really flat is enough: no rough mesh has six points in one plane.
+    found.sort_by(f64::total_cmp);
+    if found.first().is_some_and(|f| *f < EXACT) {
+        return digits;
+    }
+    if let Some(f) = found.get(found.len() / 4) {
+        return *f;
+    }
+    // Faces of two triangles only: their four points are off by more than their own plane says.
+    2.0 * beside.get(beside.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// How far the four points of two triangles side by side are from one plane.
+fn apart(mesh: &Mesh, t: usize, u: usize) -> Option<f64> {
+    let (a, b) = (mesh.triangles[t], mesh.triangles[u]);
+    let at = |v: u32| mesh.vertices[v as usize];
+    let shared: Vec<u32> = a.into_iter().filter(|v| b.contains(v)).collect();
+    let (c, d) = (a.into_iter().find(|v| !shared.contains(v))?, b.into_iter().find(|v| !shared.contains(v))?);
+    let [p, q] = shared[..] else { return None };
+    // Half of how far its two diagonals pass each other.
+    let across = geom::unit(geom::cross(geom::sub(at(q), at(p)), geom::sub(at(d), at(c))))?;
+    Some(0.5 * geom::dot(geom::sub(at(c), at(p)), across).abs())
+}
+
+/// `mesh` with its points on its surfaces, or `None` where they are already, or can't be told.
+pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
+    let error = error(mesh, tol);
+    if !(EXACT..=ROUGH * tol).contains(&error) {
+        return None;
+    }
+    // The flat faces: they are found without a look at their triangles' own directions, which
+    // say nothing where a triangle is as narrow as the error.
+    let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
+    for f in flats(mesh, error) {
+        let ids: HashSet<u32> = f.triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).collect();
+        for v in ids {
+            on[v as usize].push(Surface::Plane { point: f.point, normal: f.normal });
+        }
+    }
+    Some(moved(mesh, &on, error))
+}
+
+/// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
+fn moved(mesh: &Mesh, on: &[Vec<Surface>], error: f64) -> Mesh {
+    let meet = |p: V3, on: &[&Surface]| {
+        let mut q = p;
+        for _ in 0..200 {
+            let from = q;
+            for s in on {
+                q = s.project(q);
+            }
+            if geom::norm(geom::sub(q, from)) < 1e-10 {
+                break;
+            }
+        }
+        q
+    };
+    let settle = |(p, on): (&V3, &Vec<Surface>)| {
+        let mut on: Vec<&Surface> = on.iter().collect();
+        while !on.is_empty() {
+            let q = meet(*p, &on);
+            if on.iter().all(|s| s.distance(q) <= MEET) && geom::norm(geom::sub(q, *p)) <= 2.0 * BAND * error {
+                return q;
+            }
+            // They don't meet here. The first points of a round are nearly on the flat face it runs
+            // into: the surface the point is furthest from isn't its own.
+            let far = (0..on.len()).max_by(|a, b| on[*a].distance(*p).total_cmp(&on[*b].distance(*p))).unwrap_or(0);
+            on.remove(far);
+        }
+        *p
+    };
+    mesh.moved(mesh.vertices.iter().zip(on).map(settle).collect())
+}
+
+fn points(mesh: &Mesh, triangles: &[u32]) -> Vec<V3> {
+    let mut ids: Vec<u32> = triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter().map(|v| mesh.vertices[v as usize]).collect()
+}
+
+/// The flat piece round triangle `first`: those joined to it whose points are within the error of
+/// its plane, which is fitted again as it grows.
+fn grow(mesh: &Mesh, near: &[[Option<u32>; 3]], taken: &mut [bool], first: usize, error: f64) -> Option<Flat> {
+    let (mut normal, _) = mesh.normal_area(first)?;
+    let mut point = mesh.corners(first)?[0];
+    let mut found: Vec<u32> = Vec::new();
+    for _ in 0..3 {
+        let mut seen: HashSet<u32> = HashSet::from([first as u32]);
+        let mut stack = vec![first as u32];
+        found.clear();
+        while let Some(t) = stack.pop() {
+            found.push(t);
+            for u in near[t as usize].iter().flatten().copied() {
+                if taken[u as usize] || !seen.insert(u) {
+                    continue;
+                }
+                let Some(c) = mesh.corners(u as usize) else { continue };
+                let off = c.iter().all(|p| geom::dot(geom::sub(*p, point), normal).abs() <= BAND * error);
+                // Turned over, it is the other side of a thin wall.
+                if off && mesh.normal_area(u as usize).is_none_or(|(n, a)| a < error * error || geom::dot(n, normal) > 0.0) {
+                    stack.push(u);
+                }
+            }
+        }
+        let Some(Surface::Plane { point: p, normal: n }) = crate::fit3d::plane(&points(mesh, &found)) else { break };
+        (point, normal) = (p, if geom::dot(n, normal) < 0.0 { geom::scale(n, -1.0) } else { n });
+    }
+    found.iter().for_each(|t| taken[*t as usize] = true);
+    let area = found.iter().filter_map(|t| mesh.normal_area(*t as usize)).map(|n| n.1).sum();
+    Some(Flat { triangles: found, area, point, normal })
+}
+
+/// The flat faces of a mesh whose points are off by `error`, largest first, square to each other and
+/// to the axes where the error allows it.
+fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
+    let mut by_area: Vec<(usize, f64)> = (0..mesh.triangles.len()).filter_map(|t| Some((t, mesh.normal_area(t)?.1))).collect();
+    by_area.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let near = mesh.neighbours();
+    let mut taken = vec![false; mesh.triangles.len()];
+    let mut out: Vec<Flat> = Vec::new();
+    let mut of = vec![usize::MAX; mesh.triangles.len()];
+    for (t, _) in by_area {
+        if taken[t] {
+            continue;
+        }
+        if let Some(f) = grow(mesh, &near, &mut taken, t, error) {
+            f.triangles.iter().for_each(|t| of[*t as usize] = out.len());
+            out.push(f);
+        }
+    }
+    // The facets of a round face are left to it.
+    let cos = FACET_DEG.to_radians().cos();
+    let mut flat = vec![true; out.len()];
+    for (t, others) in near.iter().enumerate() {
+        for u in others.iter().flatten() {
+            let (Some(a), Some(b)) = (out.get(of[t]), out.get(of[*u as usize])) else { continue };
+            if of[t] != of[*u as usize] && geom::dot(a.normal, b.normal) > cos && b.area >= 0.5 * a.area {
+                flat[of[t]] = false;
+            }
+        }
+    }
+    let mut out: Vec<Flat> = out.into_iter().zip(flat).filter(|(_, flat)| *flat).map(|(f, _)| f).collect();
+    out.sort_by(|a, b| b.area.total_cmp(&a.area));
+    let mut known: Vec<V3> = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for f in &mut out {
+        let points = points(mesh, &f.triangles);
+        let reach = points.iter().map(|p| geom::norm(geom::sub(*p, f.point))).fold(0.0, f64::max).max(1e-9);
+        // What the error can turn a face of this size by.
+        let turn = 2.0 * error / reach;
+        let mut n = f.normal;
+        if let Some(k) = known.iter().find(|k| geom::norm(geom::cross(**k, n)) <= turn) {
+            n = geom::scale(*k, geom::dot(*k, n).signum());
+        } else {
+            for k in &known {
+                if geom::dot(*k, n).abs() <= turn {
+                    n = geom::unit(geom::sub(n, geom::scale(*k, geom::dot(*k, n)))).unwrap_or(n);
+                }
+            }
+            known.push(n);
+        }
+        // Still through its points.
+        let level = |p: &V3| geom::dot(geom::sub(*p, f.point), n);
+        let (lo, hi) = points.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        if hi - lo <= 2.0 * BAND * error {
+            let mean = geom::dot(f.point, n) + points.iter().map(level).sum::<f64>() / points.len() as f64;
+            (f.point, f.normal) = (geom::add(f.point, geom::scale(n, level_of(n, mean, error) - geom::dot(f.point, n))), n);
+        }
+    }
+    out
+}
+
+/// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,
+/// or as steep to each axis it leans to (a chamfer), where it is round along the axes.
+fn level_of(n: V3, level: f64, error: f64) -> f64 {
+    let lean = n.iter().fold(0.0, |a: f64, v| a.max(v.abs()));
+    if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) { tidy::typed(level / lean, error) * lean } else { level }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block with a round post on it, in facets of 5 degrees.
+    fn post() -> Mesh {
+        const N: u32 = 72;
+        let ring = |r: f64, z: f64| (0..N).map(move |k| {
+            let (s, c) = (f64::from(k) * std::f64::consts::TAU / f64::from(N)).sin_cos();
+            [20.0 + r * c, 15.0 + r * s, z]
+        });
+        let mut vertices: Vec<V3> = [ring(12.0, 0.0), ring(12.0, 8.0), ring(5.0, 8.0), ring(5.0, 30.0)].into_iter().flatten().collect();
+        vertices.extend([[20.0, 15.0, 0.0], [20.0, 15.0, 30.0]]);
+        let mut triangles = Vec::new();
+        for a in 0..N {
+            let b = (a + 1) % N;
+            for row in 0..3 {
+                let (p, q, r, s) = (row * N + a, row * N + b, (row + 1) * N + a, (row + 1) * N + b);
+                triangles.extend([[p, q, s], [p, s, r]]);
+            }
+            triangles.extend([[b, a, 4 * N], [3 * N + a, 3 * N + b, 4 * N + 1]]);
+        }
+        Mesh::default().moved(vertices).with(triangles)
+    }
+
+    fn rough(mesh: &Mesh, by: impl Fn(usize, f64) -> f64) -> Mesh {
+        mesh.moved(mesh.vertices.iter().enumerate().map(|(i, p)| [0, 1, 2].map(|k| by(3 * i + k, p[k]))).collect())
+    }
+
+    #[test]
+    fn an_exact_mesh_is_left_alone() {
+        assert!(settled(&rough(&post(), |_, v| f64::from(v as f32)), 0.05).is_none());
+    }
+
+    #[test]
+    fn a_chamfer_keeps_its_size() {
+        // Two mm off a corner at (40, 20): x + z is 58, so its level along the normal isn't round.
+        let half = 0.5_f64.sqrt();
+        for off in [0.0, 0.003, -0.003] {
+            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005) - 58.0 * half).abs() < 1e-12);
+        }
+        let n = geom::unit([1.0, 0.0, 3.0]).unwrap();
+        assert_eq!(level_of(n, 12.3457, 0.005), 12.3457);
+    }
+
+    #[test]
+    fn a_mesh_rougher_than_the_tolerance_allows_is_left_alone() {
+        assert!(settled(&rough(&post(), |_, v| (v * 10.0).round() / 10.0), 0.05).is_none());
+    }
+}
