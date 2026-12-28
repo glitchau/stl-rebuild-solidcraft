@@ -375,7 +375,9 @@ pub fn outward(mesh: &mut Mesh) {
 pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str, params: &Value) -> Value {
     let mut mesh = mesh.clone();
     outward(&mut mesh);
-    let (tree, model, cands, _) = assemble::chosen_tree(&mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), body_name);
+    let read = assemble::Reading::new(&mesh, tolerance, FACE_WORK);
+    let (tree, _) = read.tree(Some(SEARCH_WORK), body_name, &[]);
+    let (model, cands) = (&read.model, &read.candidates);
     let mut found = json!({
         "candidates": cands.iter().enumerate().map(|(i, c)| candidate_json(i, c)).collect::<Vec<_>>(),
         "program": serde_json::from_str::<Value>(&tree.program.to_json()).unwrap_or(Value::Null),
@@ -384,7 +386,12 @@ pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str, params: &Value) -> 
         "face_model_complete": model.complete,
         "notes": [],
     });
-    entries::say_units(&mut found, params, &model, &mesh.stats());
+    // The Program and the gaps are in the design's coordinates; the candidates are as they are read.
+    if let Some(f) = &read.frame {
+        let r6 = |v: V3| v.map(|v| (v * 1e6).round() / 1e6 + 0.0);
+        found["candidates_frame"] = json!({"origin": r6(f.origin), "x": r6(f.axes[0]), "y": r6(f.axes[1]), "z": r6(f.axes[2])});
+    }
+    entries::say_units(&mut found, params, model, &mesh.stats());
     found
 }
 

@@ -3969,6 +3969,9 @@ pub struct Reading {
     pieces: (Vec<u32>, usize),
     /// What choosing a tree from all the candidates makes once, and asking for its rival needs too.
     once: Once,
+    /// The part's own frame, where it isn't the world's: everything here is in it, and the trees and
+    /// gaps given are placed in the world.
+    pub frame: Option<crate::frame::Frame>,
 }
 
 impl Reading {
@@ -3989,6 +3992,9 @@ impl Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let step = |stage, name| crate::time_up::at(stage, name);
+        let frame = crate::frame::Frame::of(mesh);
+        let own = frame.as_ref().map(|f| f.read(mesh));
+        let mesh = own.as_ref().unwrap_or(mesh);
         step(crate::time_up::Stage::Faces, "threads");
         let threads = crate::thread::threads(mesh, tol);
         let whole = mesh.triangles.len();
@@ -4012,7 +4018,7 @@ impl Reading {
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
         step(crate::time_up::Stage::Search, "lettering");
         let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
-        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default() }
+        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -4020,10 +4026,16 @@ impl Reading {
     /// cut between two faces is in both, and `of` says the one with more of it.
     pub fn model_on_stl(&self) -> Option<crate::faces::FaceModel> {
         let (of, whole) = &self.pieces;
-        if of.is_empty() {
+        if of.is_empty() && self.frame.is_none() {
             return None;
         }
         let mut model = self.model.clone();
+        if let Some(f) = &self.frame {
+            f.model(&mut model);
+        }
+        if of.is_empty() {
+            return Some(model);
+        }
         for f in &mut model.faces {
             f.triangles = f.triangles.iter().filter_map(|&t| of.get(t as usize).copied()).collect();
             f.triangles.sort_unstable();
@@ -4057,7 +4069,8 @@ impl Reading {
 
     /// A point on the knurl's root, where the model's surface is.
     pub fn knurl_at(&self) -> Option<V3> {
-        self.knurl.as_ref()?.at(&self.mesh)
+        let at = self.knurl.as_ref()?.at(&self.mesh)?;
+        Some(self.frame.as_ref().map_or(at, |f| f.point(at)))
     }
 
     /// The tree chosen from the candidates but those of `without` (their places in
@@ -4086,7 +4099,15 @@ impl Reading {
             *i = places[*i];
         }
         self.finish(&mut t);
+        self.place(&mut t);
         (t, searched)
+    }
+
+    /// Places a tree read in the part's own frame in the world.
+    fn place(&self, t: &mut Tree) {
+        if let Some(f) = &self.frame {
+            f.tree(t);
+        }
     }
 
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
@@ -4147,13 +4168,26 @@ impl Reading {
 
     /// `faces` as gaps: in connected regions, the largest first.
     pub fn gaps(&self, faces: &[u32]) -> Vec<Gap> {
-        regions(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), faces)
+        let mut gaps = regions(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), faces);
+        if let Some(f) = &self.frame {
+            f.gaps(&mut gaps);
+        }
+        gaps
     }
 
     /// How far `tree`, less its features `refused`, is off the STL, by the tester: the larger of
     /// the surface's share and the volume's.
     pub fn off(&self, tree: &Tree, refused: &[String]) -> f64 {
-        crate::evaluate::score(&leave_out(&tree.program, refused).0, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        let mut program = leave_out(&tree.program, refused).0;
+        if let Some(f) = &self.frame {
+            f.back().program(&mut program);
+        }
+        self.off_read(&program)
+    }
+
+    /// [`Reading::off`], of a Program still in the frame the part is read in.
+    fn off_read(&self, program: &Program) -> f64 {
+        crate::evaluate::score(program, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     }
 
     /// The candidates `tree`'s feature `id` was built from: those chosen of its kind whose faces

@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+mod place;
+
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
 
