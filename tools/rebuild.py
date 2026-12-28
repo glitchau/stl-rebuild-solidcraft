@@ -91,6 +91,12 @@ def precompile(zip_path):
         return f"plugin code: quick, so slower: it could not be precompiled ({(str(e).splitlines() or ['?'])[-1]})"
 
 
+def memory_peak(reply):
+    """The most memory the plugin held in the run of `reply`, in MiB, or None where it isn't said."""
+    peak = (reply.get("usage") or {}).get("memory_peak_bytes") if isinstance(reply, dict) else None
+    return round(peak / 2**20, 1) if peak else None
+
+
 def is_older(zip_path, wasm):
     """Whether the package was made before the plugin was last built: it holds an older plugin."""
     return os.path.exists(wasm) and os.path.getmtime(zip_path) < os.path.getmtime(wasm)
