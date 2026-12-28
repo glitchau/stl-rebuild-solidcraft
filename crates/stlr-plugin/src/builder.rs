@@ -1340,11 +1340,60 @@ fn wound(params: &mut Params, body: &str, name: &str, c: &program::Coiled, sizes
     Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: if c.operation == Operation::New { created(&made) } else { Vec::new() }, removed: Vec::new(), curves: 0 }))
 }
 
+/// An outline that turns on its way (decision 440-p4.1): SolidCraft's extrude has no twist, so it is
+/// swept along a line drawn from the point it turns about.
+fn twisted(params: &mut Params, body: &str, name: &str, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {
+    let twist = extent.twist.as_ref().ok_or_else(|| format!("{name}: no twist"))?;
+    let (o, x, y) = frame(params, sizes, &sk.plane)?;
+    let (id, dof, profiles, _) = draw(params, sizes, sk, name, None, None)?;
+    if profiles == 0 {
+        step("timeline.delete", json!({"feature": id}))?;
+        return Ok(Outcome::NoProfile);
+    }
+    let n = geom::cross(x, y);
+    let up = if extent.direction == ExtentDirection::Negative { geom::scale(n, -1.0) } else { n };
+    let from = geom::add(o, geom::add(geom::scale(x, twist.about[0]), geom::scale(y, twist.about[1])));
+    // It starts where the sketch is, also when a size moves that.
+    let origin = match &sk.plane {
+        Plane::World { offset: offset @ Size::Expr(_), .. } => {
+            let by = sizes.value(params, offset).ok_or_else(|| format!("{name}: the plane has no value"))?;
+            json!(moved(geom::sub(from, geom::scale(n, by)), n, sizes.get(params, offset)?.as_str().unwrap_or_default()))
+        }
+        _ => json!(round3(from)),
+    };
+    let path = step("sketch.create", json!({"plane": {"origin": origin, "x_dir": x, "y_dir": up}, "name": format!("{name} path")}))?["sketch"].clone();
+    let long = extent.distance.as_ref().ok_or_else(|| format!("{name}: a twist needs a distance"))?;
+    let long = sizes.get(params, long)?;
+    let line = step("sketch.line", json!({"points": [[0, 0], [json!(0), long]], "infer": false}))?["created"]["curves"].clone();
+    step("sketch.finish", json!({}))?;
+    let angle = match sizes.get(params, &twist.angle)? {
+        Value::String(e) => e,
+        v => format!("{v} deg"),
+    };
+    let mut args = json!({"sketch": id, "path_sketch": path, "path": line, "twist": angle, "name": name});
+    match operation {
+        Operation::New => args["body_name"] = json!(params.1.program.body_name),
+        _ => args["targets"] = json!([body]),
+    }
+    args["operation"] = json!(match operation {
+        Operation::New => "new",
+        Operation::Join => "join",
+        Operation::Cut => "cut",
+        Operation::Intersect => "intersect",
+        Operation::Trim => return Err(format!("{name}: a twist doesn't trim")),
+    });
+    let made = step("solid.sweep", args)?;
+    Ok(Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof, bodies: created(&made), removed: Vec::new(), curves: 0 }))
+}
+
 fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::Sketch, extent: &program::Extent, operation: Operation, sizes: &mut Sizes) -> Result<Outcome, String> {
     let body = targets[0].as_str();
     // A join on several bodies merges them: made outright, with every region of its sketch.
     let merge = operation == Operation::Join && targets.len() > 1;
     let name = f.name.clone().unwrap_or_else(|| f.id.clone());
+    if extent.twist.is_some() {
+        return twisted(params, body, &name, sk, extent, operation, sizes);
+    }
     let (o, x, y) = frame(params, sizes, &sk.plane)?;
     let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     // Loose curves bound regions of their own: only whole loops say what one region should be.

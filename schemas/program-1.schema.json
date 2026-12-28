@@ -743,6 +743,25 @@
                     "$ref": "#/$defs/size",
                     "description": "A draft on the walls, in degrees: positive widens the far end, negative narrows it."
                   },
+                  "twist": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "angle",
+                      "about"
+                    ],
+                    "description": "The outline turns evenly on its way.",
+                    "properties": {
+                      "angle": {
+                        "$ref": "#/$defs/size",
+                        "description": "In degrees, from the sketch to the far end: positive as a common screw turns."
+                      },
+                      "about": {
+                        "$ref": "#/$defs/p2",
+                        "description": "The point of the sketch it turns about."
+                      }
+                    }
+                  },
                   "to": {
                     "$ref": "#/$defs/p3",
                     "description": "Up to a face: a point on the face (parallel to the sketch) where it ends, instead of a distance."

@@ -24,6 +24,7 @@ pub mod meets;
 pub mod mend;
 pub mod mesh;
 pub mod missing;
+pub mod polygon;
 pub mod prism;
 pub mod profile;
 pub mod program;

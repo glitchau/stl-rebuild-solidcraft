@@ -4117,7 +4117,9 @@ pub struct Reading {
     tracks: Vec<crate::helix::Track>,
     /// The whole part is this one spring: nothing else is read of it.
     spring: Option<crate::helix::Spring>,
-    /// The mesh before its tracks were filled, to compare trees with.
+    /// The outline that turns on its way up, which `mesh` has straight.
+    twist: Option<crate::helix::Twist>,
+    /// The mesh before its tracks were filled and its twist was turned back, to compare trees with.
     as_is: Option<crate::mesh::Mesh>,
     tol: f64,
     blends: crate::blends::Blends,
@@ -4155,7 +4157,7 @@ impl Reading {
         let step = |stage, name| crate::time_up::at(stage, name);
         // Points a little off their surfaces are put back on them first, but not where that bends
         // what is wound round an axis, which has no such surfaces (decision 440-p2.2).
-        let wound = |m: &crate::mesh::Mesh| usize::from(crate::helix::spring(m, tol).is_some()) + crate::helix::tracks(m, tol).len();
+        let wound = |m: &crate::mesh::Mesh| usize::from(crate::helix::spring(m, tol).is_some()) + crate::helix::tracks(m, tol).len() + usize::from(crate::helix::twist(m, tol).is_some());
         let settled = crate::settle::settled(mesh, tol).filter(|s| {
             let found = wound(mesh);
             found == 0 || wound(s) >= found
@@ -4172,7 +4174,7 @@ impl Reading {
             let blends = crate::blends::Blends::default();
             let sharp = crate::sharp::sharp(&model, &blends, tol);
             let whole = mesh.triangles.len();
-            return Reading { mesh: mesh.clone(), threads: Vec::new(), knurl: None, tracks: Vec::new(), spring: Some(spring), as_is: None, tol, blends, sharp, lettering: Vec::new(), model, candidates: Vec::new(), pieces: (Vec::new(), whole), once: Once::default(), frame };
+            return Reading { mesh: mesh.clone(), threads: Vec::new(), knurl: None, tracks: Vec::new(), spring: Some(spring), twist: None, as_is: None, tol, blends, sharp, lettering: Vec::new(), model, candidates: Vec::new(), pieces: (Vec::new(), whole), once: Once::default(), frame };
         }
         step(crate::time_up::Stage::Faces, "threads");
         let threads = crate::thread::threads(mesh, tol);
@@ -4190,7 +4192,10 @@ impl Reading {
         // (decision 440-p2.1).
         step(crate::time_up::Stage::Faces, "tracks");
         let tracks = crate::helix::tracks(&mesh, tol);
+        let plain = tracks.is_empty() && threads.is_empty() && knurl.is_none();
+        let twist = if plain { crate::helix::twist(&mesh, tol).and_then(|t| t.straight(&mesh, tol)) } else { None };
         let changed = if tracks.is_empty() { None } else { Some(crate::helix::filled(&mesh, &tracks)) };
+        let (changed, twist, of) = twist.map_or((changed, None, of), |(m, of, t)| (Some(m), Some(t), of));
         let changed = changed.map(|m| crate::settle::settled(&m, tol).unwrap_or(m));
         let (mesh, as_is) = changed.map_or_else(|| (mesh.clone(), None), |m| (m, Some(mesh.clone())));
         step(crate::time_up::Stage::Faces, "faces");
@@ -4203,12 +4208,22 @@ impl Reading {
         // A profile that follows a curve has pieces that were set aside as rounds, and with them the
         // rims of the holes there: read again with those pieces as the shape's own.
         let turned = |c: &Candidate| matches!(c.shape, Shape::Revolve(_)) && c.confidence == crate::recognise::drawn::CONFIDENCE;
-        let own: Vec<u32> = candidates.iter().filter(|c| turned(c)).flat_map(|c| c.faces.iter().copied()).collect();
+        let mut own: Vec<u32> = candidates.iter().filter(|c| turned(c)).flat_map(|c| c.faces.iter().copied()).collect();
+        // An outline that turns on its way has no rounds or chamfers along it either: they are drawn.
+        let twisted = twist.as_ref().map_or_else(Vec::new, |t| t.faces(&model));
+        own.extend((0..model.faces.len() as u32).filter(|f| twisted.get(*f as usize) == Some(&true)));
         let again = own.iter().any(|&f| !sharp.kept(f));
         let sharp = if again { crate::sharp::sharp_but(&model, &blends, tol, &own) } else { sharp };
         let part = Part::new(&mesh, &model, &sharp, &blends, tol);
         if again {
             candidates = crate::recognise::candidates(&part, 6);
+        }
+        if let Some(t) = &twist {
+            // And it is drawn square to its axis.
+            candidates.retain(|c| match &c.shape {
+                Shape::Prism(p) => geom::dot(p.frame.normal, t.motion.dir).abs() > 0.999_999,
+                _ => false,
+            } || !c.faces.iter().any(|f| twisted[*f as usize]));
         }
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
         step(crate::time_up::Stage::Search, "lettering");
@@ -4219,7 +4234,7 @@ impl Reading {
             crate::recognise::drawn::drop_traced(&mut candidates, &more);
             candidates.extend(more);
         }
-        Reading { mesh, threads, knurl, tracks, spring: None, as_is, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
+        Reading { mesh, threads, knurl, tracks, spring: None, twist, as_is, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -4351,6 +4366,9 @@ impl Reading {
         follow::round_ends_follow(&mut t.program);
         follow::path_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
+        if let Some(w) = &self.twist {
+            coil::twist_features(t, w, &w.faces(&self.model));
+        }
         if let Some(k) = &self.knurl {
             match &k.grooves {
                 Some(g) => knurl_feature(t, k, g),
