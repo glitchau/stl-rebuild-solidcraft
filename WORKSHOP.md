@@ -10,7 +10,7 @@ It is made for single parts exported from CAD, with clean, exact facets. It is n
 
 ## How well it works
 
-Measured with version 0.34.0 on SolidCraft 0.75.0:
+Measured with version 0.35.0 on SolidCraft 0.75.0:
 
 - 114 test parts with a known original all match it, each as an editable feature tree. One more is on hold for a SolidCraft bug.
 - 43 parts that were not used to develop it all come back complete.
