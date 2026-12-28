@@ -41,6 +41,7 @@ pub mod slope;
 pub mod slope_round;
 pub mod spoke;
 mod spun;
+mod stepped;
 pub mod sweep;
 pub mod tower;
 pub mod trace;
@@ -476,6 +477,8 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         let mut tapered = extrude::tapered(part, d);
         step("towers");
         out.extend(tower::towers(part, d, &mut tapered));
+        let steps = stepped::stepped(part, d, &out, &tapered);
+        out.extend(steps);
         out.extend(tapered);
         step("ringed");
         out.extend(ring::ringed(part, d));

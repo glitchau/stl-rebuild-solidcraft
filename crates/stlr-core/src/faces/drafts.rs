@@ -309,6 +309,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_foot_that_widens_in_steps_is_a_boss_a_step() {
+        let mut rings: Vec<_> = rows([17.8, 17.8], 0.8, (0.0, 0.0), (0.8, 0.8)).collect();
+        rings.extend(rows([17.8, 17.8], 0.8, (2.6, 0.8), (4.75, 2.95)));
+        rings.extend(rows([17.8, 17.8], 0.8, (12.0, 2.95), (12.0, 2.95)).take(1));
+        let (kinds, sizes) = design(&stack(&rings));
+        assert!(!kinds.contains(&"loft") && kinds.iter().filter(|k| **k == "boss" || **k == "extrude").count() == 3, "{kinds:?}");
+        assert!(has(&sizes, "boss_1_draft_angle", 45.0) && has(&sizes, "boss_1_height", 2.15) && has(&sizes, "boss_1_corner_radius", 3.75), "{sizes:?}");
+        assert!(has(&sizes, "boss_2_height", 2.6), "{sizes:?}");
+    }
+
+    #[test]
     fn a_drafted_blocks_corners_are_cones_along_the_pull() {
         for degrees in [3.0, -3.0, 1.0, 12.0] {
             let mesh = block(degrees, 20.0, 4);
