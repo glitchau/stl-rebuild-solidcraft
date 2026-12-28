@@ -17,8 +17,10 @@ pub struct Thread {
     /// A point on the axis, and the axis's unit direction.
     pub origin: V3,
     pub dir: V3,
-    /// The axial distance between turns (mm).
+    /// The axial distance between turns (mm), of whichever groove.
     pub pitch: f64,
+    /// How many grooves run side by side: each climbs this many pitches a turn.
+    pub starts: u32,
     /// Right hand: the helix climbs along `dir` turning anticlockwise seen from its tip.
     pub right_hand: bool,
     /// The material is outside the thread (a tapped hole), not inside (a screw).
@@ -76,6 +78,8 @@ const BINS: usize = 32;
 const MAX_RESIDUAL: f64 = 0.1;
 /// Fewest flank vertices, and fewest turns, for a thread.
 const MIN_POINTS: usize = 200;
+/// Most grooves side by side that are looked for: of more, each has too few of the phase bins.
+const MAX_STARTS: u32 = 3;
 const MIN_TURNS: f64 = 3.0;
 /// Most vertices the fine pitch scan reads.
 const SCAN_POINTS: usize = 2000;
@@ -219,15 +223,20 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         }
     }
     residual = residual.min(self::residual(&polar, pitch, right_hand));
+    // Read as one groove, two side by side have twice the pitch, and a profile that repeats itself
+    // half a pitch on (decision 422-p1.1).
+    let lead = pitch;
+    let starts = starts(&polar, lead, right_hand);
+    let pitch = lead / f64::from(starts);
     for &i in &taken {
         if let Some(u) = used.get_mut(i) {
             *u = true;
         }
     }
     // The profile: the mean radius per phase bin, and the vertices on it.
-    let means = Bins::of(&polar, pitch, right_hand).means();
-    let near = tol.max(0.05 * pitch);
-    let on: Vec<&Polar> = polar.iter().filter(|p| means.get(bin(p, pitch, right_hand)).is_some_and(|m| (p.r - m).abs() <= near)).collect();
+    let means = Bins::of(&polar, lead, right_hand).means();
+    let near = tol.max(0.05 * lead);
+    let on: Vec<&Polar> = polar.iter().filter(|p| means.get(bin(p, lead, right_hand)).is_some_and(|m| (p.r - m).abs() <= near)).collect();
     let mut radii: Vec<f64> = on.iter().map(|p| p.r).collect();
     radii.sort_by(f64::total_cmp);
     let at = |q: f64| radii.get(((radii.len() - 1) as f64 * q).round() as usize).copied();
@@ -250,7 +259,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         facing += a * geom::dot(n, radial).signum();
     }
     let internal = facing < 0.0;
-    let iso = designation(major, minor, pitch);
+    let iso = designation(major, minor, pitch, starts);
     let diameter = iso.as_ref().map_or(major, |i| i.0);
     let open = |from: f64, by: f64| {
         // Past an open end the wall the groove is cut into is gone.
@@ -263,6 +272,9 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         walled.count() < 8
     };
     let groove = groove(&on, (pitch, right_hand, internal), (major, minor), tol).filter(|g| {
+        if starts > 1 {
+            return false;
+        }
         // Its flanks are off the size's by more than the tolerance: at the pitch diameter a
         // standard groove is half a pitch wide.
         let at = 0.5 * (diameter - 0.75 * 0.866_025_403_784_438_6 * pitch);
@@ -282,6 +294,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         origin,
         dir: d,
         pitch,
+        starts,
         right_hand,
         internal,
         major,
@@ -364,9 +377,12 @@ fn polar_at(p: V3, origin: V3, (x, y, d): (V3, V3, V3)) -> (f64, f64) {
 fn helix(polar: &[Polar]) -> Option<(f64, bool, f64)> {
     let (lo, hi) = polar.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
     let length = hi - lo;
+    // No groove is deeper than its pitch: a mesh of even rows repeats itself over far shorter ones,
+    // which would fit as well.
+    let depth = depth(polar);
     // The best of `pitches` read on `pts`, both hands.
     let best = |pts: &[Polar], pitches: &mut dyn Iterator<Item = f64>, found: &mut Option<(f64, bool, f64)>| {
-        for p in pitches.filter(|p| length >= MIN_TURNS * p) {
+        for p in pitches.filter(|p| *p >= depth && length >= MIN_TURNS * p) {
             for right in [true, false] {
                 let s = residual(pts, p, right);
                 if found.is_none_or(|b| s < b.2) {
@@ -439,8 +455,12 @@ pub(crate) fn pieces(mesh: &Mesh, tris: &[u32]) -> Vec<(Vec<u32>, Vec<u32>)> {
 impl Thread {
     /// The size as SolidCraft's thread service reads it: the ISO designation, else a custom
     /// 60-degree thread of the diameter and pitch read.
+    /// No custom size has several starts. SolidCraft builds a metric one of any diameter.
     pub fn spec(&self) -> String {
-        self.designation.clone().unwrap_or_else(|| format!("Custom {}x{}x60", trim(self.diameter), trim(self.pitch)))
+        self.designation.clone().unwrap_or_else(|| match self.starts {
+            1 => format!("Custom {}x{}x60", trim(self.diameter), trim(self.pitch)),
+            n => format!("M{}x{}", trim(self.diameter), turns(self.pitch, n)),
+        })
     }
 
     /// The diameter of the plain shaft or hole it is cut into: SolidCraft's thread sets its face to
@@ -582,12 +602,16 @@ fn countersink(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(
     slopes.get(slopes.len() / 2).map(|s| (at, middle, s.0))
 }
 
-/// Where a vertex's phase falls, as a bin.
-fn bin(p: &Polar, pitch: f64, right: bool) -> usize {
+/// How far a vertex is past the groove's own height at its angle, in pitches from 0 to 1.
+fn phase(p: &Polar, pitch: f64, right: bool) -> f64 {
     let turn = p.theta / std::f64::consts::TAU;
     let lead = if right { pitch * turn } else { -pitch * turn };
-    let phase = ((p.z - lead) / pitch).rem_euclid(1.0);
-    ((phase * BINS as f64) as usize).min(BINS - 1)
+    ((p.z - lead) / pitch).rem_euclid(1.0)
+}
+
+/// Where a vertex's phase falls, as a bin.
+fn bin(p: &Polar, pitch: f64, right: bool) -> usize {
+    ((phase(p, pitch, right) * BINS as f64) as usize).min(BINS - 1)
 }
 
 /// Each phase bin's radius sums: count, sum and sum of squares.
@@ -598,11 +622,32 @@ struct Bins {
     sq: [f64; BINS],
 }
 
+/// How many grooves side by side make the thread `polar`, which climbs `lead` a turn: the most whose
+/// pitch, no less than their depth, explains the radii as well as the lead does. A mesh with few
+/// vertices a turn can fit a shorter one too, but ten times worse or more.
+fn starts(polar: &[Polar], lead: f64, right: bool) -> u32 {
+    let (deep, whole) = (depth(polar), residual(polar, lead, right));
+    (2..=MAX_STARTS).rev().find(|&n| lead / f64::from(n) >= deep && Bins::of_starts(polar, lead, right, n).residual() <= 2.0 * whole + 1e-3).unwrap_or(1)
+}
+
+/// How deep the grooves are: the spread of the radii, but for the highest and the lowest tenth.
+fn depth(polar: &[Polar]) -> f64 {
+    let mut radii: Vec<f64> = polar.iter().map(|p| p.r).collect();
+    radii.sort_by(f64::total_cmp);
+    let tenth = radii.len() / 10;
+    radii.iter().rev().nth(tenth).zip(radii.get(tenth)).map_or(0.0, |(hi, lo)| hi - lo)
+}
+
 impl Bins {
     fn of(polar: &[Polar], pitch: f64, right: bool) -> Bins {
+        Bins::of_starts(polar, pitch, right, 1)
+    }
+
+    /// Of a thread that climbs `lead` a turn with `starts` grooves side by side.
+    fn of_starts(polar: &[Polar], lead: f64, right: bool, starts: u32) -> Bins {
         let mut b = Bins { n: [0.0; BINS], sum: [0.0; BINS], sq: [0.0; BINS] };
         for p in polar {
-            let k = bin(p, pitch, right);
+            let k = ((phase(p, lead, right) * f64::from(starts)).rem_euclid(1.0) * BINS as f64) as usize;
             if let (Some(n), Some(s), Some(q)) = (b.n.get_mut(k), b.sum.get_mut(k), b.sq.get_mut(k)) {
                 *n += 1.0;
                 *s += p.r;
@@ -647,12 +692,17 @@ fn residual(polar: &[Polar], pitch: f64, right: bool) -> f64 {
 /// The ISO metric size whose nominal diameter lies between the thread's minor and major
 /// diameters (a little past the major, where a crest is cut short) and nearest its major, with
 /// this pitch.
-fn designation(major: f64, minor: f64, pitch: f64) -> Option<(f64, String)> {
+fn designation(major: f64, minor: f64, pitch: f64, starts: u32) -> Option<(f64, String)> {
     ISO.iter()
         .filter(|(_, ps)| ps.iter().any(|p| (p - pitch).abs() < 1e-3 * pitch))
         .filter(|(dn, _)| *dn > minor && *dn < major + 0.25 * pitch)
         .min_by(|a, b| (a.0 - major).abs().total_cmp(&(b.0 - major).abs()))
-        .map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), trim(pitch))))
+        .map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), turns(pitch, starts))))
+}
+
+/// The pitch in a metric size's name: with several starts the lead too, as ISO 965 writes them.
+fn turns(pitch: f64, starts: u32) -> String {
+    if starts > 1 { format!("Ph{}P{}", trim(pitch * f64::from(starts)), trim(pitch)) } else { trim(pitch) }
 }
 
 fn trim(v: f64) -> String {
@@ -671,6 +721,11 @@ mod tests {
     /// material is on.
     #[allow(clippy::too_many_arguments)]
     fn threaded(cx: f64, cy: f64, major: f64, pitch: f64, length: f64, right: bool, outward: bool, ring: bool) -> Soup {
+        wound((cx, cy), major, pitch, length, right, outward, if ring { 0.0 } else { 1.0 })
+    }
+
+    /// [`threaded`], with so many grooves side by side.
+    fn wound((cx, cy): (f64, f64), major: f64, pitch: f64, length: f64, right: bool, outward: bool, starts: f64) -> Soup {
         let depth = 0.625 * 0.866_025_403_784_438_6 * pitch;
         let (m, rows) = (72usize, (16.0 * length / pitch).round() as usize);
         let rise = |f: f64| -> f64 {
@@ -690,7 +745,7 @@ mod tests {
         let v = |i: usize, j: usize| -> V3 {
             let turn = (i % m) as f64 / m as f64;
             let z = length * j as f64 / rows as f64;
-            let lead = if ring { 0.0 } else if right { turn } else { -turn };
+            let lead = starts * if right { turn } else { -turn };
             let r = 0.5 * major - depth + depth * rise(z / pitch - lead);
             let t = std::f64::consts::TAU * turn;
             [cx + r * t.cos(), cy + r * t.sin(), z]
@@ -725,6 +780,43 @@ mod tests {
         assert!((t.major - 10.0).abs() < 0.05 && (t.minor - (10.0 - 1.25 * 0.866 * 1.5)).abs() < 0.1, "{} {}", t.major, t.minor);
         let (s, e) = if t.dir[2] > 0.0 { (t.start, t.end) } else { (-t.end, -t.start) };
         assert!(s.abs() < 0.1 && (e - 20.0).abs() < 0.1, "{s} {e}");
+    }
+
+    #[test]
+    fn the_grooves_side_by_side_are_counted() {
+        for (starts, size) in [(1.0, "M10x1.5"), (2.0, "M10xPh3P1.5"), (3.0, "M10xPh4.5P1.5")] {
+            let found = threads(&mesh(&wound((0.0, 0.0), 10.0, 1.5, 25.0, starts != 3.0, true, starts)), 0.05);
+            let t = found.first().unwrap_or_else(|| panic!("no thread of {starts} starts"));
+            assert!(t.starts == starts as u32 && (t.pitch - 1.5).abs() < 1e-3 && t.spec() == size, "{} starts of {}: {}", t.starts, t.pitch, t.spec());
+            assert!(t.groove.is_none() && t.right_hand == (starts != 3.0), "{:?}", t.groove);
+        }
+        // Of no size of the list: a custom thread has one start, a metric one any number.
+        let found = threads(&mesh(&wound((0.0, 0.0), 11.3, 1.3, 25.0, true, true, 2.0)), 0.05);
+        assert_eq!(found[0].spec(), "M11.3xPh2.6P1.3");
+    }
+
+    #[test]
+    fn a_thread_with_few_vertices_a_turn_has_one_start() {
+        // Vertices at the corners of the profile alone, with SolidCraft's small scatter: folded to a
+        // half or a third of the lead they still tell crest from root.
+        let points = |grooves: usize, deep: f64| -> Vec<Polar> {
+            (0..40 * 24).flat_map(|k| [(0.125, 0.0), (0.4375, 1.0), (0.5625, 1.0), (0.875, 0.0)].map(|(f, r)| (k, f, r))).map(|(k, f, r)| {
+                let (turn, wide) = ((k % 24) as f64 / 24.0, 1.0 / grooves as f64);
+                let off = 0.001 * (k % 7) as f64;
+                Polar { z: 1.5 * ((k / 24) as f64 * wide + turn + f * wide), theta: std::f64::consts::TAU * turn, r: 5.0 + deep * (r + off) }
+            }).collect()
+        };
+        // Each as deep as a metric thread of its pitch is.
+        assert_eq!([1, 2, 3].map(|n| starts(&points(n, 0.613 * 1.5 / n as f64), 1.5, true)), [1, 2, 3]);
+        // Grooves deeper than a half of the lead can't be two.
+        assert_eq!(starts(&points(2, 0.8), 1.5, true), 1);
+    }
+
+    #[test]
+    fn no_groove_is_deeper_than_its_pitch() {
+        // Four turns whose mesh rows repeat over the list's smallest pitch as well.
+        let found = threads(&mesh(&threaded(0.0, 0.0, 24.0, 3.0, 12.0, true, true, false)), 0.05);
+        assert_eq!(found.first().and_then(|t| t.designation.as_deref()), Some("M24x3"));
     }
 
     #[test]

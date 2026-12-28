@@ -593,6 +593,7 @@ impl Tester {
                     origin: t.from,
                     dir,
                     pitch: t.pitch,
+                    starts: 1,
                     right_hand: !t.left,
                     internal: false,
                     major: t.diameter,
