@@ -956,6 +956,7 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
 /// A pocket whose floor other cuts go through (decision 9-p21.6): the floor's own outline is
 /// broken where they do, but the mouth, the inner loop `inner` of cap `c`, is whole. The cut goes
 /// from the mouth down to the floor: a cap facing the same way that a wall of the loop stands on.
+/// Or the floor is in pieces, one in each corner, round what a drill left of it ([`floor_pieces`]).
 fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLoop, tol: f64) -> Option<Candidate> {
     let e = frame.normal;
     if !inner.edges.iter().all(|x| x.kind == EdgeKind::Convex) {
@@ -972,19 +973,21 @@ fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLo
         let on = |k: EdgeKind| next.iter().any(|(o, x)| *x == k && (k != EdgeKind::Concave || walls.contains(o)));
         // Cut through straight down: a bar with slanted sides across an opening is no floor.
         on(EdgeKind::Concave) && on(EdgeKind::Convex) && next.iter().all(|(o, x)| *x != EdgeKind::Convex || part.is_wall(*o, e))
-    }).min_by(|&a, &b| depth(part.level(a, e)).total_cmp(&depth(part.level(b, e))))?;
+    }).min_by(|&a, &b| depth(part.level(a, e)).total_cmp(&depth(part.level(b, e))));
+    let floors = floor.map(|f| vec![f]).or_else(|| floor_pieces(part, &walls, e, s))?;
+    let floor = floors[0];
     let to = part.level(floor, e);
     let ends = |w: u32| depth(far_end(part, w, e, s, true));
     if walls.iter().any(|&w| ends(w) < depth(to) - same) {
         return None;
     }
     let profile = trace_loop(&rs, tol, reach(part))?;
-    if !within(part, frame, floor, &profile) {
+    if !floors.iter().all(|&f| within(part, frame, f, &profile)) {
         return None;
     }
     // A corner's round that goes on past the floor is an end of the cut through it too: no fillet
     // can end on it, so it is drawn (decision 9-p21.16).
-    let (mut profile, mut faces) = (profile, vec![floor]);
+    let (mut profile, mut faces) = (profile, floors);
     for b in part.blends.blends.iter().filter(|b| !b.convex && b.supports.iter().all(|w| walls.contains(w)) && ends(b.face) > depth(to) + same) {
         if let Some(crate::surface::Surface::Cylinder { origin, axis, radius }) = part.surface(b.face)
             && geom::dot(*axis, e).abs() > 1.0 - 1e-6
@@ -1002,6 +1005,20 @@ fn mouth_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLo
         short: Vec::new(),
         confidence: 0.9,
     })
+}
+
+/// The floor of a pocket with the walls `walls`, all flat, where a drill as wide as the pocket went
+/// down first: a piece in each corner, all at the level where the walls end (decision 438-p1.1).
+/// `None` unless every corner has its piece.
+fn floor_pieces(part: &Part, walls: &[u32], e: V3, s: f64) -> Option<Vec<u32>> {
+    let same = part.same_level();
+    let level = far_end(part, *walls.first()?, e, s, true);
+    if walls.len() < 3 || walls.iter().any(|&w| !matches!(part.surface(w), Some(crate::surface::Surface::Plane { .. })) || (far_end(part, w, e, s, true) - level).abs() > same) {
+        return None;
+    }
+    let corner = |g: u32| part.sharp.neighbours(g).iter().filter(|(o, k)| *k == EdgeKind::Concave && walls.contains(o)).count() == 2;
+    let pieces: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&g| part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - level).abs() <= same && corner(g)).collect();
+    (pieces.len() == walls.len()).then_some(pieces)
 }
 
 fn through_cut(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, inner: &SharpLoop, tol: f64) -> Option<Candidate> {

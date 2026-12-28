@@ -11,6 +11,7 @@ pub mod block;
 pub mod bore;
 pub mod cove;
 pub mod crest;
+pub mod drilled;
 pub mod extrude;
 pub mod flat;
 pub mod foot;
@@ -519,6 +520,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(rails);
     step("holes");
     out.extend(hole::holes(part));
+    step("drills");
+    let drills = drilled::drills(part, &mut out);
+    out.extend(drills);
     step("rim holes");
     let rims = rim::rim_holes(part, &out);
     out.extend(rims);
