@@ -339,6 +339,7 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
             crate::designer::forget(&tree)?;
             crate::designer::forget(&start)?;
             let mut reply = with_route(reply, "routes", d, Some(r));
+            crate::entries::same_units(&mut reply, &designer);
             name_places(&mut reply, params, source)?;
             Ok(reply)
         }

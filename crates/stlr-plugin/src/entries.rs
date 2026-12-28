@@ -57,6 +57,43 @@ fn unit_scale(params: &Value) -> Result<f64, PluginError> {
     }
 }
 
+/// What a reply says when a file read in millimetres looks to be in another unit: `units_hint`, and
+/// the note (decision 427-p1.1). The design is built as asked: nothing in an STL settles its unit.
+fn units_hint(params: &Value, model: &stlr_core::faces::FaceModel, stats: &stlr_core::mesh::Stats) -> Option<(Value, String)> {
+    let file = params.get("file").and_then(Value::as_str).is_some_and(|f| !f.trim().is_empty());
+    if !file || params.get("units").and_then(Value::as_str).unwrap_or("mm") != "mm" {
+        return None;
+    }
+    let likely = stlr_core::units::likely(&stlr_core::units::sizes(model))?;
+    let across = (0..3).map(|k| stats.bbox_max[k] - stats.bbox_min[k]).fold(0.0, f64::max);
+    let r = |v: f64| (v * 100.0).round() / 100.0;
+    let (now, then) = (r(across), r(across * likely.mm));
+    let note = format!("{UNITS_NOTE}{}: the part would be {then} mm across, not {now}. If they are, run it again with units: {}", likely.called, likely.unit);
+    Some((json!({"units": likely.unit, "size_mm": then, "size_as_read_mm": now}), note))
+}
+
+/// Puts [`units_hint`] in `reply`, its note first.
+pub fn say_units(reply: &mut Value, params: &Value, model: &stlr_core::faces::FaceModel, stats: &stlr_core::mesh::Stats) {
+    if let Some((hint, note)) = units_hint(params, model, stats) {
+        same_units(reply, &json!({"units_hint": hint, "notes": [note]}));
+    }
+}
+
+/// Gives `reply` the hint of `other`, a reply on the same STL.
+pub fn same_units(reply: &mut Value, other: &Value) {
+    if other["units_hint"].is_null() {
+        return;
+    }
+    reply["units_hint"] = other["units_hint"].clone();
+    let note = other["notes"].as_array().into_iter().flatten().find(|n| n.as_str().is_some_and(|n| n.starts_with(UNITS_NOTE)));
+    if let (Some(note), Some(notes)) = (note, reply["notes"].as_array_mut()) {
+        notes.insert(0, note.clone());
+    }
+}
+
+/// How the note on the unit begins.
+const UNITS_NOTE: &str = "the sizes look like ";
+
 /// The `folder` field, when it is set.
 pub fn folder(params: &Value) -> Option<&str> {
     params.get(host::FOLDER_FIELD).and_then(Value::as_str).map(str::trim).filter(|f| !f.is_empty())
@@ -264,7 +301,7 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
         let stem = file.rsplit(['/', '\\']).next().unwrap_or(file);
         let stem = stem.rsplit_once('.').map_or(stem, |(a, _)| a);
         host::progress(0.1, "Finding the faces and the features");
-        let mut out = if s.closed() { crate::designer::analyse(&mesh, tolerance, stem) } else { json!({"candidates": [], "program": null, "gaps": []}) };
+        let mut out = if s.closed() { crate::designer::analyse(&mesh, tolerance, stem, params) } else { json!({"candidates": [], "program": null, "gaps": []}) };
         if let Some(o) = out.as_object_mut() {
             o.insert("file".into(), json!(params.get("file")));
             o.insert("format".into(), json!(if ascii { "ascii" } else { "binary" }));
@@ -275,7 +312,8 @@ pub fn analyse(params: &Value) -> Result<Value, PluginError> {
             o.insert("volume_mm3".into(), json!(s.volume.abs()));
             o.insert("closed".into(), json!(s.closed()));
             o.insert("bodies".into(), bodies);
-            o.insert("notes".into(), json!(notes));
+            let own = o.get("notes").and_then(Value::as_array).cloned().unwrap_or_default();
+            o.insert("notes".into(), own.into_iter().chain(notes.into_iter().map(Value::from)).collect());
         }
         return Ok(out);
     }
