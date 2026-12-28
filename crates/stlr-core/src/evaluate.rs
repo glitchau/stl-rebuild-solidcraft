@@ -147,6 +147,8 @@ impl Region {
 #[derive(Clone, Debug)]
 enum Tool {
     Extrude { frame: Frame, region: Region, lo: f64, hi: f64, taper: f64 },
+    /// An outline that turns `per` radians each mm up its frame's normal, about a point of it.
+    Twisted { frame: Frame, region: Region, lo: f64, hi: f64, about: P2, per: f64 },
     Revolve { region: Region, axis: Axis, a0: P2, ad: P2, pd: P2, e0: V3, span: Option<(f64, f64)> },
     Holes { starts: Vec<(V3, V3)>, r: f64, depth: Option<f64>, tip: Option<f64>, bore: Option<(f64, f64)>, sink: Option<(f64, f64)> },
     /// Copies of earlier features, each by its transform (the point mapped back into the seed's
@@ -463,6 +465,10 @@ impl Tester {
                 } else if let Some(d2) = &extent.distance2 {
                     let d2 = size(d2)?;
                     if extent.direction == ExtentDirection::Negative { hi = d2 } else { lo = -d2 }
+                }
+                if let Some(t) = &extent.twist {
+                    let per = size(&t.angle)?.to_radians() / d;
+                    return Ok(Step { tool: Tool::Twisted { frame, region: self.region(sketch), lo, hi, about: t.about, per }, op: *operation });
                 }
                 let taper = extent.taper.as_ref().map(size).transpose()?.unwrap_or(0.0).to_radians().tan();
                 Step { tool: Tool::Extrude { frame, region: self.region(sketch), lo, hi, taper }, op: *operation }
@@ -1184,6 +1190,20 @@ impl Tester {
                     });
                 }
                 out
+            }
+            Tool::Twisted { frame, region, lo, hi, about, per } => {
+                let (q, h) = frame.local(p);
+                let (sin, cos) = (-per * h.clamp(*lo, *hi)).sin_cos();
+                let v = [q[0] - about[0], q[1] - about[1]];
+                let (holds, edge) = self.region_at(region, [about[0] + cos * v[0] - sin * v[1], about[1] + sin * v[0] + cos * v[1]], band);
+                let end = (h - lo).min(hi - h);
+                if !holds && edge > band || end < -band {
+                    Tri::Out
+                } else if edge <= band || end <= band {
+                    Tri::Unknown
+                } else {
+                    Tri::In
+                }
             }
             Tool::Coil { frame, region, pitch, turns, left } => {
                 let ([x, y], w) = frame.local(p);

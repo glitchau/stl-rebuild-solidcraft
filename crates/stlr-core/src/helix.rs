@@ -292,6 +292,278 @@ pub fn spring(mesh: &Mesh, tol: f64) -> Option<Spring> {
     Some(Spring { motion: m, section: points, first: middle + m.lead * lo, out: geom::add(geom::scale(x, cos), geom::scale(y, sin)), turns: hi - lo })
 }
 
+/// An outline drawn on one flat end of a body and turned evenly up to the other (decision 440-p4.1):
+/// a helical gear's teeth, a twisted bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Twist {
+    pub motion: Motion,
+    /// The heights along the axis from `motion.origin` that it starts and ends to turn at.
+    pub from: f64,
+    pub to: f64,
+    /// How far it turns in all, in degrees: positive as a common screw does.
+    pub angle: f64,
+    /// Which triangles are its walls.
+    pub walls: Vec<bool>,
+}
+
+/// Steepest wall of a twisted body, as the sine of its lean from upright: a thread's flank or a
+/// track's wall leans further.
+const STEEP: f64 = 0.8;
+
+/// `mesh` as a [`Twist`].
+pub fn twist(mesh: &Mesh, tol: f64) -> Option<Twist> {
+    crate::prism::candidates(mesh, 4).into_iter().find_map(|dir| {
+        // Everything but the flats at its ends.
+        let sides: Vec<Facet> = (0..mesh.triangles.len() as u32).filter(|t| !square(mesh, *t, dir, tol)).filter_map(|t| facet(mesh, t)).collect();
+        let area = |f: &[Facet]| f.iter().map(|f| f.2).sum::<f64>();
+        let mut m = motion_along(&sides, dir)?;
+        for most in [0.5, 0.2, LEAN, LEAN] {
+            let on: Vec<Facet> = sides.iter().filter(|f| m.off(f) <= most).copied().collect();
+            if area(&on) < 0.6 * area(&sides) {
+                return None;
+            }
+            m = motion_along(&on, dir)?;
+        }
+        // Turned walls slide along a plain turn too: what doesn't is the twisted outline.
+        let plain = Motion { lead: 0.0, ..m };
+        let wound: Vec<u32> = (0..mesh.triangles.len() as u32).filter(|t| facet(mesh, *t).is_some_and(|f| geom::dot(f.1, dir).abs() < STEEP && m.off(&f) <= LEAN && plain.off(&f) > LEAN)).collect();
+        let own: Vec<Facet> = wound.iter().filter_map(|t| facet(mesh, *t)).collect();
+        if m.lead.abs() < 1.0 || area(&own) < 0.15 * area(&sides) {
+            return None;
+        }
+        let z = |v: &u32| geom::dot(geom::sub(mesh.vertices[*v as usize], m.origin), dir);
+        let (from, to) = wound.iter().flat_map(|t| &mesh.triangles[*t as usize]).map(z).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), z| (l.min(z), h.max(z)));
+        // It turns far enough to tell from noise, and goes from one flat to another.
+        let far = own.iter().map(|f| geom::norm(geom::cross(dir, geom::sub(f.0, m.origin)))).fold(0.0, f64::max);
+        let turn = TAU * (to - from) / m.lead.abs();
+        let flat = |h: f64| {
+            let near = (0..mesh.triangles.len() as u32).filter(|t| square(mesh, *t, dir, tol)).filter_map(|t| facet(mesh, t)).map(|f| (geom::dot(geom::sub(f.0, m.origin), dir), f.2)).filter(|f| (f.0 - h).abs() < 0.3 * tol);
+            let (sum, area) = near.fold((0.0, 0.0), |(s, a), f| (s + f.0 * f.1, a + f.1));
+            (area > 0.0).then(|| crate::profile::snap(sum / area, 0.1 * tol))
+        };
+        // SolidCraft turns an outline four times at most.
+        if turn * far <= 10.0 * tol || turn > 4.0 * TAU {
+            return None;
+        }
+        let (from, to) = (flat(from)?, flat(to)?);
+        let m = exactly(mesh, &wound, m, (from, to), tol)?;
+        // All of the outline: its tips and roots, which can be round about the axis, hang together
+        // with its twisted walls between the two flats.
+        let near = mesh.neighbours();
+        let side = |t: u32| facet(mesh, t).is_none_or(|f| geom::dot(f.1, dir).abs() < STEEP && m.off(&f) <= 2.0 * LEAN);
+        let mut walls = vec![false; mesh.triangles.len()];
+        let mut seen = walls.clone();
+        for t in wound {
+            if std::mem::replace(&mut seen[t as usize], true) {
+                continue;
+            }
+            let (mut piece, mut k) = (vec![t], 0);
+            while let Some(&t) = piece.get(k) {
+                k += 1;
+                piece.extend(near[t as usize].iter().flatten().copied().filter(|u| side(*u) && !std::mem::replace(&mut seen[*u as usize], true)));
+            }
+            // A straight keyway near the axis slides along the motion as well as most chords do.
+            if turns(mesh, &piece, &m, (from, to), tol) {
+                piece.iter().for_each(|t| walls[*t as usize] = true);
+            }
+        }
+        if !walls.contains(&true) {
+            return None;
+        }
+        Some(Twist { motion: m, from, to, angle: 360.0 * (to - from) / m.lead, walls })
+    })
+}
+
+/// Whether the walls `piece` have their points at the one height turned by the motion `m` at the
+/// other, rather than straight above.
+fn turns(mesh: &Mesh, piece: &[u32], m: &Motion, (from, to): (f64, f64), tol: f64) -> bool {
+    let mut own: Vec<u32> = piece.iter().flat_map(|t| mesh.triangles[*t as usize]).collect();
+    own.sort_unstable();
+    own.dedup();
+    let at = |h: f64| -> Vec<V3> { own.iter().map(|v| mesh.vertices[*v as usize]).filter(|p| (geom::dot(geom::sub(*p, m.origin), m.dir) - h).abs() < 0.3 * tol).collect() };
+    let (low, high) = (at(from), at(to));
+    let met = |angle: f64| {
+        let up = geom::scale(m.dir, to - from);
+        low.iter().map(|p| geom::add(crate::evaluate::rotate(*p, m.origin, m.dir, angle), up)).filter(|p| high.iter().any(|q| geom::norm(geom::sub(*p, *q)) <= tol)).count()
+    };
+    // A gear turned by a whole tooth has them straight above too, but its walls lean.
+    let leans = piece.iter().filter_map(|t| facet(mesh, *t)).any(|f| geom::dot(f.1, m.dir).abs() > 0.01);
+    leans && met(TAU * (to - from) / m.lead) >= met(0.0)
+}
+
+/// The motion `m` of a twisted outline read from the points `walls` have on its two flats, which lie
+/// on the outline itself: the axis from its farthest points, and the lead from how far its points on
+/// one flat are turned on the other.
+fn exactly(mesh: &Mesh, walls: &[u32], m: Motion, (from, to): (f64, f64), tol: f64) -> Option<Motion> {
+    let (x, y) = geom::frame(m.dir);
+    let mut on: Vec<u32> = walls.iter().flat_map(|t| mesh.triangles[*t as usize]).collect();
+    on.sort_unstable();
+    on.dedup();
+    let flat = |v: &u32, o: V3| {
+        let q = geom::sub(mesh.vertices[*v as usize], o);
+        ([geom::dot(q, x), geom::dot(q, y)], geom::dot(q, m.dir))
+    };
+    let far = on.iter().map(|v| flat(v, m.origin).0).map(|q| q[0].hypot(q[1])).fold(0.0, f64::max);
+    let tips: Vec<P2> = on.iter().map(|v| flat(v, m.origin).0).filter(|q| q[0].hypot(q[1]) > far - 0.2 * tol).collect();
+    let c = circle_fit(&tips)?.0;
+    let origin = [0, 1, 2].map(|k| crate::profile::snap(m.origin[k] + c[0] * x[k] + c[1] * y[k], 0.1 * tol));
+    let ends = [from, to].map(|h| on.iter().map(|v| flat(v, origin)).filter(|q| (q.1 - h).abs() < 0.3 * tol).map(|q| (q.0[0].hypot(q.0[1]), q.0[1].atan2(q.0[0]))).collect::<Vec<_>>());
+    let mut turn = TAU * (to - from) / m.lead;
+    for near in [0.5, 0.1, 0.02] {
+        let (mut sum, mut n) = (0.0, 0.0);
+        for (r, a) in &ends[0] {
+            let off = |q: &(f64, f64)| {
+                let d = q.1 - a - turn;
+                d - TAU * (d / TAU).round()
+            };
+            let best = ends[1].iter().filter(|q| (q.0 - r).abs() <= 0.2 * tol).map(off).min_by(|p, q| p.abs().total_cmp(&q.abs()));
+            if let Some(d) = best.filter(|d| d.abs() * r <= near * far * turn.abs().min(0.5)) {
+                sum += r * d;
+                n += r;
+            }
+        }
+        if n > 0.0 {
+            turn += sum / n;
+        }
+    }
+    // A round angle, where the tips move by less than shows.
+    let slack = (0.2 * tol / far).to_degrees();
+    let turn = crate::profile::snap_steps(turn.to_degrees(), slack, &[5.0, 1.0, 0.5, 0.1, 0.05, 0.01]).to_radians();
+    Some(Motion { origin, dir: m.dir, lead: TAU * (to - from) / turn })
+}
+
+impl Twist {
+    /// Which faces of `model`, read from the straight mesh, are the outline's walls.
+    pub fn faces(&self, model: &crate::faces::FaceModel) -> Vec<bool> {
+        model.faces.iter().map(|f| f.triangles.iter().any(|t| self.walls.get(*t as usize).copied().unwrap_or(false))).collect()
+    }
+
+    /// `mesh` with the outline straight, and what else it has left as it is: its walls are drawn anew
+    /// from the points it has on the flat it starts from, and the flat at its other end is cut into
+    /// triangles anew. With it, the triangle of `mesh` that each of its triangles stands for, and `self`
+    /// for it. `None` where the walls don't run from the one flat to the other.
+    pub fn straight(&self, mesh: &Mesh, tol: f64) -> Option<(Mesh, Vec<u32>, Twist)> {
+        let m = &self.motion;
+        let near = mesh.neighbours();
+        let wall = |t: u32| self.walls[t as usize];
+        let level = |v: u32, h: f64| (geom::dot(geom::sub(mesh.vertices[v as usize], m.origin), m.dir) - h).abs() < 0.3 * tol;
+        let (mut vertices, mut triangles) = (mesh.vertices.clone(), mesh.triangles.clone());
+        // The points at the far end of each wall, and the loop that takes their place.
+        let mut lifted: Vec<Vec<u32>> = Vec::new();
+        let mut of: HashMap<u32, usize> = HashMap::new();
+        let mut seen = vec![false; triangles.len()];
+        for t in (0..triangles.len() as u32).filter(|t| wall(*t)) {
+            if seen[t as usize] {
+                continue;
+            }
+            let piece = connected(&near, t, &mut seen, wall);
+            let [a, b] = <[Vec<u32>; 2]>::try_from(border(mesh, &near, &piece)?).ok()?;
+            let all = |l: &[u32], h: f64| l.iter().all(|v| level(*v, h));
+            let (foot, far) = if all(&a, self.from) && all(&b, self.to) { (a, b) } else if all(&b, self.from) && all(&a, self.to) { (b, a) } else { return None };
+            if 2 * foot.len() > piece.len() {
+                return None;
+            }
+            let first = vertices.len() as u32;
+            for v in &foot {
+                let p = mesh.vertices[*v as usize];
+                let h = geom::dot(geom::sub(p, m.origin), m.dir);
+                vertices.push(geom::add(p, geom::scale(m.dir, self.to - h)));
+            }
+            let n = foot.len();
+            let quads = (0..n).flat_map(|i| {
+                let j = (i + 1) % n;
+                let (a, b, up, over) = (foot[i], foot[j], first + i as u32, first + j as u32);
+                [[a, b, over], [a, over, up]]
+            });
+            fill(&mut triangles, &piece, quads.collect(), foot[0]);
+            far.iter().for_each(|v| {
+                of.insert(*v, lifted.len());
+            });
+            lifted.push((first..first + n as u32).collect());
+        }
+        // The flats at the far end, each a connected piece.
+        let (x, y) = geom::frame(m.dir);
+        let flat = |t: u32| !wall(t) && mesh.triangles[t as usize].iter().all(|v| level(*v, self.to));
+        for t in 0..mesh.triangles.len() as u32 {
+            if seen[t as usize] || !flat(t) {
+                continue;
+            }
+            let piece = connected(&near, t, &mut seen, flat);
+            if !piece.iter().any(|t| mesh.triangles[*t as usize].iter().any(|v| of.contains_key(v))) {
+                continue;
+            }
+            let side = piece.iter().filter_map(|t| facet(mesh, *t)).map(|f| f.2 * geom::dot(f.1, m.dir)).sum::<f64>().signum();
+            let mut loops: Vec<Vec<(u32, P2)>> = Vec::new();
+            for l in border(mesh, &near, &piece)? {
+                let k = of.get(&l[0]);
+                if l.iter().any(|v| of.get(v) != k) {
+                    return None;
+                }
+                let l = k.map_or(l, |k| lifted[*k].clone());
+                loops.push(l.into_iter().map(|v| (v, [geom::dot(vertices[v as usize], x), side * geom::dot(vertices[v as usize], y)])).collect());
+            }
+            let area = |l: &[(u32, P2)]| (0..l.len()).map(|i| l[i].1[0] * l[(i + 1) % l.len()].1[1] - l[(i + 1) % l.len()].1[0] * l[i].1[1]).sum::<f64>();
+            let k = (0..loops.len()).max_by(|a, b| area(&loops[*a]).total_cmp(&area(&loops[*b])))?;
+            let outer = loops.swap_remove(k);
+            let cut = crate::polygon::triangles(&outer, &loops)?;
+            if cut.len() > piece.len() {
+                return None;
+            }
+            fill(&mut triangles, &piece, cut, outer[0].0);
+        }
+        let of: Vec<u32> = (0..triangles.len() as u32).filter(|t| triangles[*t as usize][0] != triangles[*t as usize][1]).collect();
+        let walls = of.iter().map(|t| wall(*t)).collect();
+        let kept = of.iter().map(|t| triangles[*t as usize]).collect();
+        Some((mesh.moved(vertices).with(kept), of, Twist { walls, ..self.clone() }))
+    }
+}
+
+/// The triangles that hang together with `t` and are `like` it, marked in `seen`.
+fn connected(near: &[[Option<u32>; 3]], t: u32, seen: &mut [bool], like: impl Fn(u32) -> bool) -> Vec<u32> {
+    let (mut piece, mut k) = (vec![t], 0);
+    seen[t as usize] = true;
+    while let Some(&t) = piece.get(k) {
+        k += 1;
+        piece.extend(near[t as usize].iter().flatten().copied().filter(|u| like(*u) && !std::mem::replace(&mut seen[*u as usize], true)));
+    }
+    piece
+}
+
+/// The border of `piece` as loops of points, each the way its triangles go round. `None` where two
+/// loops touch.
+fn border(mesh: &Mesh, near: &[[Option<u32>; 3]], piece: &[u32]) -> Option<Vec<Vec<u32>>> {
+    let inside: std::collections::HashSet<u32> = piece.iter().copied().collect();
+    let mut next: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+    for t in piece {
+        let c = mesh.triangles[*t as usize];
+        for e in 0..3 {
+            if near[*t as usize][e].is_none_or(|u| !inside.contains(&u)) && next.insert(c[e], c[(e + 1) % 3]).is_some() {
+                return None;
+            }
+        }
+    }
+    let mut loops = Vec::new();
+    while let Some((&first, _)) = next.first_key_value() {
+        let (mut l, mut v) = (Vec::new(), first);
+        while let Some(n) = next.remove(&v) {
+            l.push(v);
+            v = n;
+        }
+        if v != first {
+            return None;
+        }
+        loops.push(l);
+    }
+    Some(loops)
+}
+
+/// Puts `made` in the places of `piece`; what is left over becomes triangles without an area.
+fn fill(triangles: &mut [[u32; 3]], piece: &[u32], made: Vec<[u32; 3]>, spare: u32) {
+    for (i, t) in piece.iter().enumerate() {
+        triangles[*t as usize] = made.get(i).copied().unwrap_or([spare; 3]);
+    }
+}
+
 /// The places that many of `points` share, each the mean of those within `tol` of it.
 fn spots(points: impl Iterator<Item = P2>, tol: f64) -> Vec<P2> {
     let mut spots: Vec<(P2, usize)> = Vec::new();
@@ -609,5 +881,41 @@ mod tests {
     fn a_ring_is_no_spring() {
         let wire: Vec<P2> = (0..24).map(|k| TAU * f64::from(k) / 24.0).map(|a| [10.0 + 1.5 * a.cos(), 1.5 * a.sin()]).collect();
         assert!(spring(&wound(&wire, 0.0, 0.8), 0.05).is_none());
+    }
+
+    /// `outline` (distances and turns) drawn from the height 0 and turned by `turn` up to 10, with a
+    /// square hole that isn't.
+    fn turned(outline: &[P2], turn: f64) -> Mesh {
+        let mut out = Vec::new();
+        let layers = 10;
+        let rings: Vec<Vec<V3>> = (0..=layers).map(|k| f64::from(k) / f64::from(layers)).map(|s| outline.iter().map(|q| round([q[0], q[1] + turn * s], 10.0 * s)).collect()).collect();
+        quads(&rings, true, &mut out);
+        let hole = |z: f64| [[2.0, 2.0, z], [2.0, -2.0, z], [-2.0, -2.0, z], [-2.0, 2.0, z]].to_vec();
+        quads(&[hole(0.0), hole(10.0)], true, &mut out);
+        for (ring, hole, up) in [(&rings[0], hole(0.0), false), (&rings[layers as usize], hole(10.0), true)] {
+            let points: Vec<V3> = ring.iter().chain(&hole).copied().collect();
+            let place = |k: usize| (k as u32, [points[k][0], points[k][1]]);
+            let cut = crate::polygon::triangles(&(0..ring.len()).map(place).collect::<Vec<_>>(), &[(ring.len()..points.len()).map(place).collect()]).unwrap();
+            out.extend(cut.into_iter().map(|t| t.map(|v| points[v as usize])).map(|t| if up { [t[0], t[2], t[1]] } else { t }));
+        }
+        out.iter_mut().for_each(|t| t.swap(1, 2));
+        meshed(out)
+    }
+
+    #[test]
+    fn a_twisted_gear_is_its_outline_with_a_twist() {
+        let teeth = |n: u32| -> Vec<P2> { (0..4 * n).map(|k| [if k % 4 < 2 { 20.0 } else { 16.0 }, f64::from(k) / f64::from(4 * n)]).collect() };
+        for turn in [30.0, -30.0] {
+            let mesh = turned(&teeth(12), turn / 360.0);
+            let t = twist(&mesh, 0.05).unwrap();
+            assert!((t.angle - turn).abs() < 1e-6 && t.from.abs() < 1e-6 && (t.to - 10.0).abs() < 1e-6, "{t:?}");
+            let (names, program, off) = sizes(&mesh);
+            near(&names.iter().filter(|n| ["base_height", "twist_angle"].contains(&n.0.as_str())).cloned().collect::<Vec<_>>(), &[("base_height", 10.0), ("twist_angle", 30.0)]);
+            // The hole keeps its own straight walls, and no root of a tooth is a chamfer.
+            let twisted: Vec<bool> = program.features.iter().map(|f| matches!(&f.op, Op::Extrude { extent, .. } if extent.twist.is_some())).collect();
+            assert_eq!(twisted, [true, false]);
+            assert!(off < 0.02, "{off}");
+        }
+        assert!(twist(&turned(&teeth(12), 0.0), 0.05).is_none());
     }
 }

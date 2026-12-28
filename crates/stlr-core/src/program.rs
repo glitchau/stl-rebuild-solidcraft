@@ -638,6 +638,9 @@ pub struct Extent {
     /// A draft on the walls, in degrees: positive widens the far end, negative narrows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taper: Option<Size>,
+    /// The outline turns evenly on its way (decision 440-p4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twist: Option<Twist>,
     /// Up to a face: a point on it (parallel to the sketch), instead of a distance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<P3>,
@@ -647,6 +650,16 @@ pub struct Extent {
     /// Two sides: the other side runs through all.
     #[serde(default, skip_serializing_if = "is_false")]
     pub through_all2: bool,
+}
+
+/// How an extruded outline turns on its way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Twist {
+    /// In degrees, from the sketch to the far end: positive as a common screw turns.
+    pub angle: Size,
+    /// The point of the sketch it turns about.
+    pub about: P2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -833,6 +846,7 @@ impl Feature {
                 out.extend(sketch.ellipse.iter_mut().flat_map(|e| [&mut e.length, &mut e.width]));
                 out.extend(extent.distance.as_mut());
                 out.extend(extent.taper.as_mut());
+                out.extend(extent.twist.as_mut().map(|t| &mut t.angle));
                 out.extend(extent.distance2.as_mut());
             }
             Op::Mirror(m) => out.extend(plane(&mut m.plane)),
@@ -1018,6 +1032,12 @@ impl Program {
                     check_sketch(sketch, &names, &at, &mut bad, &mut sizes);
                     sizes.extend(extent.distance.as_ref());
                     sizes.extend(extent.taper.as_ref());
+                    if let Some(t) = &extent.twist {
+                        sizes.push(&t.angle);
+                        if extent.distance.is_none() || extent.taper.is_some() || extent.distance2.is_some() || extent.through_all2 || extent.direction == ExtentDirection::Symmetric {
+                            bad.push(format!("{at}: a twisted extrude goes one way, over its distance, without a taper"));
+                        }
+                    }
                     sizes.extend(extent.distance2.as_ref());
                     if extent.distance.is_some() && extent.to.is_some() {
                         bad.push(format!("{at}: an extent goes a distance or up to a face, not both"));

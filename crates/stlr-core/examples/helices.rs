@@ -15,6 +15,8 @@ fn main() {
         lap();
         let tracks = helix::tracks(&mesh, 0.05);
         lap();
-        println!("{file}: {} triangles, spring {}, {} tracks, ms {took:?}", mesh.triangles.len(), spring.is_some(), tracks.len());
+        let twist = helix::twist(&mesh, 0.05);
+        lap();
+        println!("{file}: {} triangles, spring {}, {} tracks, twist {twist:?}, ms {took:?}", mesh.triangles.len(), spring.is_some(), tracks.len());
     }
 }

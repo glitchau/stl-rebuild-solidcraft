@@ -88,6 +88,42 @@ fn cut(t: &mut Tree, track: &Track, key: String, tol: f64) -> (Op, program::Axis
     (Op::Coil(program::Coiled { sketch, pitch, height, left, operation: Operation::Cut }), program::Axis { origin, dir: m.dir })
 }
 
+/// Twists the features of `t` drawn from the walls of `twist`, on the part `faces` with those walls
+/// (decision 440-p4.1). They were read from the outline turned back straight.
+pub(super) fn twist_features(t: &mut Tree, twist: &crate::helix::Twist, faces: &[bool]) {
+    let m = &twist.motion;
+    let Tree { program, .. } = t;
+    let values: std::collections::HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+    let values: std::collections::HashMap<&str, f64> = values.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let mut name: Option<String> = None;
+    for f in &mut program.features {
+        if !f.explains.as_ref().is_some_and(|e| e.faces.iter().any(|f| faces.get(*f as usize).copied().unwrap_or(false))) {
+            continue;
+        }
+        let Op::Extrude { sketch, extent, .. } = &mut f.op else { continue };
+        let plane = super::numbered(&program.parameters, &sketch.plane);
+        let at = |q: P2| super::world_of(&plane, q);
+        let (Some(o), Some(x), Some(y)) = (at([0.0, 0.0]), at([1.0, 0.0]), at([0.0, 1.0])) else { continue };
+        let (x, y) = (geom::sub(x, o), geom::sub(y, o));
+        let up = geom::dot(geom::cross(x, y), m.dir) * if extent.direction == program::ExtentDirection::Negative { -1.0 } else { 1.0 };
+        let long = match &extent.distance {
+            Some(Size::Number(v)) => *v,
+            Some(Size::Expr(e)) => crate::evaluate::expression(e, &values).unwrap_or(0.0),
+            None => continue,
+        };
+        // Drawn on the flat it isn't turned on, all the way to the other.
+        let start = geom::dot(geom::sub(o, m.origin), m.dir);
+        if up < 0.999 || (start - twist.from).abs() > 0.01 || (long - (twist.to - twist.from)).abs() > 0.01 {
+            continue;
+        }
+        let to = geom::sub(m.origin, o);
+        let about = [geom::dot(to, x), geom::dot(to, y)].map(round6);
+        let params = &mut program.parameters;
+        let name = name.get_or_insert_with(|| add_param(params, "twist_angle".to_string(), twist.angle.abs(), "extent.twist", Unit::Deg));
+        extent.twist = Some(program::Twist { angle: Size::Expr(if twist.angle < 0.0 { format!("-{name}") } else { name.clone() }), about });
+    }
+}
+
 /// The tree of a part that is one spring (decision 440-p3.1).
 pub(super) fn spring_tree(s: &crate::helix::Spring, body_name: &str, tol: f64) -> Tree {
     let m = &s.motion;
