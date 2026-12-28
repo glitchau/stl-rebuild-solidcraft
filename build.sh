@@ -27,9 +27,9 @@ if [[ " $* " == *" --zip "* ]]; then
   version=$(python -I -c "import json; print(json.load(open('stl-rebuild/plugin.json'))['version'])")
   mkdir -p dist
   (cd stl-rebuild && python -I -c "
-import zipfile, sys
+import glob, zipfile, sys
 with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
-    for f in ('plugin.json', 'stl-rebuild.wasm'):
+    for f in ('plugin.json', 'stl-rebuild.wasm', *sorted(glob.glob('icons/*.svg'))):
         z.write(f)
 " "../dist/stl-rebuild-$version.zip")
   "$CLI" "${CLI_LIMITS[@]}" plugin check "dist/stl-rebuild-$version.zip"

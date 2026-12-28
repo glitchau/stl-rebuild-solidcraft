@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Rebuild STL file</title>
+  <path d="M8 5L31 5L42 16L42 49L8 49Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M31 5L31 16L42 16Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.41 33L41 42L41 60L25.41 51Z" fill="#b8c3cf"/>
+  <path d="M56.59 33L41 42L41 60L56.59 51Z" fill="#328bd3"/>
+  <path d="M41 24L56.59 33L41 42L25.41 33Z" fill="#b9ddf8"/>
+  <path d="M25.41 33L41 60" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41 24L41 42" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41 24L56.59 33L56.59 51L41 60L25.41 51L25.41 33Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.41 33L41 42L56.59 33" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41 42L41 60" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
