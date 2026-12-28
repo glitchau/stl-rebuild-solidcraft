@@ -73,6 +73,21 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
             // facets, each where it is. Round a whole turn a face's mean normal is only noise.
             (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb)
         }
+        // The corners of a drafted box, or a drafted round wall: cones that lean alike about one axis,
+        // the inner one moved along it (decision 436-p3.1).
+        (Surface::Cone { apex: oa, axis: da, half_angle: ha }, Surface::Cone { apex: ob, axis: db, half_angle: hb }) => {
+            if geom::dot(*da, *db) < 0.9999 || (ha - hb).abs() > 1e-3 {
+                return None;
+            }
+            let w = geom::sub(*ob, *oa);
+            let along = geom::dot(w, *da);
+            if geom::norm(geom::sub(w, geom::scale(*da, along))) > tol {
+                return None;
+            }
+            // Both open along the axis: the one whose tip is further along it is inside the other.
+            let t = along * ha.sin();
+            (t > 2.0 * tol && !concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(t)
+        }
         _ => None,
     }
 }
