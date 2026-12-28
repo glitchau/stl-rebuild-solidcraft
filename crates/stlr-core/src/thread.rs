@@ -31,7 +31,7 @@ pub struct Thread {
     /// Where the thread starts and ends along `dir`, measured from `origin` (mm).
     pub start: f64,
     pub end: f64,
-    /// The ISO metric size it matches, as `M24x1.5`, when one does.
+    /// The standard size it matches, as `M24x1.5`, `3/8-24 UNF` or `G1/4`, when one does.
     pub designation: Option<String>,
     /// Its nominal diameter: the ISO size's, else the major diameter read (mm).
     pub diameter: f64,
@@ -71,6 +71,32 @@ const ISO: &[(f64, &[f64])] = &[
     (33.0, &[3.5, 3.0, 2.0, 1.5]), (36.0, &[4.0, 3.0, 2.0, 1.5]), (39.0, &[4.0, 3.0, 2.0, 1.5]), (42.0, &[4.5, 4.0, 3.0, 2.0, 1.5]),
     (48.0, &[5.0, 4.0, 3.0, 2.0, 1.5]), (56.0, &[5.5, 4.0, 3.0, 2.0, 1.5]), (64.0, &[6.0, 4.0, 3.0, 2.0, 1.5]),
 ];
+
+/// Unified inch sizes (ASME B1.1): the name, the diameter in inches and the coarse and the fine
+/// series' threads per inch, 0 where a series lacks the size.
+const UNIFIED: &[(&str, f64, u32, u32)] = &[
+    ("#0", 0.060, 0, 80), ("#1", 0.073, 64, 72), ("#2", 0.086, 56, 64), ("#3", 0.099, 48, 56), ("#4", 0.112, 40, 48),
+    ("#5", 0.125, 40, 44), ("#6", 0.138, 32, 40), ("#8", 0.164, 32, 36), ("#10", 0.190, 24, 32), ("#12", 0.216, 24, 28),
+    ("1/4", 0.25, 20, 28), ("5/16", 0.3125, 18, 24), ("3/8", 0.375, 16, 24), ("7/16", 0.4375, 14, 20), ("1/2", 0.5, 13, 20),
+    ("9/16", 0.5625, 12, 18), ("5/8", 0.625, 11, 18), ("3/4", 0.75, 10, 16), ("7/8", 0.875, 9, 14), ("1", 1.0, 8, 12),
+    ("1 1/8", 1.125, 7, 12), ("1 1/4", 1.25, 7, 12), ("1 3/8", 1.375, 6, 12), ("1 1/2", 1.5, 6, 12),
+];
+
+/// Parallel pipe threads (ISO 228-1): the name, the major diameter in mm and the threads per inch.
+const PIPE: &[(&str, f64, u32)] = &[
+    ("G1/16", 7.723, 28), ("G1/8", 9.728, 28), ("G1/4", 13.157, 19), ("G3/8", 16.662, 19), ("G1/2", 20.955, 14),
+    ("G5/8", 22.911, 14), ("G3/4", 26.441, 14), ("G7/8", 30.201, 14), ("G1", 33.249, 11), ("G1 1/8", 37.897, 11),
+    ("G1 1/4", 41.910, 11), ("G1 1/2", 47.803, 11), ("G1 3/4", 53.746, 11), ("G2", 59.614, 11),
+];
+
+/// The standard sizes that a thread of one start can have besides the metric ones: each its nominal
+/// diameter and pitch in mm, and its name.
+fn inch_sizes() -> impl Iterator<Item = (f64, f64, String)> {
+    let unified = UNIFIED.iter().flat_map(|&(name, d, coarse, fine)| {
+        [(coarse, "UNC"), (fine, "UNF")].into_iter().filter(|s| s.0 > 0).map(move |(tpi, series)| (25.4 * d, 25.4 / f64::from(tpi), format!("{name}-{tpi} {series}")))
+    });
+    unified.chain(PIPE.iter().map(|&(name, d, tpi)| (d, 25.4 / f64::from(tpi), name.to_string())))
+}
 
 /// Phase bins per pitch.
 const BINS: usize = 32;
@@ -393,7 +419,15 @@ fn helix(polar: &[Polar]) -> Option<(f64, bool, f64)> {
     };
     let mut iso = None;
     best(polar, &mut ISO.iter().flat_map(|(_, ps)| ps.iter().copied()), &mut iso);
-    if let Some(b) = iso.filter(|b| b.2 < MAX_RESIDUAL) {
+    // An inch pitch can lie within a hundredth or two of a metric one, which a short thread then
+    // fits nearly as well: the inch one is taken where it leaves half as much or less.
+    let mut tpi: Vec<f64> = inch_sizes().map(|s| s.1).collect();
+    tpi.sort_by(f64::total_cmp);
+    tpi.dedup();
+    let mut inch = None;
+    best(polar, &mut tpi.into_iter(), &mut inch);
+    let metric = iso.map_or(f64::INFINITY, |b| b.2);
+    if let Some(b) = inch.filter(|b| b.2 < 0.5 * metric).or(iso).filter(|b| b.2 < MAX_RESIDUAL) {
         return Some(b);
     }
     // A scan of the other pitches from 0.2 to 8 mm, on an even sample of at most SCAN_POINTS
@@ -453,7 +487,7 @@ pub(crate) fn pieces(mesh: &Mesh, tris: &[u32]) -> Vec<(Vec<u32>, Vec<u32>)> {
 }
 
 impl Thread {
-    /// The size as SolidCraft's thread service reads it: the ISO designation, else a custom
+    /// The size as SolidCraft's thread service reads it: the standard's name, else a custom
     /// 60-degree thread of the diameter and pitch read.
     /// No custom size has several starts. SolidCraft builds a metric one of any diameter.
     pub fn spec(&self) -> String {
@@ -689,15 +723,14 @@ fn residual(polar: &[Polar], pitch: f64, right: bool) -> f64 {
     Bins::of(polar, pitch, right).residual()
 }
 
-/// The ISO metric size whose nominal diameter lies between the thread's minor and major
+/// The ISO metric, unified inch or pipe size whose nominal diameter lies between the thread's minor and major
 /// diameters (a little past the major, where a crest is cut short) and nearest its major, with
 /// this pitch.
 fn designation(major: f64, minor: f64, pitch: f64, starts: u32) -> Option<(f64, String)> {
-    ISO.iter()
-        .filter(|(_, ps)| ps.iter().any(|p| (p - pitch).abs() < 1e-3 * pitch))
-        .filter(|(dn, _)| *dn > minor && *dn < major + 0.25 * pitch)
-        .min_by(|a, b| (a.0 - major).abs().total_cmp(&(b.0 - major).abs()))
-        .map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), turns(pitch, starts))))
+    let metric = ISO.iter().filter(|(_, ps)| ps.iter().any(|p| (p - pitch).abs() < 1e-3 * pitch)).map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), turns(pitch, starts))));
+    // So many inch sizes stand close together that one is named only where its diameter is the major.
+    let inch = inch_sizes().filter(|s| starts == 1 && (s.1 - pitch).abs() < 1e-3 * pitch && (s.0 - major).abs() < 0.25 * pitch).map(|(dn, _, name)| (dn, name));
+    metric.chain(inch).filter(|(dn, _)| *dn > minor && *dn < major + 0.25 * pitch).min_by(|a, b| (a.0 - major).abs().total_cmp(&(b.0 - major).abs()))
 }
 
 /// The pitch in a metric size's name: with several starts the lead too, as ISO 965 writes them.
@@ -780,6 +813,23 @@ mod tests {
         assert!((t.major - 10.0).abs() < 0.05 && (t.minor - (10.0 - 1.25 * 0.866 * 1.5)).abs() < 0.1, "{} {}", t.major, t.minor);
         let (s, e) = if t.dir[2] > 0.0 { (t.start, t.end) } else { (-t.end, -t.start) };
         assert!(s.abs() < 0.1 && (e - 20.0).abs() < 0.1, "{s} {e}");
+    }
+
+    #[test]
+    fn inch_and_pipe_threads_have_their_standards_name() {
+        for (size, major, pitch) in inch_sizes().filter(|s| s.1 > 0.6).map(|(d, p, name)| (name, d, p)).step_by(5) {
+            let found = threads(&mesh(&threaded(0.0, 0.0, major, pitch, 8.0 * pitch, true, true, false)), 0.05);
+            assert_eq!(found.first().and_then(|t| t.designation.as_deref()), Some(size.as_str()), "{major} x {pitch}");
+        }
+        // Metric sizes with a pitch near an inch one, and short.
+        for (major, pitch, size) in [(8.0, 1.25, "M8x1.25"), (24.0, 3.0, "M24x3"), (12.0, 1.5, "M12x1.5"), (6.0, 1.0, "M6x1")] {
+            let found = threads(&mesh(&threaded(0.0, 0.0, major, pitch, 4.0 * pitch, true, true, false)), 0.05);
+            assert_eq!(found.first().and_then(|t| t.designation.as_deref()), Some(size));
+        }
+        // SolidCraft's names, and no size twice.
+        let sizes: Vec<_> = inch_sizes().collect();
+        assert_eq!(sizes.len(), 2 * UNIFIED.len() - 1 + PIPE.len());
+        assert!(sizes.iter().any(|s| s.2 == "#10-24 UNC" && (s.0 - 4.826).abs() < 1e-9) && sizes.iter().any(|s| s.2 == "1 1/8-7 UNC"));
     }
 
     #[test]

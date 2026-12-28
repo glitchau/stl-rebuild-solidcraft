@@ -382,7 +382,7 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
 /// The series of SolidCraft's thread catalogue that the size `designation` belongs to, or `None` for
 /// a metric one, whose name says enough.
 fn series(designation: &str) -> Option<&'static str> {
-    designation.starts_with("Custom ").then_some("custom")
+    [("Custom ", "custom"), ("G", "bspp_g")].iter().find(|s| designation.starts_with(s.0)).or_else(|| [(" UNC", "unc"), (" UNF", "unf")].iter().find(|s| designation.ends_with(s.0))).map(|s| s.1)
 }
 
 /// Log `feature` as made: in the Program with its parameters as SolidCraft named them (and an
