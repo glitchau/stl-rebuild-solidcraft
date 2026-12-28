@@ -12,6 +12,7 @@ pub mod faces;
 pub mod fit;
 pub mod fit3d;
 pub mod frame;
+pub mod free_curve;
 pub mod geom;
 pub mod index;
 mod inside;

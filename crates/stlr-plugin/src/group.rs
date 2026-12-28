@@ -37,7 +37,7 @@ fn ids(inspected: &Value) -> Vec<String> {
     inspected["curves"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect()
 }
 
-/// The middle of the curves `own`, by their ends and centres of circles, at two decimal places: the
+/// The middle of the curves `own`, by their ends, centres of circles and points of splines, at two decimal places: the
 /// group's origin may lie anywhere, so its two dimensions are as a person types them.
 fn middle(inspected: &Value, own: &[String]) -> Option<P2> {
     let p2 = |v: &Value| -> Option<P2> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
@@ -45,7 +45,8 @@ fn middle(inspected: &Value, own: &[String]) -> Option<P2> {
     for c in inspected["curves"].as_array()?.iter().filter(|c| c["id"].as_str().is_some_and(|id| own.iter().any(|o| o == id))) {
         let ends = [p2(&c["start_at"]), p2(&c["end_at"])];
         let centre = if ends.iter().all(Option::is_none) { p2(&c["center_at"]) } else { None };
-        for q in ends.into_iter().chain([centre]).flatten() {
+        let along = crate::features::points_along(c).map_or(Vec::new(), |p| p.0);
+        for q in ends.into_iter().chain([centre]).flatten().chain(along) {
             let [lo, hi] = span.get_or_insert([q, q]);
             for k in 0..2 {
                 (lo[k], hi[k]) = (lo[k].min(q[k]), hi[k].max(q[k]));

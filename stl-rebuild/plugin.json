@@ -62,6 +62,7 @@
       "sketch.line",
       "sketch.pattern.circular",
       "sketch.point",
+      "sketch.spline.fit_tolerance",
       "solid.chamfer",
       "solid.coil",
       "solid.extrude",
