@@ -210,7 +210,10 @@ mod tests {
             let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Part");
             let [f] = &tree.program.features[..] else { panic!("{:?}", tree.program.features.iter().map(|f| &f.id).collect::<Vec<_>>()) };
             let Op::Extrude { sketch, .. } = &f.op else { panic!("no extrude") };
-            assert!(sketch.loops.len() == 1 && sketch.group && sketch.loops[0].len() <= 24, "ring {ring} group {} loops {:?} arcs {}", sketch.group, sketch.loops.len(), sketch.loops[0].len());
+            let e = sketch.ellipse.as_ref().expect("an ellipse");
+            assert!(e.center == [0.0; 2] && e.angle == 0.0 && sketch.loops[0].len() <= 24, "{e:?}");
+            let value = |n: &str| tree.program.parameters.iter().find(|p| p.name == n).map(|p| p.value);
+            assert_eq!([value("base_length"), value("base_width")], [Some(60.0), Some(40.0)]);
             assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{:?} {}", tree.gaps, tree.explained);
         }
     }

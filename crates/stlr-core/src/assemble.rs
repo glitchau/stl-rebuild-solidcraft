@@ -1052,6 +1052,14 @@ fn tapers_shut(outer: &Loop, taper: f64, far: f64, tol: f64) -> bool {
     taper < -1e-6 && rectangle(outer).is_some_and(|(w, h)| (0.5 * w.min(h) / taper.to_radians().tan().abs() - far).abs() <= tol)
 }
 
+/// The ellipse that the drawn outline `lp` follows, its length and width named.
+fn ellipse_sizes(lp: &Loop, key: &str, params: &mut Vec<Parameter>, snap_tol: f64, tol: f64) -> Option<program::Ellipse> {
+    let e = crate::ellipse::Ellipse::of(lp, 0.5 * tol)?;
+    let mut size = |what: &str, r: f64| Size::Expr(add_param(params, format!("{key}_{what}"), profile::typed(2.0 * r, snap_tol), &format!("profile.{what}"), Unit::Mm));
+    let (length, width) = (size("length", e.radii[0]), size("width", e.radii[1]));
+    Some(program::Ellipse { center: e.centre.map(|v| profile::typed(v, snap_tol)), angle: profile::snap_steps(e.angle, 0.05, &[1.0, 0.5, 0.1]), length, width })
+}
+
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
 /// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
 /// `up`: as there.
@@ -2736,8 +2744,12 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
-                sk.group = c.confidence == crate::recognise::drawn::CONFIDENCE;
-                if !sk.group {
+                let drawn = c.confidence == crate::recognise::drawn::CONFIDENCE;
+                if drawn && sk.loops.len() == 1 {
+                    sk.ellipse = ellipse_sizes(outer, &key, &mut params, snap_tol, part.tol);
+                }
+                sk.group = drawn && sk.ellipse.is_none();
+                if !drawn {
                     name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
                 }
                 // A rectangle that tapers to its point or ridge has no height of its own.

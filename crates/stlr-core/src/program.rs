@@ -403,6 +403,9 @@ pub struct Sketch {
     /// off the STL, such as lettering, has no sizes of its own (decision 9-p22.14).
     #[serde(default, skip_serializing_if = "is_false")]
     pub group: bool,
+    /// Its one loop, given as arcs, is this ellipse, and is drawn as one (decision 435-p4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ellipse: Option<Ellipse>,
     /// The regions the feature uses, by a point inside each (in the plane's coordinates); none:
     /// every region of material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -411,8 +414,21 @@ pub struct Sketch {
 
 impl Sketch {
     pub fn new(plane: Plane, loops: Vec<Vec<Curve>>) -> Sketch {
-        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
+        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() }
     }
+}
+
+/// An ellipse in the sketch's coordinates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ellipse {
+    pub center: P2,
+    /// Its long axis's direction, in degrees from the sketch's x axis.
+    pub angle: f64,
+    /// Along its long axis, end to end.
+    pub length: Size,
+    /// Across it.
+    pub width: Size,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -753,6 +769,7 @@ impl Feature {
         match &mut self.op {
             Op::Extrude { sketch, extent, .. } => {
                 out.extend(plane(&mut sketch.plane));
+                out.extend(sketch.ellipse.iter_mut().flat_map(|e| [&mut e.length, &mut e.width]));
                 out.extend(extent.distance.as_mut());
                 out.extend(extent.taper.as_mut());
                 out.extend(extent.distance2.as_mut());
@@ -1198,6 +1215,15 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     if s.group && (s.section || !s.dimensions.is_empty() || !s.constraints.is_empty()) {
         bad.push(format!("{at}: a group keeps its shape: its sketch has no dimensions, constraints or section"));
     }
+    if let Some(e) = &s.ellipse {
+        sizes.extend([&e.length, &e.width]);
+        if s.loops.len() != 1 || s.group || s.section || !s.curves.is_empty() || !s.dimensions.is_empty() || !s.constraints.is_empty() {
+            bad.push(format!("{at}: a sketch of an ellipse has one loop, its outline in arcs, and nothing else"));
+        }
+        if !e.angle.is_finite() || e.center.iter().any(|v| !v.is_finite()) {
+            bad.push(format!("{at}: the ellipse has a centre or angle that is not a number"));
+        }
+    }
     if !s.section && s.loops.is_empty() && s.curves.is_empty() {
         bad.push(format!("{at}: the sketch has no loops or curves"));
     }
@@ -1374,14 +1400,14 @@ mod tests {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
                 symmetric: false,
                 operation: Operation::New,
             }),
             feat("lug", Op::Revolve {
-                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("lug_angle".into()),
                 symmetric: true,
@@ -1399,7 +1425,7 @@ mod tests {
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
@@ -1417,7 +1443,7 @@ mod tests {
                     dimensions: Vec::new(),
                     constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
                     curves: Vec::new(),
-                    section: false, group: false,
+                    section: false, group: false, ellipse: None,
                     regions: Vec::new(),
                 },
                 extent: Extent { distance: None, direction: ExtentDirection::Negative, ..Default::default() },

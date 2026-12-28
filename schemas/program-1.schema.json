@@ -253,6 +253,34 @@
         }
       ]
     },
+    "ellipse": {
+      "type": "object",
+      "description": "The sketch's one loop, given as arcs, is this ellipse, and is drawn as one.",
+      "required": [
+        "center",
+        "angle",
+        "length",
+        "width"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "center": {
+          "$ref": "#/$defs/p2"
+        },
+        "angle": {
+          "type": "number",
+          "description": "Its long axis's direction, in degrees from the sketch's x axis."
+        },
+        "length": {
+          "$ref": "#/$defs/size",
+          "description": "Along its long axis, end to end."
+        },
+        "width": {
+          "$ref": "#/$defs/size",
+          "description": "Across it."
+        }
+      }
+    },
     "dimension": {
       "type": "object",
       "required": [
@@ -450,6 +478,9 @@
           "type": "boolean",
           "default": false,
           "description": "Its loops keep their shape as one group, placed by two dimensions: for lettering read off an STL (no dimensions or constraints given)."
+        },
+        "ellipse": {
+          "$ref": "#/$defs/ellipse"
         },
         "regions": {
           "type": "array",

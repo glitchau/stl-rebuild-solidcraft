@@ -311,6 +311,16 @@ pub fn segments(inspected: &Value) -> Vec<Seg> {
         .unwrap_or_default()
 }
 
+/// Points round an inspected sketch's ellipse; `None` for another curve.
+pub fn round_ellipse(c: &Value) -> Option<Vec<P2>> {
+    if c["type"].as_str() != Some("ellipse") {
+        return None;
+    }
+    let p2 = |v: &Value| -> Option<P2> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    let (o, end) = (p2(&c["center_at"])?, p2(&c["major_at"])?);
+    Some(stlr_core::ellipse::points(o, [end[0] - o[0], end[1] - o[1]], c["minor_radius"].as_f64()?))
+}
+
 /// A sketch being drawn: its plane in the world, to map the prism frame's points into it.
 pub struct Sketch {
     id: Value,
@@ -501,7 +511,7 @@ fn plan_sketch(ctx: &Context, loops: &[Loop], level: f64, up: bool) -> program::
     // Facing against the direction, the frame's x and y swap: the loops' points swap with them,
     // and their arcs turn the other way.
     let swap = |p: P2| if up { p } else { [p[1], p[0]] };
-    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, up), face, loops: loops.iter().map(|lp| curves(lp, &swap, !up)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() }
 }
 
 /// The plane at `level` along the prism's direction, facing along it (`up`) or against it.
@@ -532,7 +542,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
             };
             let (o, u, v) = (to([0.0, 0.0]), to([1.0, 0.0]), to([0.0, 1.0]));
             let mirror = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]) < 0.0;
-            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
+            program::Sketch { name: None, plane: Plane::World { world: w, offset: 0.0.into() }, face: None, loops: loops.iter().map(|lp| curves(lp, &to, mirror)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() }
         }
         None => plan_sketch_on(ctx, loops, level),
     }
@@ -540,7 +550,7 @@ fn plan_base_sketch(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketc
 
 /// [`plan_sketch`] facing along the direction, without looking for a face.
 pub fn plan_sketch_on(ctx: &Context, loops: &[Loop], level: f64) -> program::Sketch {
-    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, regions: Vec::new() }
+    program::Sketch { name: None, plane: level_frame(ctx, level, true), face: None, loops: loops.iter().map(|lp| curves(lp, &|p| p, false)).collect(), dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() }
 }
 
 /// A loop's curves in a plane's coordinates: `to` maps the prism frame's points; `mirror` when
@@ -707,7 +717,11 @@ pub fn material_profiles_checked(sketch: &Value) -> Result<(Value, bool), String
                 let points = (0..16).map(|k| f64::from(k) * std::f64::consts::TAU / 16.0).map(|t| [ctr[0] + r * t.cos(), ctr[1] + r * t.sin()]).collect();
                 curves.push(Curve { id, ends: None, points });
             }
-            _ => {}
+            _ => {
+                if let Some(points) = round_ellipse(c) {
+                    curves.push(Curve { id, ends: None, points });
+                }
+            }
         }
     }
     // Chain the curves into loops by their shared ends.

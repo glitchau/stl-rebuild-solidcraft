@@ -54,6 +54,7 @@
       "sketch.constraint.symmetry",
       "sketch.constraint.vertical",
       "sketch.dimension",
+      "sketch.ellipse",
       "sketch.finish",
       "sketch.fit_curves_to_section",
       "sketch.group.make",
