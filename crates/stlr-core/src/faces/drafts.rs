@@ -294,7 +294,7 @@ pub(crate) mod tests {
             assert!(extent.taper.is_some());
             assert_eq!(sketch.loops[0].len(), 8, "four lines and four arcs");
             let named = |v: f64| tree.program.parameters.iter().any(|p| (p.value - v).abs() < 1e-6);
-            assert!(named(3.0) && named(20.0), "{:?}", tree.program.parameters);
+            assert!(named(3.0) && named(20.0) && named(60.0) && named(40.0) && named(5.0), "{:?}", tree.program.parameters);
         }
     }
 }

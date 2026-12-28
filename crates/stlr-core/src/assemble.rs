@@ -1034,6 +1034,69 @@ fn rectangle(lp: &Loop) -> Option<(f64, f64)> {
     Some((span(&xs), span(&ys)))
 }
 
+/// How far, in mm, a rounded rectangle's points may move onto its typed sizes: a corner read from few
+/// facets is up to this far off the other three.
+const ROUNDED_OFF: f64 = 0.02;
+
+/// A rectangle along the sketch's axes with one radius on its four corners (decision 436-p2.1).
+struct Rounded {
+    /// Its width along x, its height along y and the radius, as typed.
+    sizes: [f64; 3],
+    /// Its two sides along x, and its two along y.
+    sides: [[usize; 2]; 2],
+    arcs: [usize; 4],
+    /// Whether it is centred on the sketch's origin, along x and along y.
+    centred: [bool; 2],
+    /// The outline with exactly those sizes.
+    exact: Loop,
+}
+
+fn rounded_rectangle(lp: &Loop, snap_tol: f64) -> Option<Rounded> {
+    if lp.segs.len() != 8 {
+        return None;
+    }
+    let along = |k: usize| -> Option<[usize; 2]> { (0..8).filter(|&i| matches!(lp.segs[i], Seg::Line { a, b } if (a[1 - k] - b[1 - k]).abs() <= ROUNDED_OFF && (a[k] - b[k]).abs() > ROUNDED_OFF)).collect::<Vec<_>>().try_into().ok() };
+    let sides = [along(0)?, along(1)?];
+    let arcs: [usize; 4] = (0..8).filter(|&i| matches!(lp.segs[i], Seg::Arc { .. })).collect::<Vec<_>>().try_into().ok()?;
+    let mut radii: Vec<f64> = lp.segs.iter().filter_map(|s| if let Seg::Arc { r, .. } = s { Some(*r) } else { None }).collect();
+    radii.sort_by(f64::total_cmp);
+    let r = profile::typed(0.5 * (radii[1] + radii[2]), snap_tol);
+    // Where the two sides square to axis `k` are, and the size and middle they make.
+    let across = |k: usize| {
+        let [a, b] = sides[1 - k].map(|i| lp.segs[i].start()[k]);
+        let mid = 0.5 * (a + b);
+        ((a - b).abs(), if mid.abs() <= ROUNDED_OFF { 0.0 } else { mid })
+    };
+    let [(w, x), (h, y)] = [across(0), across(1)];
+    let (w, h) = (profile::typed(w, snap_tol), profile::typed(h, snap_tol));
+    let (mid, half) = ([x, y], [0.5 * w, 0.5 * h]);
+    if half.iter().any(|v| *v <= r) {
+        return None;
+    }
+    // A corner's centre, and an arc's end: a radius from it along the axis it is further along.
+    let centre = |c: profile::P2| [0, 1].map(|k| mid[k] + (half[k] - r).copysign(c[k] - mid[k]));
+    let end = |c: profile::P2, p: profile::P2| {
+        let (d, m) = ([p[0] - c[0], p[1] - c[1]], centre(c));
+        let k = usize::from(d[1].abs() > d[0].abs());
+        let mut q = m;
+        q[k] += r.copysign(d[k]);
+        q
+    };
+    let mut segs = lp.segs.clone();
+    for i in arcs {
+        let Seg::Arc { c, a, b, ccw, .. } = lp.segs[i] else { return None };
+        let (a, b) = (end(c, a), end(c, b));
+        segs[i] = Seg::Arc { c: centre(c), r, a, b, ccw };
+        for (j, first) in [((i + 7) % 8, false), ((i + 1) % 8, true)] {
+            let Seg::Line { a: from, b: to } = segs[j] else { return None };
+            segs[j] = if first { Seg::Line { a: b, b: to } } else { Seg::Line { a: from, b: a } };
+        }
+    }
+    let near = |p: profile::P2, q: profile::P2| (p[0] - q[0]).abs() <= ROUNDED_OFF && (p[1] - q[1]).abs() <= ROUNDED_OFF;
+    let same = segs.iter().zip(&lp.segs).all(|(s, t)| near(s.start(), t.start()) && near(s.end(), t.end()));
+    (same && radii.iter().all(|q| (q - r).abs() <= ROUNDED_OFF)).then_some(Rounded { sizes: [w, h, r], sides, arcs, centred: [x == 0.0, y == 0.0], exact: Loop { segs } })
+}
+
 /// Adds parameter `name` (made unique) with `value`; its name.
 fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, unit: Unit) -> String {
     let mut unique = name.clone();
@@ -1081,6 +1144,23 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
             let sides = along(k);
             if mid(k).abs() <= snap_tol.max(1e-6) && sides.len() == 2 {
                 sk.constraints.push(Constraint::Symmetric { curves: [sides[0], sides[1]], about });
+            }
+        }
+    } else if let Some(rounded) = rounded_rectangle(lp, snap_tol) {
+        if let Some(first) = sk.loops.first_mut() {
+            *first = curves(&rounded.exact);
+        }
+        let (Rounded { sides, arcs, .. }, [w, h, r]) = (&rounded, rounded.sizes);
+        let mut size = |what: &str, v: f64| add_param(params, format!("{key}_{what}"), v, "profile.size", Unit::Mm);
+        let (w, h, r) = (size("length", w), size("width", h), size("corner_radius", r));
+        for (name, [i, j]) in [(w, sides[1]), (h, sides[0])] {
+            sk.dimensions.push(Dimension { name, kind: DimensionKind::Distance, curve: i, to: Some(j), along: None });
+        }
+        sk.dimensions.push(Dimension { name: r, kind: DimensionKind::Radius, curve: arcs[0], to: None, along: None });
+        sk.constraints.extend(arcs[1..].iter().map(|&a| Constraint::Equal([arcs[0], a])));
+        for (k, about) in [(0, SketchAxis::YAxis), (1, SketchAxis::XAxis)] {
+            if rounded.centred[k] {
+                sk.constraints.push(Constraint::Symmetric { curves: sides[1 - k], about });
             }
         }
     } else if let Some((_, r)) = lp.circle() {
@@ -5591,6 +5671,32 @@ mod tests {
         assert_eq!(got, vec![("diameter", 1, 20.0, true), ("diameter_2", 3, 16.0, true), ("diameter_3", 5, 12.0, true),
                              ("length", 7, 95.0, false), ("length_2", 5, 25.0, false), ("length_3", 1, 30.0, false)]);
         assert!(sizes[..3].iter().all(|s| s.1 == DimensionKind::Distance));
+    }
+
+    #[test]
+    fn a_corner_a_little_off_the_others_is_drawn_with_their_radius() {
+        let line = |a, b| Seg::Line { a, b };
+        let arc = |c, r, a, b| Seg::Arc { c, r, a, b, ccw: true };
+        let outline = |r: f64| {
+            let (x, y) = (r - 40.0, r - 25.0);
+            Loop {
+                segs: vec![
+                    line([x, -25.0], [34.0, -25.0]),
+                    arc([34.0, -19.0], 6.0, [34.0, -25.0], [40.0, -19.0]),
+                    line([40.0, -19.0], [40.0, 19.0]),
+                    arc([34.0, 19.0], 6.0, [40.0, 19.0], [34.0, 25.0]),
+                    line([34.0, 25.0], [-34.0, 25.0]),
+                    arc([-34.0, 19.0], 6.0, [-34.0, 25.0], [-40.0, 19.0]),
+                    line([-40.0, 19.0], [-40.0, y]),
+                    arc([x, y], r, [-40.0, y], [x, -25.0]),
+                ],
+            }
+        };
+        let one = rounded_rectangle(&outline(5.99), 0.01).expect("one radius");
+        assert_eq!((one.sizes, one.centred), ([80.0, 50.0, 6.0], [true, true]));
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
+        assert!(one.exact.segs.iter().zip(&outline(6.0).segs).all(|(s, t)| near(s.start(), t.start()) && near(s.end(), t.end())), "{:?}", one.exact);
+        assert!(rounded_rectangle(&outline(5.0), 0.01).is_none(), "two radii");
     }
 
     /// (name, curve, value, along) of each size, the value to 0.001.
