@@ -13,6 +13,7 @@ use crate::profile::{Loop, Seg, P2};
 use crate::surface::Surface;
 
 use super::extrude::past;
+use super::lettering::drawn;
 use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
 /// The convex hull of `pts`, counter-clockwise.
@@ -174,6 +175,38 @@ pub fn ridge_slots(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
     out
 }
 
+/// The outline of `f`, and those of what stands on it, where walls rise from it all round: a pocket's
+/// floor. `None` where the outline runs out into the open anywhere, as a slot's side does.
+fn walled(part: &Part, f: u32, frame: &Frame) -> Option<(Loop, Vec<Loop>)> {
+    let loops = part.sharp.loops.get(f as usize)?;
+    if loops.iter().flat_map(|l| &l.edges).any(|e| e.kind != EdgeKind::Concave) {
+        return None;
+    }
+    let tol = part.tol.max(1e-3);
+    let draw = |l: &crate::sharp::SharpLoop| {
+        let points: Vec<P2> = l.edges.iter().flat_map(|e| e.points.iter().map(|p| frame.to2(*p))).collect();
+        // Six points or more, all round one middle: a rectangle's corners lie on a circle too.
+        let round = crate::fit::circle_fit(&points).filter(|(c, r)| {
+            let off = |q: &P2| ((q[0] - c[0]).hypot(q[1] - c[1]) - r).abs();
+            let bow = |w: &[P2]| r - (r * r - 0.25 * ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2))).max(0.0).sqrt();
+            points.len() >= 6 && points.iter().all(|q| off(q) <= 0.25 * tol) && points.windows(2).all(|w| bow(w) <= 0.05 * r)
+        });
+        round.map(|(c, r)| Loop { segs: vec![Seg::Circle { c, r }] }).or_else(|| drawn(&points, tol))
+    };
+    let outer = loops.iter().find(|l| l.outer).and_then(draw)?;
+    let islands = loops.iter().filter(|l| !l.outer).map(draw).collect::<Option<Vec<_>>>()?;
+    Some((outer, islands))
+}
+
+/// Whether face `f` is a wall that runs along `n`.
+fn along(part: &Part, f: u32, n: V3) -> bool {
+    match part.surface(f) {
+        Some(Surface::Plane { normal, .. }) => geom::dot(*normal, n).abs() < 1e-3,
+        Some(Surface::Cylinder { axis, .. }) => geom::dot(*axis, n).abs() > 1.0 - 1e-6,
+        _ => false,
+    }
+}
+
 /// The region fits for the faces that none of `others` explains.
 pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
     let tol = part.tol.max(1e-3);
@@ -222,6 +255,8 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
             // runs along a curved wall the rectangle passes just outside it, in empty space.
             // Square to the slot's own ends where it has them: plane faces beside it that run
             // along the cut (the net cup's slot ends, level while its wall slants).
+            // Between walls all round it is a pocket, and has the outline they give it.
+            let real = walled(part, a, &frame);
             let end = part.sharp.neighbours(a).iter().find_map(|(g, _)| match part.surface(*g) {
                 Some(Surface::Plane { normal, .. }) if geom::dot(*normal, n).abs() < 0.05 => {
                     let q = frame.to2(*normal);
@@ -236,7 +271,11 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
             }) else {
                 continue;
             };
-            let outline = Loop { segs: (0..4).map(|k| Seg::Line { a: r[k], b: r[(k + 1) % 4] }).collect() };
+            let slot = Loop { segs: (0..4).map(|k| Seg::Line { a: r[k], b: r[(k + 1) % 4] }).collect() };
+            let mut walls: Vec<u32> = if real.is_some() { [a, b].iter().flat_map(|&f| part.sharp.neighbours(f)).map(|(g, _)| g).filter(|&g| along(part, g, n)).collect() } else { Vec::new() };
+            walls.sort_unstable();
+            walls.dedup();
+            let (outline, islands) = real.unwrap_or((slot, Vec::new()));
             let (ha_level, hb_level) = (geom::dot(pa, n), geom::dot(pb, n));
             used.extend([a, b]);
             out.push(Candidate {
@@ -244,7 +283,7 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
                 shape: Shape::Prism(Prism {
                     frame,
                     outer: outline,
-                    islands: Vec::new(),
+                    islands,
                     sketch: ha_level.min(hb_level),
                     to: Some(ha_level.max(hb_level)),
                     towards: 1.0,
@@ -254,7 +293,13 @@ pub fn fits(part: &Part, others: &[Candidate]) -> Vec<Candidate> {
                     draft: None,
                 }),
                 faces: vec![a, b],
-                walls: Vec::new(),
+                walls: walls
+                    .into_iter()
+                    .map(|f| {
+                        let (lo, hi) = part.sharp_span(f, n);
+                        WallSpan { face: f, dir: n, lo, hi }
+                    })
+                    .collect(),
                 needs: Vec::new(),
                 short: Vec::new(),
                 confidence: 0.75,
@@ -290,6 +335,16 @@ mod tests {
         let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Stand");
         let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
         assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == 2, "{off} {made:?}");
+    }
+
+    #[test]
+    fn a_closed_round_hollow_is_a_round_pocket() {
+        // A tube 40 across and 50 long, closed at both ends, its wall 2.
+        let mesh = crate::recognise::tests::closed_tube(20.0, 50.0, 2.0);
+        let found = crate::recognise::tests::seen(&mesh, |part| fits(part, &[]));
+        let hollow: Vec<_> = found.iter().filter_map(|c| if let Shape::Prism(p) = &c.shape { Some((p, c.walls.len())) } else { None }).collect();
+        let [(p, 1)] = hollow.as_slice() else { panic!("{found:?}") };
+        assert!(p.outer.circle().is_some_and(|(_, r)| (r - 18.0).abs() < 1e-3) && (p.to.unwrap_or(0.0) - p.sketch - 46.0).abs() < 1e-6, "{p:?}");
     }
 
     #[test]
