@@ -406,6 +406,10 @@ pub struct Sketch {
     /// Its one loop, given as arcs, is this ellipse, and is drawn as one (decision 435-p4.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ellipse: Option<Ellipse>,
+    /// The runs of a group's curves that are one free curve each, drawn as a spline (decision
+    /// 435-p5.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub free: Vec<FreeCurve>,
     /// The regions the feature uses, by a point inside each (in the plane's coordinates); none:
     /// every region of material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -414,8 +418,20 @@ pub struct Sketch {
 
 impl Sketch {
     pub fn new(plane: Plane, loops: Vec<Vec<Curve>>) -> Sketch {
-        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() }
+        Sketch { name: None, plane, face: None, loops, dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, free: Vec::new(), regions: Vec::new() }
     }
+}
+
+/// Curves of a loop, one after another, that follow one free curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FreeCurve {
+    /// The loop, counted over the sketch's.
+    #[serde(rename = "loop")]
+    pub of: usize,
+    /// The first of them, counted round the loop, and how many: past the loop's last comes its first.
+    pub first: usize,
+    pub count: usize,
 }
 
 /// An ellipse in the sketch's coordinates.
@@ -1215,6 +1231,22 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     if s.group && (s.section || !s.dimensions.is_empty() || !s.constraints.is_empty()) {
         bad.push(format!("{at}: a group keeps its shape: its sketch has no dimensions, constraints or section"));
     }
+    if !s.free.is_empty() && !s.group {
+        bad.push(format!("{at}: only a group's curves are drawn as free curves"));
+    }
+    for f in &s.free {
+        let n = s.loops.get(f.of).map_or(0, Vec::len);
+        if f.count == 0 || f.count > n || f.first >= n {
+            bad.push(format!("{at}: a free curve of {} curves from {} on is not in loop {}", f.count, f.first, f.of));
+        }
+    }
+    for (k, a) in s.free.iter().enumerate() {
+        let covers = |f: &FreeCurve, i: usize, n: usize| (i + n - f.first % n) % n < f.count;
+        let n = s.loops.get(a.of).map_or(0, Vec::len);
+        if s.free[..k].iter().any(|b| b.of == a.of && (0..n).any(|i| covers(a, i, n) && covers(b, i, n))) {
+            bad.push(format!("{at}: two free curves share a curve of loop {}", a.of));
+        }
+    }
     if let Some(e) = &s.ellipse {
         sizes.extend([&e.length, &e.width]);
         if s.loops.len() != 1 || s.group || s.section || !s.curves.is_empty() || !s.dimensions.is_empty() || !s.constraints.is_empty() {
@@ -1400,14 +1432,14 @@ mod tests {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
         p.features = vec![
             feat("base", Op::Revolve {
-                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: Plane::World { world: WorldPlane::XZ, offset: 0.0.into() }, loops: vec![sq(10.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, free: Vec::new(), regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("90 deg".into()),
                 symmetric: false,
                 operation: Operation::New,
             }),
             feat("lug", Op::Revolve {
-                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
+                sketch: Sketch { name: Some("Lug sketch".into()), face: None, plane: frame.clone(), loops: vec![sq(2.0)], dimensions: Vec::new(), constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, free: Vec::new(), regions: Vec::new() },
                 axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] },
                 angle: Some("lug_angle".into()),
                 symmetric: true,
@@ -1425,7 +1457,7 @@ mod tests {
             }),
             feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
             feat("boss", Op::Extrude {
-                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, regions: Vec::new() },
+                sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, free: Vec::new(), regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Join,
             }),
@@ -1443,7 +1475,7 @@ mod tests {
                     dimensions: Vec::new(),
                     constraints: vec![Constraint::Vertical(3), Constraint::Equal([0, 2])],
                     curves: Vec::new(),
-                    section: false, group: false, ellipse: None,
+                    section: false, group: false, ellipse: None, free: Vec::new(),
                     regions: Vec::new(),
                 },
                 extent: Extent { distance: None, direction: ExtentDirection::Negative, ..Default::default() },

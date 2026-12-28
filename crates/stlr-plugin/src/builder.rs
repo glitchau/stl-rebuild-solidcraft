@@ -607,8 +607,8 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     if let Some(e) = &sk.ellipse {
         draw_ellipse(params, sizes, e, &|q| sketch.at(place(q)))?;
     } else {
-        for c in &sk.loops {
-            sketch.draw_mapped(&to_loop(c), &place)?;
+        for (k, c) in sk.loops.iter().enumerate() {
+            draw_loop(c, sk.free.iter().filter(|f| f.of == k), &sketch, &place, 0.5 * params.1.tolerance)?;
         }
     }
     // Loose curves one by one, as they are.
@@ -632,12 +632,37 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     Ok((id, dof, profiles, same_way))
 }
 
+/// The loop `lp`, its `free` curves each as one spline within `off` of their arcs.
+fn draw_loop<'a>(lp: &[Curve], free: impl Iterator<Item = &'a program::FreeCurve>, sketch: &Sketch, place: &dyn Fn([f64; 2]) -> V3, off: f64) -> Result<(), String> {
+    let n = lp.len();
+    let mut free: Vec<_> = free.collect();
+    free.sort_by_key(|f| f.first);
+    let Some(from) = free.first().map(|f| f.first) else { return sketch.draw_mapped(&to_loop(lp), place) };
+    let round = |i: usize, count: usize| -> Vec<Curve> { (i..i + count).map(|k| lp[k % n].clone()).collect() };
+    for (k, f) in free.iter().enumerate() {
+        let mut points = stlr_core::free_curve::points(&round(f.first, f.count));
+        let closed = f.count == n;
+        if closed {
+            points.pop();
+        }
+        let points: Vec<_> = points.into_iter().map(|q| sketch.at(place(q))).collect();
+        step("sketch.spline.fit_tolerance", json!({"points": points, "tolerance": off, "periodic": closed}))?;
+        let i = f.first + f.count;
+        let next = free.get(k + 1).map_or(from + n, |g| g.first);
+        if next > i {
+            sketch.draw_mapped(&to_loop(&round(i, next - i)), place)?;
+        }
+    }
+    Ok(())
+}
+
 /// A Program's ellipse as many short lines, as [`regions`] reads the drawn one.
 fn ellipse_loop(params: &Params, sizes: &Sizes, e: &program::Ellipse) -> Result<Loop, String> {
     let [a, b] = [&e.length, &e.width].map(|s| sizes.value(params, s).map(|v| 0.5 * v));
     let (a, b) = a.zip(b).ok_or("an ellipse's size has no value")?;
     let (s, c) = e.angle.to_radians().sin_cos();
-    Ok(closed(&stlr_core::ellipse::points(e.center, [a * c, a * s], b)))
+    let ps = stlr_core::ellipse::points(e.center, [a * c, a * s], b);
+    Ok(Loop { segs: (0..ps.len()).map(|k| Seg::Line { a: ps[k], b: ps[(k + 1) % ps.len()] }).collect() })
 }
 
 /// An ellipse with its axes, its length and width held by their parameters: auto-constrain places and
@@ -917,35 +942,28 @@ fn material_loops(inspected: &Value) -> Option<Value> {
     (!loops.is_empty()).then(|| json!({"type": "curves", "loops": loops}))
 }
 
-/// A sketch curve as a segment (SolidCraft's arcs run counter-clockwise from start to end).
-fn seg_of(c: &Value) -> Option<Seg> {
+/// A sketch curve as a segment (SolidCraft's arcs run counter-clockwise from start to end), an
+/// ellipse or a spline as short lines, enough to say what lies inside it.
+fn segs_of(c: &Value) -> Option<Vec<Seg>> {
+    if let Some((ps, round)) = crate::features::points_along(c) {
+        let n = if round { ps.len() } else { ps.len() - 1 };
+        return Some((0..n).map(|k| Seg::Line { a: ps[k], b: ps[(k + 1) % ps.len()] }).collect());
+    }
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     match c["type"].as_str()? {
-        "line" => Some(Seg::Line { a: p2(&c["start_at"])?, b: p2(&c["end_at"])? }),
-        "arc" => Some(Seg::Arc { c: p2(&c["center_at"])?, r: c["radius"].as_f64()?, a: p2(&c["start_at"])?, b: p2(&c["end_at"])?, ccw: true }),
-        "circle" => Some(Seg::Circle { c: p2(&c["center_at"])?, r: c["radius"].as_f64()? }),
+        "line" => Some(vec![Seg::Line { a: p2(&c["start_at"])?, b: p2(&c["end_at"])? }]),
+        "arc" => Some(vec![Seg::Arc { c: p2(&c["center_at"])?, r: c["radius"].as_f64()?, a: p2(&c["start_at"])?, b: p2(&c["end_at"])?, ccw: true }]),
+        "circle" => Some(vec![Seg::Circle { c: p2(&c["center_at"])?, r: c["radius"].as_f64()? }]),
         _ => None,
     }
-}
-
-/// The loop of straight lines round `ps`.
-fn closed(ps: &[[f64; 2]]) -> Loop {
-    Loop { segs: (0..ps.len()).map(|k| Seg::Line { a: ps[k], b: ps[(k + 1) % ps.len()] }).collect() }
 }
 
 /// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
 /// outer loop and its holes. A profile whose curves don't chain into loops is left out.
 pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
-    let by_id: Vec<(&str, Seg)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, seg_of(c)?))).collect();
-    let round = |id: &Value| inspected["curves"].as_array()?.iter().find(|c| c["id"] == *id).and_then(crate::features::round_ellipse);
+    let by_id: Vec<(&str, Vec<Seg>)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, segs_of(c)?))).collect();
     let chained = |ids: &Value| -> Option<Loop> {
-        // An ellipse is a whole loop: many short lines will do to say what lies in it.
-        if let [id] = ids.as_array()?.as_slice()
-            && let Some(ps) = round(id)
-        {
-            return Some(closed(&ps));
-        }
-        let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).collect();
+        let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).flatten().collect();
         profile::chain(segs, 1e-6)?.into_iter().next()
     };
     inspected["profiles"]
@@ -984,7 +1002,17 @@ fn regions_at(sketch: &Value, points: &[V3], drawn: Option<(&[Loop], V3, V3, V3)
         let v = geom::sub(*w, origin);
         let p = &[geom::dot(v, x), geom::dot(v, y)];
         let holding = all.iter().filter(|(_, outer, holes)| outer.contains(*p) && !holes.iter().any(|h| h.contains(*p))).min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
+        // How large a spline's region is, its points say only roughly. But a face's edge that cuts a
+        // piece off it bounds that piece, and is linked to the face.
+        let curve = |id: &Value| inspected["curves"].as_array().into_iter().flatten().find(|c| c["id"] == *id);
+        let around = |ids: &Value| -> Vec<Value> { ids.as_array().into_iter().flatten().filter_map(curve).cloned().collect() };
         match holding {
+            Some((ids, _, _)) if around(ids).iter().any(|c| c["type"].as_str() == Some("spline")) => {
+                if drawn.is_some() && around(ids).iter().any(|c| !c["link"].is_null()) {
+                    return Ok(None);
+                }
+                loops.push(ids.clone());
+            }
             Some((_, outer, _)) if drawn.is_some_and(|(d, o, x, y)| is_a_piece(outer, d, [geom::dot(geom::sub(*w, o), x), geom::dot(geom::sub(*w, o), y)])) => return Ok(None),
             Some((curves, _, _)) => loops.push(curves.clone()),
             None => return Ok(None),

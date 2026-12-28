@@ -1003,7 +1003,7 @@ fn plane(normal: V3, x: V3, y: V3, level: f64) -> Plane {
 
 /// The loop's curves for the Program. Points keep nine places, as the builder sends them:
 /// SolidCraft measures an arc's radius from its ends, and ends on six places made 6 mm 5.999999.
-fn curves(lp: &Loop) -> Vec<Curve> {
+pub(crate) fn curves(lp: &Loop) -> Vec<Curve> {
     let p = |q: [f64; 2]| q.map(|v| (v * 1e9).round() / 1e9 + 0.0);
     lp.segs
         .iter()
@@ -2749,6 +2749,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     sk.ellipse = ellipse_sizes(outer, &key, &mut params, snap_tol, part.tol);
                 }
                 sk.group = drawn && sk.ellipse.is_none();
+                if sk.group {
+                    sk.free = sk.loops.iter().enumerate().flat_map(|(k, l)| crate::free_curve::runs(l, k)).collect();
+                }
                 if !drawn {
                     name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
                 }

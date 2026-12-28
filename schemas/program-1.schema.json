@@ -482,6 +482,36 @@
         "ellipse": {
           "$ref": "#/$defs/ellipse"
         },
+        "free": {
+          "type": "array",
+          "description": "The runs of a group's curves that are one free curve each, drawn as a spline.",
+          "items": {
+            "type": "object",
+            "required": [
+              "loop",
+              "first",
+              "count"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "loop": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The loop, counted over the sketch's."
+              },
+              "first": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The first of its curves, counted round the loop."
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many: past the loop's last curve comes its first."
+              }
+            }
+          }
+        },
         "regions": {
           "type": "array",
           "items": {
