@@ -705,6 +705,29 @@ pub(super) struct Knurled {
     pub turned: bool,
 }
 
+/// What names the wall `r` from the axis, a point and a direction, that a track is cut into:
+/// `base_diameter / 2`.
+pub(super) fn wall_name(program: &Program, about: (V3, V3), r: f64) -> Option<String> {
+    let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
+    let value = |e: &str| crate::evaluate::expression(e, &values).ok();
+    let on = |at: V3, dir: V3, own: f64| (own - r).abs() <= crate::profile::TYPED && off_axis(at, about) <= 0.01 && geom::unit(dir).is_some_and(|d| geom::dot(d, about.1).abs() > 1.0 - 1e-6);
+    program.features.iter().find_map(|f| match &f.op {
+        Op::Hole(h) => {
+            let Size::Expr(e) = &h.diameter else { return None };
+            h.at.iter().any(|p| value(e).is_some_and(|d| h.direction.is_some_and(|way| on(*p, way, 0.5 * d)))).then(|| format!("{e} / 2"))
+        }
+        Op::Revolve { angle: None, .. } => turned_walls(f, &value).into_iter().find(|w| on(w.0, w.1, w.2)).map(|w| w.3),
+        Op::Extrude { .. } => {
+            let mut placed = f.clone();
+            if let Op::Extrude { sketch, .. } = &mut placed.op {
+                sketch.plane = super::numbered(&program.parameters, &sketch.plane);
+            }
+            round_walls(&placed, &value).into_iter().find(|w| on(w.0, w.1, w.2)).map(|w| w.3)
+        }
+        _ => None,
+    })
+}
+
 /// What names the round outside that the grooves `g` of `k` are cut into (decision 9-p20.13): the
 /// extruded circle that is as long as the knurl, else any extruded or turned wall of its size.
 pub(super) fn knurled(program: &Program, k: &crate::knurl::Knurl, g: &crate::knurl::Grooves) -> Knurled {
@@ -1485,7 +1508,7 @@ fn held(i: usize, c: &Curve) -> Option<Dimension> {
 
 /// The direction of the line `c`, the sketch's curve `i`: its angle from x or y, whichever is nearer,
 /// as a turned profile's slopes are. None for one along either.
-fn direction(i: usize, c: &Curve) -> Option<Dimension> {
+pub(super) fn direction(i: usize, c: &Curve) -> Option<Dimension> {
     let Curve::Line([a, b]) = c else { return None };
     let turn = (b[1] - a[1]).abs().atan2((b[0] - a[0]).abs()).to_degrees();
     let (along, angle) = if turn <= 45.0 + SAME { (program::SketchAxis::XAxis, turn) } else { (program::SketchAxis::YAxis, 90.0 - turn) };
@@ -1510,6 +1533,7 @@ fn uses(program: &Program, name: &str) -> bool {
         let sketches: Vec<&program::Sketch> = match &f.op {
             Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => vec![sketch],
             Op::Sweep(sw) => vec![&sw.sketch],
+            Op::Coil(c) => vec![&c.sketch],
             Op::Loft(l) => l.sections.iter().collect(),
             _ => Vec::new(),
         };

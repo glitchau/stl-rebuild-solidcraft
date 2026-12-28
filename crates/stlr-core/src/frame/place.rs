@@ -102,6 +102,7 @@ impl Frame {
                     self.sketch(&mut s.sketch);
                     s.paths_mut().for_each(|p| self.plane(&mut p.plane));
                 }
+                Op::Coil(c) => self.sketch(&mut c.sketch),
                 Op::Knurl(k) => {
                     point(&mut k.from);
                     dir(&mut k.dir);

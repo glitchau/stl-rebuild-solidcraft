@@ -615,6 +615,14 @@ impl Tester {
             }
             // The tree is read and tested on the plain round outside a knurl is cut into.
             Op::Knurl(_) => Step { tool: Tool::Bands { edges: Vec::new(), reaches: Vec::new(), balls: Vec::new(), reach: 0.0 }, op: Operation::Intersect },
+            Op::Coil(c) => {
+                let (pitch, height) = (size(&c.pitch)?, size(&c.height)?);
+                if !(pitch > 0.0 && height > 0.0) {
+                    return Err(format!("{}: a coil goes up its axis", f.id));
+                }
+                let tool = Tool::Coil { frame: Self::frame(&c.sketch.plane, size)?, region: self.region(&c.sketch), pitch, turns: height / pitch, left: c.left };
+                Step { tool, op: c.operation }
+            }
             Op::Thread(Threaded { groove: Some(g), pitch, left, .. }) => {
                 let tool = Tool::Coil { frame: Self::frame(&g.sketch.plane, size)?, region: self.region(&g.sketch), pitch: *pitch, turns: g.turns, left: *left };
                 Step { tool, op: Operation::Cut }

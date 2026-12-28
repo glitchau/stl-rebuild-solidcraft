@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 mod bores;
+mod coil;
 mod follow;
 mod letters;
 pub mod search;
@@ -4113,6 +4114,9 @@ pub struct Reading {
     pub mesh: crate::mesh::Mesh,
     threads: Vec<crate::thread::Thread>,
     knurl: Option<crate::knurl::Knurl>,
+    tracks: Vec<crate::helix::Track>,
+    /// The mesh before its tracks were filled, to compare trees with.
+    as_is: Option<crate::mesh::Mesh>,
     tol: f64,
     blends: crate::blends::Blends,
     sharp: crate::sharp::SharpModel,
@@ -4147,7 +4151,13 @@ impl Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let step = |stage, name| crate::time_up::at(stage, name);
-        let settled = crate::settle::settled(mesh, tol);
+        // Points a little off their surfaces are put back on them first, but not where that bends
+        // what is wound round an axis, which has no such surfaces (decision 440-p2.2).
+        let wound = |m: &crate::mesh::Mesh| crate::helix::tracks(m, tol).len();
+        let settled = crate::settle::settled(mesh, tol).filter(|s| {
+            let found = wound(mesh);
+            found == 0 || wound(s) >= found
+        });
         let mesh = settled.as_ref().unwrap_or(mesh);
         let frame = crate::frame::Frame::of(mesh);
         let own = frame.as_ref().map(|f| f.read(mesh));
@@ -4164,6 +4174,13 @@ impl Reading {
             k.grooves = None;
         }
         let mesh = knurl.as_ref().map_or(mesh.clone(), |k| k.pressed(&mesh));
+        // The tracks wound round an axis: read from the plain wall they are cut into, and cut last
+        // (decision 440-p2.1).
+        step(crate::time_up::Stage::Faces, "tracks");
+        let tracks = crate::helix::tracks(&mesh, tol);
+        let changed = if tracks.is_empty() { None } else { Some(crate::helix::filled(&mesh, &tracks)) };
+        let changed = changed.map(|m| crate::settle::settled(&m, tol).unwrap_or(m));
+        let (mesh, as_is) = changed.map_or_else(|| (mesh.clone(), None), |m| (m, Some(mesh.clone())));
         step(crate::time_up::Stage::Faces, "faces");
         let model = crate::faces::faces_within(&mesh, budget);
         step(crate::time_up::Stage::Search, "blends");
@@ -4190,7 +4207,7 @@ impl Reading {
             crate::recognise::drawn::drop_traced(&mut candidates, &more);
             candidates.extend(more);
         }
-        Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
+        Reading { mesh, threads, knurl, tracks, as_is, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
     }
 
     /// The face model by the STL's own triangles, where reading it cut some of them in two (a chamfer
@@ -4315,6 +4332,7 @@ impl Reading {
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
         follow::path_sizes(&mut t.program);
+        coil::track_features(t, &self.tracks, self.tol);
         if let Some(k) = &self.knurl {
             match &k.grooves {
                 Some(g) => knurl_feature(t, k, g),
@@ -4360,7 +4378,7 @@ impl Reading {
 
     /// [`Reading::off`], of a Program still in the frame the part is read in.
     fn off_read(&self, program: &Program) -> f64 {
-        crate::evaluate::score(program, &self.mesh, self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
+        crate::evaluate::score(program, self.as_is.as_ref().unwrap_or(&self.mesh), self.tol).map_or(f64::INFINITY, |(c, _)| c.surface_share.max(c.volume_share))
     }
 
     /// The candidates `tree`'s feature `id` was built from: those chosen of its kind whose faces

@@ -1,0 +1,164 @@
+//! Helical tracks as features (decision 440-p2.1): each group of alike ones is one Coil cut with its
+//! width, depth, pitch and height, and a pattern round the axis.
+
+use super::{Tree, add_param, follow, round6};
+use crate::fit::circle_fit;
+use crate::geom::{self, V3};
+use crate::helix::Track;
+use crate::profile::{self, P2};
+use crate::program::{self, Constraint, Curve, Dimension, DimensionKind, Feature, Op, Operation, Pattern, Plane, Size, SketchAxis, Unit};
+use std::f64::consts::TAU;
+
+/// Adds `tracks` to `t`, cut last, so that each can be suppressed while the rest is edited.
+pub(super) fn track_features(t: &mut Tree, tracks: &[Track], tol: f64) {
+    if t.program.features.is_empty() {
+        return;
+    }
+    let mut left: Vec<&Track> = tracks.iter().collect();
+    let mut k = 0;
+    while !left.is_empty() {
+        let first = left.remove(0);
+        let mut count = 1;
+        // As many as go round evenly from the first.
+        for n in (2..=left.len() + 1).rev() {
+            let turned = |i: usize, o: &Track| alike(first, o, tol) && geom::norm(geom::sub(o.out, crate::evaluate::rotate(first.out, [0.0; 3], first.motion.dir, TAU * i as f64 / n as f64))) * first.mouth <= tol;
+            if (1..n).all(|i| left.iter().any(|o| turned(i, o))) {
+                left.retain(|o| !(1..n).any(|i| turned(i, o)));
+                count = n;
+                break;
+            }
+        }
+        k += 1;
+        let id = format!("Track {k}");
+        let (op, axis) = cut(t, first, if k == 1 { "track".to_string() } else { format!("track_{k}") }, tol);
+        let feature = |id: &str, op: Op| Feature { id: id.to_string(), name: Some(id.to_string()), after: Vec::new(), op, explains: None, confidence: 1.0 };
+        t.program.features.push(feature(&id, op));
+        t.kinds.push((id.clone(), "coil"));
+        if count > 1 {
+            let pattern = Pattern::Circular { axis, count: count as u32, angle: None };
+            let name = format!("{id} pattern");
+            t.program.features.push(feature(&name, Op::Pattern(program::Copies { features: vec![id], pattern })));
+            t.kinds.push((name, "pattern"));
+        }
+    }
+}
+
+/// Whether two tracks are one, turned about their axis.
+fn alike(a: &Track, b: &Track, tol: f64) -> bool {
+    let near = |p: f64, q: f64| (p - q).abs() <= tol;
+    let size = |t: &Track| {
+        let h = |t: &Track| t.section.iter().map(|q| q[1]).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+        let deep = t.section.iter().map(|q| (q[0] - t.mouth).abs()).fold(0.0, f64::max);
+        (h(t).1 - h(t).0, deep)
+    };
+    let ((wa, da), (wb, db)) = (size(a), size(b));
+    a.internal == b.internal
+        && geom::norm(geom::sub(a.motion.origin, b.motion.origin)) <= tol
+        && geom::dot(a.motion.dir, b.motion.dir) > 1.0 - 1e-6
+        && near(a.motion.lead * a.turns, b.motion.lead * b.turns)
+        && near(a.turns * a.mouth, b.turns * b.mouth)
+        && near(a.first, b.first)
+        && near(a.mouth, b.mouth)
+        && near(wa, wb)
+        && near(da, db)
+}
+
+/// The Coil that cuts `track`, its sizes named from `key`, and its axis.
+fn cut(t: &mut Tree, track: &Track, key: String, tol: f64) -> (Op, program::Axis) {
+    // From its lower end: a left hand goes up as its turns go back.
+    let m = &track.motion;
+    let left = m.lead < 0.0;
+    let (first, out) = if left { (track.first + m.lead * track.turns, crate::evaluate::rotate(track.out, [0.0; 3], m.dir, TAU * track.turns)) } else { (track.first, track.out) };
+    let round = |p: V3| p.map(|v| round6(profile::snap(v, 0.002)));
+    let origin = geom::add(m.origin, geom::scale(m.dir, first));
+    let aligned = m.dir.iter().any(|v| v.abs() > 1.0 - 1e-9);
+    let origin = if aligned { round(origin) } else { origin.map(round6) };
+    let out = geom::unit(out.map(|v| if v.abs() < 2e-3 / track.mouth.max(1.0) { 0.0 } else { v })).unwrap_or(out);
+    let (pitch, height) = (m.lead.abs(), m.lead.abs() * track.turns);
+    let by = follow::wall_name(&t.program, (origin, m.dir), track.mouth);
+    let params = &mut t.program.parameters;
+    let mouth = profile::snap(track.mouth, 0.2 * tol);
+    let way = if track.internal { -1.0 } else { 1.0 };
+    let mut size = |name: &str, v: f64| add_param(params, format!("{key}_{name}"), v, &format!("track.{name}"), if name == "angle" { Unit::Deg } else { Unit::Mm });
+    let mut sketch = drawn(&track.section, (mouth, way, by.as_deref()), pitch, tol, &mut size);
+    sketch.plane = Plane::Frame { origin, x_dir: out.map(round6), y_dir: m.dir };
+    // As far as the last end moves by less than the tolerance.
+    let pitch = Size::Expr(size("pitch", profile::snap(pitch, 0.2 * tol / track.turns.max(1.0))));
+    let height = if track.open == [false; 2] { Size::Expr(size("height", profile::snap(height, 0.2 * tol))) } else { Size::Number(round6(height)) };
+    (Op::Coil(program::Coiled { sketch, pitch, height, left, operation: Operation::Cut }), program::Axis { origin, dir: m.dir })
+}
+
+/// The sketch of a track's section, closed in the air past the wall `mouth` from the axis (`way`: out
+/// or in from it), which `wall` names where a size gives it.
+fn drawn(section: &[P2], (mouth, way, wall): (f64, f64, Option<&str>), pitch: f64, tol: f64, size: &mut dyn FnMut(&str, f64) -> String) -> program::Sketch {
+    let plane = Plane::Frame { origin: [0.0; 3], x_dir: [1.0, 0.0, 0.0], y_dir: [0.0, 1.0, 0.0] };
+    let typed = |v: f64| profile::snap(v, 0.2 * tol);
+    let dimension = |name: String, kind: DimensionKind, curve: usize| Dimension { name, kind, curve, to: None, along: None };
+    let depth = section.iter().map(|q| way * (mouth - q[0])).fold(0.0, f64::max);
+    let (into, back) = if way > 0.0 { ('-', '+') } else { ('+', '-') };
+    let number = format!("{}", round6(mouth));
+    let from = wall.unwrap_or(&number);
+    let beyond = |past: f64| wall.map_or_else(|| format!("{}", round6(mouth + way * past)), |w| format!("{w} {back} {past}"));
+    // Round, and wide open: a ball's track.
+    if section.len() >= 5
+        && let Some((c, r)) = circle_fit(section)
+        && way * (c[0] - mouth) > -tol
+        && section.iter().all(|q| ((q[0] - c[0]).hypot(q[1] - c[1]) - r).abs() <= 0.5 * tol)
+        && c[1].abs() <= tol
+    {
+        let (r, depth) = (0.5 * typed(2.0 * r), typed(depth));
+        let c = [mouth + way * (r - depth), 0.0].map(round6);
+        let mut sketch = program::Sketch::new(plane, vec![vec![Curve::Circle { center: c, radius: r }]]);
+        let (across, deep) = (size("diameter", 2.0 * r), size("depth", depth));
+        sketch.dimensions = vec![dimension(across.clone(), DimensionKind::Diameter, 0), dimension(format!("{from} {into} {deep} {back} {across} / 2"), DimensionKind::Distance, 0)];
+        return sketch;
+    }
+    let (first, last) = (section[0], section[section.len() - 1]);
+    let wide = last[1] - first[1];
+    let even = section.len() == 4 && (section[0][1] + section[3][1]).abs() <= tol && (section[1][1] + section[2][1]).abs() <= tol && (section[1][0] - section[2][0]).abs() <= tol;
+    let vee = section.len() == 3 && (section[0][1] + section[2][1]).abs() <= tol && section[1][1].abs() <= tol;
+    let depth = typed(depth);
+    let mut points: Vec<P2> = section.to_vec();
+    if even {
+        let (floor, lip) = (typed(section[2][1] - section[1][1]), typed(wide));
+        // Sides that lean by a round angle, as a trapezoidal thread's do.
+        let lean = profile::snap_steps((0.5 * (lip - floor)).atan2(depth).to_degrees(), 0.1, &[5.0, 1.0, 0.5, 0.1]);
+        let by = depth * lean.to_radians().tan();
+        let lean = if (0.5 * (lip - floor) - by).abs() <= 0.2 * tol { by } else { 0.5 * (lip - floor) };
+        let (floor, lip) = (0.5 * floor, 0.5 * floor + if (floor - lip).abs() <= tol { 0.0 } else { lean });
+        let root = round6(mouth - way * depth);
+        points = vec![[mouth, -lip], [root, -floor], [root, floor], [mouth, lip]];
+    }
+    if vee {
+        let half = profile::snap_steps((wide / depth).atan2(2.0).to_degrees(), 0.05, &[2.5, 0.5, 0.25, 0.05]);
+        let lip = depth * half.to_radians().tan();
+        let lip = if (lip - 0.5 * wide).abs() <= 0.2 * tol { lip } else { 0.5 * wide };
+        points = vec![[mouth, -lip], [mouth - way * depth, 0.0], [mouth, lip]];
+    }
+    // Past the wall along each side, by less than would meet the turn beside it.
+    let n = points.len();
+    let lean = |a: P2, b: P2| (a[1] - b[1]) / (a[0] - b[0]).abs().max(1e-9);
+    let (low, high) = (lean(points[0], points[1]), lean(points[n - 1], points[n - 2]));
+    let past = (0.5 * depth).min(1.0).min(0.3 * mouth).min(0.2 * (pitch - wide) / low.abs().max(high.abs()).max(1e-9)).max(0.01);
+    points[0] = [mouth + way * past, points[0][1] + past * low];
+    points[n - 1] = [mouth + way * past, points[n - 1][1] + past * high];
+    let points: Vec<P2> = points.into_iter().map(|q| q.map(round6)).collect();
+    let mut sketch = program::Sketch::new(plane, vec![(0..n).map(|i| Curve::Line([points[i], points[(i + 1) % n]])).collect()]);
+    if even {
+        let (across, deep) = (size("width", round6(points[2][1] - points[1][1])), size("depth", round6(way * (mouth - points[1][0]))));
+        sketch.constraints = vec![Constraint::Symmetric { curves: [0, 2], about: SketchAxis::XAxis }];
+        sketch.dimensions = vec![dimension(across, DimensionKind::Length, 1), dimension(format!("{from} {into} {deep}"), DimensionKind::Distance, 1)];
+        sketch.dimensions.extend(follow::direction(0, &sketch.loops[0][0]));
+        sketch.dimensions.push(dimension(beyond(round6(past)), DimensionKind::Distance, 3));
+    } else if vee {
+        let opens = profile::snap_steps(2.0 * low.abs().atan().to_degrees(), 0.1, &[5.0, 1.0, 0.5, 0.1]);
+        let (deep, opens) = (size("depth", depth), size("angle", opens));
+        sketch.constraints = vec![Constraint::Symmetric { curves: [0, 1], about: SketchAxis::XAxis }];
+        sketch.dimensions = vec![
+            Dimension { along: Some(SketchAxis::XAxis), ..dimension(format!("{from} {into} {deep}"), DimensionKind::Distance, 0) },
+            Dimension { to: Some(1), ..dimension(opens, DimensionKind::Angle, 0) },
+            dimension(beyond(round6(past)), DimensionKind::Distance, 2),
+        ];
+    }
+    sketch
+}

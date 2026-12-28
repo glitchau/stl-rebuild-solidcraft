@@ -668,7 +668,8 @@
             "draft",
             "loft",
             "sweep",
-            "knurl"
+            "knurl",
+            "coil"
           ]
         },
         "explains": {
@@ -1281,6 +1282,45 @@
                   "both"
                 ],
                 "description": "The way the grooves wind: as a common screw's, the other way, or crossed."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "coil"
+              }
+            }
+          },
+          "then": {
+            "description": "A section wound round an axis and up it.",
+            "required": [
+              "sketch",
+              "pitch",
+              "height",
+              "operation"
+            ],
+            "properties": {
+              "sketch": {
+                "$ref": "#/$defs/sketch",
+                "description": "The section, on a plane through the axis where the coil starts: the plane's origin on the axis, x out from it and y along it."
+              },
+              "pitch": {
+                "$ref": "#/$defs/size",
+                "description": "How far along the axis a whole turn goes."
+              },
+              "height": {
+                "$ref": "#/$defs/size",
+                "description": "How far along the axis the section goes in all."
+              },
+              "left": {
+                "type": "boolean",
+                "description": "It winds the other way than a common screw."
+              },
+              "operation": {
+                "$ref": "#/$defs/operation"
               }
             }
           }
