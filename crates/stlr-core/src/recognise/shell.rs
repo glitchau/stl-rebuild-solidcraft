@@ -10,6 +10,9 @@
 //! A shell is only read where it is clearly one: three pairs or more (or two with a floor), a
 //! wall no thicker than a tenth of the part's size, and a cavity at least four walls deep, so a
 //! washer or a plate with a window stays an extrude with a cut.
+//!
+//! A closed hollow is a shell with no opening: three pairs or more, and nothing inside but the
+//! shell's own faces (decision 425-p2.1).
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -118,6 +121,14 @@ fn blend_offset(part: &Part, outer: u32, inner: u32, t: f64) -> bool {
     }
 }
 
+/// Whether the faces `inner` and `blends` are all there is of the surface they are on: a hollow that
+/// nothing leads into.
+fn closed(part: &Part, inner: &[u32], blends: &[u32]) -> bool {
+    let own = |f: u32| inner.contains(&f) || blends.contains(&f);
+    let faces = || inner.iter().chain(blends);
+    faces().all(|&f| part.model.loops.get(f as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).all(|e| own(e.other))))
+}
+
 /// The shell, if the part is one.
 pub fn shell(part: &Part) -> Option<Candidate> {
     let n = part.model.faces.len() as u32;
@@ -191,20 +202,23 @@ pub fn shell(part: &Part) -> Option<Candidate> {
     if dbg {
         eprintln!("shell t {t} outer {outer:?} inner {inner:?} rims {rims:?}");
     }
-    if rims.is_empty() {
-        return None;
-    }
     // Clearly a shell: enough pairs (two with a floor facing the opening's way), and a cavity at
     // least four walls deep below the opening.
-    let rim_n = part.outward[rims[0] as usize];
-    let floor = at.iter().any(|x| geom::dot(part.outward[x.1 as usize], rim_n) > 0.9999);
     let pair_n = at.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len();
-    if pair_n < 3 && !(pair_n >= 2 && floor) {
-        return None;
-    }
-    let (lo, hi) = part.extent(rim_n);
-    if hi - lo < 4.0 * t {
-        return None;
+    let deep = |n: V3| {
+        let (lo, hi) = part.extent(n);
+        hi - lo >= 4.0 * t
+    };
+    match rims.first().and_then(|&r| part.outward.get(r as usize)) {
+        Some(&rim_n) => {
+            let floor = at.iter().any(|x| geom::dot(part.outward[x.1 as usize], rim_n) > 0.9999);
+            if pair_n < 3 && !(pair_n >= 2 && floor) || !deep(rim_n) {
+                return None;
+            }
+        }
+        // With no opening it is a closed hollow, or nothing (below).
+        None if pair_n < 3 || ![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().all(deep) => return None,
+        None => {}
     }
     // Inner blends that are outer ones offset in.
     let blends = &part.blends.blends;
@@ -217,6 +231,11 @@ pub fn shell(part: &Part) -> Option<Candidate> {
         if blends.iter().any(|bo| bo.convex && same_kind(bo) && blend_offset(part, bo.face, bi.face, t)) {
             inner_blends.push(bi.face);
         }
+    }
+    // A hollow with no opening has nothing but the shell's own faces inside, each the outside's less
+    // the wall: whatever else stood in there would show nowhere.
+    if rims.is_empty() && !closed(part, &inner, &inner_blends) {
+        return None;
     }
     let open: Vec<V3> = rims.iter().filter_map(|&f| inside_point(part, f)).collect();
     let mut faces = inner.clone();
@@ -274,6 +293,23 @@ mod tests {
             let Shape::Shell(s) = found.shape else { panic!() };
             assert!((s.thickness - 2.0).abs() < 1e-6 && s.rims.len() == 1, "{s:?}");
         }
+    }
+
+    #[test]
+    fn a_closed_hollow_is_a_shell_with_no_opening() {
+        let seen = |mesh: &Mesh| crate::recognise::tests::seen(mesh, |part| shell(part).map(|c| match c.shape { Shape::Shell(s) => (s.thickness, s.open.len(), s.outer.len()), _ => unreachable!() }));
+        let found = seen(&crate::recognise::tests::closed_tube(20.0, 50.0, 2.0));
+        assert!(found.is_some_and(|(t, open, outer)| (t - 2.0).abs() < 1e-3 && open == 0 && outer == 3), "{found:?}");
+        // A box 60 x 40 x 20 hollow inside with walls of 2; and the same with a post in the hollow,
+        // from its floor half way up, that no shell makes.
+        for (post, shelled) in [(false, true), (true, false)] {
+            let solid = |[i, j, k]: [usize; 3]| i == 0 || i == 4 || j == 0 || j == 4 || k == 0 || k == 3 || post && i == 2 && j == 2 && k == 1;
+            let mesh = crate::mesh::tests::cells([&[0.0, 2.0, 20.0, 30.0, 58.0, 60.0], &[0.0, 2.0, 15.0, 25.0, 38.0, 40.0], &[0.0, 2.0, 10.0, 18.0, 20.0]], &solid, &|p| p);
+            assert_eq!(seen(&mesh).is_some_and(|(t, open, outer)| (t - 2.0).abs() < 1e-6 && open == 0 && outer == 6), shelled, "{post}");
+        }
+        // The tree is the block and the shell, with one wall thickness.
+        let (tree, off, _) = crate::assemble::search::search_tree(&crate::recognise::tests::closed_tube(20.0, 50.0, 2.0), 0.05, u64::MAX, crate::assemble::search::WORK, "Tube");
+        assert!(off <= 1e-3 && tree.gaps.is_empty() && matches!(tree.program.features.iter().map(|f| &f.op).collect::<Vec<_>>().as_slice(), [_, crate::program::Op::Shell(s)] if s.faces.is_empty()), "{off} {:?}", tree.program.features);
     }
 
     #[test]
