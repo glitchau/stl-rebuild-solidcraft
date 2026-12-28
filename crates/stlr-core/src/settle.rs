@@ -105,7 +105,7 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     if !(EXACT..=ROUGH * tol).contains(&error) {
         return None;
     }
-    // The flat faces: they are found without a look at their triangles' own directions, which
+    // The flat faces first: they are found without a look at their triangles' own directions, which
     // say nothing where a triangle is as narrow as the error.
     let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
     for f in flats(mesh, error) {
@@ -114,7 +114,38 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
             on[v as usize].push(Surface::Plane { point: f.point, normal: f.normal });
         }
     }
-    Some(moved(mesh, &on, error))
+    let flat = moved(mesh, &on, error);
+    // Then the round ones, with the flat ones exact.
+    let mut rough = flat.moved(flat.vertices.clone());
+    rough.off = BAND * error;
+    let model = crate::faces::faces(&rough);
+    let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
+    let faces = tidy::tidy(&flat, &model, error);
+    let near = |s: &Surface, v: usize| s.distance(flat.vertices[v]) <= tidy::LOOSE * error;
+    let points_of = |f: &tidy::Tidy| f.triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
+    for f in faces.iter().filter(|f| f.ideal) {
+        points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
+    }
+    // A sliver's points are mostly on the faces round it.
+    for _ in 0..2 {
+        let mut more: Vec<(usize, Surface)> = Vec::new();
+        for t in &mesh.triangles {
+            let t = t.map(|v| v as usize);
+            for v in t.into_iter().filter(|v| on[*v].is_empty()) {
+                let beside = t.iter().flat_map(|u| &on[*u]).filter(|s| near(s, v));
+                more.extend(beside.min_by(|a, b| a.distance(flat.vertices[v]).total_cmp(&b.distance(flat.vertices[v]))).map(|s| (v, s.clone())));
+            }
+        }
+        for (v, s) in more {
+            if !on[v].contains(&s) {
+                on[v].push(s);
+            }
+        }
+    }
+    for f in faces.iter().filter(|f| !f.ideal) {
+        points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
+    }
+    Some(moved(&flat, &on, error))
 }
 
 /// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
@@ -286,6 +317,24 @@ mod tests {
     #[test]
     fn an_exact_mesh_is_left_alone() {
         assert!(settled(&rough(&post(), |_, v| f64::from(v as f32)), 0.05).is_none());
+    }
+
+    #[test]
+    fn the_points_of_a_rough_mesh_go_back_to_its_faces() {
+        // Two decimals, and up to 0.005 mm either way.
+        let two = |_: usize, v: f64| (v * 100.0).round() / 100.0;
+        // Irregular: with an even sequence the four points of a facet move alike and stay in one plane.
+        let shaken = |i: usize, v: f64| v + 0.01 * (((i as f64 * 12.9898).sin() * 43_758.545_3).rem_euclid(1.0) - 0.5);
+        for mesh in [rough(&post(), two), rough(&post(), shaken)] {
+            let found = error(&mesh, 0.05);
+            assert!((0.002..0.0125).contains(&found), "{found}");
+            let done = settled(&mesh, 0.05).expect("it is rough");
+            for (p, q) in post().vertices.iter().zip(&done.vertices).take(288) {
+                let r = (q[0] - 20.0).hypot(q[1] - 15.0);
+                let own = (p[0] - 20.0).hypot(p[1] - 15.0).round();
+                assert!((r - own).abs() < 1e-4 && (q[2] - p[2]).abs() < 1e-4, "{p:?} went to {q:?}");
+            }
+        }
     }
 
     #[test]

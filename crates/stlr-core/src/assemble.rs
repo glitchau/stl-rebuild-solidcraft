@@ -3992,6 +3992,8 @@ impl Reading {
         // Threads first (decision 9-p5b.1): the tree is read from the plain shafts and holes they
         // are cut into, and each thread then follows as a feature on its cylinder.
         let step = |stage, name| crate::time_up::at(stage, name);
+        let settled = crate::settle::settled(mesh, tol);
+        let mesh = settled.as_ref().unwrap_or(mesh);
         let frame = crate::frame::Frame::of(mesh);
         let own = frame.as_ref().map(|f| f.read(mesh));
         let mesh = own.as_ref().unwrap_or(mesh);

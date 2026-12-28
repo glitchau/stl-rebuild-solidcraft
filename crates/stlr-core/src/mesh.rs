@@ -13,6 +13,9 @@ pub struct Mesh {
     pub dropped_degenerate: usize,
     /// The weld distance used, in the file's units.
     pub weld: f64,
+    /// How far its points may be off their surfaces, where that is more than an STL's numbers are
+    /// off ([`crate::settle`]).
+    pub(crate) off: f64,
     /// [`crate::segment::patches`] at [`crate::segment::SHARP_DEG`], made once: every stage of
     /// the analysis asks for it, and on a big mesh it is most of the cost.
     sharp_patches: std::sync::OnceLock<crate::segment::Patches>,
