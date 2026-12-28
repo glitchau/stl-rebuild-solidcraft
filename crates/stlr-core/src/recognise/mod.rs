@@ -11,6 +11,7 @@ pub mod block;
 pub mod bore;
 pub mod cove;
 pub mod crest;
+pub mod drawn;
 pub mod drilled;
 pub mod extrude;
 pub mod flat;

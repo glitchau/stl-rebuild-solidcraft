@@ -2390,6 +2390,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let drawn: Vec<(u32, usize)> =
         blends.iter().filter_map(|b| Some((b.face, chosen.iter().copied().find(|&i| part.verts.get(b.face as usize).is_some_and(|v| draws(&all[i].shape, v, part.same_level())))?))).collect();
     taken.extend(drawn.iter().map(|d| d.0));
+    // And one that an outline drawn along its flat's edge goes round.
+    taken.extend(chosen.iter().filter(|&&i| all[i].confidence == crate::recognise::drawn::CONFIDENCE).flat_map(|&i| all[i].walls.iter().map(|w| w.face)));
     let usable: Vec<usize> = (0..blends.len()).filter(|&b| part.sharp.blend_of.get(blends[b].face as usize).copied().flatten() == Some(b) && !taken.contains(&blends[b].face)).filter(|&b| blends[b].sharp_edge.len() >= 2 && blends[b].supports.iter().all(|&s| part.sharp.kept(s) && explained_face(s) || part.sharp.blend_of.get(s as usize).is_some_and(Option::is_some) || part.blends.deep.iter().any(|d| d.face == s))).collect();
     let level_of = |b: usize| -> usize {
         let mut l = 0;
@@ -2735,7 +2737,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Named sizes: a rectangle's sides, a circle's diameter.
                 let up = geom::dot(p.frame.y, [0.0, 0.0, 1.0]).abs() > 0.9;
-                name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
+                sk.group = c.confidence == crate::recognise::drawn::CONFIDENCE;
+                if !sk.group {
+                    name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
+                }
                 // A rectangle that tapers to its point or ridge has no height of its own.
                 let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
                 let mut extent = match p.to {
@@ -4020,6 +4025,12 @@ impl Reading {
         // Lettering is cut last, whatever the tree (decision 9-p16c.2): the search doesn't weigh it.
         step(crate::time_up::Stage::Search, "lettering");
         let lettering = crate::recognise::lettering::lettering(&part, &mut candidates);
+        step(crate::time_up::Stage::Search, "drawn outlines");
+        for d in crate::recognise::directions(&part).into_iter().take(6) {
+            let more = crate::recognise::drawn::along(&part, d, &candidates, &lettering);
+            crate::recognise::drawn::drop_traced(&mut candidates, &more);
+            candidates.extend(more);
+        }
         Reading { mesh, threads, knurl, tol, blends, sharp, lettering, model, candidates, pieces: (of, whole), once: Once::default(), frame }
     }
 
