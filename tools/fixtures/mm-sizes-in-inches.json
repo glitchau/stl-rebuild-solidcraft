@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "solid.box", "params": {"length": "44/25.4", "width": "25/25.4", "height": "12.5/25.4", "body_name": "Block"}},
+  {"command": "solid.box", "params": {"length": "24/25.4", "width": "25/25.4", "height": "5/25.4", "corner": ["20/25.4", 0, "7.5/25.4"], "operation": "cut"}},
+  {"command": "solid.hole", "params": {"position": ["10/25.4", "12.5/25.4", "12.5/25.4"], "diameter": "4.5/25.4"}}
+]}

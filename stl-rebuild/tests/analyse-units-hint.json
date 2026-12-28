@@ -1,0 +1,31 @@
+{
+  "entry": "analyse",
+  "params": {
+    "file": "mm-sizes-in-inches.stl"
+  },
+  "grants": {
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "closed": true,
+        "units_hint": {
+          "units": "in",
+          "size_mm": 44.0,
+          "size_as_read_mm": 1.73
+        },
+        "notes": [
+          "the sizes look like inches: the part would be 44 mm across, not 1.73. If they are, run it again with units: in"
+        ]
+      }
+    },
+    "tolerance": 0.001
+  }
+}

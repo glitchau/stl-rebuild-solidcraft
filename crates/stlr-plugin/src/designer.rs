@@ -372,17 +372,20 @@ pub fn outward(mesh: &mut Mesh) {
 
 /// What `analyse` adds for the designer pipeline: the candidates, the proposed Program and the
 /// gaps. Changes nothing in the design.
-pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str) -> Value {
+pub fn analyse(mesh: &Mesh, tolerance: f64, body_name: &str, params: &Value) -> Value {
     let mut mesh = mesh.clone();
     outward(&mut mesh);
     let (tree, model, cands, _) = assemble::chosen_tree(&mesh, tolerance, FACE_WORK, Some(SEARCH_WORK), body_name);
-    json!({
+    let mut found = json!({
         "candidates": cands.iter().enumerate().map(|(i, c)| candidate_json(i, c)).collect::<Vec<_>>(),
         "program": serde_json::from_str::<Value>(&tree.program.to_json()).unwrap_or(Value::Null),
         "gaps": tree.gaps.iter().enumerate().map(|(k, g)| gap_json(k, g, None)).collect::<Vec<_>>(),
         "explained_share": r2(100.0 * tree.explained) / 100.0,
         "face_model_complete": model.complete,
-    })
+        "notes": [],
+    });
+    entries::say_units(&mut found, params, &model, &mesh.stats());
+    found
 }
 
 /// The `rebuild` and `rebuild-mesh` entries: the plugin's own tree.
@@ -691,6 +694,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
             "gaps": gaps, "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
             "explained_share": 0.0, "proposed": proposed,
         });
+        entries::say_units(&mut reply, params, &read.reading.model, &stats);
         mark(&mut reply, source)?;
         save(&reply, source, &file, tolerance, Value::Null)?;
         keep(read, &mesh, tolerance, &settings.body_name);
@@ -812,6 +816,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "proposed": proposed,
         "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
     });
+    entries::say_units(&mut reply, params, &read.reading.model, &stats);
     mark(&mut reply, source)?;
     let asked = match &held {
         Some(before) if !reply["choices"].is_null() => choices::record(before, &choices::held()?, params, source, &reference, &settings.body_name),
