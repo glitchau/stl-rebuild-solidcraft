@@ -944,7 +944,7 @@ mod tests {
             crate::assemble::cut_from(&mut p);
             assert_eq!(p.check(), Ok(()));
             let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!("{:?}", p.features[0].op) };
-            (p.parameters.iter().map(|q| q.name.clone()).collect::<Vec<_>>(), sw.sketch.dimensions.len())
+            (p.parameters.iter().filter(|q| q.role == "sweep.diameter" || q.role == "sweep.wall").map(|q| q.name.clone()).collect::<Vec<_>>(), sw.sketch.dimensions.len())
         };
         // Drawn on the bore: the wall goes, and the outside stays.
         assert_eq!(left(7.0, 0.0), (vec!["base_diameter".to_string()], 1));
@@ -1016,7 +1016,35 @@ mod tests {
             assert!(geom::dot(s.normal, s.then[0].normal).abs() < 1e-9);
         }
         let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
-        assert_eq!((tree.program.features.len(), tree.program.check()), (1, Ok(())));
+        let p = tree.program;
+        assert_eq!((p.features.len(), p.check()), (1, Ok(())));
+        // The legs and the bend in the last plane have names; the first plane's don't, since the last
+        // one's sketch wouldn't go along.
+        let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!() };
+        let sizes = |k: usize| sw.paths().nth(k).unwrap().dimensions.iter().map(|d| d.name.as_str()).collect::<Vec<_>>();
+        assert!(sizes(0).is_empty() && sizes(1).len() >= 2 && sizes(1).contains(&"base_bend_radius"), "{:?} {:?}", sizes(0), sizes(1));
+        // A leg by a name nobody gave, or a bend's length, is refused.
+        let refused = |change: fn(&mut crate::program::Dimension)| {
+            let mut q = p.clone();
+            let crate::program::Op::Sweep(sw) = &mut q.features[0].op else { panic!() };
+            change(&mut sw.then[0].dimensions[0]);
+            q.check().is_err()
+        };
+        assert!(refused(|d| d.name = "nobody".into()) && refused(|d| d.kind = crate::program::DimensionKind::Angle));
+    }
+
+    #[test]
+    fn equal_bends_share_one_radius() {
+        let named = |second: f64| {
+            let mesh = carried(&[(30.0, None), (20.0, Some(true)), (60.0, None), (second, Some(true)), (35.0, None)], &circle(5.0, 0.0, 360.0, 48), false);
+            let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
+            let mut names: Vec<(String, f64)> = tree.program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names
+        };
+        let names: Vec<String> = named(20.0).into_iter().map(|n| n.0).collect();
+        assert_eq!(names, ["base_bend_radius", "base_diameter", "base_leg_1", "base_leg_2", "base_leg_3"]);
+        assert!(named(25.0).iter().any(|n| n.0 == "base_bend_2_radius"));
     }
 
     #[test]

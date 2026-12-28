@@ -1170,7 +1170,14 @@ fn path_sketch(params: &mut Params, sizes: &mut Sizes, part: &program::SweepPath
     path.draw_mapped(&to_loop(&part.curves), &place)?;
     // Each Program curve's ends in the sketch, to find its id among the drawn curves.
     let ends: Vec<([f64; 2], [f64; 2])> = part.curves.iter().map(|c| (path.at(place(c.start())), path.at(place(c.end())))).collect();
-    let (sketch, _, _) = path.finish_counted(params.1.tolerance, Points::Still)?;
+    let sketch = if part.dimensions.is_empty() {
+        path.finish_counted(params.1.tolerance, Points::Still)?.0
+    } else {
+        // Its sizes, and the relations that keep it smooth when one changes (decision 439-p6.1).
+        let sized = program::Sketch { dimensions: part.dimensions.clone(), ..program::Sketch::new(part.plane.clone(), vec![part.curves.clone()]) };
+        dimension(params, sizes, &sized, &path, &place)?;
+        path.finish_counted(params.1.tolerance, params.1.points())?.0
+    };
     let inspected = step("sketch.inspect", json!({"sketch": sketch}))?;
     let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;

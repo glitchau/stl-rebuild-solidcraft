@@ -3100,13 +3100,13 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // A groove's path is on the world plane of the face it is cut into, to follow it.
                 let (plane, curves) = Some(sw).filter(|s| s.cuts).and_then(|s| s.on_world_plane()).unwrap_or_else(|| (sw.path_plane(), sw.path.clone()));
-                let then = sw.then.iter().map(|f| program::SweepPath { plane: f.plane(), curves: f.path.clone() }).collect();
+                let then = sw.then.iter().map(|f| program::SweepPath { plane: f.plane(), curves: f.path.clone(), dimensions: Vec::new() }).collect();
                 let operation = match (first, sw.cuts) {
                     (true, _) => Operation::New,
                     (_, true) => Operation::Cut,
                     _ => Operation::Join,
                 };
-                let op = Op::Sweep(program::Swept { sketch: sk, path: program::SweepPath { plane, curves }, then, operation });
+                let op = Op::Sweep(program::Swept { sketch: sk, path: program::SweepPath { plane, curves, dimensions: Vec::new() }, then, operation });
                 prog.features.push(Feature { id: label.clone(), name: Some(label.clone()), after: Vec::new(), op, explains: Some(explains(c)), confidence: c.confidence });
                 kinds.push((label, "sweep"));
             }
@@ -4314,6 +4314,7 @@ impl Reading {
         follow::threads_hold(&mut t.program);
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
+        follow::path_sizes(&mut t.program);
         if let Some(k) = &self.knurl {
             match &k.grooves {
                 Some(g) => knurl_feature(t, k, g),
