@@ -39,7 +39,7 @@ fn polygon(p: &[P2]) -> Loop {
 }
 
 /// Whether two polygons have the same corners.
-fn same(a: &Loop, b: &Loop, tol: f64) -> bool {
+pub(super) fn same(a: &Loop, b: &Loop, tol: f64) -> bool {
     let near = |x: &Loop, y: &Loop| x.segs.iter().all(|s| y.segs.iter().any(|t| (s.start()[0] - t.start()[0]).hypot(s.start()[1] - t.start()[1]) <= 2.0 * tol));
     a.segs.len() == b.segs.len() && near(a, b) && near(b, a)
 }
@@ -109,7 +109,7 @@ pub fn towers(part: &Part, d: V3, found: &mut [Candidate]) -> Vec<Candidate> {
 }
 
 /// A polygon with every side moved out by `by`.
-fn tapered_to(outer: &Loop, by: f64) -> Option<Loop> {
+pub(super) fn tapered_to(outer: &Loop, by: f64) -> Option<Loop> {
     let ccw = if outer.signed_area() > 0.0 { 1.0 } else { -1.0 };
     let n = outer.segs.len();
     let line = |s: &Seg| {
