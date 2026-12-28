@@ -12,6 +12,7 @@ pub mod cove;
 pub mod crest;
 pub mod extrude;
 pub mod flat;
+pub mod foot;
 mod arm;
 pub mod full_round;
 pub mod groove;
@@ -515,6 +516,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     let fits = region::fits(part, &out);
     out.extend(fits);
     out.retain(|c| !matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Boss && empty(part, p)));
+    foot::root(part, &mut out);
     let hollow = hollow::hollowed(part, &out);
     out.extend(hollow);
     let slots = undercut::undercuts(part, &mut out);
