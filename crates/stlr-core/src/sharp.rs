@@ -80,7 +80,7 @@ pub fn sharp_but(model: &FaceModel, blends: &Blends, tol: f64, shape: &[u32]) ->
     let mut blend_of = vec![None; n];
     let area = |f: u32| model.faces.get(f as usize).map_or(0.0, |x| x.area);
     let mut own = vec![false; n];
-    for &f in shape {
+    for &f in shape.iter().chain(&blends.drafted) {
         own[f as usize] = true;
     }
     for (i, b) in blends.blends.iter().enumerate().filter(|(_, b)| !own.get(b.face as usize).copied().unwrap_or(false)) {

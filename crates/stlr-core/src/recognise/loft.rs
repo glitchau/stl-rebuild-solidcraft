@@ -192,8 +192,9 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
         return None;
     }
     // Flat walls that all lean the same way, in or out, make a tapered extrude, or an extrude
-    // and a Draft (decision 6-p8b.1); a loft between polygons has walls leaning both ways.
-    let leans: Vec<f64> = faces.iter().filter(|&&f| matches!(part.surface(f), Some(Surface::Plane { .. }))).map(|&f| geom::dot(part.outward[f as usize], frame.normal)).collect();
+    // and a Draft (decision 6-p8b.1); a loft between polygons has walls leaning both ways. The cones
+    // round a tapered extrude's corners lean as its walls do (decision 436-p1.1).
+    let leans: Vec<f64> = faces.iter().filter(|&&f| part.blends.drafted.contains(&f) || matches!(part.surface(f), Some(Surface::Plane { .. }))).map(|&f| geom::dot(part.outward[f as usize], frame.normal)).collect();
     if leans.len() == faces.len() && !(leans.iter().any(|&s| s > 1e-3) && leans.iter().any(|&s| s < -1e-3)) {
         return None;
     }
