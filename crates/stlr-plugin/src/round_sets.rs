@@ -18,10 +18,11 @@ use stlr_core::mesh::Mesh;
 use stlr_core::program::{EdgeRef, Feature, Op, Program, Size};
 
 use crate::blend_build::{self, BodyEdge};
-use crate::builder::{self, Done, Outcome};
+use crate::builder::{Done, Outcome};
 use crate::craft::plugin::types::PluginError;
 use crate::features::Params;
 use crate::rebuild::round3;
+use crate::tries;
 
 thread_local! {
     /// The STL the run rebuilds.
@@ -78,7 +79,7 @@ pub fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program
             f.edges = set.iter().map(|p| EdgeRef::Point(p.at)).collect();
             f.hollow = Vec::new();
         }
-        Ok(match builder::run(built, body, one, program.parameters.clone()).map_err(PluginError::Unsupported)? {
+        Ok(match tries::run(built, body, one, program.parameters.clone())? {
             Outcome::Made(d) => {
                 all.extend(d.features);
                 None
@@ -88,7 +89,8 @@ pub fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program
     };
 
     // All its picks, as they are given.
-    let whole = builder::run(built, body, feature.clone(), program.parameters.clone()).map_err(PluginError::Unsupported)?;
+    tries::begin(&feature.id, picks.len());
+    let whole = tries::run(built, body, feature.clone(), program.parameters.clone())?;
     if let Outcome::Made(mut done) = whole {
         // The corners a ball fills, rounded after the edges that run into them.
         let balls: Vec<Pick> = corners.into_iter().filter(|c| picks.iter().any(|p| p.hollow == c.hollow && meet(p, c))).collect();
@@ -148,6 +150,7 @@ pub fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program
             refused += 1;
         }
     }
+    tries::left_sharp(refused);
     if all.is_empty() {
         return Ok(Some(whole));
     }

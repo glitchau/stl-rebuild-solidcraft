@@ -22,6 +22,7 @@ mod reading;
 mod rebuild;
 mod round_sets;
 mod rounds;
+mod tries;
 mod turned;
 
 use craft::plugin::types::PluginError;

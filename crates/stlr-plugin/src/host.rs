@@ -108,6 +108,11 @@ pub fn start_job(job: Job) {
     stlr_core::time_up::tell_with(Some(|stage, _| tell(stage, clock::now())));
 }
 
+/// SolidCraft's clock, in whole seconds; it stands still without the clock permission.
+pub fn now() -> u64 {
+    clock::now()
+}
+
 /// Whether `stage` must end now, or not begin.
 pub fn is_late(stage: Stage) -> bool {
     late_at(stage, clock::now())

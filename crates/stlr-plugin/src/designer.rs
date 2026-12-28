@@ -30,6 +30,7 @@ use crate::entries;
 use crate::features;
 use crate::host;
 use crate::rebuild::{self, Settings, Source, round3};
+use crate::tries;
 
 /// The face model's work budget in this pipeline (fit residuals, `stlr_core::fit3d::work`): the
 /// whole model is fitted once, and the planes and cylinders a prismatic part needs come first.
@@ -531,6 +532,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
     outward(&mut mesh);
     crate::round_sets::reading(&mesh);
+    tries::clear();
     let stats = sound(&mesh)?;
     if !matches!(source, Source::Part(_)) {
         crate::reading::same_stl(&mesh)?;
@@ -814,7 +816,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         "explained_share": r2(100.0 * explained) / 100.0,
         "program": serde_json::from_str::<Value>(&log.to_json()).unwrap_or(Value::Null),
         "proposed": proposed,
-        "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests()},
+        "work": {"fit_residuals": stlr_core::fit3d::work(), "triangle_tests": stlr_core::deviation::tests(), "blends": tries::told()},
     });
     entries::say_units(&mut reply, params, &read.reading.model, &stats);
     mark(&mut reply, source)?;
@@ -1202,13 +1204,17 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
         return Ok(outcome);
     }
     let declared = program.parameters.clone();
-    let outcome = builder::run(built, body, feature.clone(), declared.clone()).map_err(PluginError::Unsupported)?;
     let edges = match &feature.op {
         Op::Fillet(f) => f.edges.len(),
         Op::Chamfer(c) => c.edges.len(),
-        _ => return Ok(outcome),
+        _ => return builder::run(built, body, feature.clone(), declared).map_err(PluginError::Unsupported),
     };
+    tries::begin(&feature.id, edges);
+    let outcome = tries::run(built, body, feature.clone(), declared.clone())?;
     if matches!(outcome, Outcome::Made(_)) || edges < 2 {
+        if !matches!(outcome, Outcome::Made(_)) {
+            tries::left_sharp(edges);
+        }
         return Ok(outcome);
     }
     // The edges that meet are made together, and one by one only where SolidCraft refuses them so.
@@ -1222,7 +1228,7 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
             [k] => format!("{} edge {}", feature.id, k + 1),
             _ => format!("{} part {}", feature.id, parts + 1),
         };
-        match builder::run(built, body, edge_sets::only(feature, &set, id), declared.clone()).map_err(PluginError::Unsupported)? {
+        match tries::run(built, body, edge_sets::only(feature, &set, id), declared.clone())? {
             Outcome::Made(d) => {
                 parts += usize::from(set.len() > 1);
                 all.extend(d.features);
@@ -1231,6 +1237,7 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
             _ => refused += 1,
         }
     }
+    tries::left_sharp(refused);
     if all.is_empty() {
         return Ok(outcome);
     }
