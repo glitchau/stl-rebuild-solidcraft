@@ -46,6 +46,9 @@ _spec.loader.exec_module(long_dims)
 _spec = importlib.util.spec_from_file_location("bodies", os.path.join(HERE, "bodies.py"))
 several = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(several)
+_spec = importlib.util.spec_from_file_location("rebuild", os.path.join(HERE, "rebuild.py"))
+rebuild = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rebuild)
 
 
 def main():
@@ -60,6 +63,9 @@ def main():
     runs = a.runs
     os.makedirs(runs, exist_ok=True)
     version = json.load(open(os.path.join(ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
+    # Once, before the STLs run side by side (issue #420).
+    zip_path = os.environ.get("STLR_ZIP") or os.path.join(ROOT, "dist", f"stl-rebuild-{version}.zip")
+    print(rebuild.precompile(zip_path) if os.path.exists(zip_path) else f"{zip_path} is missing", flush=True)
     cli_path = os.environ.get("SOLIDCRAFT_CLI") or "default (see tools/rebuild.py)"
     new = not os.path.exists(a.csv)
     if not new:

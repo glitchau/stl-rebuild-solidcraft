@@ -102,6 +102,8 @@ def main():
     unknown = [n for n in names if n not in parts]
     if unknown:
         sys.exit(f"no golden called {', '.join(unknown)}")
+    version = json.load(open(os.path.join(run.ROOT, "stl-rebuild", "plugin.json"), encoding="utf-8"))["version"]
+    print(rebuild.precompile(os.environ.get("STLR_ZIP") or os.path.join(run.ROOT, "dist", f"stl-rebuild-{version}.zip")), flush=True)
     bad = []
     for n in names:
         try:
