@@ -110,6 +110,40 @@ pub(super) fn turned_walls(f: &Feature, value: &dyn Fn(&str) -> Option<f64>) -> 
     own
 }
 
+/// Names a swept rod's path: the length of each leg and the radius of the bends, one name for equal
+/// ones (decision 439-p6.1). Only in the last plane it runs in, since what comes after a leg moves
+/// with it; and only where nothing but rounds and chamfers follows, which go with their edges.
+pub(super) fn path_sizes(program: &mut Program) {
+    const MOST: usize = 9;
+    let Some((base, rest)) = program.features.split_first_mut() else { return };
+    let Op::Sweep(sw) = &mut base.op else { return };
+    if sw.operation != Operation::New || !rest.iter().all(|f| matches!(f.op, Op::Fillet(_) | Op::Chamfer(_))) {
+        return;
+    }
+    let Some(path) = sw.paths_mut().last().filter(|p| p.curves.len() <= MOST && p.dimensions.is_empty()) else { return };
+    let mut bends: Vec<(f64, String)> = Vec::new();
+    let mut legs = 0;
+    for (curve, c) in path.curves.iter().enumerate() {
+        let (name, kind) = match c {
+            Curve::Line([a, b]) => {
+                legs += 1;
+                let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                (super::add_param(&mut program.parameters, format!("base_leg_{legs}"), length, "sweep.leg", program::Unit::Mm), DimensionKind::Length)
+            }
+            Curve::Arc { radius, .. } => {
+                let name = bends.iter().find(|b| (b.0 - radius).abs() <= SAME).map(|b| b.1.clone()).unwrap_or_else(|| {
+                    let name = if bends.is_empty() { "base_bend_radius".to_string() } else { format!("base_bend_{}_radius", bends.len() + 1) };
+                    super::add_param(&mut program.parameters, name, *radius, "sweep.bend", program::Unit::Mm)
+                });
+                bends.push((*radius, name.clone()));
+                (name, DimensionKind::Radius)
+            }
+            Curve::Circle { .. } => return,
+        };
+        path.dimensions.push(Dimension { name, kind, curve, to: None, along: None });
+    }
+}
+
 /// The axes of a sweep's straight legs, and of its bends' ends: a point and a direction each.
 pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
     let mut lines: Vec<(&program::Plane, [f64; 2], [f64; 2])> = Vec::new();
@@ -1479,7 +1513,8 @@ fn uses(program: &Program, name: &str) -> bool {
             Op::Loft(l) => l.sections.iter().collect(),
             _ => Vec::new(),
         };
-        sketches.iter().any(|s| s.dimensions.iter().any(|d| says(&d.name))) || f.clone().sizes_mut().iter().any(|s| matches!(s, Size::Expr(e) if says(e)))
+        let paths = if let Op::Sweep(sw) = &f.op { sw.paths().flat_map(|p| &p.dimensions).any(|d| says(&d.name)) } else { false };
+        paths || sketches.iter().any(|s| s.dimensions.iter().any(|d| says(&d.name))) || f.clone().sizes_mut().iter().any(|s| matches!(s, Size::Expr(e) if says(e)))
     })
 }
 

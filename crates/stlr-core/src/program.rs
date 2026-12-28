@@ -258,6 +258,9 @@ pub struct Swept {
 pub struct SweepPath {
     pub plane: Plane,
     pub curves: Vec<Curve>,
+    /// Its bends' radii and legs' lengths, by the curves (decision 439-p6.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dimensions: Vec<Dimension>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -921,6 +924,9 @@ impl Program {
                     *e = again(e);
                 }
             }
+            if let Op::Sweep(s) = &mut f.op {
+                s.paths_mut().flat_map(|p| &mut p.dimensions).for_each(|d| d.name = again(&d.name));
+            }
             let sketches: Vec<&mut Sketch> = match &mut f.op {
                 Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => vec![sketch],
                 Op::Loft(l) => l.sections.iter_mut().collect(),
@@ -1111,6 +1117,16 @@ impl Program {
                     for p in sw.paths() {
                         sizes.extend(p.plane.offset());
                         check_path(&p.curves, &at, &mut bad);
+                        for d in &p.dimensions {
+                            let fits = match p.curves.get(d.curve) {
+                                Some(Curve::Line(_)) => d.kind == DimensionKind::Length,
+                                Some(Curve::Arc { .. }) => d.kind == DimensionKind::Radius,
+                                _ => false,
+                            };
+                            if !fits || !names.contains(&d.name.as_str()) {
+                                bad.push(format!("{at}: the path's size {} is no parameter that gives a leg's length or a bend's radius", d.name));
+                            }
+                        }
                     }
                     if sw.sketch.section || !sw.sketch.curves.is_empty() || !sw.sketch.regions.is_empty() {
                         bad.push(format!("{at}: a sweep's profile is its loops, every region of them"));

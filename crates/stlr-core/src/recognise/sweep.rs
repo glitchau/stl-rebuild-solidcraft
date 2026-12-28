@@ -599,11 +599,12 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], tol: f64, closed: bool
     let world = |v: V3| [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, v).abs() >= super::CAP_COS).map_or(v, |w| geom::scale(w, geom::dot(w, v).signum()));
     let mut flats = vec![Flat { start: start.map(|c| crate::profile::snap(c, snap_tol)), dir: world(dir), normal: world(first.axis), path: Vec::new() }];
     let (mut pos, mut head) = ([0.0, 0.0], [1.0, 0.0]);
-    for p in path {
+    let (bends, longer) = equal_bends(rings, path, part.tol, snap_tol);
+    for (k, p) in path.iter().enumerate() {
         let flat = flats.last_mut()?;
         match *p {
             Piece::Leg { len, .. } => {
-                let len = crate::profile::snap(len, snap_tol);
+                let len = crate::profile::snap(len + longer[k], snap_tol);
                 let end = [pos[0] + head[0] * len, pos[1] + head[1] * len];
                 flat.path.push(Curve::Line([pos, end]));
                 pos = end;
@@ -623,7 +624,7 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], tol: f64, closed: bool
                 // Which way it turns about the normal, seen from the path's way in.
                 let toward = geom::sub(g.centre, p0);
                 let turn = geom::dot(geom::cross(geom::scale(d0, -1.0), toward), flat.normal).signum();
-                let r = crate::profile::snap(g.major, snap_tol);
+                let r = bends[k];
                 let angle = crate::profile::snap(g.span.to_degrees(), 0.01).to_radians() * turn;
                 let left = [-head[1] * turn, head[0] * turn];
                 let centre = [pos[0] + left[0] * r, pos[1] + left[1] * r];
@@ -674,6 +675,31 @@ fn candidate(part: &Part, rings: &[Ring], path: &[Piece], tol: f64, closed: bool
     let faces = made(part, &shape, tol, closed);
     let kind = if groove { Kind::Channel } else { Kind::Sweep };
     Some(Candidate { kind, shape: Shape::Sweep(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 0.85 })
+}
+
+/// The typed radius of each bend of `path`, and how much longer each leg gets for it: bends within a
+/// tolerance or so of each other are one size, and the legs beside them make up the difference.
+fn equal_bends(rings: &[Ring], path: &[Piece], tol: f64, snap_tol: f64) -> (Vec<f64>, Vec<f64>) {
+    let bend = |k: usize| if let Some(Piece::Bend { ring, .. }) = path.get(k) { Some(&rings[*ring]) } else { None };
+    let leg = |k: usize| matches!(path.get(k), Some(Piece::Leg { .. }));
+    let mut radii: Vec<f64> = (0..path.len()).map(|k| bend(k).map_or(0.0, |g| crate::profile::snap(g.major, snap_tol))).collect();
+    let mut longer = vec![0.0; path.len()];
+    // Only between two legs is there something to make it up.
+    let free: Vec<usize> = (0..path.len()).filter(|&k| k > 0 && bend(k).is_some() && leg(k - 1) && leg(k + 1)).collect();
+    for &k in &free {
+        let Some(own) = bend(k) else { continue };
+        let near: Vec<f64> = free.iter().filter_map(|&j| bend(j)).map(|g| g.major).filter(|r| (r - own.major).abs() <= 1.5 * tol).collect();
+        let (lo, hi) = near.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), r| (l.min(*r), h.max(*r)));
+        if radii[k] == crate::profile::snap(lo, snap_tol) && radii[k] == crate::profile::snap(hi, snap_tol) || hi - lo > 1.5 * tol {
+            continue;
+        }
+        let one = crate::profile::snap(0.5 * (lo + hi), 0.5 * (hi - lo) + snap_tol);
+        let by = (own.major - one) * (0.5 * own.span).tan();
+        radii[k] = one;
+        longer[k - 1] += by;
+        longer[k + 1] += by;
+    }
+    (radii, longer)
 }
 
 /// Makes the closed `path`, whose last curve leaves along `head`, end exactly where it starts: what
@@ -944,7 +970,7 @@ mod tests {
             crate::assemble::cut_from(&mut p);
             assert_eq!(p.check(), Ok(()));
             let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!("{:?}", p.features[0].op) };
-            (p.parameters.iter().map(|q| q.name.clone()).collect::<Vec<_>>(), sw.sketch.dimensions.len())
+            (p.parameters.iter().filter(|q| q.role == "sweep.diameter" || q.role == "sweep.wall").map(|q| q.name.clone()).collect::<Vec<_>>(), sw.sketch.dimensions.len())
         };
         // Drawn on the bore: the wall goes, and the outside stays.
         assert_eq!(left(7.0, 0.0), (vec!["base_diameter".to_string()], 1));
@@ -1016,7 +1042,39 @@ mod tests {
             assert!(geom::dot(s.normal, s.then[0].normal).abs() < 1e-9);
         }
         let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
-        assert_eq!((tree.program.features.len(), tree.program.check()), (1, Ok(())));
+        let p = tree.program;
+        assert_eq!((p.features.len(), p.check()), (1, Ok(())));
+        // The legs and the bend in the last plane have names; the first plane's don't, since the last
+        // one's sketch wouldn't go along.
+        let crate::program::Op::Sweep(sw) = &p.features[0].op else { panic!() };
+        let sizes = |k: usize| sw.paths().nth(k).unwrap().dimensions.iter().map(|d| d.name.as_str()).collect::<Vec<_>>();
+        assert!(sizes(0).is_empty() && sizes(1).len() >= 2 && sizes(1).contains(&"base_bend_radius"), "{:?} {:?}", sizes(0), sizes(1));
+        // A leg by a name nobody gave, or a bend's length, is refused.
+        let refused = |change: fn(&mut crate::program::Dimension)| {
+            let mut q = p.clone();
+            let crate::program::Op::Sweep(sw) = &mut q.features[0].op else { panic!() };
+            change(&mut sw.then[0].dimensions[0]);
+            q.check().is_err()
+        };
+        assert!(refused(|d| d.name = "nobody".into()) && refused(|d| d.kind = crate::program::DimensionKind::Angle));
+    }
+
+    #[test]
+    fn equal_bends_share_one_radius() {
+        let named = |second: f64| {
+            let mesh = carried(&[(30.0, None), (20.0, Some(true)), (60.0, None), (second, Some(true)), (35.0, None)], &circle(5.0, 0.0, 360.0, 48), false);
+            let (tree, _, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Rod");
+            let mut names: Vec<(String, f64)> = tree.program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names
+        };
+        let names: Vec<String> = named(20.0).into_iter().map(|n| n.0).collect();
+        assert_eq!(names, ["base_bend_radius", "base_diameter", "base_leg_1", "base_leg_2", "base_leg_3"]);
+        assert!(named(25.0).iter().any(|n| n.0 == "base_bend_2_radius"));
+        // A few hundredths apart, they are one size too, and the legs beside them make it up.
+        let near = named(20.05);
+        assert_eq!(near.iter().map(|n| n.0.clone()).collect::<Vec<_>>(), names);
+        assert!(near[0].1 >= 20.0 && near[0].1 <= 20.05 && (near[3].1 - 60.0).abs() <= 0.05, "{near:?}");
     }
 
     #[test]

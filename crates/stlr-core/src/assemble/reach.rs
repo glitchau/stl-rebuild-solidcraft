@@ -254,7 +254,7 @@ fn uses(program: &mut Program, name: &str) -> usize {
     let sketched = |f: &Feature| match &f.op {
         Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketch.dimensions.iter().filter(|d| of(&d.name)).count(),
         Op::Loft(l) => l.sections.iter().flat_map(|s| &s.dimensions).filter(|d| of(&d.name)).count(),
-        Op::Sweep(s) => s.sketch.dimensions.iter().filter(|d| of(&d.name)).count(),
+        Op::Sweep(s) => s.sketch.dimensions.iter().chain(s.paths().flat_map(|p| &p.dimensions)).filter(|d| of(&d.name)).count(),
         _ => 0,
     };
     let drawn: usize = program.features.iter().map(sketched).sum();

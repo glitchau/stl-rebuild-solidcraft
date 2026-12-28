@@ -827,6 +827,13 @@
                   "plane": {
                     "$ref": "#/$defs/plane"
                   },
+                  "dimensions": {
+                    "type": "array",
+                    "description": "The legs' lengths (length) and the bends' radii (radius), by the curves in order; each name is a parameter.",
+                    "items": {
+                      "$ref": "#/$defs/dimension"
+                    }
+                  },
                   "curves": {
                     "type": "array",
                     "minItems": 1,
@@ -850,6 +857,13 @@
                     "properties": {
                       "plane": {
                         "$ref": "#/$defs/plane"
+                      },
+                      "dimensions": {
+                        "type": "array",
+                        "description": "The legs' lengths (length) and the bends' radii (radius), by the curves in order; each name is a parameter.",
+                        "items": {
+                          "$ref": "#/$defs/dimension"
+                        }
                       },
                       "curves": {
                         "type": "array",
