@@ -14,8 +14,10 @@ Sketches are always constrained: the unconstrained retry, a workaround for a Sol
 """
 
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -57,6 +59,38 @@ def install(zip_path, stl_dir, plugins):
     return review["approval"]
 
 
+def precompile(zip_path):
+    """Fill SolidCraft's cache with the plugin's fast code, and use that cache from here on.
+
+    SolidCraft runs a plugin's first call on code from a quick compiler and makes the fast code only
+    after it. A CLI run is one call, so without the cache every run is on the slow code (issue #420).
+    The cache is out/plugin-code, never the user's own. It is filled once for each package and CLI.
+    Returns what the runs will use, as a line to print; a failure is said and stops nothing.
+    """
+    cache = os.path.join(ROOT, "out", "plugin-code")
+    exe = os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI)
+    before = os.environ.get("LOCALAPPDATA")
+    try:
+        with open(zip_path, "rb") as f:
+            key = hashlib.sha256(f.read() + os.path.abspath(exe).encode()).hexdigest()[:16]
+        os.makedirs(cache, exist_ok=True)
+        os.environ["LOCALAPPDATA"] = cache
+        done = os.path.join(cache, f"{key}.done")
+        if not os.path.exists(done):
+            plugins = os.path.join(cache, f"plugins-{key}-{os.getpid()}")
+            install(zip_path, cache, plugins)
+            cli(["plugin", "precompile", "stl-rebuild"], plugins)
+            shutil.rmtree(plugins, ignore_errors=True)
+            open(done, "w").close()
+        return "plugin code: optimised (precompiled)"
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        if before is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = before
+        return f"plugin code: quick, so slower: it could not be precompiled ({(str(e).splitlines() or ['?'])[-1]})"
+
+
 def is_older(zip_path, wasm):
     """Whether the package was made before the plugin was last built: it holds an older plugin."""
     return os.path.exists(wasm) and os.path.getmtime(zip_path) < os.path.getmtime(wasm)
@@ -89,6 +123,7 @@ def main():
         sys.exit(f"{zip_path} is missing: run ./build.sh --zip first")
     if "STLR_ZIP" not in os.environ and is_older(zip_path, os.path.join(ROOT, "stl-rebuild", "stl-rebuild.wasm")):
         sys.exit(f"{zip_path} is older than the built plugin: run ./build.sh --zip (and see that its tests pass)")
+    print(precompile(zip_path), flush=True)
     os.makedirs(a.out, exist_ok=True)
     plugins = a.plugins or os.path.join(a.out, "plugins")
     failed = 0

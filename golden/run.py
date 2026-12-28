@@ -703,6 +703,8 @@ def main():
         os.makedirs(os.path.dirname(snapshot), exist_ok=True)
         shutil.copyfile(zip_path, snapshot)
         os.environ["STLR_ZIP"] = snapshot
+        # Once, before the parts run side by side (issue #420).
+        print(load_module("rebuild", os.path.join(ROOT, "tools")).precompile(snapshot), flush=True)
     def one(n):
         try:
             r = run_part(n, PARTS[n])
