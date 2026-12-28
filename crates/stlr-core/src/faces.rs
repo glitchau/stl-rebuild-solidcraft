@@ -1390,9 +1390,15 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
     let scrap = (members.len() / 100).max(32);
     let mut tiny_run = 0usize;
     let mut grown = false;
+    // The faces tried before the patch has given one of some size.
+    let mut tried = 0usize;
     for seed in order {
         if !free[seed as usize] {
             continue;
+        }
+        if !grown && tried >= SMOOTH {
+            freeform_rest(ctx, members, &mut free, model);
+            return;
         }
         if spent() {
             let rest: Vec<u32> = members.iter().copied().filter(|&t| free[t as usize]).collect();
@@ -1453,6 +1459,7 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
         let Some((surface, face)) = best else {
             free[seed as usize] = false;
             push(model, ctx, None, vec![seed]);
+            tried += 1;
             continue;
         };
         for t in &face {
@@ -1465,6 +1472,7 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
         // Counted only once the patch has given a face of some size: a long cone's first seeds
         // give a few scraps before it grows whole (golden funnel).
         grown |= face.len() >= scrap;
+        tried += 1;
         tiny_run = if face.len() < scrap && grown { tiny_run + 1 } else { 0 };
         push(model, ctx, Some(surface), face);
         // ...once most of the patch is in faces: the user's over-split STLs reach such runs with
@@ -1482,6 +1490,12 @@ fn grow_patch(ctx: &Ctx, members: &[u32], model: &mut FaceModel, spent: &dyn Fn(
 /// block-setback-corners (909) has runs of at most 9 and HYDRO_5 21 (its 28 faces need them:
 /// the merges tidy them up); the user's over-split STLs have 126–247.
 const SCRAPS: usize = 30;
+
+/// The faces a patch may give, each a scrap, before one of some size. Past them it is one smooth
+/// surface that no plain one follows, such as a loft's side or a thread's flank, and all of it is
+/// freeform. Each scrap costs a fit about every axis known: a loft's 8,936 triangles took 4,379 of
+/// them, and 7.4 seconds (decision 424-p2.1).
+const SMOOTH: usize = 100;
 
 /// The fewest triangles of a patch's rest that are tried as one face.
 const WHOLE: usize = 32;
@@ -2037,6 +2051,32 @@ mod tests {
             let Some(Surface::Cone { apex, axis, half_angle }) = f.surface else { panic!("{:?}", f.surface) };
             assert!(axis[2].abs() > 1.0 - 1e-6 && geom::norm(geom::sub(apex, [0.0, 0.0, 20.0])) < 1e-3 && (half_angle - 60f64.to_radians()).abs() < 1e-4, "{:?}", f.surface);
         }
+    }
+
+    #[test]
+    fn a_smooth_surface_that_nothing_fits_is_given_up_early() {
+        // A dented sheet, 60 x 60, whose bend changes from facet to facet.
+        let at = |i: usize, k: usize| {
+            let (x, y) = (i as f64, k as f64);
+            [x, y, 3.0 * (0.31 * x).sin() * (0.37 * y).cos() + 0.02 * x * y]
+        };
+        let mut soup = Soup::default();
+        for i in 0..60 {
+            for k in 0..60 {
+                soup.triangles.push([at(i, k), at(i + 1, k), at(i + 1, k + 1)]);
+                soup.triangles.push([at(i, k), at(i + 1, k + 1), at(i, k + 1)]);
+            }
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let ctx = Ctx::new(&mesh);
+        let members: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
+        let mut model = FaceModel { of: vec![u32::MAX; members.len()], ..FaceModel::default() };
+        grow_patch(&ctx, &members, &mut model, &|| false);
+        // The scraps tried, and the rest whole: not a scrap for every few facets.
+        let largest = model.faces.iter().map(|f| f.triangles.len()).max().unwrap_or(0);
+        assert!(model.faces.len() < 2 * SMOOTH && largest > members.len() / 2, "{} faces, the largest of {largest}", model.faces.len());
+        assert_eq!(model.faces.iter().map(|f| f.triangles.len()).sum::<usize>(), members.len());
+        assert!(model.of.iter().all(|&f| (f as usize) < model.faces.len()));
     }
 
     /// A countersink's cone, 9 to 4.5 mm across at 45°, in rings of staggered facets, as float32.

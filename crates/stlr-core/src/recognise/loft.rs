@@ -220,15 +220,18 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     // next to it at an end, facing the other way.
     let d = frame.normal;
     let (mut caps, mut needs) = (Vec::new(), Vec::new());
-    for &f in faces {
-        for (g, _) in part.sharp.neighbours(f) {
-            let Some(side) = part.cap_side(g, d) else { continue };
-            let at = part.level(g, d);
-            let end = if (at - l0).abs() <= tol { -1.0 } else if (at - l1).abs() <= tol { 1.0 } else { continue };
-            let list = if (side == end) == adds { &mut caps } else { &mut needs };
-            if !list.contains(&g) {
-                list.push(g);
-            }
+    // The mesh's own neighbours too: the sharp model puts a freeform wall aside as a round it can't
+    // size, with its edges.
+    let rims: std::collections::HashSet<(u32, u32)> = ends.iter().flat_map(|c| (0..c.len()).map(|i| (c[(i + 1) % c.len()], c[i]))).collect();
+    let borders = |f: &u32| part.model.faces[*f as usize].triangles.iter().filter_map(|&t| part.mesh.triangles.get(t as usize)).any(|t| (0..3).any(|k| rims.contains(&(t[k], t[(k + 1) % 3]))));
+    let beside: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f) && part.cap_side(f, d).is_some() && borders(&f)).collect();
+    for g in faces.iter().flat_map(|&f| part.sharp.neighbours(f)).map(|n| n.0).chain(beside) {
+        let Some(side) = part.cap_side(g, d) else { continue };
+        let at = part.level(g, d);
+        let end = if (at - l0).abs() <= tol { -1.0 } else if (at - l1).abs() <= tol { 1.0 } else { continue };
+        let list = if (side == end) == adds { &mut caps } else { &mut needs };
+        if !list.contains(&g) {
+            list.push(g);
         }
     }
     // It explains the patches of its walls read as blends too: no blend is there to build.
@@ -270,6 +273,36 @@ pub(crate) mod tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_loft_with_walls_no_surface_fits_still_has_its_ends() {
+        // From a circle of radius 20 to a square of 25, 30 up, in small facets: most of its wall is
+        // one freeform face, which the scraps beside it make look like a round.
+        const ROUND: usize = 96;
+        const UP: usize = 24;
+        let at = |k: usize, l: usize| {
+            let (sin, cos) = (std::f64::consts::TAU * (k % ROUND) as f64 / ROUND as f64).sin_cos();
+            let square = 12.5 / sin.abs().max(cos.abs());
+            let t = l as f64 / UP as f64;
+            let r = 20.0 + (square - 20.0) * t * t * (3.0 - 2.0 * t);
+            [r * cos, r * sin, 30.0 * t]
+        };
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..ROUND {
+            soup.triangles.push([[0.0; 3], at(k + 1, 0), at(k, 0)]);
+            soup.triangles.push([[0.0, 0.0, 30.0], at(k, UP), at(k + 1, UP)]);
+            for l in 0..UP {
+                soup.triangles.push([at(k, l), at(k + 1, l), at(k + 1, l + 1)]);
+                soup.triangles.push([at(k, l), at(k + 1, l + 1), at(k, l + 1)]);
+            }
+        }
+        let mesh = crate::mesh::Mesh::weld(&soup, 1e-9);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (_, model, _) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Part");
+        let found = lofts(&mesh);
+        let [c] = found.as_slice() else { panic!("{} lofts", found.len()) };
+        assert_eq!(c.faces.len(), model.faces.len(), "every face is the loft's");
     }
 
     #[test]
