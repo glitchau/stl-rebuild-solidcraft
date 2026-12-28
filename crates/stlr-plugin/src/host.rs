@@ -67,7 +67,13 @@ impl Own {
 
 /// Whether a stage must end when the plugin's own code has run for `own` seconds. Of several
 /// bodies, each has an equal share of the time left when it begins.
-fn over(stage: Stage, own: u64, (from, left): (u64, u64), reads: bool) -> bool {
+fn over(stage: Stage, own: u64, body: (u64, u64), reads: bool) -> bool {
+    own >= until(stage, body, reads)
+}
+
+/// The plugin's own time at which a stage must end, for a body that began at `from` with `left`
+/// still to read.
+fn until(stage: Stage, (from, left): (u64, u64), reads: bool) -> u64 {
     let limit = match stage {
         Stage::Faces => FACES_S,
         Stage::Search if reads => READ_SEARCH_S,
@@ -75,7 +81,7 @@ fn over(stage: Stage, own: u64, (from, left): (u64, u64), reads: bool) -> bool {
         Stage::Search => SEARCH_S,
         Stage::Finish => FINISH_S,
     };
-    own >= from.min(limit) + limit.saturating_sub(from) / left.max(1)
+    from.min(limit) + limit.saturating_sub(from) / left.max(1)
 }
 
 /// The next of several bodies begins, with `left` still to read, it among them.
@@ -88,20 +94,58 @@ pub fn next_body(left: usize) {
 
 thread_local! {
     static OWN: std::cell::Cell<Own> = const { std::cell::Cell::new(Own::new(0)) };
+    /// The reading's stage and second told last.
+    static TOLD: std::cell::Cell<Option<(Stage, u64)>> = const { std::cell::Cell::new(None) };
+    /// How far the bar is, and the body of several being made (its place from 0, and how many).
+    static BAR: std::cell::Cell<(f32, usize, usize)> = const { std::cell::Cell::new((0.0, 0, 1)) };
 }
 
 /// Starts the time of a job. Without the clock permission the clock stands still, and time is
 /// never up.
 pub fn start_job(job: Job) {
     OWN.with(|o| o.set(Own { job, ..Own::new(clock::now()) }));
-    stlr_core::time_up::ask_with(Some(is_late));
+    stlr_core::time_up::ask_with(Some(late_and_told));
 }
 
 /// Whether `stage` must end now, or not begin.
 pub fn is_late(stage: Stage) -> bool {
+    late_at(stage, clock::now())
+}
+
+/// The same, for the reading: it asks all the time, so it also says how far it is.
+fn late_and_told(stage: Stage) -> bool {
+    let now = clock::now();
+    let own = OWN.with(std::cell::Cell::get);
+    let (fraction, message) = reading_bar(stage, own.at(now).saturating_sub(own.body.0));
+    // Once a second is enough, and a new stage at once.
+    if TOLD.with(|t| t.replace(Some((stage, now)))) != Some((stage, now)) {
+        progress(fraction, message);
+    }
+    late_at(stage, now)
+}
+
+/// Where the bar stands in a stage of the reading, `secs` into the body's reading, and what it
+/// says. Nobody knows beforehand how long it takes, so the bar slows down as it goes: it is half
+/// way through a stage's share after `HALF_WAY_S` (decision 445-p4.1).
+fn reading_bar(stage: Stage, secs: u64) -> (f32, &'static str) {
+    let (from, to, message) = match stage {
+        Stage::Faces => (0.02, 0.2, "Finding the faces"),
+        Stage::Search => (0.2, 0.45, "Finding the features"),
+        Stage::Finish => (0.45, BUILD, "Finishing the design"),
+    };
+    (from + (to - from) * secs as f32 / (secs as f32 + HALF_WAY_S), message)
+}
+
+/// The reading of an ordinary part is over in about this many seconds.
+const HALF_WAY_S: f32 = 15.0;
+
+/// Where the reading ends and the building begins on the bar.
+pub const BUILD: f32 = 0.5;
+
+fn late_at(stage: Stage, now: u64) -> bool {
     OWN.with(|o| {
         let own = o.get();
-        let late = over(stage, own.at(clock::now()), own.body, own.job == Job::Read);
+        let late = over(stage, own.at(now), own.body, own.job == Job::Read);
         o.set(Own { cut: own.cut || late, ..own });
         late
     })
@@ -172,8 +216,26 @@ pub fn read_stl(path: &str, folder: Option<&str>) -> Result<Vec<u8>, PluginError
     Ok(bytes)
 }
 
+/// Says how far the run is: `fraction` of the whole, or of the body being made ([`of_bodies`]).
+/// The bar never goes back, though a part may be read or built a second time.
 pub fn progress(fraction: f32, message: &str) {
-    control::progress(fraction, message);
+    let (told, k, count) = BAR.with(std::cell::Cell::get);
+    let at = bar(told, fraction, k, count);
+    BAR.with(|b| b.set((at, k, count)));
+    if count > 1 {
+        control::progress(at, &format!("Body {} of {count}: {message}", k + 1));
+    } else {
+        control::progress(at, message);
+    }
+}
+
+fn bar(told: f32, fraction: f32, k: usize, count: usize) -> f32 {
+    ((k as f32 + fraction.clamp(0.0, 1.0)) / count.max(1) as f32).max(told)
+}
+
+/// From now on the progress is that of body `k` (from 0) of `count`.
+pub fn of_bodies(k: usize, count: usize) {
+    BAR.with(|b| b.set((b.get().0, k, count)));
 }
 
 pub fn cancelled() -> bool {
@@ -207,6 +269,21 @@ mod tests {
     fn a_job_that_only_reads_searches_longer() {
         let late = |s| [Stage::Faces, Stage::Search, Stage::Finish].map(|stage| over(stage, s, (0, 1), true));
         assert_eq!([late(FACES_S), late(FINISH_S), late(READ_SEARCH_S), late(READ_FINISH_S)], [[true, false, false], [true, false, false], [true, true, false], [true; 3]]);
+    }
+
+    #[test]
+    fn the_bar_goes_on_through_the_reading() {
+        let at = |stage, secs| reading_bar(stage, secs).0;
+        assert!(at(Stage::Faces, 0) >= 0.02 && at(Stage::Faces, FACES_S) <= at(Stage::Search, 0));
+        assert!(at(Stage::Search, SEARCH_S) <= at(Stage::Finish, 0) && at(Stage::Finish, 10 * FINISH_S) <= BUILD);
+        // It can be seen to move, though the stage may take minutes.
+        assert!(at(Stage::Faces, 10) - at(Stage::Faces, 0) >= 0.05);
+    }
+
+    #[test]
+    fn the_bar_never_goes_back() {
+        assert_eq!([bar(0.0, 0.5, 0, 1), bar(0.8, 0.5, 0, 1), bar(0.0, 0.5, 1, 2)], [0.5, 0.8, 0.75]);
+        assert_eq!(bar(0.5, 0.1, 1, 2), 0.55, "the second body goes on where the first ended");
     }
 
     #[test]

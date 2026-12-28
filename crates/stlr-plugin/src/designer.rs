@@ -541,7 +541,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     if found.len() > 1 && given.is_none() {
         return each_body(params, source, &file, &settings, &mesh, &found);
     }
-    host::progress(0.05, "Finding the faces and the features");
+    host::progress(0.02, "Finding the faces");
     let mut read = read_once(&mesh, tolerance, &settings.body_name, work);
     // Two designs that fit as well (decision 8-p2.1): the one asked for, else the plugin's own.
     let asked = chosen_option(params)?;
@@ -583,11 +583,11 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     let mut nth = own_names(&mut program);
 
     // The STL in the design, hidden, as the reference.
-    host::progress(0.1, "Inserting the STL as the reference mesh");
+    host::progress(host::BUILD, "Inserting the STL as the reference mesh");
     let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name, &mesh)?;
 
     // The features, one by one.
-    host::progress(0.2, "Building the feature tree");
+    host::progress(host::BUILD, "Building the features");
     let mut before = checkpoint()?;
     let points = sample::points(&mesh, tolerance, 1500, 1000, 1.5e8);
     let volume = stats.volume.abs();
@@ -618,7 +618,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     // built from, where that comes out nearer the STL (decisions 7-p3c.1 and 7-p3d.2).
     let wrong: Vec<String> = if done.not_made.is_empty() { done.differs.iter().cloned().collect() } else { done.not_made.iter().map(|n| n.0.clone()).collect() };
     if proposed && !read.settled && !wrong.is_empty() && !host::is_late(Stage::Search) {
-        host::progress(0.5, "Reading the features SolidCraft refused another way");
+        host::progress(host::BUILD, "Reading the features SolidCraft refused another way");
         let next = read.reading.again(&tree, &wrong, read.work, &settings.body_name, &mut Vec::new());
         if let Some((next, used)) = next.filter(|(next, _)| read.reading.off(next, &[]) < done.off) {
             read.work = read.work.saturating_sub(used);
@@ -701,7 +701,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         return Ok(reply);
     };
 
-    host::progress(0.85, "Checking the rebuild against the STL");
+    host::progress(CHECK, "Checking the rebuild against the STL");
     let mut check = if is_given {
         // Only what this design still lacks is a gap, whoever built it (decision 160-p4b.1): the
         // reading's own gaps are looked at again, and so are the features SolidCraft refused.
@@ -890,6 +890,9 @@ pub fn forget(checkpoint: &Value) -> Result<(), PluginError> {
     features::step("edit.restore_checkpoint", json!({"checkpoint": checkpoint, "forget": true})).map_err(PluginError::Unsupported).map(|_| ())
 }
 
+/// Where the building ends and the check begins on the bar.
+const CHECK: f32 = 0.8;
+
 /// Builds `program`'s features one by one; those SolidCraft refuses are left out.
 fn features_of(program: &Program, settings: &Settings, reference: &str) -> Result<Built, PluginError> {
     let mut notes: Vec<String> = Vec::new();
@@ -904,7 +907,7 @@ fn features_of(program: &Program, settings: &Settings, reference: &str) -> Resul
     let mut not_made: Vec<(String, Vec<u32>, String)> = Vec::new();
     let total = program.features.len().max(1);
     for (k, feature) in program.features.iter().enumerate() {
-        host::progress(0.2 + 0.6 * k as f32 / total as f32, &format!("Building {}", feature.name.clone().unwrap_or_else(|| feature.id.clone())));
+        host::progress(host::BUILD + (CHECK - host::BUILD) * k as f32 / total as f32, &format!("Building {} ({} of {total})", feature.name.as_deref().unwrap_or(&feature.id), k + 1));
         // A copy of a feature that was not made can't be made either.
         let copies: Vec<String> = match &feature.op {
             Op::Pattern(c) => c.features.clone(),
@@ -1037,6 +1040,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
     for (k, body) in found.iter().take(count).enumerate() {
         let work = left / (count - k) as u64;
         host::next_body(count - k);
+        host::of_bodies(k, count);
         let part = rebuild::Part { place: first + k, mesh: mesh.body(body), name: format!("{} {}", settings.body_name, first + k), reference: reference.clone(), work };
         let mut tree = run(params, &Source::Part(Box::new(part)), None)?;
         // What its search did not use.
@@ -1045,6 +1049,7 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         tree["design"] = json!(rebuild::design(&tree));
         trees.push(tree);
     }
+    host::of_bodies(0, 1);
     let off = trees.iter().filter(|t| t["verdict"].as_str() != Some("within tolerance")).count();
     let mut notes = vec![format!("the STL holds {} separate bodies: each has a tree of its own, in `trees`, largest first", found.len())];
     if off > 0 {
