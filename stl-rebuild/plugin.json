@@ -3,6 +3,10 @@
   "name": "STL Rebuild",
   "version": "0.34.0",
   "description": "Rebuilds an STL exported from CAD as the feature tree a designer would draw: extrudes, cuts, holes, patterns, fillets, chamfers and named parameters; gaps are listed, not filled. Agents: call stl-rebuild.help first.",
+  "min_host_version": "0.75.0",
+  "updates": {
+    "github": "glitchau/stl-rebuild-solidcraft"
+  },
   "capabilities": [
     "commands@0.2",
     "folders@0.1",

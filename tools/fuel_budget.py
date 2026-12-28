@@ -48,7 +48,7 @@ def variant(zip_path, fuel):
         for n, data in files.items():
             z.writestr(n, data)
     with open(limits, "w", encoding="utf-8") as f:
-        json.dump({"max_fuel": int(fuel)}, f)
+        json.dump({"max_fuel": int(fuel), "max_memory_mib": 512}, f)
     return path, limits
 
 

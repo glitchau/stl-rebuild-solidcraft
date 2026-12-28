@@ -17,7 +17,7 @@ It is meant for single parts exported from CAD (clean, exact facets), not for sc
 
 ## Using it
 
-Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glitchau/stl-rebuild-solidcraft/releases), or build it (see "Building"), and install it in SolidCraft under Preferences > Plugins. `build.sh` names the SolidCraft version the plugin is tested on. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", and 512 MiB of memory where the default is 128, so the install asks you to allow both. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
+Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glitchau/stl-rebuild-solidcraft/releases), or build it (see "Building"), and install it in SolidCraft under Preferences > Plugins. `build.sh` names the SolidCraft version the plugin is tested on. An older SolidCraft refuses it, and says which version it needs. SolidCraft looks for new releases of the plugin here and offers them on its card in Preferences > Plugins. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", and 512 MiB of memory where the default is 128, so the install asks you to allow both. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
 
 | Entry | Where | What it does |
 |---|---|---|
