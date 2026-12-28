@@ -939,6 +939,11 @@ fn floor_cut(part: &Part, frame: &Frame, f: u32, s: f64, h: f64, outer: &SharpLo
     // the same outline, and the one cut makes both (decision 9-p21.1).
     let mut faces = vec![f];
     faces.extend(end);
+    // A piece of the floor on its own: the top of what stands in a deeper cut (the inside of a
+    // sunk 4, decision 435-p3.1).
+    faces.extend((0..part.model.faces.len() as u32).filter(|&g| {
+        g != f && part.sharp.kept(g) && part.cap_side(g, e) == Some(s) && (part.level(g, e) - h).abs() <= same && wholly_within(part, frame, g, &profile, tol) && part.sharp.loops[g as usize].iter().flat_map(|l| &l.edges).all(|x| x.kind == EdgeKind::Convex)
+    }));
     faces.extend((0..part.model.faces.len() as u32).filter(|&g| {
         part.sharp.kept(g) && part.cap_side(g, e) == Some(-s) && (part.level(g, e) - hm).abs() <= same && wholly_within(part, frame, g, &profile, tol) && part.sharp.neighbours(g).iter().any(|(o, k)| *k == EdgeKind::Concave && concave.contains(o))
     }));
