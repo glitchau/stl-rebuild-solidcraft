@@ -203,7 +203,7 @@ fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<V3> {
 /// Solves the augmented system `a` (n rows of n + 1) by Gaussian elimination with partial
 /// pivoting.
 #[allow(clippy::needless_range_loop)]
-fn solve(a: &mut [Vec<f64>]) -> Option<Vec<f64>> {
+pub(crate) fn solve(a: &mut [Vec<f64>]) -> Option<Vec<f64>> {
     let n = a.len();
     let scale = a.iter().flat_map(|row| row.iter().take(n)).fold(0.0f64, |m, v| m.max(v.abs()));
     for col in 0..n {

@@ -604,8 +604,12 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     let sketch = Sketch::open(at, &name)?;
     let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
     let before = if sk.group { crate::group::curves()? } else { Vec::new() };
-    for c in &sk.loops {
-        sketch.draw_mapped(&to_loop(c), &place)?;
+    if let Some(e) = &sk.ellipse {
+        draw_ellipse(params, sizes, e, &|q| sketch.at(place(q)))?;
+    } else {
+        for c in &sk.loops {
+            sketch.draw_mapped(&to_loop(c), &place)?;
+        }
     }
     // Loose curves one by one, as they are.
     for c in &sk.curves {
@@ -626,6 +630,27 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     }
     let (id, dof, profiles) = sketch.finish_counted(params.1.tolerance, params.1.points())?;
     Ok((id, dof, profiles, same_way))
+}
+
+/// A Program's ellipse as many short lines, as [`regions`] reads the drawn one.
+fn ellipse_loop(params: &Params, sizes: &Sizes, e: &program::Ellipse) -> Result<Loop, String> {
+    let [a, b] = [&e.length, &e.width].map(|s| sizes.value(params, s).map(|v| 0.5 * v));
+    let (a, b) = a.zip(b).ok_or("an ellipse's size has no value")?;
+    let (s, c) = e.angle.to_radians().sin_cos();
+    Ok(closed(&stlr_core::ellipse::points(e.center, [a * c, a * s], b)))
+}
+
+/// An ellipse with its axes, its length and width held by their parameters: auto-constrain places and
+/// turns it by the long axis.
+fn draw_ellipse(params: &mut Params, sizes: &mut Sizes, e: &program::Ellipse, at: &dyn Fn([f64; 2]) -> [f64; 2]) -> Result<(), String> {
+    let half = 0.5 * sizes.value(params, &e.length).ok_or("an ellipse's length has no value")?;
+    let (s, c) = e.angle.to_radians().sin_cos();
+    let (length, width) = (sizes.get(params, &e.length)?, sizes.get(params, &e.width)?);
+    let minor = width.as_str().map_or_else(|| json!(0.5 * width.as_f64().unwrap_or(0.0)), |w| json!(format!("({w}) / 2")));
+    let made = step("sketch.ellipse", json!({"center": at(e.center), "major": at([e.center[0] + half * c, e.center[1] + half * s]), "minor_radius": minor, "axes": true}))?;
+    let axis = made["created"]["curves"][1].clone();
+    step("sketch.dimension", json!({"entities": [axis], "type": "length", "value": length, "if_redundant": "driven", "scale_sketch": false}))?;
+    Ok(())
 }
 
 /// A turned base's sketch: the end the part stands on, a line across the axis through the sketch's
@@ -903,11 +928,23 @@ fn seg_of(c: &Value) -> Option<Seg> {
     }
 }
 
+/// The loop of straight lines round `ps`.
+fn closed(ps: &[[f64; 2]]) -> Loop {
+    Loop { segs: (0..ps.len()).map(|k| Seg::Line { a: ps[k], b: ps[(k + 1) % ps.len()] }).collect() }
+}
+
 /// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
 /// outer loop and its holes. A profile whose curves don't chain into loops is left out.
 pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
     let by_id: Vec<(&str, Seg)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, seg_of(c)?))).collect();
+    let round = |id: &Value| inspected["curves"].as_array()?.iter().find(|c| c["id"] == *id).and_then(crate::features::round_ellipse);
     let chained = |ids: &Value| -> Option<Loop> {
+        // An ellipse is a whole loop: many short lines will do to say what lies in it.
+        if let [id] = ids.as_array()?.as_slice()
+            && let Some(ps) = round(id)
+        {
+            return Some(closed(&ps));
+        }
         let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).collect();
         profile::chain(segs, 1e-6)?.into_iter().next()
     };
@@ -1220,7 +1257,11 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     let (o, x, y) = frame(params, sizes, &sk.plane)?;
     let points: Vec<V3> = sk.regions.iter().map(|q| geom::add(o, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])))).collect();
     // Loose curves bound regions of their own: only whole loops say what one region should be.
-    let drawn: Vec<Loop> = if sk.curves.is_empty() { sk.loops.iter().map(|l| to_loop(l)).collect() } else { Vec::new() };
+    let drawn: Vec<Loop> = match &sk.ellipse {
+        Some(e) => vec![ellipse_loop(params, sizes, e)?],
+        None if sk.curves.is_empty() => sk.loops.iter().map(|l| to_loop(l)).collect(),
+        None => Vec::new(),
+    };
     let face = sk.face.and_then(|p| face_there(body, p, x, y));
     let mut on_face = face.is_some();
     // The regions to use, when the sketch says (a section's material, or regions by point).
@@ -1652,6 +1693,26 @@ mod tests {
         let mark = Params::new("Part", 0.01).mark();
         params.restore(mark);
         assert!(params.1.names.is_empty());
+    }
+
+    #[test]
+    fn a_drawn_ellipse_is_a_region_and_a_hole_in_the_face_round_it() {
+        let line = |id: &str, a: [f64; 2], b: [f64; 2]| json!({"id": id, "type": "line", "start_at": a, "end_at": b});
+        let c = [[-40.0, -30.0], [40.0, -30.0], [40.0, 30.0], [-40.0, 30.0]];
+        let mut curves: Vec<Value> = (0..4).map(|k| line(&format!("l{k}"), c[k], c[(k + 1) % 4])).collect();
+        curves.push(json!({"id": "e1", "type": "ellipse", "center_at": [12.0, 7.0], "major_at": [12.0, 27.0], "minor_radius": 10.0}));
+        let inspected = json!({"curves": curves, "profiles": [{"curves": ["l0", "l1", "l2", "l3"], "holes": [["e1"]]}, {"curves": ["e1"], "holes": []}]});
+        let found = regions(&inspected);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].2.len(), 1);
+        let oval = &found[1].1;
+        assert!(oval.contains([12.0, 26.0]) && !oval.contains([23.0, 7.0]), "{oval:?}");
+        assert!((oval.area() / (200.0 * std::f64::consts::PI) - 1.0).abs() < 1e-3);
+        // As the Program's own ellipse is read.
+        let e = program::Ellipse { center: [12.0, 7.0], angle: 90.0, length: 40.0.into(), width: 20.0.into() };
+        let sizes = Sizes { declared: Vec::new(), added: Vec::new(), measured: Vec::new() };
+        let drawn = ellipse_loop(&Params::new("Part", 0.05), &sizes, &e).expect("numbers");
+        assert!(!is_a_piece(oval, &[drawn], [12.0, 7.0]));
     }
 
     #[test]

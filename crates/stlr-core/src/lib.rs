@@ -6,6 +6,7 @@ pub mod assemble;
 pub mod axes;
 pub mod blends;
 pub mod deviation;
+pub mod ellipse;
 pub mod evaluate;
 pub mod faces;
 pub mod fit;
