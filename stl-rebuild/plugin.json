@@ -101,23 +101,25 @@
           "type": "object",
           "x-solidcraft-icon": "icons/rebuild-mesh.svg",
           "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
           "properties": {
             "mesh": {
               "type": "array",
               "title": "STL mesh",
-              "description": "The mesh to rebuild. Leave it empty when the design has only one: open the STL with File > Open, or add it with File > Insert > Mesh",
+              "description": "The mesh to rebuild. Leave it empty when the design has only one: open the STL with File > Open, or add it with File > Insert > Mesh. Nine parts in ten take under a minute and a half, a detailed one up to 5 minutes",
               "maxItems": 1,
               "x-solidcraft-selection": {
                 "version": 1,
                 "accept": [
                   "body"
                 ]
-              }
+              },
+              "x-solidcraft-section": "Takes 5 s to 5 minutes"
             },
             "tolerance": {
               "type": "number",
               "title": "Tolerance",
-              "description": "How far the rebuilt surface may be from the STL's",
+              "description": "The most the rebuilt surface may be away from the STL's, anywhere on the part. 0.05 mm suits an STL exported from CAD",
               "default": 0.05,
               "minimum": 0.0001,
               "maximum": 10,
@@ -129,12 +131,6 @@
               "description": "Default: the mesh's name",
               "default": ""
             },
-            "round_edges": {
-              "type": "boolean",
-              "title": "Round edges",
-              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
-              "default": true
-            },
             "ask": {
               "type": "boolean",
               "title": "Ask when two designs fit equally well",
@@ -145,15 +141,24 @@
               "type": "string",
               "title": "Design choice",
               "description": "Only when an earlier run's reply had `choices`: the id of the option to build, 1 or 2",
-              "default": ""
+              "default": "",
+              "x-solidcraft-section": "Advanced",
+              "x-solidcraft-section-open": false
             },
             "legacy_routes": {
               "type": "boolean",
               "title": "Old slice routes",
               "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
               "default": false
+            },
+            "round_edges": {
+              "type": "boolean",
+              "title": "Round edges",
+              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
+              "default": true
             }
-          }
+          },
+          "x-solidcraft-submit-label": "Rebuild"
         }
       },
       {
@@ -166,12 +171,23 @@
           "required": [
             "file"
           ],
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
           "properties": {
             "file": {
               "type": "string",
               "title": "STL file",
-              "description": "Its path inside the STL folder approved at install, such as bracket.stl",
-              "default": ""
+              "description": "Its path inside the STL folder approved at install, such as bracket.stl. Nine parts in ten take under a minute and a half, a detailed one up to 5 minutes",
+              "default": "",
+              "x-solidcraft-section": "Takes 5 s to 5 minutes"
+            },
+            "folder": {
+              "type": "string",
+              "title": "Folder (over 1 MB)",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
             },
             "units": {
               "type": "string",
@@ -188,7 +204,7 @@
             "tolerance": {
               "type": "number",
               "title": "Tolerance",
-              "description": "How far the rebuilt surface may be from the STL's",
+              "description": "The most the rebuilt surface may be away from the STL's, anywhere on the part. 0.05 mm suits an STL exported from CAD",
               "default": 0.05,
               "minimum": 0.0001,
               "maximum": 10,
@@ -200,30 +216,18 @@
               "description": "Default: the file's name",
               "default": ""
             },
-            "keep_reference": {
-              "type": "boolean",
-              "title": "Keep the STL as a hidden reference mesh",
-              "default": true
-            },
-            "folder": {
-              "type": "string",
-              "title": "STL folder",
-              "format": "directory",
-              "x-solidcraft-grant": "read",
-              "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
-            },
-            "round_edges": {
-              "type": "boolean",
-              "title": "Round edges",
-              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
-              "default": true
-            },
             "ask": {
               "type": "boolean",
               "title": "Ask when two designs fit equally well",
               "description": "For this form only: a script or an agent leaves it out, and reads the reply's `choices` instead (SolidCraft ends a script's run that would open a form)",
               "default": true
+            },
+            "keep_reference": {
+              "type": "boolean",
+              "title": "Keep the STL as a hidden reference mesh",
+              "default": true,
+              "x-solidcraft-section": "Advanced",
+              "x-solidcraft-section-open": false
             },
             "choices": {
               "type": "string",
@@ -236,8 +240,15 @@
               "title": "Old slice routes",
               "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
               "default": false
+            },
+            "round_edges": {
+              "type": "boolean",
+              "title": "Round edges",
+              "description": "Only with the old slice routes: put rounded edges along the part's faces back as fillets",
+              "default": true
             }
-          }
+          },
+          "x-solidcraft-submit-label": "Rebuild"
         },
         "slots": [
           {
@@ -253,13 +264,13 @@
         "input_schema": {
           "type": "object",
           "x-solidcraft-icon": "icons/read.svg",
-          "title": "Read STL only: for one whose rebuild ran out of time",
+          "title": "Read STL only",
           "x-solidcraft-field-order": "declared",
           "properties": {
             "file": {
               "type": "string",
               "title": "STL file",
-              "description": "Its path inside the STL folder approved at install, such as bracket.stl. Leave it empty to read a mesh in the design",
+              "description": "For an STL whose rebuild ran out of time. Its path inside the STL folder approved at install, such as bracket.stl. Leave it empty to read a mesh in the design",
               "default": ""
             },
             "mesh": {
@@ -289,7 +300,7 @@
             "tolerance": {
               "type": "number",
               "title": "Tolerance",
-              "description": "How far the rebuilt surface may be from the STL's",
+              "description": "The most the rebuilt surface may be away from the STL's, anywhere on the part. 0.05 mm suits an STL exported from CAD",
               "default": 0.05,
               "minimum": 0.0001,
               "maximum": 10,
@@ -303,7 +314,7 @@
             },
             "folder": {
               "type": "string",
-              "title": "STL folder",
+              "title": "Folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
@@ -367,7 +378,7 @@
             },
             "folder": {
               "type": "string",
-              "title": "STL folder",
+              "title": "Folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
@@ -382,16 +393,27 @@
         "job": true,
         "input_schema": {
           "type": "object",
+          "title": "Build a design that was read",
           "x-solidcraft-icon": "icons/build.svg",
           "required": [
             "file"
           ],
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
           "properties": {
             "file": {
               "type": "string",
               "title": "STL file",
               "description": "Its path inside the STL folder approved at install, such as bracket.stl",
               "default": ""
+            },
+            "folder": {
+              "type": "string",
+              "title": "Folder (over 1 MB)",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
             },
             "mesh": {
               "type": "array",
@@ -420,30 +442,11 @@
             "tolerance": {
               "type": "number",
               "title": "Tolerance",
-              "description": "How far the rebuilt surface may be from the STL's",
+              "description": "The most the rebuilt surface may be away from the STL's, anywhere on the part. 0.05 mm suits an STL exported from CAD",
               "default": 0.05,
               "minimum": 0.0001,
               "maximum": 10,
               "unit": "mm"
-            },
-            "keep_reference": {
-              "type": "boolean",
-              "title": "Keep the STL as a hidden reference mesh",
-              "default": true
-            },
-            "folder": {
-              "type": "string",
-              "title": "STL folder",
-              "format": "directory",
-              "x-solidcraft-grant": "read",
-              "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
-            },
-            "program": {
-              "type": "string",
-              "title": "Program",
-              "default": "",
-              "description": "The feature tree as JSON (schema stl-rebuild.program/1): from analyse or a rebuild reply, perhaps edited"
             },
             "reading": {
               "type": "string",
@@ -451,17 +454,30 @@
               "default": "",
               "description": "In place of a Program: what Read STL only found (schema stl-rebuild.reading/1). The unfinished design of the rebuild before it is taken out first"
             },
-            "recipe": {
+            "program": {
               "type": "string",
-              "title": "Recipe",
+              "title": "Program",
               "default": "",
-              "description": "Only with the old slice routes: a recipe (schema stl-rebuild.recipe/1)"
+              "description": "The feature tree as JSON (schema stl-rebuild.program/1): from analyse or a rebuild reply, perhaps edited"
+            },
+            "keep_reference": {
+              "type": "boolean",
+              "title": "Keep the STL as a hidden reference mesh",
+              "default": true,
+              "x-solidcraft-section": "Advanced",
+              "x-solidcraft-section-open": false
             },
             "legacy_routes": {
               "type": "boolean",
               "title": "Old slice routes",
               "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
               "default": false
+            },
+            "recipe": {
+              "type": "string",
+              "title": "Recipe",
+              "default": "",
+              "description": "Only with the old slice routes: a recipe (schema stl-rebuild.recipe/1)"
             }
           }
         }
@@ -475,12 +491,22 @@
           "required": [
             "file"
           ],
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
           "properties": {
             "file": {
               "type": "string",
               "title": "STL file",
               "description": "Its path inside the STL folder approved at install, such as bracket.stl",
               "default": ""
+            },
+            "folder": {
+              "type": "string",
+              "title": "Folder (over 1 MB)",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
             },
             "units": {
               "type": "string",
@@ -497,25 +523,19 @@
             "tolerance": {
               "type": "number",
               "title": "Tolerance",
-              "description": "How far the rebuilt surface may be from the STL's",
+              "description": "The most the rebuilt surface may be away from the STL's, anywhere on the part. 0.05 mm suits an STL exported from CAD",
               "default": 0.05,
               "minimum": 0.0001,
               "maximum": 10,
               "unit": "mm"
             },
-            "folder": {
-              "type": "string",
-              "title": "STL folder",
-              "format": "directory",
-              "x-solidcraft-grant": "read",
-              "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
-            },
             "legacy_routes": {
               "type": "boolean",
               "title": "Old slice routes",
               "description": "Off: the designer feature tree. On: the retired slice-based routes, kept only for comparison (they build stacked extrudes)",
-              "default": false
+              "default": false,
+              "x-solidcraft-section": "Advanced",
+              "x-solidcraft-section-open": false
             }
           }
         },
