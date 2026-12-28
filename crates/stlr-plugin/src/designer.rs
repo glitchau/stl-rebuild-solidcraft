@@ -7,7 +7,6 @@
 //! faces it stood for join the gaps. The legacy routes (`rebuild.rs`) run only when asked for
 //! with `legacy_routes: true` (decision 173), never as a fallback.
 
-use std::collections::VecDeque;
 
 use serde_json::{Value, json};
 use stlr_core::assemble::{self, Gap};
@@ -30,7 +29,7 @@ use crate::entries;
 use crate::features;
 use crate::host;
 use crate::rebuild::{self, Settings, Source, round3};
-use crate::tries;
+use crate::tries::{self, Blend, How};
 
 /// The face model's work budget in this pipeline (fit residuals, `stlr_core::fit3d::work`): the
 /// whole model is fitted once, and the planes and cylinders a prismatic part needs come first.
@@ -1196,9 +1195,8 @@ fn volumes() -> Result<Vec<(String, f64)>, PluginError> {
     Ok(measured["bodies"].as_array().into_iter().flatten().filter_map(|b| Some((b["name"].as_str().or(b["body"].as_str())?.to_string(), b["volume_mm3"].as_f64()?))).collect())
 }
 
-/// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is tried on each set
-/// of edges that meet, and edge by edge on a set refused too ([`edge_sets`]). What is made is kept,
-/// as one feature each.
+/// Make one Program feature; a fillet or chamfer SolidCraft refuses as a group is made in parts
+/// ([`tries::blend`]), each a feature of its own.
 fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, notes: &mut Vec<String>) -> Result<Outcome, PluginError> {
     if let Some(outcome) = crate::round_sets::make(built, body, feature, program, notes)? {
         return Ok(outcome);
@@ -1210,41 +1208,37 @@ fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program, no
         _ => return builder::run(built, body, feature.clone(), declared).map_err(PluginError::Unsupported),
     };
     tries::begin(&feature.id, edges);
-    let outcome = tries::run(built, body, feature.clone(), declared.clone())?;
-    if matches!(outcome, Outcome::Made(_)) || edges < 2 {
-        if !matches!(outcome, Outcome::Made(_)) {
-            tries::left_sharp(edges);
-        }
+    let mut whole = |built: &mut Params| tries::run(built, body, feature.clone(), declared.clone());
+    if edges < 2 {
+        let outcome = whole(built)?;
+        tries::left_sharp(if matches!(outcome, Outcome::Made(_)) { 0 } else { edges });
         return Ok(outcome);
     }
-    // The edges that meet are made together, and one by one only where SolidCraft refuses them so.
-    let (mut all, mut refused, mut parts): (Vec<Value>, usize, usize) = (Vec::new(), 0, 0);
-    let mut sets: VecDeque<Vec<usize>> = edge_sets::sets(feature, program).into();
-    if sets.len() == 1 {
-        sets = (0..edges).map(|k| vec![k]).collect();
-    }
-    while let Some(set) = sets.pop_front() {
+    let meet = edge_sets::meet(feature, program);
+    let how = How { meet: &|a: &usize, b: &usize| meet(*a, *b), named: &|_, _| None, apart: &|_| None, whole: true, setbacks: matches!(&feature.op, Op::Fillet(f) if !f.setbacks.is_empty()) };
+    let mut parts = 0;
+    let blend = tries::blend(built, edge_sets::sets(feature, program), &how, &mut whole, &mut |built, set| {
         let id = match set[..] {
             [k] => format!("{} edge {}", feature.id, k + 1),
             _ => format!("{} part {}", feature.id, parts + 1),
         };
-        match tries::run(built, body, edge_sets::only(feature, &set, id), declared.clone())? {
-            Outcome::Made(d) => {
-                parts += usize::from(set.len() > 1);
-                all.extend(d.features);
-            }
-            _ if set.len() > 1 => set.iter().rev().for_each(|&k| sets.push_front(vec![k])),
-            _ => refused += 1,
+        let outcome = tries::run(built, body, edge_sets::only(feature, set, id), declared.clone())?;
+        parts += usize::from(set.len() > 1 && matches!(outcome, Outcome::Made(_)));
+        Ok(outcome)
+    })?;
+    let (features, refused) = match blend {
+        Blend::Whole(done) => return Ok(Outcome::Made(done)),
+        Blend::Refused(why) => {
+            tries::left_sharp(edges);
+            return Ok(why);
         }
-    }
+        Blend::Parts(features, left) => (features, left.len()),
+    };
     tries::left_sharp(refused);
-    if all.is_empty() {
-        return Ok(outcome);
-    }
     if refused > 0 {
         notes.push(format!("{}: SolidCraft refused {refused} of its {edges} edges, which are left sharp", feature.id));
     }
-    Ok(Outcome::Made(builder::Done { features: all, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
+    Ok(Outcome::Made(builder::Done { features, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }))
 }
 
 #[cfg(test)]

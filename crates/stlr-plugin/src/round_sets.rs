@@ -11,7 +11,6 @@
 
 use std::cell::RefCell;
 
-use serde_json::Value;
 use stlr_core::deviation::Tree;
 use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
@@ -22,7 +21,7 @@ use crate::builder::{Done, Outcome};
 use crate::craft::plugin::types::PluginError;
 use crate::features::Params;
 use crate::rebuild::round3;
-use crate::tries;
+use crate::tries::{self, Blend, How};
 
 thread_local! {
     /// The STL the run rebuilds.
@@ -67,97 +66,66 @@ pub fn make(built: &mut Params, body: &str, feature: &Feature, program: &Program
     let tree = crate::rebuild::stl_tree(&mesh);
     let corners = corner_edges(&picks, &edges, &others, r, &tree, &|p| mesh.contains(p));
 
-    let mut all: Vec<Value> = Vec::new();
-    let mut count = 0;
-    let mut add = |built: &mut Params, set: &[Pick], name: Option<String>| -> Result<Option<String>, PluginError> {
-        let mut one = feature.clone();
-        if let Some(name) = name {
-            one.id.clone_from(&name);
-            one.name = Some(name);
-        }
-        if let Op::Fillet(f) = &mut one.op {
-            f.edges = set.iter().map(|p| EdgeRef::Point(p.at)).collect();
-            f.hollow = Vec::new();
-        }
-        Ok(match tries::run(built, body, one, program.parameters.clone())? {
-            Outcome::Made(d) => {
-                all.extend(d.features);
-                None
-            }
-            other => Some(crate::features::refusal(other)),
-        })
-    };
-
-    // All its picks, as they are given.
-    tries::begin(&feature.id, picks.len());
-    let whole = tries::run(built, body, feature.clone(), program.parameters.clone())?;
-    if let Outcome::Made(mut done) = whole {
-        // The corners a ball fills, rounded after the edges that run into them.
-        let balls: Vec<Pick> = corners.into_iter().filter(|c| picks.iter().any(|p| p.hollow == c.hollow && meet(p, c))).collect();
-        if !balls.is_empty() && add(built, &balls, Some(format!("{} corners", feature.id)))?.is_some() {
-            for set in sets(&balls) {
-                count += 1;
-                add(built, &set, Some(format!("{} corner {count}", feature.id)))?;
-            }
-        }
-        done.features.extend(all);
-        return Ok(Some(Outcome::Made(done)));
-    }
     if picks.len() < 2 {
         return Ok(None);
     }
 
-    let mut later: Vec<Pick> = Vec::new();
-    let mut name = |what: &str| {
-        count += 1;
-        Some(format!("{} {what} {count}", feature.id))
+    let one = |set: &[Pick], name: String| {
+        let mut one = feature.clone();
+        one.id.clone_from(&name);
+        one.name = Some(name);
+        if let Op::Fillet(f) = &mut one.op {
+            f.edges = set.iter().map(|p| EdgeRef::Point(p.at)).collect();
+            f.hollow = Vec::new();
+        }
+        one
     };
-    for mut set in sets(&picks.iter().chain(&corners).cloned().collect::<Vec<_>>()) {
-        while let Some(why) = add(built, &set, name("set"))? {
-            // The edge it can't round with the others goes first, alone.
-            if set.len() > 1 && let Some(k) = named(&why, &set) {
-                let one = set.remove(k);
-                if add(built, std::slice::from_ref(&one), name("edge"))?.is_some() {
-                    later.push(one);
-                }
-                continue;
-            }
-            // The corners a ball fills go after the edges that run into them.
-            let (own, found): (Vec<Pick>, Vec<Pick>) = set.into_iter().partition(|p| p.own);
-            if !own.is_empty() && !found.is_empty() {
-                if add(built, &own, name("set"))?.is_some() {
-                    for p in own {
-                        if add(built, std::slice::from_ref(&p), name("edge"))?.is_some() {
-                            later.push(p);
-                        }
-                    }
-                }
-                set = found;
-                continue;
-            }
-            for p in own.into_iter().chain(found) {
-                if add(built, std::slice::from_ref(&p), name("edge"))?.is_some() {
-                    later.push(p);
-                }
-            }
-            break;
+    // The corners a ball fills go after the edges that run into them.
+    let apart = |set: &[Pick]| {
+        let (own, found): (Vec<Pick>, Vec<Pick>) = set.iter().cloned().partition(|p| p.own);
+        (!own.is_empty() && !found.is_empty()).then_some([own, found])
+    };
+    let how = How { meet: &|a: &Pick, b: &Pick| a.hollow == b.hollow && meet(a, b), named: &named, apart: &apart, whole: corners.is_empty(), setbacks: matches!(&feature.op, Op::Fillet(f) if !f.setbacks.is_empty()) };
+    tries::begin(&feature.id, picks.len());
+    let mut count = 0;
+    let blend = tries::blend(
+        built,
+        sets(&picks.iter().chain(&corners).cloned().collect::<Vec<_>>()),
+        &how,
+        &mut |built| tries::run(built, body, feature.clone(), program.parameters.clone()),
+        &mut |built, set| {
+            count += 1;
+            let name = format!("{} {} {count}", feature.id, if set.len() > 1 { "set" } else { "edge" });
+            tries::run(built, body, one(set, name), program.parameters.clone())
+        },
+    )?;
+    let (features, left) = match blend {
+        Blend::Parts(features, left) => (features, left),
+        Blend::Refused(why) => {
+            tries::left_sharp(picks.len());
+            return Ok(Some(why));
         }
-    }
-    // Edges that could not be rounded before the ones beside them were.
-    let mut refused = 0;
-    for p in later {
-        if add(built, std::slice::from_ref(&p), name("edge"))?.is_some() && p.own {
-            refused += 1;
+        Blend::Whole(mut done) => {
+            // The corners a ball fills, rounded after the edges that run into them.
+            let balls: Vec<Pick> = corners.into_iter().filter(|c| picks.iter().any(|p| p.hollow == c.hollow && meet(p, c))).collect();
+            let mut add = |set: &[Pick], name: String| -> Result<bool, PluginError> {
+                let outcome = tries::run(built, body, one(set, name), program.parameters.clone())?;
+                Ok(if let Outcome::Made(d) = outcome { done.features.extend(d.features); true } else { false })
+            };
+            if !balls.is_empty() && !add(&balls, format!("{} corners", feature.id))? {
+                for (k, set) in sets(&balls).iter().enumerate() {
+                    add(set, format!("{} corner {}", feature.id, k + 1))?;
+                }
+            }
+            return Ok(Some(Outcome::Made(done)));
         }
-    }
+    };
+    let refused = left.iter().filter(|p| p.own).count();
     tries::left_sharp(refused);
-    if all.is_empty() {
-        return Ok(Some(whole));
-    }
     if refused > 0 {
         notes.push(format!("{}: SolidCraft refused {refused} of its {} edges, which are left sharp", feature.id, picks.len()));
     }
-    Ok(Some(Outcome::Made(Done { features: all, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })))
+    Ok(Some(Outcome::Made(Done { features, on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })))
 }
 
 /// The points a feature's edges are picked at.

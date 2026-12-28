@@ -8,23 +8,40 @@ use stlr_core::program::{Feature, Op, Program, Size};
 /// back by the round of the other.
 const APART: f64 = 1.5;
 
-/// The edges of `feature` by number, those that meet at a corner together, in the feature's order.
-/// Every edge alone where the edges' own lines or the size aren't known.
-pub fn sets(feature: &Feature, program: &Program) -> Vec<Vec<usize>> {
+/// The edges' own lines, and how far apart two that meet end at most. No lines where they or the
+/// size aren't known.
+fn lines<'a>(feature: &'a Feature, program: &Program) -> (&'a [Vec<V3>], f64) {
     let (n, size) = match &feature.op {
         Op::Fillet(f) => (f.edges.len(), &f.radius),
         Op::Chamfer(c) => (c.edges.len(), &c.distance),
-        _ => return Vec::new(),
+        _ => return (&[], 0.0),
     };
     let size = match size {
         Size::Number(v) => Some(*v),
         Size::Expr(e) => program.parameters.iter().find(|p| p.name == *e).map(|p| p.value),
     };
     let lines = feature.explains.as_ref().map(|e| e.sharp_edges.as_slice()).unwrap_or_default();
-    match size {
-        Some(r) if lines.len() == n => joined(lines, APART * r),
-        _ => (0..n).map(|k| vec![k]).collect(),
+    size.filter(|_| lines.len() == n).map_or((&[], 0.0), |r| (lines, APART * r))
+}
+
+/// The edges of `feature` by number, those that meet at a corner together, in the feature's order.
+/// Every edge alone where the edges' own lines or the size aren't known.
+pub fn sets(feature: &Feature, program: &Program) -> Vec<Vec<usize>> {
+    let n = match &feature.op {
+        Op::Fillet(f) => f.edges.len(),
+        Op::Chamfer(c) => c.edges.len(),
+        _ => return Vec::new(),
+    };
+    match lines(feature, program) {
+        ([], _) => (0..n).map(|k| vec![k]).collect(),
+        (lines, reach) => joined(lines, reach),
     }
+}
+
+/// Whether two edges of `feature`, by number, meet.
+pub fn meet<'a>(feature: &'a Feature, program: &Program) -> impl Fn(usize, usize) -> bool + 'a {
+    let (lines, reach) = lines(feature, program);
+    move |a, b| lines.get(a).zip(lines.get(b)).is_some_and(|(a, b)| touch(a, b, reach))
 }
 
 /// `feature` on the edges `set` alone.
@@ -57,13 +74,16 @@ pub fn only(feature: &Feature, set: &[usize], id: String) -> Feature {
     one
 }
 
+fn touch(a: &[V3], b: &[V3], reach: f64) -> bool {
+    let ends = |l: &[V3]| [l.first().copied(), l.last().copied()];
+    ends(a).into_iter().flatten().any(|p| ends(b).into_iter().flatten().any(|q| geom::norm(geom::sub(p, q)) <= reach))
+}
+
 /// The lines whose ends come within `reach` of each other's, in sets.
 fn joined(lines: &[Vec<V3>], reach: f64) -> Vec<Vec<usize>> {
-    let ends = |l: &[V3]| [l.first().copied(), l.last().copied()];
-    let meet = |a: &[V3], b: &[V3]| ends(a).into_iter().flatten().any(|p| ends(b).into_iter().flatten().any(|q| geom::norm(geom::sub(p, q)) <= reach));
     let mut out: Vec<Vec<usize>> = Vec::new();
     for (k, line) in lines.iter().enumerate() {
-        let (with, mut rest): (Vec<_>, Vec<_>) = out.into_iter().partition(|s: &Vec<usize>| s.iter().any(|&i| lines.get(i).is_some_and(|l| meet(l, line))));
+        let (with, mut rest): (Vec<_>, Vec<_>) = out.into_iter().partition(|s: &Vec<usize>| s.iter().any(|&i| lines.get(i).is_some_and(|l| touch(l, line, reach))));
         let mut set: Vec<usize> = with.into_iter().flatten().chain([k]).collect();
         set.sort_unstable();
         rest.push(set);
