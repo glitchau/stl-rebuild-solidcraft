@@ -10,6 +10,7 @@ pub mod evaluate;
 pub mod faces;
 pub mod fit;
 pub mod fit3d;
+pub mod frame;
 pub mod geom;
 pub mod index;
 mod inside;
