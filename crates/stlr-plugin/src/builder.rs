@@ -309,13 +309,14 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                         Err(why) => Outcome::Refused(format!("SolidCraft refused the pattern ({why})")),
                     }
                 }
-                Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 } => {
+                Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => {
                     let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?, "name": name});
                     if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
                         args["dir2"] = json!(round3(*d2));
                         args["count2"] = json!(c2);
                         args["spacing2"] = sizes.get(params, s2)?;
                     }
+                    left_out(&mut args, *centred, skip);
                     let made = step("solid.pattern.rectangular", args)?;
                     Outcome::Made(Done { features: vec![made["name"].clone()], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 })
                 }
@@ -1425,11 +1426,22 @@ fn extrude(params: &mut Params, targets: &[String], f: &Feature, sk: &program::S
     }
 }
 
+/// Has a rectangular pattern go out both ways from the original and leave places out.
+fn left_out(args: &mut Value, centred: bool, skip: &[u32]) {
+    if centred {
+        args["alignment"] = json!("center");
+        args["alignment2"] = json!("center");
+    }
+    if !skip.is_empty() {
+        args["skip"] = json!(skip);
+    }
+}
+
 /// Where every hole of `h` starts: its points, and the pattern's copies of them.
 fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
     let mut out = h.at.clone();
     match &h.pattern {
-        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 }) => {
+        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip }) => {
             let (Some(s1), s2) = (sizes.value(params, spacing1), spacing2.as_ref().and_then(|s| sizes.value(params, s))) else { return out };
             let (n2, d2, s2) = match (dir2, count2, s2) {
                 (Some(d), Some(n), Some(s)) => (*n, *d, s),
@@ -1438,7 +1450,10 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
             out = h
                 .at
                 .iter()
-                .flat_map(|p| (0..*count1).flat_map(move |i| (0..n2).map(move |j| geom::add(*p, geom::add(geom::scale(*dir1, s1 * i as f64), geom::scale(d2, s2 * j as f64))))))
+                .flat_map(|p| {
+                    let places = stlr_core::lattice::places([*count1, n2], *centred).zip(1u32..).filter(|(_, k)| !skip.contains(k));
+                    places.map(move |([i, j], _)| geom::add(*p, geom::add(geom::scale(*dir1, s1 * f64::from(i)), geom::scale(d2, s2 * f64::from(j)))))
+                })
                 .collect();
         }
         Some(Pattern::Circular { axis, count, angle }) => {
@@ -1607,7 +1622,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     };
     let mut features = vec![made["name"].clone()];
     match &h.pattern {
-        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2 }) => {
+        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip }) => {
             let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?});
             if params.1.one_program {
                 args["name"] = json!(format!("{label} pattern"));
@@ -1617,6 +1632,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
                 args["count2"] = json!(c2);
                 args["spacing2"] = sizes.get(params, s2)?;
             }
+            left_out(&mut args, *centred, skip);
             features.push(step("solid.pattern.rectangular", args)?["name"].clone());
         }
         Some(Pattern::Circular { axis, count, angle }) => {
@@ -1646,7 +1662,7 @@ mod tests {
     #[test]
     fn two_bodies_hole_points_are_sketched_under_two_names() {
         // Golden bracket-pair: each body has a scattered set of holes called `Holes 2`.
-        let scattered = Hole { at: vec![[0.0; 3], [9.0, 0.0, 0.0], [9.0, 4.0, 0.0]], pattern: None, ..holes([0.0; 3], Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None }) };
+        let scattered = Hole { at: vec![[0.0; 3], [9.0, 0.0, 0.0], [9.0, 4.0, 0.0]], pattern: None, ..holes([0.0; 3], Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }) };
         let mut tree = Program::new("Part");
         tree.features.push(Feature { id: "Holes 2".into(), name: None, after: Vec::new(), op: Op::Hole(scattered), explains: None, confidence: 1.0 });
         let name = |k: usize| {
@@ -1682,7 +1698,7 @@ mod tests {
     fn every_hole_of_a_pattern_is_checked_where_the_pattern_puts_it() {
         let params = Params::new("Part", 0.01);
         let sizes = Sizes { declared: vec![Parameter { name: "s".into(), value: 10.0, role: String::new(), comment: String::new(), unit: Unit::Mm }], added: Vec::new(), measured: Vec::new() };
-        let grid = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(2), spacing2: Some(4.0.into()) };
+        let grid = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(2), spacing2: Some(4.0.into()), centred: false, skip: Vec::new() };
         let starts = every_start(&params, &sizes, &holes([0.0, 0.0, 5.0], grid));
         assert_eq!(starts.len(), 6);
         assert!(starts.contains(&[20.0, 4.0, 5.0]) && starts.contains(&[0.0, 0.0, 5.0]));
@@ -1692,8 +1708,13 @@ mod tests {
         for (s, w) in starts.iter().zip(want) {
             assert!(geom::norm(geom::sub(*s, w)) < 1e-9, "{s:?} is not {w:?}");
         }
+        // Out from the middle, but for the place on its left (decision 437-p1.1).
+        let round = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(3), spacing2: Some("s".into()), centred: true, skip: vec![7] };
+        let starts = every_start(&params, &sizes, &holes([0.0; 3], round));
+        assert_eq!((starts.len(), starts[0]), (8, [0.0; 3]));
+        assert!(starts.contains(&[-10.0, -10.0, 0.0]) && !starts.contains(&[-10.0, 0.0, 0.0]), "{starts:?}");
         // A spacing with no value to read: the seeds alone.
-        let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None };
+        let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
     }
 

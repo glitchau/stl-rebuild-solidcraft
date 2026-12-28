@@ -208,5 +208,9 @@ with its `id`, `features` and `kinds`), the id `built`, and `person_needed`.
   sketch's plane.
 - A `pattern` feature copies earlier ones: `"features": ["Lug 1"], "pattern": {"type": "circular", "axis":
   {"origin": [0, 0, 0], "dir": [0, 1, 0]}, "count": 3}`. Give it the base's own axis.
+- A `grid` pattern can leave places out with `"skip": [4, 7]`: place 1 is the feature itself, and they are
+  numbered along `dir2` first. With `"centred": true` the copies go out both ways from the feature, in the
+  order 0, 1, -1, 2, -2 along each direction. For staggered rows give `dir2` at 60 degrees and both
+  directions one spacing.
 - Edges are named by a point on them; faces by the face model's ids in `explains`.
 - `stl-rebuild.help` describes the entries and names the feature kinds.
