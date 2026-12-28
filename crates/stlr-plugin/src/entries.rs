@@ -109,7 +109,7 @@ pub fn load(params: &Value) -> Result<(Mesh, bool), PluginError> {
     drop(bytes);
     if soup.triangles.len() > MAX_TRIANGLES {
         return Err(PluginError::Unsupported(format!(
-            "the file has {} triangles; this plugin rebuilds at most {MAX_TRIANGLES} in the memory SolidCraft gives it (128 MiB). Export the part from CAD with a coarser tolerance",
+            "the file has {} triangles; this plugin rebuilds at most {MAX_TRIANGLES} in the memory it asks SolidCraft for (512 MiB). Export the part from CAD with a coarser tolerance",
             soup.triangles.len()
         )));
     }
@@ -228,7 +228,7 @@ pub fn load_body_at(name: &str, chord: Option<f64>) -> Result<Mesh, PluginError>
     Ok(mesh)
 }
 
-/// The most triangles a rebuild takes in SolidCraft's 128 MiB: a 500,000-triangle cylinder
+/// The most triangles a rebuild takes. Set when the plugin asked for 128 MiB: a 500,000-triangle cylinder
 /// rebuilds and a 600,000-triangle one runs out of memory (plugin 0.6.0; decision 66).
 pub const MAX_TRIANGLES: usize = 500_000;
 

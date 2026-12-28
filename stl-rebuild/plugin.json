@@ -545,7 +545,7 @@
     },
     "limits": {
       "fuel": 10000000000000,
-      "memory_mib": 128,
+      "memory_mib": 512,
       "deadline_ms": 30000
     },
     "data_format": 1,

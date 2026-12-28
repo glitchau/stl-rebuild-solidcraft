@@ -15,7 +15,7 @@ Facts about SolidCraft that shape how STL Rebuild builds features, rechecked on 
   - The plugin estimates its own fuel as it goes: about 1,900 per nearest-triangle test plus 1,350 per surface-fit residual, plus 1.5e9.
   - A face-model fit costs about 2e9 fuel per million residuals.
 - **Other limits:**
-  - memory: 128 MiB;
+  - memory: the default "Max plugin memory" is 128 MiB. The plugin asks for 512 (decision 423-p1.1), which the user approves at install, as the fuel. Not approved, no entry runs at all (`over_ceiling`); the tools allow it in `tools/plugin-limits.json`;
   - compute: up to 10 minutes of the plugin's own time per job (host calls don't count);
   - no run inside a run: `plugin.run` from a plugin is always refused, whatever is approved (0.73.0). A run that ends well can open a form of its own plugin, and OK there starts a new job (decision 383-p1.1);
   - no network.
