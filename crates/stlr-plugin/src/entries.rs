@@ -23,7 +23,7 @@ Entries:\n\
 - help: this text.\n\
 \n\
 The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
-For a file over 1 MB, also pick that folder, or one inside it, in the folder field: SolidCraft ends the run for any other, unless the same STL is open in the design already. STL files have no unit: say which one the file is in (default mm).\n\
+For a file over 1 MB, also pick that folder, or one inside it, in the folder field: SolidCraft ends the run for any other, unless the same STL is open in the design already. The folder is needed because of a current limitation in SolidCraft: a plugin can't let you pick a single file, only read a folder you have allowed. This is being worked on. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
 The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude (its `extent` can `twist`), revolve, sweep, coil, loft, hole, fillet, chamfer, pattern, mirror, shell or draft, \
 its sketch, extent (a distance, through all, up to a face, two sides, a taper) and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
