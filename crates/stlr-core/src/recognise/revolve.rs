@@ -1139,8 +1139,10 @@ pub fn corner_cuts(part: &Part) -> Vec<Candidate> {
             // The inner edge snapped to the round numbers a designer typed, as the axes are; the
             // slope as fitted.
             let slope = (h1 - h0) / (r1 - r0);
-            let snap = |v: f64| profile::snap(v, (0.2 * tol).min(0.01));
-            let (r0, h0) = (snap(r0), snap(h0));
+            // Its level to two places, as the end it lies on is typed: an end at -7.91 is no -7.9
+            // (decision 556-p1.1).
+            let snap_tol = (0.2 * tol).min(0.01);
+            let (r0, h0) = (profile::snap(r0, snap_tol), profile::typed(h0, snap_tol));
             let line = |r: f64| h0 + (r - r0) * slope;
             // Round the axis where the cones are, the triangle is empty and the cone's other side is
             // material.
@@ -1252,6 +1254,20 @@ mod corner_tests {
         assert!(crate::turn_faces::half_profile_and_alternatives(part.mesh, part.model, [0.0; 3], [0.0, 0.0, 1.0], part.tol).is_err());
         let lugs = revolves(&part).into_iter().filter(|c| matches!(&c.shape, Shape::Revolve(r) if r.adds && r.angle.is_some_and(|a| (a - 30.0).abs() < 0.1))).count();
         assert_eq!(lugs, 3);
+    }
+
+    #[test]
+    fn a_corner_cut_starts_at_the_end_it_is_cut_from() {
+        // Half of it only, as the corners of a nut are not all round either.
+        let whole = turned(&[[0.0, -7.91], [18.0, -7.91], [23.0, -5.02], [23.0, 12.0], [0.0, 12.0]]);
+        let mesh = whole.moved(whole.vertices.iter().map(|p| [p[0].max(0.0), p[1], p[2]]).collect());
+        let model = crate::faces::faces(&mesh);
+        let blends = crate::blends::blends(&mesh, &model);
+        let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+        let cuts = corner_cuts(&Part::new(&mesh, &model, &sharp, &blends, 0.05));
+        let Some(Shape::Revolve(cut)) = cuts.first().map(|c| &c.shape) else { panic!("no cut") };
+        let far = cut.loops[0].segs.iter().map(|s| s.start()[1].abs()).fold(0.0, f64::max);
+        assert!((far - 7.91).abs() < 1e-9, "{far}");
     }
 
     /// A tube, 35 to 40 and 40 high, its bore chamfered by 2.5 at the top. Three lugs in the bore, 20
