@@ -30,7 +30,7 @@ A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tan
    - `Version: minor`, `patch` or `none`: what the next release does with the plugin's version. Never change `version` in `stl-rebuild/plugin.json` yourself;
    - `Test change: <reason>` when an existing test, plugin test case, gate target or `golden/holds.json` changes;
    - `Large because: <reason>`, only when a pull request over 500 lines can't be split.
-6. Check it with `python -I tools/pr_check.py --body <file> --title "<title>"`. GitHub runs the same checks on every pull request that is not a draft.
+6. Check it with `python -I tools/pr_check.py --body <file> --title "<title>"`. Among other things it checks that a new source file has its line in the code map (DESIGN.md §9). GitHub runs the same checks on every pull request that is not a draft.
 
 Write the title as `Area: what the plugin now does, in plain words`, such as `Tester: holes in a pattern are tested at every copy`. It becomes the commit on `master`. Write the description in plain English: one idea per sentence, active voice, and one word for one thing.
 
