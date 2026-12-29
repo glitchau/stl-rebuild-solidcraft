@@ -740,7 +740,7 @@ struct Bins {
 }
 
 /// How many grooves side by side make the thread `polar`, which climbs `lead` a turn: the most whose
-/// pitch, no less than their depth, explains the radii as well as any does. A mesh with few
+/// pitch, no less than their depth, explains the radii as well as the lead does. A mesh with few
 /// vertices a turn can fit a shorter one too, but ten times worse or more.
 fn starts(polar: &[Polar], lead: f64, right: bool, most: u32) -> u32 {
     let deep = depth(polar);
@@ -748,10 +748,10 @@ fn starts(polar: &[Polar], lead: f64, right: bool, most: u32) -> u32 {
         let bins = Bins::of_starts(polar, lead, right, n);
         (n, bins.residual(), bins.one_groove())
     }).collect();
-    // Against the best of them: steep flanks fill two or three bins of a whole lead, which leaves much.
-    // Such narrow flanks of two grooves can pass each other by at three to a lead: one pitch has one.
-    let best = left.iter().fold(f64::INFINITY, |m, l| m.min(l.1));
-    let fits = |one: bool| left.iter().rev().find(move |l| l.1 <= 2.0 * best + 1e-3 && (l.2 || !one)).map(|l| l.0);
+    let whole = left.first().map_or(1.0, |l| l.1);
+    // A trapezoid's narrow flanks can pass each other by at three grooves to a lead that has two: one
+    // pitch holds one groove.
+    let fits = |one: bool| left.iter().rev().find(move |l| l.1 <= 2.0 * whole + 1e-3 && (l.2 || !one)).map(|l| l.0);
     fits(true).or(fits(false)).unwrap_or(1)
 }
 
