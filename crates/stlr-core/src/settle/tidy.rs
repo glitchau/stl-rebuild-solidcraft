@@ -25,6 +25,13 @@ pub(super) fn typed(v: f64, error: f64) -> f64 {
     steps.into_iter().find_map(on).unwrap_or(v)
 }
 
+/// `v`, the middle of many points, on the coarsest step a drawing has that it is as good as on, with
+/// that step.
+pub(super) fn round(v: f64, error: f64) -> Option<(f64, f64)> {
+    let steps = [(1.0, 1.0), (0.5, 1.0), (0.25, 0.7), (0.1, 0.5)];
+    steps.into_iter().map(|(step, share)| (step, share, (v / step).round() * step)).find(|(_, share, t)| (t - v).abs() <= share * error).map(|(step, _, t)| (step, t))
+}
+
 /// `degrees` as a designer types an angle, where it is that but for `turn` (radians).
 pub(super) fn typed_angle(degrees: f64, turn: f64) -> Option<f64> {
     [5.0, 1.0, 0.5].into_iter().map(|s| (degrees / s).round() * s).find(|t| (t - degrees).abs().to_radians() <= turn)
@@ -50,9 +57,10 @@ pub(super) struct Tidy {
 pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
     let mut order: Vec<&crate::faces::Face> = model.faces.iter().filter(|f| f.surface.is_some()).collect();
     order.sort_by(|a, b| b.area.total_cmp(&a.area));
-    let mut known = Known { directions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], axes: Vec::new(), error };
+    let mut known = Known { directions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], axes: Vec::new(), planes: Vec::new(), rounds: Vec::new(), error };
     order.iter().filter_map(|f| if let Some(Surface::Plane { normal, .. }) = f.surface { Some(normal) } else { None }).for_each(|n| known.direction(n));
     let mut out: Vec<Tidy> = Vec::new();
+    known.planes = order.iter().filter_map(|f| if let Some(Surface::Plane { point, normal }) = f.surface { Some((point, normal)) } else { None }).collect();
     for f in order {
         let (Some(s), points) = (&f.surface, points(mesh, &f.triangles)) else { continue };
         if let Some(t) = out.iter_mut().find(|t| t.ideal && on(&t.surface, &points, error)) {
@@ -63,10 +71,11 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         // A few triangles can lie on nearly any cylinder: its radius says whether it is one.
         let ideal = ideal.filter(|s| f.triangles.len() >= FEW || !matches!(s, Surface::Cylinder { radius, .. } if (radius * 4.0).fract() != 0.0));
         let (s, ideal) = (ideal.as_ref().unwrap_or(s).clone(), ideal.is_some() || matches!(s, Surface::Plane { .. }));
-        if let Surface::Cylinder { origin, axis, .. } = s
+        if let Surface::Cylinder { origin, axis, radius } = s
             && ideal
         {
             known.direction(axis);
+            known.rounds.push((origin, axis, radius));
             known.axes.push((origin, axis));
         }
         out.push(Tidy { surface: s, triangles: f.triangles.clone(), ideal });
@@ -78,6 +87,10 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
 struct Known {
     directions: Vec<V3>,
     axes: Vec<(V3, V3)>,
+    /// The flat faces, by a point and the normal.
+    planes: Vec<(V3, V3)>,
+    /// The cylinders, by their axis and radius.
+    rounds: Vec<(V3, V3, f64)>,
     error: f64,
 }
 
@@ -103,7 +116,15 @@ impl Known {
                 let level = typed(geom::dot(*centre, d), self.error);
                 let on = self.axis(*centre, d);
                 let centre = geom::add(on, geom::scale(d, level - geom::dot(on, d)));
-                Surface::Torus { centre, axis: d, major: typed(*major, self.error), minor: typed(*minor, self.error) }
+                let minor = typed(*minor, self.error);
+                // Round the corner from a fillet of the same radius, its middle is as far out as the
+                // fillet's.
+                let from = self.rounds.iter().filter(|(o, k, r)| *r == minor && geom::dot(*k, d).abs() < 1e-9 && (geom::dot(geom::sub(*o, centre), d)).abs() < 1e-9).map(|(o, k, _)| {
+                    let v = geom::sub(centre, *o);
+                    geom::norm(geom::sub(v, geom::scale(*k, geom::dot(v, *k))))
+                });
+                let beside = from.filter(|m| (m - major).abs() <= LOOSE * self.error).min_by(|a, b| (a - major).abs().total_cmp(&(b - major).abs()));
+                Surface::Torus { centre, axis: d, major: beside.unwrap_or_else(|| typed(*major, self.error)), minor }
             }),
         }
         .filter(fits)
@@ -132,8 +153,22 @@ impl Known {
         let at = [geom::dot(origin, u), geom::dot(origin, v)];
         let mut far: Vec<f64> = flat.iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).collect();
         far.sort_by(f64::total_cmp);
-        let r = far[far.len() / 2];
-        Some(Surface::Cylinder { origin, axis: d, radius: typed(r, self.error) })
+        let r = typed(far[far.len() / 2], self.error);
+        Some(Surface::Cylinder { origin: self.between(origin, d, r).unwrap_or(origin), axis: d, radius: r })
+    }
+
+    /// The axis along `d` near `origin` of a fillet of radius `r` between two flat faces: as far from
+    /// both. Beside a drafted wall that is no round number (decision 436-p7.1).
+    fn between(&self, origin: V3, d: V3, r: f64) -> Option<V3> {
+        let far = |(p, n): &(V3, V3)| geom::dot(geom::sub(origin, *p), *n);
+        let mut touched = self.planes.iter().filter(|x| geom::dot(x.1, d).abs() < 1e-9 && (far(x).abs() - r).abs() <= LOOSE * self.error);
+        let first = touched.next()?;
+        let second = touched.find(|x| geom::dot(x.1, first.1).abs() < 0.9)?;
+        // How far to go, square to `d`, to be `r` from each.
+        let [a, b] = [first, second].map(|x| far(x).signum() * r - far(x));
+        let c = geom::dot(first.1, second.1);
+        let (s, t) = ((a - c * b) / (1.0 - c * c), (b - c * a) / (1.0 - c * c));
+        Some(geom::add(origin, geom::add(geom::scale(first.1, s), geom::scale(second.1, t))))
     }
 
     fn cone(&self, apex: V3, d: V3, half_angle: f64, points: &[V3]) -> Option<Surface> {
@@ -153,8 +188,11 @@ impl Known {
         // The height that suits the points best about that axis.
         let c = [geom::dot(on, u), geom::dot(on, v)];
         let height = at.iter().map(|p| p[2] + back * (p[0] - c[0]).hypot(p[1] - c[1]) / angle.tan()).sum::<f64>() / at.len() as f64;
-        // At 45 degrees it is a radius from a level.
-        let height = if (angle.tan() - 1.0).abs() < 1e-9 { typed(height, self.error) } else { height };
+        // It touches the leaning flat faces on either side of it, whose planes meet in its apex. At 45
+        // degrees that is a radius from a level.
+        let touched = self.planes.iter().filter(|(_, n)| (geom::dot(*n, d).abs() - angle.sin()).abs() < 1e-9).map(|(p, n)| geom::dot(geom::sub(*p, on), *n) / geom::dot(*n, d));
+        let beside = touched.filter(|h| (h - height).abs() * angle.tan() <= LOOSE * self.error).min_by(|a, b| (a - height).abs().total_cmp(&(b - height).abs()));
+        let height = beside.unwrap_or_else(|| if (angle.tan() - 1.0).abs() < 1e-9 { typed(height, self.error) } else { height });
         height.is_finite().then(|| Surface::Cone { apex: geom::add(on, geom::scale(d, height)), axis: d, half_angle: angle })
     }
 }

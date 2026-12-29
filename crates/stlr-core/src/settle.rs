@@ -36,6 +36,8 @@ struct Flat {
     area: f64,
     point: V3,
     normal: V3,
+    /// The normal as fitted.
+    fitted: V3,
 }
 
 /// How far the points of `mesh` are off their surfaces, in mm: by the step of its numbers, or by
@@ -121,14 +123,35 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     let model = crate::faces::faces(&rough);
     let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
     let faces = tidy::tidy(&flat, &model, error);
+    if std::env::var("DBGS").is_ok() {
+        println!("error {error}");
+        for f in &model.faces { println!("rough {:.1} {} {:?}", f.area, f.triangles.len(), f.surface); }
+        for f in &faces { println!("tidy {} {} {:?}", f.ideal, f.triangles.len(), f.surface); }
+    }
     let near = |s: &Surface, v: usize| s.distance(flat.vertices[v]) <= tidy::LOOSE * error;
     let points_of = |f: &tidy::Tidy| f.triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
     for f in faces.iter().filter(|f| f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
     }
     let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
-    for (p, on) in flat.vertices.iter().zip(&mut on).filter(|(_, on)| on.len() > 1) {
-        own_side(*p, on, &rounds, error);
+    // A narrow triangle on an edge or beside a round can be read with the wrong one of its two faces:
+    // a point is also on the faces of the points round it that it is as good as on.
+    let mut more: Vec<(usize, Surface)> = Vec::new();
+    for t in &mesh.triangles {
+        let t = t.map(|v| v as usize);
+        for v in t.into_iter().filter(|v| !on[*v].is_empty()) {
+            let beside = t.iter().filter(|u| **u != v).flat_map(|u| &on[*u]);
+            more.extend(beside.filter(|s| !on[v].contains(s) && s.distance(flat.vertices[v]) <= error).map(|s| (v, s.clone())));
+        }
+    }
+    for (v, s) in more {
+        if !on[v].contains(&s) {
+            on[v].push(s);
+        }
+    }
+    let mut from = flat.vertices.clone();
+    for (p, on) in from.iter_mut().zip(&mut on).filter(|(_, on)| on.len() > 1) {
+        *p = own_side(*p, on, &rounds, error);
     }
     // A sliver's points are mostly on the faces round it.
     for _ in 0..2 {
@@ -149,7 +172,17 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| !f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
     }
-    Some(moved(&flat, &on, error))
+    fn kd(s: &Surface) -> String { format!("{s:?}").chars().take(5).collect() }
+    let done = moved(&flat.moved(from), &on, error);
+    if std::env::var("DBGS").is_ok() {
+        let ideal: Vec<_> = faces.iter().filter(|f| f.ideal).collect();
+        for (v, q) in done.vertices.iter().enumerate() {
+            let mut d: Vec<(f64, usize)> = ideal.iter().enumerate().map(|(i, f)| (f.surface.distance(*q), i)).collect();
+            d.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if d[0].0 > 1e-8 || d[1].0 > 1e-8 && d[1].0 < 4e-3 { println!("OFF {v} {q:.4?} on {} own {:?} | {:?}", on[v].len(), on[v].iter().map(|s| kd(s)).collect::<Vec<_>>(), d[..3].iter().map(|x| (format!("{:.1e}", x.0), kd(&ideal[x.1].surface))).collect::<Vec<_>>()); }
+        }
+    }
+    Some(done)
 }
 
 /// A round face that flat ones can run into: a point of its axis, the axis's direction, and which way
@@ -166,6 +199,7 @@ impl Round {
         let (origin, axis) = match surface {
             Surface::Cylinder { origin, axis, .. } => (*origin, *axis),
             Surface::Cone { apex, axis, .. } => (*apex, *axis),
+            Surface::Torus { centre, axis, .. } => (*centre, *axis),
             _ => return None,
         };
         let (sum, n) = points.fold(([0.0; 3], 0.0), |(sum, n), p| (geom::add(sum, across(p, origin, axis)), n + 1.0));
@@ -181,14 +215,37 @@ fn across(p: V3, origin: V3, axis: V3) -> V3 {
 
 /// The point `p` near a round face and a flat one that runs into it smoothly is on the one whose side
 /// of the line they share it lies on (decision 436-p7.2). The first few points of the round are as
-/// near the flat face as the error, and which of the two is nearer says nothing.
-fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) {
+/// near the flat face as the error, and which of the two is nearer says nothing. One on that line is
+/// put there: from one face to the other and back, it would hardly get nearer to it.
+fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
     let near = 2.0 * BAND * error;
     let mut other: Vec<Surface> = Vec::new();
+    let mut to = p;
     for r in rounds.iter().filter(|r| on.contains(&r.surface)) {
+        // The fillet round a corner goes on from the straight ones at the corner's middle.
+        if matches!(r.surface, Surface::Torus { .. }) {
+            for s in on.iter() {
+                let Surface::Cylinder { axis, .. } = s else { continue };
+                let way = geom::dot(r.middle, *axis);
+                if geom::dot(*axis, r.axis).abs() > 1e-9 || way.abs() <= near {
+                    continue;
+                }
+                let far = geom::dot(geom::sub(p, r.origin), *axis);
+                let side = far * way.signum();
+                if side > near {
+                    other.push(s.clone());
+                } else if side < -near {
+                    other.push(r.surface.clone());
+                } else {
+                    to = geom::sub(p, geom::scale(*axis, far));
+                }
+            }
+            continue;
+        }
         for s in on.iter() {
             let Surface::Plane { normal, .. } = s else { continue };
-            let Some(out) = geom::unit(geom::sub(*normal, geom::scale(r.axis, geom::dot(*normal, r.axis)))) else { continue };
+            let out = geom::sub(*normal, geom::scale(r.axis, geom::dot(*normal, r.axis)));
+            let Some(out) = geom::unit(out).filter(|_| geom::norm(out) > 1e-6) else { continue };
             let from = across(p, r.origin, r.axis);
             let far = geom::dot(from, out);
             // The round's point straight out from its axis towards the flat face: on it, where they touch.
@@ -203,10 +260,13 @@ fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) {
                 other.push(s.clone());
             } else if side < -near {
                 other.push(r.surface.clone());
+            } else {
+                to = foot;
             }
         }
     }
     on.retain(|s| !other.contains(s));
+    to
 }
 
 /// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
@@ -277,7 +337,7 @@ fn grow(mesh: &Mesh, near: &[[Option<u32>; 3]], taken: &mut [bool], first: usize
     }
     found.iter().for_each(|t| taken[*t as usize] = true);
     let area = found.iter().filter_map(|t| mesh.normal_area(*t as usize)).map(|n| n.1).sum();
-    Some(Flat { triangles: found, area, point, normal })
+    Some(Flat { triangles: found, area, point, normal, fitted: normal })
 }
 
 /// The flat faces of a mesh whose points are off by `error`, largest first, square to each other and
@@ -329,14 +389,26 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
             n = leaning(n, turn).unwrap_or(n);
             known.push(n);
         }
+        f.normal = n;
+    }
+    // Then where they are: those square to an axis first, which the leaning ones are drawn from.
+    out.sort_by_key(|f| !f.normal.iter().any(|v| v.abs() > 1.0 - 1e-9));
+    let mut placed: Vec<(V3, f64)> = Vec::new();
+    for f in &mut out {
+        let (points, n) = (points(mesh, &f.triangles), f.normal);
         // Still through its points.
         let level = |p: &V3| geom::dot(geom::sub(*p, f.point), n);
         let (lo, hi) = points.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
         if hi - lo <= 2.0 * BAND * error {
             let mean = geom::dot(f.point, n) + points.iter().map(level).sum::<f64>() / points.len() as f64;
-            (f.point, f.normal) = (geom::add(f.point, geom::scale(n, level_of(n, mean, error) - geom::dot(f.point, n))), n);
+            let at = level_of(n, mean, error, &placed);
+            f.point = geom::add(f.point, geom::scale(n, at - geom::dot(f.point, n)));
+            placed.push((n, at));
+        } else {
+            f.normal = f.fitted;
         }
     }
+    out.sort_by(|a, b| b.area.total_cmp(&a.area));
     out
 }
 
@@ -354,9 +426,30 @@ fn leaning(n: V3, turn: f64) -> Option<V3> {
 
 /// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,
 /// or as steep to each axis it leans to (a chamfer), where it is round along the axes.
-fn level_of(n: V3, level: f64, error: f64) -> f64 {
+///
+/// A drafted wall is where its outline is a round number on one of the flat faces `placed` before it,
+/// or a wall's thickness from one (decision 436-p7.1).
+fn level_of(n: V3, level: f64, error: f64, placed: &[(V3, f64)]) -> f64 {
     let lean = n.iter().fold(0.0, |a: f64, v| a.max(v.abs()));
-    if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) { tidy::typed(level / lean, error) * lean } else { level }
+    if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) {
+        return tidy::typed(level / lean, error) * lean;
+    }
+    let mut best: Option<(f64, f64)> = None;
+    for (m, at) in placed {
+        let along = geom::dot(n, *m);
+        let found = if along.abs() > 1.0 - 1e-9 {
+            tidy::round(level - along * at, error).map(|(step, t)| (step, t + along * at))
+        } else if along.abs() > 1e-9 && m.iter().any(|v| v.abs() > 1.0 - 1e-9) {
+            let out = (1.0 - along * along).sqrt();
+            tidy::round((level - along * at) / out, error).map(|(step, t)| (step, t * out + along * at))
+        } else {
+            None
+        };
+        if let Some(f) = found.filter(|f| best.is_none_or(|b| f.0 > b.0)) {
+            best = Some(f);
+        }
+    }
+    best.map_or(level, |b| b.1)
 }
 
 #[cfg(test)]
