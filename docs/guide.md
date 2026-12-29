@@ -36,6 +36,8 @@ The plugin can read the folder you approve and the folders inside it. It can't w
 
 **To change the folder later,** install the same zip again. The window then shows the approved folder. Pick another one and press **Replace**.
 
+**The first session is slower,** after an install and after an update. SolidCraft makes the plugin's fast code after the first run, and uses it from its next start. For a large STL, rebuild a small one first, wait a few seconds and restart SolidCraft.
+
 ## 2. Open your STL
 
 Choose **File › Open…** and pick the STL. This is where you browse for the file. The part appears as a mesh, with one feature in the list on the left.
