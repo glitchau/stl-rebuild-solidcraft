@@ -104,7 +104,12 @@ impl Params {
         // the user's HYDRO_6_1).
         let name = param_name(&name);
         let unique = self.unused(&name);
-        step("parameters.add", json!({"name": unique, "expression": format!("{value} {}", unit.suffix())}))?;
+        let mut args = json!({"name": unique, "expression": format!("{value} {}", unit.suffix()).trim_end()});
+        if unit == Unit::Count {
+            // Without it SolidCraft takes a plain number for a length, and refuses that as a count.
+            args["unit"] = json!("");
+        }
+        step("parameters.add", args)?;
         self.0.push((unique.clone(), value));
         Ok(unique)
     }
@@ -302,9 +307,10 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                 }
             }
             match &c.pattern {
-                Pattern::Circular { axis, count, angle } => {
+                Pattern::Circular { axis, count, counted, angle } => {
+                    let count = copies(params, &mut sizes, *count, counted.as_ref())?;
                     let angle = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
-                    match circular_trial(copied, axis, *count, angle, &name)? {
+                    match circular_trial(copied, axis, &count, angle, &name)? {
                         Ok(()) => Outcome::Made(Done { features: vec![json!(name)], on_face: false, dof: 0, bodies: Vec::new(), removed: Vec::new(), curves: 0 }),
                         Err(why) => Outcome::Refused(format!("SolidCraft refused the pattern ({why})")),
                     }
@@ -563,15 +569,23 @@ impl Sizes {
 /// A circular pattern tried on the timeline (SolidCraft's safe trial): a pattern its kernel check
 /// refuses (golden sensor-lid's, B-spline cusps) comes back as a reason instead of ending the run
 /// (#25682; decision 222). `Err` holds the reason, and nothing is left on the timeline.
-fn circular_trial(features: Vec<Value>, axis: &Axis, count: u32, angle: Option<Value>, name: &str) -> Result<Result<(), String>, String> {
+fn circular_trial(features: Vec<Value>, axis: &Axis, count: &str, angle: Option<Value>, name: &str) -> Result<Result<(), String>, String> {
     let angle = match angle {
         None => json!("360 deg"),
         Some(Value::Number(n)) => json!(format!("{n} deg")),
         Some(other) => other,
     };
     let def = json!({"type": "pattern", "name": name, "features": features,
-                     "pattern": {"type": "circular", "axis": axis.dir, "origin": round3(axis.origin), "count": format!("{count}"), "angle": angle}});
+                     "pattern": {"type": "circular", "axis": axis.dir, "origin": round3(axis.origin), "count": count, "angle": angle}});
     Ok(add_feature_checked(def)?.map(|_| ()))
+}
+
+/// How many copies a pattern has, as SolidCraft takes it: the size that says so, or the number.
+fn copies(params: &mut Params, sizes: &mut Sizes, count: u32, counted: Option<&Size>) -> Result<String, String> {
+    Ok(match counted.map(|c| sizes.get(params, c)).transpose()? {
+        Some(Value::String(e)) => e,
+        _ => count.to_string(),
+    })
 }
 
 /// An axis as SolidCraft takes it: a world axis by name when it is one.
@@ -1588,7 +1602,7 @@ fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
                 })
                 .collect();
         }
-        Some(Pattern::Circular { axis, count, angle }) => {
+        Some(Pattern::Circular { axis, count, angle, .. }) => {
             // A full turn shared out, or a spread from the first copy to the last.
             let each = match angle {
                 None => std::f64::consts::TAU / *count as f64,
@@ -1767,10 +1781,11 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
             left_out(&mut args, *centred, skip);
             features.push(step("solid.pattern.rectangular", args)?["name"].clone());
         }
-        Some(Pattern::Circular { axis, count, angle }) => {
+        Some(Pattern::Circular { axis, count, counted, angle }) => {
+            let count = copies(params, sizes, *count, counted.as_ref())?;
             let angle = angle.as_ref().map(|a| sizes.get(params, a)).transpose()?;
             let name = format!("{label} pattern");
-            if let Err(why) = circular_trial(vec![made["name"].clone()], axis, *count, angle, &name)? {
+            if let Err(why) = circular_trial(vec![made["name"].clone()], axis, &count, angle, &name)? {
                 // The hole alone is no use where its copies are refused: its faces become a gap.
                 step("timeline.delete", json!({"feature": made["name"]}))?;
                 return Ok(Outcome::Refused(format!("SolidCraft refused its pattern ({why})")));
@@ -1834,7 +1849,7 @@ mod tests {
         let starts = every_start(&params, &sizes, &holes([0.0, 0.0, 5.0], grid));
         assert_eq!(starts.len(), 6);
         assert!(starts.contains(&[20.0, 4.0, 5.0]) && starts.contains(&[0.0, 0.0, 5.0]));
-        let round = Pattern::Circular { axis: Axis { origin: [1.0, 1.0, 0.0], dir: [0.0, 0.0, 2.0] }, count: 4, angle: None };
+        let round = Pattern::Circular { axis: Axis { origin: [1.0, 1.0, 0.0], dir: [0.0, 0.0, 2.0] }, count: 4, angle: None, counted: None };
         let starts = every_start(&params, &sizes, &holes([11.0, 1.0, 5.0], round));
         let want = [[11.0, 1.0, 5.0], [1.0, 11.0, 5.0], [-9.0, 1.0, 5.0], [1.0, -9.0, 5.0]];
         for (s, w) in starts.iter().zip(want) {

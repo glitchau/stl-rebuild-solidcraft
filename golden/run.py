@@ -27,6 +27,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -139,10 +140,13 @@ def kinds(features):
 
 
 def dims_found(dims, params):
-    """Each design dimension and the rebuilt parameter holding that value, if one does."""
+    """Each design dimension and the rebuilt parameter holding that value, if one does. A count is
+    found in a count only, and a length or an angle never is (decision 442-p7.1)."""
+    counts = [p for p in params if re.search(r"_count(_\d+)?$", p["name"])]
+    lengths = [p for p in params if p not in counts]
     found = {}
     for name, value in dims.items():
-        hit = next((p for p in params if abs(p["value"] - value) <= 1e-3), None)
+        hit = next((p for p in (counts if name.endswith("count") else lengths) if abs(p["value"] - value) <= 1e-3), None)
         found[name] = {"value": value, "parameter": hit["name"] if hit else None}
     return found
 

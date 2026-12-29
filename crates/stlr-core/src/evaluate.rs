@@ -1688,7 +1688,12 @@ fn pattern_maps(p: &Pattern, size: &dyn Fn(&Size) -> Result<f64, String>) -> Res
             let place = |[i, j]: [i32; 2]| Map::Shift(geom::add(geom::scale(d1, s1 * f64::from(i)), geom::scale(d2, s2 * f64::from(j))));
             crate::lattice::places([*count1, n2], *centred).zip(1u32..).skip(1).filter(|(_, k)| !skip.contains(k)).map(|(at, _)| place(at)).collect()
         }
-        Pattern::Circular { axis, count, angle } => {
+        Pattern::Circular { axis, count, counted, angle } => {
+            let count = &match counted.as_ref().map(size).transpose()? {
+                None => *count,
+                Some(n) if n.fract().abs() < 1e-9 && (1.0..=500.0).contains(&n) => n as u32,
+                Some(n) => return Err(format!("a pattern can't have {n} copies")),
+            };
             let d = geom::unit(axis.dir).ok_or("a pattern axis is zero")?;
             let total = angle.as_ref().map(size).transpose()?.unwrap_or(360.0);
             // A full turn shares it out; a part turn runs from the first copy to the last.
@@ -2114,7 +2119,7 @@ mod tests {
         // A boss at x = 15 on top, patterned four times round Z.
         let boss = Sketch::new(Plane::World { world: WorldPlane::XY, offset: 4.0.into() }, vec![vec![Curve::Circle { center: [15.0, 0.0], radius: 2.0 }]]);
         p.features.push(feat("Boss", Op::Extrude { sketch: boss, extent: Extent { distance: Some(3.0.into()), ..Default::default() }, operation: Operation::Join }));
-        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 4, angle: None } })));
+        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 4, angle: None, counted: None } })));
         let t = Tester::new(&p, 0.01).unwrap();
         assert_eq!(t.classify([10.0, 10.0, 2.0]), Tri::In);
         assert_eq!(t.classify([25.0, 0.0, 2.0]), Tri::Out);

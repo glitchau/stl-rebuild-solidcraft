@@ -664,6 +664,54 @@ pub(super) fn widths_named(program: &mut Program) {
     }
 }
 
+/// How many there are in a ring of three or more is a size, such as `hole_1_count` (decision 442-p7.1);
+/// for holes only where one more has something to drill into too, as `solid` says of a point: four
+/// holes in the arms of a cross are four.
+pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
+    let Program { features, parameters, .. } = program;
+    let values: HashMap<String, f64> = parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+    let value = |s: &Size| match s {
+        Size::Number(v) => Some(*v),
+        Size::Expr(e) => crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok(),
+    };
+    for f in features {
+        if let Op::Hole(h) = &f.op
+            && !one_more_fits(h, &value, solid)
+        {
+            continue;
+        }
+        // `Holes 1` has its other sizes as `hole_1_…`.
+        let key = f.id.trim_end_matches(" pattern").to_lowercase().replace(' ', "_").replace("holes_", "hole_");
+        let (Op::Pattern(program::Copies { pattern, .. }) | Op::Hole(program::Hole { pattern: Some(pattern), .. })) = &mut f.op else { continue };
+        if let program::Pattern::Circular { count, counted: counted @ None, .. } = pattern
+            && *count > 2
+        {
+            *counted = Some(Size::Expr(super::add_param(parameters, format!("{key}_count"), f64::from(*count), "pattern.count", Unit::Count)));
+        }
+    }
+}
+
+/// Whether each hole of `h`'s ring starts in the part with one hole more in it. The part is taken as
+/// it was before the ring was drilled.
+fn one_more_fits(h: &program::Hole, value: &dyn Fn(&Size) -> Option<f64>, solid: &dyn Fn(V3) -> bool) -> bool {
+    let (Some(program::Pattern::Circular { axis, count, angle, .. }), Some(into)) = (&h.pattern, h.direction) else { return true };
+    let (Some(turn), Some(into), Some(wide)) = (geom::unit(axis.dir), geom::unit(into), value(&h.diameter)) else { return false };
+    let Some(spread) = angle.as_ref().map_or(Some(None), |a| value(a).map(Some)) else { return false };
+    let below: Vec<V3> = h.at.iter().map(|p| geom::add(*p, geom::scale(into, 0.1))).collect();
+    // The places of a ring of `n`: over a full turn, or from the first to the last.
+    let ring = |n: u32| {
+        let each = spread.map_or(360.0 / f64::from(n), |a| a / f64::from(n - 1));
+        let below = &below;
+        (0..n).flat_map(move |k| below.iter().map(move |p| crate::evaluate::rotate(*p, axis.origin, turn, (each * f64::from(k)).to_radians()))).collect::<Vec<V3>>()
+    };
+    let drilled = ring(*count);
+    let there = |q: V3| solid(q) || drilled.iter().any(|d| geom::norm(geom::sub(q, *d)) <= 0.5 * wide + 0.1);
+    let side = geom::scale(crate::recognise::Frame::along(into).x, 0.6 * wide);
+    let round = |q: V3| (0..8).filter(|i| there(geom::add(q, crate::evaluate::rotate(side, [0.0; 3], into, f64::from(*i) * std::f64::consts::FRAC_PI_4)))).count();
+    // Where another hole is already, the part is round it.
+    *count > 1 && ring(count + 1).into_iter().all(|q| there(q) || round(q) > 5)
+}
+
 /// The corners that a plate's full round leaves to be cut away go with the plate's thickness
 /// (decision 131-p4l.2): the cut's arcs are half as thick as the plate, and touch its end where they
 /// did. Drawn by numbers, a thicker plate kept a ledge above its round end.
@@ -2208,6 +2256,39 @@ mod tests {
         };
         assert_eq!(slot(-8.0), (["step_1_across / 2", "step_1_across / 2", "28"].map(String::from).to_vec(), vec![("step_1_across".to_string(), 16.0)]));
         assert_eq!(slot(-7.0), (["7", "8", "28"].map(String::from).to_vec(), vec![]));
+    }
+
+    #[test]
+    fn a_ring_of_three_or_more_has_its_count() {
+        let ring = |n: u32| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cap", "parameters": [],
+                "features": [{{"id": "Lug 1", "kind": "extrude", "operation": "new", "extent": {{"distance": 10, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"line": [[20, -8], [28, -8]]}}, {{"line": [[28, -8], [28, 8]]}}, {{"line": [[28, 8], [20, 8]]}}, {{"line": [[20, 8], [20, -8]]}}]]}}}},
+                {{"id": "Lug 1 pattern", "kind": "pattern", "features": ["Lug 1"], "pattern": {{"type": "circular", "axis": {{"origin": [0, 0, 0], "dir": [0, 0, 1]}}, "count": {n}}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            counts_named(&mut p, &|_| true);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Pattern(program::Copies { pattern: program::Pattern::Circular { counted, .. }, .. }) = &p.features[1].op else { panic!() };
+            (counted.clone(), p.parameters.iter().map(|q| (q.name.clone(), q.value, q.unit)).collect::<Vec<_>>())
+        };
+        assert_eq!(ring(3), (Some("lug_1_count".into()), vec![("lug_1_count".to_string(), 3.0, Unit::Count)]));
+        assert_eq!(ring(2), (None, vec![]));
+    }
+
+    #[test]
+    fn four_holes_in_the_arms_of_a_cross_have_no_count() {
+        let named = |solid: &dyn Fn(V3) -> bool| {
+            let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "cross", "parameters": [],
+                "features": [{"id": "Holes 1", "kind": "hole", "at": [[30, 0, 6]], "direction": [0, 0, -1], "diameter": 5,
+                "pattern": {"type": "circular", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "count": 4}}]}"#;
+            let mut p = Program::from_json(json).unwrap();
+            counts_named(&mut p, solid);
+            p.parameters.iter().map(|q| q.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(named(&|q| q[0].abs() < 14.0 || q[1].abs() < 14.0), Vec::<String>::new());
+        assert_eq!(named(&|q| q[0].hypot(q[1]) < 40.0), ["hole_1_count"]);
     }
 
     #[test]
