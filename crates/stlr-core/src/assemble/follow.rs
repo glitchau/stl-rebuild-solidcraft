@@ -790,7 +790,21 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
         })
         .map(|r| r.unwrap_or_default())
         .collect();
-    for (f, room) in features.iter_mut().zip(room) {
+    let mates = ring_mates(features, parameters);
+    for k in 0..features.len() {
+        // The ring it stands on comes first, and has its count by now.
+        if let Some(count) = mates[k].and_then(|m| match ring_of(&features[m].op) {
+            Some(program::Pattern::Circular { counted, .. }) => counted.clone(),
+            _ => None,
+        }) {
+            if let Op::Pattern(program::Copies { pattern, .. }) | Op::Hole(program::Hole { pattern: Some(pattern), .. }) = &mut features[k].op
+                && let program::Pattern::Circular { counted: counted @ None, .. } = pattern
+            {
+                *counted = Some(count);
+            }
+            continue;
+        }
+        let (f, room) = (&mut features[k], room[k]);
         if let Op::Hole(h) = &f.op
             && !one_more_fits(h, &value, solid)
         {
@@ -812,6 +826,44 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
             program::Pattern::Circular { .. } => {}
         }
     }
+}
+
+/// The ring a feature makes, if it is one.
+fn ring_of(op: &Op) -> Option<&program::Pattern> {
+    match op {
+        Op::Pattern(c) => Some(&c.pattern),
+        Op::Hole(h) => h.pattern.as_ref(),
+        _ => None,
+    }
+}
+
+/// For each ring, the first ring before it whose copies it stands on: as many, round the same axis, and
+/// something round in each runs along the same line, as a groove round a branch or a hole through a
+/// lug does (decision 442-p7.2).
+fn ring_mates(features: &[Feature], parameters: &[Parameter]) -> Vec<Option<usize>> {
+    let on_line = |p: V3, (o, n): (V3, V3)| geom::norm(geom::cross(geom::sub(p, o), n)) < 1e-3;
+    let same = |a: (V3, V3), b: (V3, V3)| geom::norm(geom::cross(a.1, b.1)) < 1e-3 && on_line(a.0, b);
+    type Ring = ((V3, V3), u32, Vec<(V3, V3)>);
+    let rings: Vec<Option<Ring>> = features
+        .iter()
+        .map(|f| {
+            let program::Pattern::Circular { axis, count, angle: None, .. } = ring_of(&f.op)? else { return None };
+            let axis = (axis.origin, geom::unit(axis.dir)?);
+            let mut rounds = Vec::new();
+            match &f.op {
+                Op::Pattern(c) => features.iter().filter(|g| c.features.contains(&g.id)).for_each(|g| rounds_of(&g.op, parameters, &mut rounds)),
+                op => rounds_of(op, parameters, &mut rounds),
+            }
+            // What turns about the ring's own axis says nothing of where a copy is.
+            rounds.retain(|r| !same(*r, axis));
+            Some((axis, *count, rounds))
+        })
+        .collect();
+    let mate = |k: usize| {
+        let (axis, count, rounds) = rings[k].as_ref()?;
+        (0..k).find(|&j| rings[j].as_ref().is_some_and(|(a, c, under)| c == count && same(*a, *axis) && rounds.iter().any(|r| under.iter().any(|u| same(*r, *u)))))
+    };
+    (0..features.len()).map(mate).collect()
 }
 
 /// How far apart the two holes of a pair are is a size, where they are in line with one of the
@@ -2591,6 +2643,28 @@ mod tests {
         };
         assert_eq!(ring(3), (Some("lug_1_count".into()), vec![("lug_1_count".to_string(), 3.0, Unit::Count)]));
         assert_eq!(ring(2), (None, vec![]));
+    }
+
+    #[test]
+    fn a_ring_on_another_ones_copies_shares_its_count() {
+        // Three round lugs, and a hole in each: through its middle, or beside it.
+        let counts = |x: f64| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cap", "parameters": [],
+                "features": [{{"id": "Lug 1", "kind": "extrude", "operation": "new", "extent": {{"distance": 10, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"circle": {{"center": [30, 0], "radius": 8}}}}]]}}}},
+                {{"id": "Lug 1 pattern", "kind": "pattern", "features": ["Lug 1"], "pattern": {{"type": "circular", "axis": {{"origin": [0, 0, 0], "dir": [0, 0, 1]}}, "count": 3}}}},
+                {{"id": "Holes 1", "kind": "hole", "at": [[{x}, 0, 10]], "direction": [0, 0, -1], "diameter": 5,
+                "pattern": {{"type": "circular", "axis": {{"origin": [0, 0, 5], "dir": [0, 0, -1]}}, "count": 3}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            counts_named(&mut p, &|_| true);
+            assert_eq!(p.check(), Ok(()));
+            let Some(program::Pattern::Circular { counted, .. }) = ring_of(&p.features[2].op) else { panic!() };
+            (counted.clone(), p.parameters.len())
+        };
+        assert_eq!(counts(30.0), (Some("lug_1_count".into()), 1));
+        assert_eq!(counts(12.0), (Some("hole_1_count".into()), 2));
     }
 
     /// `count` round-ended slots 8 apart, cut into the part `solid`: the names their counts get.
