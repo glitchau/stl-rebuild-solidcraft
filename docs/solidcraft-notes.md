@@ -98,7 +98,7 @@ From the release notes of 0.70.0 to 0.77.0 and the issues still open. The check 
 - **Lofts:** a wall that crosses itself is refused.
 - **Circular patterns:** an angle that stacks all copies on the original is refused, and one that stacks some gives a warning.
 - **Sizes that can't be changed later:**
-  - where a point on a sketch's x axis has its distance from the origin as a dimension, Auto Constrain adds the same length again as a horizontal distance, and the size can't be changed any more *(tried)*. On the y axis, or with a horizontal distance, it can;
+  - where a point on a sketch's x axis has its distance from the origin as a dimension, Auto Constrain adds the same length again as a horizontal distance, and the size can't be changed any more *(tried; #43966, open)*. On the y axis, or with a horizontal distance, it can;
   - a hole on a pattern copy's face is lost when a size splits that face (#41120, open);
   - Auto Constrain leaves out the tangent where a line meets an arc on the sketch's origin (#43833, open).
 
