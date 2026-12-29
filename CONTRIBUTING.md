@@ -4,7 +4,7 @@ STL Rebuild is a SolidCraft plugin that rebuilds an STL exported from CAD as the
 
 ## How work is organised
 
-- **Issues can be large.** An issue holds a whole piece of work: a milestone from DESIGN.md §8, a feature, a bug or a clean-up. It carries the goal, the context, how success is measured, and the plan.
+- **Issues can be large.** An issue holds a whole piece of work: a milestone, a feature, a bug or a clean-up. It carries the goal, the context, how success is measured, and the plan.
 - **The plan is a list of parts.** Each part is one pull request. The issue lists the parts in the order they land, and links each part's pull request.
 - **Pull requests are small.** A pull request does one thing: about 300 changed lines of code and tests, and 500 at most. `Cargo.lock` doesn't count, and `golden/reports/` is committed only by a release. Its description is detailed, so a reviewer understands the change before reading the diff.
 - **Only maintainers merge into `master`.** The maintainers are the repository's owner and the people the owner gives write access. Contributors and coding agents never merge, even on a maintainer's account.
@@ -30,9 +30,24 @@ A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tan
    - `Version: minor`, `patch` or `none`: what the next release does with the plugin's version. Never change `version` in `stl-rebuild/plugin.json` yourself;
    - `Test change: <reason>` when an existing test, plugin test case, gate target or `golden/holds.json` changes;
    - `Large because: <reason>`, only when a pull request over 500 lines can't be split.
-6. Check it with `python -I tools/pr_check.py --body <file> --title "<title>"`. GitHub runs the same checks on every pull request that is not a draft.
+6. Check it with `python -I tools/pr_check.py --body <file> --title "<title>"`. Among other things it checks that a new source file has its line in the code map (DESIGN.md §9). GitHub runs the same checks on every pull request that is not a draft.
 
 Write the title as `Area: what the plugin now does, in plain words`, such as `Tester: holes in a pattern are tested at every copy`. It becomes the commit on `master`. Write the description in plain English: one idea per sentence, active voice, and one word for one thing.
+
+## Adding a part the plugin has never met
+
+The goldens are the parts that the plugin was developed on, so that they pass says little about a new one. A part that is drawn first and tried second says much more. To add one:
+
+1. **Draw it in SolidCraft,** as a person would, and different from every golden (`golden/README.md` lists the tiers). Write it as commands in a file under `golden/definitions/`, with its design dimensions. Don't take it from a download site or from someone's private files: a golden needs its original design, and a licence that allows it.
+2. **Run it before you read the code** that would recognise it, and before you change anything: `python -I golden/check_parts.py <name>`, `python -I golden/freeze.py <name>`, then `python -I golden/run.py <name>`. Once you know what the code expects, you draw parts that suit it.
+3. **Write down the first result** in the issue or the pull request: what was built, what is missing, how far off it is, and the plugin's version. It stays there after the fault is mended.
+4. **Then sort it:**
+   - it passes every gate: it is in tier H;
+   - the plugin is wrong: open an issue, or find the open one, and list the part in `golden/not_yet.json` with its number (tier U). Mending it is a pull request of its own;
+   - SolidCraft is wrong: reproduce that without the plugin, and list the part in `golden/holds.json`.
+5. **Keep the part as it is.** Don't redraw it to make it pass. A frozen part never changes.
+
+`golden/README.md`, "Adding parts", has the commands in detail. The originals are a repository of their own, so its pull request merges first.
 
 ## Review and merging
 
@@ -49,7 +64,7 @@ A release gathers the pull requests merged since the last one. The maintainer as
 A release starts from an issue titled `Release 0.N.M`. Its pull request:
 1. is titled `Release 0.N.M`, says `Fixes #<the release issue>`, and lists the pull requests it releases;
 2. bumps `version` in `stl-rebuild/plugin.json` by the largest `Version:` line among them: `minor` over `patch` over `none`;
-3. runs `./build.sh`, every tier of goldens, the held parts and the user board on `master`'s head, and commits `golden/reports/`;
+3. runs `./build.sh`, every tier of goldens, the goldens as they arrive (moved, turned, rounded, damaged), the held parts and the user board on `master`'s head, and commits `golden/reports/`;
 4. updates STATUS.md from those numbers;
 5. brings the user guide (`docs/guide.md`, with its pictures) and the README up to date with what the release does, and says what changed in each;
 6. compares it with the release that the Workshop lists now: what is new, what got better and what got worse, both measured alike. The same comparison goes into the notes of the GitHub release, and there is no release without it.

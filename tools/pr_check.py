@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a pull request against the routine in CONTRIBUTING.md ("Sending a pull request").
 
-Seven checks, on the pull request's title, description and diff:
+Eight checks, on the pull request's title, description and diff:
   issue     a line "Part of #N", or "Fixes #N" on an issue's last part, or "No issue: <why>" for a
             change too small for an issue;
   sections  "What this is", "Change" and "Validation" are written, not left as the template's
@@ -13,7 +13,8 @@ Seven checks, on the pull request's title, description and diff:
   release   only a release PR (its title starts with "Release") changes the plugin's version, and it
             must; only a release PR changes golden/reports/ or STATUS.md; every other PR says on a "Version: minor|patch|none" line what the next release does;
   decisions a new decision is a file decisions/<issue>-p<part>.<n>.md, never a numbered entry added
-            to DECISIONS.md (decisions/README.md).
+            to DECISIONS.md (decisions/README.md);
+  code map  a source file that the diff adds is in DESIGN.md, "Code map", and one that it takes out isn't.
 
     python -I tools/pr_check.py --body pr-body.md                     # against origin/master
     python -I tools/pr_check.py --base 41-p1-score --body pr-body.md   # a stacked part
@@ -37,7 +38,7 @@ from pathlib import Path
 
 BUDGET = 500
 # Files a tool writes. They don't count towards the size budget.
-GENERATED = (re.compile(r"^golden/reports/"), re.compile(r"^Cargo\.lock$"))
+GENERATED = (re.compile(r"^golden/reports/"), re.compile(r"^Cargo\.lock$"), re.compile(r"^decisions/INDEX\.md$"))
 # Files whose existing lines are test expectations: a changed or deleted line needs "Test change:".
 TEST_FILES = (re.compile(r"^crates/[^/]+/tests/"), re.compile(r"^stl-rebuild/tests/"))
 # Any change here takes a golden out of the gates, or puts one back.
@@ -47,12 +48,16 @@ MANIFEST = "stl-rebuild/plugin.json"
 # Decisions 169-250 live in DECISIONS.md; later ones are one file each in decisions/.
 OLD_DECISIONS = "DECISIONS.md"
 DECISION_ENTRY = re.compile(r"^\+\d+\.[ \t]", re.M)
-DECISION_FILE = re.compile(r"^decisions/(?:README\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
+DECISION_FILE = re.compile(r"^decisions/(?:README\.md|INDEX\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
 # Files only a release PR changes: the golden run's reports and STATUS.md describe `master`.
 RELEASE_ONLY = (re.compile(r"^golden/reports/"), re.compile(r"^STATUS\.md$"))
 RELEASE_TITLE = re.compile(r"^[ \t]*release\b", re.I)
 # The crates keep their unit tests in one module at the end of each source file, after #[cfg(test)].
 RUST_SOURCE = re.compile(r"^crates/[^/]+/src/.+\.rs$")
+# DESIGN.md's map of the code: a table for each crate, under its path, with each source file's name in backticks.
+CODE_MAP = "DESIGN.md"
+MAPPED_CRATE = re.compile(r"^### `(crates/[^/`]+/src)`.*$", re.M)
+MAPPED_FILE = re.compile(r"^\| `([^`]+\.rs)` \|", re.M)
 TEST_MODULE = re.compile(r"^\s*#\[cfg\(test\)\]")
 
 # The description's sections, and how many words of its own text each needs.
@@ -98,6 +103,9 @@ class DiffFacts:
     # Changed files only a release PR may change.
     release_only: list[str] = field(default_factory=list)
     misnamed_decisions: list[str] = field(default_factory=list)
+    # Added source files that the code map lacks, and removed ones that it still has.
+    unmapped: list[str] = field(default_factory=list)
+    still_mapped: list[str] = field(default_factory=list)
 
 
 def git(cwd: Path | None, *args: str) -> str:
@@ -238,6 +246,32 @@ def check_decisions(facts: DiffFacts) -> Result:
     return Result("decisions", True, "no numbered entry added to DECISIONS.md; decision files well named")
 
 
+def check_code_map(facts: DiffFacts) -> Result:
+    problems = []
+    if facts.unmapped:
+        problems.append(f"{', '.join(facts.unmapped)}: no line in {CODE_MAP}, \"Code map\". Add one that says what the file does")
+    if facts.still_mapped:
+        problems.append(f"{', '.join(facts.still_mapped)}: gone, but still in {CODE_MAP}, \"Code map\"")
+    if problems:
+        return Result("code map", False, "; ".join(problems))
+    return Result("code map", True, "it names each source file that was added, and none that went")
+
+
+def mapped_files(cwd: Path | None, commit: str) -> tuple[set[str], set[str]]:
+    """The crates' source folders that the code map has a table for at `commit`, and the files it names."""
+    try:
+        text = git(cwd, "show", f"{commit}:{CODE_MAP}")
+    except GitError:
+        return set(), set()
+    marks = list(MAPPED_CRATE.finditer(text))
+    files = set()
+    for mark in marks:
+        end = re.search(r"^#{2,3} ", text[mark.end():], re.M)
+        table = text[mark.end():mark.end() + end.start()] if end else text[mark.end():]
+        files.update(f"{mark[1]}/{name}" for name in MAPPED_FILE.findall(table))
+    return {mark[1] for mark in marks}, files
+
+
 def manifest_version(cwd: Path | None, commit: str) -> str | None:
     """The plugin's version in the manifest at `commit`, or None when there's no manifest or no version."""
     try:
@@ -323,6 +357,11 @@ def diff_facts(base: str, head: str, cwd: Path | None = None) -> DiffFacts:
     facts.old_log_entries = len(DECISION_ENTRY.findall(log))
     added = git(cwd, "diff", "--name-only", "--diff-filter=AR", "-M", fork, head, "--", "decisions/").split()
     facts.misnamed_decisions = [path for path in added if not DECISION_FILE.match(path)]
+    crates, mapped = mapped_files(cwd, head)
+    in_map = lambda path: path.endswith(".rs") and any(path.startswith(f"{crate}/") for crate in crates)
+    for change, found in (("A", facts.unmapped), ("D", facts.still_mapped)):
+        paths = git(cwd, "diff", "--name-only", "--no-renames", f"--diff-filter={change}", fork, head, "--", "crates/").split()
+        found += [path for path in paths if in_map(path) and (path in mapped) == (change == "D")]
     old, new = manifest_version(cwd, fork), manifest_version(cwd, head)
     if old != new:
         facts.version_change = (old or "none", new or "none")
@@ -334,7 +373,7 @@ def run_checks(body: str, base: str, head: str, cwd: Path | None = None, title: 
     facts = diff_facts(base, head, cwd)
     return [check_issue(text), check_sections(text), check_default(text),
             check_size(text, facts), check_tests(text, facts), check_release(title, text, facts),
-            check_decisions(facts)]
+            check_decisions(facts), check_code_map(facts)]
 
 
 def summary_table(results: list[Result]) -> str:

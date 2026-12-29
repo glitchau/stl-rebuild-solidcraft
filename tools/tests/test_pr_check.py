@@ -214,7 +214,7 @@ class DiffChecks(unittest.TestCase):
         self.edit("crates/core/src/lib.rs", "    1\n}", "    2 - 1\n}")
         self.commit("code")
         results = pr_check.run_checks(GOOD_BODY, "master", "HEAD", self.repo)
-        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests", "release", "decisions"])
+        self.assertEqual([r.name for r in results], ["issue", "sections", "default", "size", "tests", "release", "decisions", "code map"])
         for result in results:
             self.assertTrue(result.ok, f"{result.name}: {result.message}")
 
@@ -267,6 +267,7 @@ class DiffChecks(unittest.TestCase):
     def test_decision_files_are_named_by_their_part(self) -> None:
         self.write("decisions/9-p3a.1.md", "**A choice.** *(2026-12-19, issue #9 part 3a)*\n")
         self.write("decisions/54-p2.2.md", "**Another.**\n")
+        self.write("decisions/INDEX.md", "# Decisions by subject\n")
         self.commit("good names")
         self.assertTrue(pr_check.check_decisions(self.facts()).ok)
         self.write("decisions/0251-title.md", "**Numbered.**\n")
@@ -275,6 +276,23 @@ class DiffChecks(unittest.TestCase):
         facts = self.facts()
         self.assertEqual(sorted(facts.misnamed_decisions), ["decisions/0251-title.md", "decisions/9-p3.md"])
         self.assertFalse(pr_check.check_decisions(facts).ok)
+
+    def test_the_code_map_follows_the_source_files(self) -> None:
+        self.assertTrue(pr_check.check_code_map(self.facts()).ok)
+        table = "# Design\n\n## 9. Code map\n\n### `crates/core/src`: the core\n\n| Module | What it does |\n|---|---|\n| `lib.rs` | One |\n"
+        self.write("DESIGN.md", table + "\n## 10. Risks\n\n| `new.rs` | Not the map |\n")
+        self.write("crates/core/src/new.rs", "pub fn two() {}\n")
+        self.write("crates/probe/src/lib.rs", "// A crate without a table.\n")
+        self.commit("a new file")
+        facts = self.facts()
+        self.assertEqual((facts.unmapped, facts.still_mapped), (["crates/core/src/new.rs"], []))
+        self.assertIn("new.rs", pr_check.check_code_map(facts).message)
+        self.write("DESIGN.md", table + "| `new.rs` | Two |\n")
+        self.commit("in the map")
+        self.assertTrue(pr_check.check_code_map(self.facts()).ok)
+        self.git("rm", "-q", "crates/core/src/lib.rs")
+        self.commit("a file gone")
+        self.assertEqual(self.facts().still_mapped, ["crates/core/src/lib.rs"])
 
 
 if __name__ == "__main__":
