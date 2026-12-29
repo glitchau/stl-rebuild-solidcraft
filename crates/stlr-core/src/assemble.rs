@@ -2461,7 +2461,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let free = |j: usize| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
         let prisms: Vec<(usize, &crate::recognise::Prism)> = order.iter().skip(1).filter(|&&j| free(j) && all[j].kind == all[i].kind).filter_map(|&j| if let Shape::Prism(q) = &all[j].shape { Some((j, q)) } else { None }).collect();
         if let Some((members, dir, step)) = row_behind(i, &prisms) {
-            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() };
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
             patterns.push((i, members, pattern));
         }
     }
@@ -3926,7 +3926,7 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
         n => n.clone(),
     };
     match p {
-        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), centred, skip },
+        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), counted, centred, skip },
         Pattern::Circular { axis, count, counted, angle } => Pattern::Circular { axis, count, counted, angle: angle.as_ref().map(value) },
     }
 }
@@ -3971,13 +3971,13 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         let mut pat = None;
         if xs.len() >= 2 {
             let s1 = name("spacing", snap(xs[1] - xs[0], tol));
-            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() });
+            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() });
         }
         if ys.len() >= 2 {
             let s2 = name("spacing2", snap(ys[1] - ys[0], tol));
             pat = match pat {
-                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)), centred: false, skip: Vec::new() }),
-                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
+                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)), counted: [None, None], centred: false, skip: Vec::new() }),
+                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() }),
             };
         }
         return (vec![seed], pat);
@@ -4043,7 +4043,7 @@ fn rows(seed: &V3, l: &crate::lattice::Lattice, frame: &crate::recognise::Frame,
     let [(s1, dir1), (s2, dir2)] = [typed(0), typed(1)];
     let spacing1 = name("spacing", s1);
     let spacing2 = if (s1 - s2).abs() <= 1e-6 { spacing1.clone() } else { name("spacing2", s2) };
-    let pattern = Pattern::Grid { dir1, count1: l.counts[0], spacing1: Size::Expr(spacing1), dir2: Some(dir2), count2: Some(l.counts[1]), spacing2: Some(Size::Expr(spacing2)), centred: l.centred, skip: l.skip.clone() };
+    let pattern = Pattern::Grid { dir1, count1: l.counts[0], spacing1: Size::Expr(spacing1), dir2: Some(dir2), count2: Some(l.counts[1]), spacing2: Some(Size::Expr(spacing2)), counted: [None, None], centred: l.centred, skip: l.skip.clone() };
     (vec![*seed], Some(pattern))
 }
 
@@ -5285,7 +5285,7 @@ mod tests {
                 id: format!("Step {}", faces[0]),
                 name: None,
                 after: Vec::new(),
-                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() } }),
+                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() } }),
                 explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
                 confidence: 1.0,
             });

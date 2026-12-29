@@ -315,11 +315,11 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                         Err(why) => Outcome::Refused(format!("SolidCraft refused the pattern ({why})")),
                     }
                 }
-                Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => {
-                    let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?, "name": name});
+                Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip } => {
+                    let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": copies(params, &mut sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?, "name": name});
                     if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
                         args["dir2"] = json!(round3(*d2));
-                        args["count2"] = json!(c2);
+                        args["count2"] = json!(copies(params, &mut sizes, *c2, counted[1].as_ref())?);
                         args["spacing2"] = sizes.get(params, s2)?;
                     }
                     left_out(&mut args, *centred, skip);
@@ -1631,7 +1631,7 @@ fn left_out(args: &mut Value, centred: bool, skip: &[u32]) {
 fn every_start(params: &Params, sizes: &Sizes, h: &Hole) -> Vec<V3> {
     let mut out = h.at.clone();
     match &h.pattern {
-        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip }) => {
+        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip, .. }) => {
             let (Some(s1), s2) = (sizes.value(params, spacing1), spacing2.as_ref().and_then(|s| sizes.value(params, s))) else { return out };
             let (n2, d2, s2) = match (dir2, count2, s2) {
                 (Some(d), Some(n), Some(s)) => (*n, *d, s),
@@ -1818,14 +1818,14 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     };
     let mut features = vec![made["name"].clone()];
     match &h.pattern {
-        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip }) => {
-            let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": count1, "spacing1": sizes.get(params, spacing1)?});
+        Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip }) => {
+            let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": copies(params, sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?});
             if params.1.one_program {
                 args["name"] = json!(format!("{label} pattern"));
             }
             if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
                 args["dir2"] = json!(round3(*d2));
-                args["count2"] = json!(c2);
+                args["count2"] = json!(copies(params, sizes, *c2, counted[1].as_ref())?);
                 args["spacing2"] = sizes.get(params, s2)?;
             }
             left_out(&mut args, *centred, skip);
@@ -1871,7 +1871,7 @@ mod tests {
     #[test]
     fn two_bodies_hole_points_are_sketched_under_two_names() {
         // Golden bracket-pair: each body has a scattered set of holes called `Holes 2`.
-        let scattered = Hole { at: vec![[0.0; 3], [9.0, 0.0, 0.0], [9.0, 4.0, 0.0]], pattern: None, ..holes([0.0; 3], Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }) };
+        let scattered = Hole { at: vec![[0.0; 3], [9.0, 0.0, 0.0], [9.0, 4.0, 0.0]], pattern: None, ..holes([0.0; 3], Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() }) };
         let mut tree = Program::new("Part");
         tree.features.push(Feature { id: "Holes 2".into(), name: None, after: Vec::new(), op: Op::Hole(scattered), explains: None, confidence: 1.0 });
         let name = |k: usize| {
@@ -1907,7 +1907,7 @@ mod tests {
     fn every_hole_of_a_pattern_is_checked_where_the_pattern_puts_it() {
         let params = Params::new("Part", 0.01);
         let sizes = Sizes { declared: vec![Parameter { name: "s".into(), value: 10.0, role: String::new(), comment: String::new(), unit: Unit::Mm }], added: Vec::new(), measured: Vec::new() };
-        let grid = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(2), spacing2: Some(4.0.into()), centred: false, skip: Vec::new() };
+        let grid = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(2), spacing2: Some(4.0.into()), counted: [None, None], centred: false, skip: Vec::new() };
         let starts = every_start(&params, &sizes, &holes([0.0, 0.0, 5.0], grid));
         assert_eq!(starts.len(), 6);
         assert!(starts.contains(&[20.0, 4.0, 5.0]) && starts.contains(&[0.0, 0.0, 5.0]));
@@ -1918,12 +1918,12 @@ mod tests {
             assert!(geom::norm(geom::sub(*s, w)) < 1e-9, "{s:?} is not {w:?}");
         }
         // Out from the middle, but for the place on its left (decision 437-p1.1).
-        let round = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(3), spacing2: Some("s".into()), centred: true, skip: vec![7] };
+        let round = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(3), spacing2: Some("s".into()), counted: [None, None], centred: true, skip: vec![7] };
         let starts = every_start(&params, &sizes, &holes([0.0; 3], round));
         assert_eq!((starts.len(), starts[0]), (8, [0.0; 3]));
         assert!(starts.contains(&[-10.0, -10.0, 0.0]) && !starts.contains(&[-10.0, 0.0, 0.0]), "{starts:?}");
         // A spacing with no value to read: the seeds alone.
-        let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() };
+        let unknown = Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "2 * t".into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
         assert_eq!(every_start(&params, &sizes, &holes([0.0; 3], unknown)), vec![[0.0; 3]]);
     }
 
