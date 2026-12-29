@@ -356,6 +356,9 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             if t.left {
                 def["hand"] = json!("left");
             }
+            if let Some(clearance) = &t.clearance {
+                def["clearance"] = json!(sizes.get(params, clearance)?);
+            }
             tried(def, &name)?
         }
         Op::Knurl(n) => knurl(params, body, &name, n, &mut sizes)?,

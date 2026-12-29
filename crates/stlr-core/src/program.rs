@@ -214,6 +214,9 @@ pub struct Threaded {
     pub length: f64,
     /// The size as SolidCraft's thread service reads it: `M24x1.5`, `Custom 12x1.27x60`.
     pub size: String,
+    /// How far the whole profile stands away from the material, for a loose fit in print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance: Option<Size>,
     /// Its nominal diameter and pitch, for the tester (mm).
     pub diameter: f64,
     pub pitch: f64,

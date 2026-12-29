@@ -23,11 +23,27 @@ pub(super) const LEADS: [f64; 5] = [7.0, 8.0, 9.0, 10.0, 12.0];
 /// The nominal diameter and the name of the standard size with this major diameter and pitch. A
 /// nut's groove is deeper than its screw's crest by the clearance ISO 2904 gives.
 pub(super) fn designation(major: f64, pitch: f64, starts: u32, internal: bool) -> Option<(f64, String)> {
-    let clear = if pitch < 1.75 { 0.15 } else if pitch < 5.5 { 0.25 } else { 0.5 };
-    let nominal = if internal { major - 2.0 * clear } else { major };
+    let nominal = if internal { major - 2.0 * clear(pitch) } else { major };
     let pitch = PITCHES.iter().copied().find(|p| (p - pitch).abs() < 1e-3 * pitch)?;
     let d = DIAMETERS.iter().copied().find(|d| (d - nominal).abs() <= 0.1 + 0.05 * pitch)?;
     Some((d, format!("Tr{}x{}", trim(d), turns(pitch, starts))))
+}
+
+/// Every usual size of this pitch: its nominal diameter and its name.
+pub(super) fn sizes(pitch: f64, starts: u32) -> Vec<(f64, String)> {
+    let pitch = PITCHES.iter().copied().find(|p| (p - pitch).abs() < 1e-3 * pitch);
+    pitch.map_or(Vec::new(), |p| DIAMETERS.iter().map(|&d| (d, format!("Tr{}x{}", trim(d), turns(p, starts)))).collect())
+}
+
+/// The diameters of a size's crest and root, a screw's, or of its floor and crest, a nut's.
+pub(super) fn diameters(nominal: f64, pitch: f64, internal: bool) -> (f64, f64) {
+    let clear = 2.0 * clear(pitch);
+    if internal { (nominal + clear, nominal - pitch) } else { (nominal, nominal - pitch - clear) }
+}
+
+/// How far a nut's floor is from its screw's crest, and the other way round (ISO 2904).
+fn clear(pitch: f64) -> f64 {
+    if pitch < 1.75 { 0.15 } else if pitch < 5.5 { 0.25 } else { 0.5 }
 }
 
 /// The lead in a size's name, and with several starts the pitch too, as ISO 2904 writes them.

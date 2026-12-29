@@ -40,6 +40,9 @@ pub struct Thread {
     pub cut: [f64; 2],
     /// The standard size it matches, as `M24x1.5`, `3/8-24 UNF` or `G1/4`, when one does.
     pub designation: Option<String>,
+    /// How far its whole profile stands away from the material past its size's, for a loose fit in
+    /// print (mm): 0 for a thread of its size (decision 422-p6.1).
+    pub clearance: f64,
     /// Its nominal diameter: the ISO size's, else the major diameter read (mm).
     pub diameter: f64,
     /// The share of the radii's spread the helical phase leaves unexplained: near 0 for a thread.
@@ -114,6 +117,8 @@ const MIN_POINTS: usize = 200;
 /// Most grooves side by side that are looked for: of more, each has too few of the phase bins.
 const MAX_STARTS: u32 = 3;
 const MIN_TURNS: f64 = 3.0;
+/// The most clearance a loose thread is given (mm).
+const MAX_CLEARANCE: f64 = 0.3;
 /// Most vertices the fine pitch scan reads.
 const SCAN_POINTS: usize = 2000;
 /// Most flank pieces read per direction.
@@ -307,6 +312,9 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
     // A steep helix leans a trapezoid's flanks as far off square as a shallow one leans a V's.
     let trapezoidal = drawn.map_or(trapezoidal, |g| 0.5 * (g.mouth_width - g.root_width) < trapezoid::STEEPEST * (g.mouth - g.root).abs());
     let iso = if trapezoidal { trapezoid::designation(major, pitch, starts, internal) } else { designation(major, minor, pitch, starts) };
+    let loose = loose(major, minor, pitch, starts, (trapezoidal, internal), tol);
+    let clearance = loose.as_ref().map_or(0.0, |l| l.1);
+    let iso = loose.map(|l| l.0).or(iso);
     let diameter = iso.as_ref().map_or(major, |i| i.0);
     let open = |from: f64, by: f64| {
         // Past an open end the wall the groove is cut into is gone.
@@ -325,7 +333,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         // Its flanks are off the size's by more than the tolerance: at the pitch diameter a
         // standard groove is half a pitch wide.
         let (down, square) = if trapezoidal { (0.5, 0.966) } else { (0.75 * 0.866_025_403_784_438_6, 0.866_025_403_784_438_6) };
-        let at = 0.5 * (diameter - down * pitch);
+        let at = 0.5 * (diameter - down * pitch) + if internal { clearance } else { -clearance };
         let width = g.root_width + (g.mouth_width - g.root_width) * (at - g.root) / (g.mouth - g.root);
         0.5 * (width - 0.5 * pitch).abs() * square > tol
     });
@@ -352,6 +360,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         end,
         cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, (pitch, if trapezoidal { 0.5 * trapezoid::MOUTH } else { STOPS }), near) },
         designation: iso.as_ref().map(|i| i.1.clone()),
+        clearance: if groove.is_some() { 0.0 } else { clearance },
         diameter,
         residual,
         triangles: flank,
@@ -557,7 +566,7 @@ impl Thread {
     /// The diameter of the plain shaft or hole it is cut into: SolidCraft's thread sets its face to
     /// the size's, and a groove of its own is cut from the wall as it stands.
     pub fn plain(&self) -> f64 {
-        self.groove.map_or(self.diameter, |g| 2.0 * g.mouth)
+        self.groove.map_or(self.diameter + 2.0 * if self.internal { self.clearance } else { -self.clearance }, |g| 2.0 * g.mouth)
     }
 
     /// Height along `dir` and distance from the axis of `p`.
@@ -846,6 +855,27 @@ fn designation(major: f64, minor: f64, pitch: f64, starts: u32) -> Option<(f64, 
     metric.chain(inch).filter(|(dn, _)| *dn > minor && *dn < major + 0.25 * pitch).min_by(|a, b| (a.0 - major).abs().total_cmp(&(b.0 - major).abs()))
 }
 
+/// The size, and the clearance, of a thread whose crest and root both stand the same distance away
+/// from the material past a standard size's. Its flanks are held against that later, with the groove's.
+fn loose(major: f64, minor: f64, pitch: f64, starts: u32, (trapezoidal, internal): (bool, bool), tol: f64) -> Option<((f64, String), f64)> {
+    let way = if internal { 0.5 } else { -0.5 };
+    let near = |p: f64| (p - pitch).abs() < 1e-3 * pitch;
+    let sizes: Vec<(f64, String)> = if trapezoidal {
+        trapezoid::sizes(pitch, starts)
+    } else {
+        let metric = ISO.iter().filter(|(_, ps)| ps.iter().any(|p| near(*p))).map(|(dn, _)| (*dn, format!("M{}x{}", trim(*dn), turns(pitch, starts))));
+        metric.chain(inch_sizes().filter(|s| starts == 1 && near(s.1)).map(|(dn, _, name)| (dn, name))).collect()
+    };
+    let fit = |(dn, name): (f64, String)| {
+        let (crest, root) = if trapezoidal { trapezoid::diameters(dn, pitch, internal) } else { (dn, dn - 1.25 * 0.866_025_403_784_438_6 * pitch) };
+        let (a, b) = (way * (major - crest), way * (minor - root));
+        let c = 0.5 * (a + b);
+        ((a - b).abs() <= 0.5 * tol && (-0.6 * tol..=MAX_CLEARANCE).contains(&c)).then(|| ((dn, name), (100.0 * c).round() / 100.0))
+    };
+    // One of its size, or as good as, is no loose one of the next.
+    sizes.into_iter().filter_map(fit).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|l| l.1 > 0.6 * tol)
+}
+
 /// The pitch in a metric size's name: with several starts the lead too, as ISO 965 writes them.
 fn turns(pitch: f64, starts: u32) -> String {
     if starts > 1 { format!("Ph{}P{}", trim(pitch * f64::from(starts)), trim(pitch)) } else { trim(pitch) }
@@ -1053,6 +1083,18 @@ mod tests {
         assert_eq!(at(&[(15.5, 13.4), (15.5, 13.4), (7.0, 14.0), (0.0, 16.0)]), (None, Some(15.5)));
         // Points at more than one level are no end, and one further on is another feature's.
         assert_eq!(at(&[(15.5, 13.4), (15.8, 13.4), (18.0, 14.0), (-1.0, 14.0)]), (None, None));
+    }
+
+    #[test]
+    fn a_loose_thread_has_its_size_and_a_clearance() {
+        // As SolidCraft makes an M10 bolt with 0.2 mm, its nut with 0.2 mm, and a Tr12x3 with 0.2 mm.
+        let named = |major, minor, pitch, kind| loose(major, minor, pitch, 1, kind, 0.05).map(|((_, name), c)| (name, c));
+        assert_eq!(named(9.6, 7.976, 1.5, (false, false)), Some(("M10x1.5".to_string(), 0.2)));
+        assert_eq!(named(10.4, 8.776, 1.5, (false, true)), Some(("M10x1.5".to_string(), 0.2)));
+        assert_eq!(named(11.6, 8.1, 3.0, (true, false)), Some(("Tr12x3".to_string(), 0.2)));
+        // One of its size, and one whose crest alone is cut short.
+        assert_eq!(named(10.0, 8.376, 1.5, (false, false)), None);
+        assert_eq!(named(9.6, 8.376, 1.5, (false, false)), None);
     }
 
     #[test]

@@ -637,6 +637,7 @@ impl Tester {
             Op::Thread(t) => {
                 let dir = geom::unit(t.dir).ok_or("a thread's direction is zero")?;
                 let trapezoidal = t.size.contains("Tr");
+                let loose = t.clearance.as_ref().map_or(Ok(0.0), size)?;
                 // Across: a trapezoid's half pitch and its clearance on either side, half a mm at most;
                 // a nut's groove goes that much past its size.
                 let depth = if trapezoidal { t.pitch + 1.0 } else { 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0 };
@@ -648,12 +649,13 @@ impl Tester {
                     trapezoidal,
                     right_hand: !t.left,
                     internal: false,
-                    major: t.diameter + if trapezoidal { 1.0 } else { 0.0 },
-                    minor: t.diameter - depth,
+                    major: t.diameter + if trapezoidal { 1.0 } else { 0.0 } + 2.0 * loose,
+                    minor: t.diameter - depth - 2.0 * loose,
                     start: 0.0,
                     end: t.length,
                     cut: [0.0, t.length],
                     designation: None,
+                    clearance: 0.0,
                     diameter: t.diameter,
                     residual: 0.0,
                     triangles: Vec::new(),

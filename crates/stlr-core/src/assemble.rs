@@ -4576,6 +4576,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
     for (k, th) in threads.iter().enumerate() {
         let id = format!("Thread {}", k + 1);
         let [first, last] = th.cut;
+        let clearance = (th.clearance > 0.0).then(|| Size::Expr(add_param(&mut t.program.parameters, format!("thread_{}_clearance", k + 1), th.clearance, "thread.clearance", Unit::Mm)));
         let from = geom::add(th.origin, geom::scale(th.dir, first));
         let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
         let (x, _) = geom::frame(th.dir);
@@ -4600,6 +4601,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
                 dir: geom::scale(th.dir, (last - first).signum()),
                 length: round6((last - first).abs()),
                 size: th.spec(),
+                clearance,
                 diameter: th.diameter,
                 pitch: th.pitch,
                 left: !th.right_hand,
