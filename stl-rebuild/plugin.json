@@ -225,8 +225,7 @@
             "ask": {
               "type": "boolean",
               "title": "Ask when two designs fit equally well",
-              "description": "For this form only: a script or an agent leaves it out, and reads the reply's `choices` instead (SolidCraft ends a script's run that would open a form)",
-              "default": true
+              "description": "For this form only: a script or an agent leaves it out, and reads the reply's `choices` instead (SolidCraft ends a script's run that would open a form)"
             },
             "keep_reference": {
               "type": "boolean",

@@ -15,10 +15,12 @@ const SMALL_FILE: u64 = 1024 * 1024;
 const HEADER: u64 = 84;
 const PER_TRIANGLE: u64 = 50;
 
-/// SolidCraft asks for this when a form opens and when a field changes. A script or an agent asks
-/// too, before its run: it leaves `ask` out, and what it leaves out stays out.
+/// SolidCraft asks for this when a form opens and when a field changes, and before a script's or an
+/// agent's run too. It gives a script the default of every field left out, so `ask` has none in the
+/// manifest: a form still sends it, off, and a script doesn't. So only a form has it ticked here
+/// (decision 532-p1.1).
 pub fn fields(values: &Value) -> Result<Value, PluginError> {
-    if values["ask"] != true {
+    if values.get("ask").is_none() {
         return Ok(json!({}));
     }
     let open = open_stl()?;
@@ -28,7 +30,7 @@ pub fn fields(values: &Value) -> Result<Value, PluginError> {
 
 /// The fields to fill in. They are defaults: what a person has typed or picked stays.
 fn patches(open: Option<&str>, folder: Option<&str>) -> Value {
-    let mut out = Map::new();
+    let mut out = Map::from_iter([("ask".to_string(), json!({"default": true}))]);
     if let Some(folder) = folder {
         out.insert("folder".into(), json!({"default": folder, "hint": "The folder of the last STL. If Rebuild stays grey, pick it again. To approve it for every run, install the plugin again and pick it there"}));
     }
@@ -98,7 +100,17 @@ mod tests {
         assert_eq!((&both["file"]["default"], &both["folder"]["default"]), (&json!("part.stl"), &json!("D:/STLs")));
         let first = patches(Some("part.stl"), None);
         assert!(first.get("folder").is_none() && first["file"]["default"] == "part.stl");
-        assert_eq!(patches(None, None), json!({}));
+        assert_eq!(patches(None, None), json!({"ask": {"default": true}}));
+    }
+
+    #[test]
+    fn a_script_is_not_taken_for_a_form() {
+        assert_eq!(fields(&json!({"file": "part.stl"})).unwrap(), json!({}));
+        // SolidCraft would give a script the default of an entry with a form hook.
+        let manifest: Value = serde_json::from_str(include_str!("../../../stl-rebuild/plugin.json")).unwrap();
+        for entry in manifest["runtime"]["entries"].as_array().unwrap().iter().filter(|e| e["dialog_hook"] == true) {
+            assert!(entry["input_schema"]["properties"]["ask"].get("default").is_none(), "{}", entry["name"]);
+        }
     }
 
     #[test]
