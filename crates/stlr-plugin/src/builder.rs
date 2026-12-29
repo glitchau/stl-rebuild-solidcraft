@@ -861,7 +861,7 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
             if let Curve::Circle { center, .. } = c {
                 let Some(middle) = drawn.iter().find(|x| x["id"].as_str() == Some(entities[1].as_str())).and_then(|x| x["center"].as_str()) else { continue };
                 entities[1] = middle.to_string();
-                debug_assert!(center[1].abs() < 1e-6);
+                debug_assert!(center[0].abs().min(center[1].abs()) < 1e-6);
             }
         }
         let kind = match d.kind {

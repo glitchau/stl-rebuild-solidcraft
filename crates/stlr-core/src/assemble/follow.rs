@@ -144,6 +144,40 @@ pub(super) fn path_sizes(program: &mut Program) {
     }
 }
 
+/// Names how high each section of a first loft is, and how far its far end is to the side (decision 441-p2.1). Only
+/// where nothing but its Shell, rounds and chamfers follows, which go with its faces and edges.
+pub(super) fn loft_sizes(program: &mut Program) {
+    let Some((first, rest)) = program.features.split_first_mut() else { return };
+    let Op::Loft(l) = &mut first.op else { return };
+    if !rest.iter().all(|f| matches!(f.op, Op::Shell(_) | Op::Fillet(_) | Op::Chamfer(_))) {
+        return;
+    }
+    let level = |s: &program::Sketch| if let program::Plane::World { world, offset: Size::Number(v) } = &s.plane { Some((*world, *v)) } else { None };
+    let Some((world, from)) = l.sections.first().and_then(level) else { return };
+    let Some(levels) = l.sections[1..].iter().map(|s| level(s).filter(|x| x.0 == world && x.1 > from).map(|x| x.1)).collect::<Option<Vec<f64>>>() else { return };
+    let last = levels.len();
+    for (k, to) in levels.into_iter().enumerate() {
+        let name = match k + 1 {
+            n if n == last => "base_height".to_string(),
+            _ if last == 2 => "base_middle_height".to_string(),
+            n => format!("base_middle_{n}_height"),
+        };
+        let name = super::add_param(&mut program.parameters, name, super::round6(to - from), "loft.height", program::Unit::Mm);
+        l.sections[k + 1].plane = program::Plane::World { world, offset: Size::Expr(if from.abs() < 1e-9 { name } else { format!("{} + {name}", text(from)) }) };
+    }
+    let [low, high] = l.sections.as_mut_slice() else { return };
+    // Two circles, one straight to a side of the other, which is on the origin.
+    let middle = |s: &program::Sketch| if let [l] = s.loops.as_slice() && let [Curve::Circle { center, .. }] = l.as_slice() { Some(*center) } else { None };
+    if let (Some(a), Some(b)) = (middle(low), middle(high))
+        && a[0].hypot(a[1]) < 1e-9
+        && b[0].abs().min(b[1].abs()) < 1e-9
+        && b[0].hypot(b[1]) > 1e-9
+    {
+        let name = super::add_param(&mut program.parameters, "base_end_offset".to_string(), super::round6(b[0].hypot(b[1])), "loft.offset", program::Unit::Mm);
+        high.dimensions.push(Dimension { name, kind: DimensionKind::Distance, curve: 0, to: None, along: None });
+    }
+}
+
 /// The axes of a sweep's straight legs, and of its bends' ends: a point and a direction each.
 pub(super) fn leg_axes(sw: &program::Swept) -> Vec<(V3, V3)> {
     let mut lines: Vec<(&program::Plane, [f64; 2], [f64; 2])> = Vec::new();
