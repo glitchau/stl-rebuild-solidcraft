@@ -38,6 +38,7 @@ pub mod rim;
 pub mod ring;
 pub mod room;
 pub mod slit;
+mod section;
 pub mod shell;
 pub mod slanted;
 pub mod slope;
@@ -561,6 +562,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
     step("sweeps");
     out.extend(sweep::sweeps(part));
+    out.extend(section::sections(part));
     step("crests");
     let crests = crest::crests(part, &mut out);
     out.extend(crests);

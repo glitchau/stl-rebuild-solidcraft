@@ -488,6 +488,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `recognise/loft.rs` | Lofts |
 | `recognise/between.rs` | A loft's sections between its ends |
 | `recognise/sweep.rs` | Sweeps |
+| `recognise/section.rs` | Sweeps of a section that isn't a round |
 | `recognise/lettering.rs` | Letters |
 | `recognise/bent.rs` | A sheet bent round, as one outline |
 | `recognise/lip.rs` | A lip round a lid as one ring, and what stands on it |
