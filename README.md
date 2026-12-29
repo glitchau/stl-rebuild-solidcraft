@@ -17,6 +17,8 @@ It is meant for single parts exported from CAD (clean, exact facets), not for sc
 
 ## Using it
 
+**New here? The [user guide](docs/guide.md) shows every step with pictures:** installing, rebuilding an STL, changing a size and adding what is missing.
+
 Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glitchau/stl-rebuild-solidcraft/releases), or build it (see "Building"), and install it in SolidCraft under Preferences > Plugins. `build.sh` names the SolidCraft version the plugin is tested on. An older SolidCraft refuses it, and says which version it needs. SolidCraft looks for new releases of the plugin here and offers them on its card in Preferences > Plugins. The plugin asks for the most fuel SolidCraft allows, which is more than its default "Max plugin fuel", and 512 MiB of memory where the default is 128, so the install asks you to allow both. It also asks to read the clock, so that a slow computer gets a design before SolidCraft's time limit ends the run. It adds:
 
 | Entry | Where | What it does |
@@ -32,7 +34,7 @@ Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glit
 
 **The plugin asks for a folder when you install it, and again in the Rebuild STL file form, because of a current limitation in SolidCraft. A plugin can't open a file picker for a single STL: SolidCraft only lets it read files in a folder you have allowed. This is being worked on, so that you can browse straight to the STL (SolidCraft #24816).**
 
-- **When you install it,** you approve one folder that the plugin may always read. Choose the one you keep your STLs in. Preferences > Plugins shows and changes it.
+- **When you install it,** you approve one folder that the plugin may always read. Choose the one you keep your STLs in. To change it later, install the same zip again: the window shows the folder, and you can pick another.
 - **In the form,** Browse… picks the folder the STL is in, not the STL itself. SolidCraft hands over a file of more than 1 MB only through that field. The form fills in the last folder you used.
 - **A folder you haven't approved** works for one run at a time, so pick it again each time. Open the STL first (File › Open), or SolidCraft refuses to put it in the design (SolidCraft #43666).
 
@@ -78,6 +80,7 @@ By default, `build.sh` looks for the version it is tested on in a folder beside 
 | `DECISIONS.md` | Design decisions 169–250, with the reason. Decisions 1–168 belong to the retired design: see the git tag `legacy-slice-design`. |
 | `decisions/` | Every later design decision, one file each, named by the issue and part that made it. |
 | `STATUS.md` | Where the work stands. |
+| `docs/guide.md` | How to use the plugin, with pictures. |
 | `docs/solidcraft-notes.md` | What a SolidCraft command plugin can and can't do. |
 | `crates/stlr-core` | The analysis, in plain Rust with no SolidCraft dependency: STL reading, the face model (faces on planes, cylinders, cones, spheres and tori), blend recognition, the Program (the feature tree as data), snapping, and the deviation check. |
 | `crates/stlr-plugin` | The plugin: it builds the features through SolidCraft's commands and checks the result. |
