@@ -20,7 +20,13 @@ cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
 cargo clippy -p stlr-plugin --target wasm32-unknown-unknown --quiet -- -D warnings
 cargo build -p stlr-plugin --release --target wasm32-unknown-unknown --quiet
 wasm-tools component new target/wasm32-unknown-unknown/release/stlr_plugin.wasm -o stl-rebuild/stl-rebuild.wasm
-"$CLI" "${CLI_LIMITS[@]}" plugin check stl-rebuild
+checked=$("$CLI" "${CLI_LIMITS[@]}" plugin check stl-rebuild 2>&1) || { echo "$checked"; exit 1; }
+echo "$checked"
+# An icon SolidCraft can't draw is only a warning, and the menu then shows the generic plug (#589).
+if grep -q "x-solidcraft-icon" <<< "$checked"; then
+  echo "error: an icon can't be drawn (see the warning above)"
+  exit 1
+fi
 
 if [[ " $* " != *" --no-test "* ]]; then
   "$CLI" "${CLI_LIMITS[@]}" plugin test stl-rebuild --require-cases --out out/plugin-test
