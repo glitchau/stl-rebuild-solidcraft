@@ -1,0 +1,26 @@
+{
+  "entry": "check",
+  "description": "An STL of over 16,384 triangles is read from its file, and compared with the hidden mesh by rays",
+  "design": "designs/fine-block-built.sc",
+  "params": {},
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "design": "complete"
+      }
+    }
+  }
+}

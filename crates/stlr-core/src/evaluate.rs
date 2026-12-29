@@ -641,6 +641,8 @@ impl Tester {
                 // Across: a trapezoid's half pitch and its clearance on either side, half a mm at most;
                 // a nut's groove goes that much past its size.
                 let depth = if trapezoidal { t.pitch + 1.0 } else { 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0 };
+                let (minor, major) = crate::thread::tapered::reach(&t.size, t.diameter, t.pitch, t.length)
+                    .unwrap_or((t.diameter - depth - 2.0 * loose, t.diameter + if trapezoidal { 1.0 } else { 0.0 } + 2.0 * loose));
                 let band = crate::thread::Thread {
                     origin: t.from,
                     dir,
@@ -649,13 +651,14 @@ impl Tester {
                     trapezoidal,
                     right_hand: !t.left,
                     internal: false,
-                    major: t.diameter + if trapezoidal { 1.0 } else { 0.0 } + 2.0 * loose,
-                    minor: t.diameter - depth - 2.0 * loose,
+                    major,
+                    minor,
                     start: 0.0,
                     end: t.length,
                     cut: [0.0, t.length],
                     designation: None,
                     clearance: 0.0,
+                    taper: None,
                     diameter: t.diameter,
                     residual: 0.0,
                     triangles: Vec::new(),

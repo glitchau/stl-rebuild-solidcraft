@@ -3012,7 +3012,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Its axis typed, unless it is a turned base's or a pattern goes round with it (decision 9-p16h.1).
                 let own_axis = !order.first().is_some_and(|&b| matches!(all[b].shape, Shape::Revolve(_))) && !rev_patterns.iter().any(|(_, m, _)| m.contains(&i));
-                let rv = &if own_axis { turned::typed(rv, snap_tol) } else { rv.clone() };
+                let rv = &turned::on_its_axis(if own_axis { turned::typed(rv, snap_tol) } else { rv.clone() });
                 let first = prog.features.is_empty();
                 // A full revolve on another axis than the base's is a branch.
                 let off_base = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, rv.dir).abs() < BRANCH_COS);

@@ -39,6 +39,23 @@ pub(super) fn typed(rv: &RevolveShape, tol: f64) -> RevolveShape {
     out
 }
 
+/// `rv` sketched from a point on its axis, where it lies on a world plane whose origin the axis
+/// misses: a profile's diameters are measured from the sketch's origin (decision 433-p5.1). The point
+/// is level with the world's origin along the axis.
+pub(super) fn on_its_axis(mut rv: RevolveShape) -> RevolveShape {
+    let at = [geom::dot(rv.origin, rv.x), geom::dot(rv.origin, rv.y)];
+    let dir = [geom::dot(rv.dir, rv.x), geom::dot(rv.dir, rv.y)];
+    let along = at[0] * dir[0] + at[1] * dir[1];
+    let foot = [at[0] - along * dir[0], at[1] - along * dir[1]];
+    if !matches!(rv.plane, Plane::World { .. }) || foot[0].hypot(foot[1]) <= 1e-6 {
+        return rv;
+    }
+    let origin = geom::sub(rv.origin, geom::scale(rv.dir, geom::dot(rv.origin, rv.dir))).map(super::round6);
+    rv.plane = Plane::Frame { origin, x_dir: rv.x, y_dir: rv.y };
+    rv.loops = rv.loops.iter().map(|l| super::shifted(l, [-foot[0], -foot[1]])).collect();
+    rv
+}
+
 /// How far from the axis the loops reach, at most.
 fn reach(loops: &[Loop]) -> f64 {
     let far = |s: &Seg| match s {
@@ -56,6 +73,21 @@ fn neat(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_part_off_the_origin_is_sketched_from_its_axis() {
+        let rect = |x: f64| Loop { segs: vec![Seg::Line { a: [x, 0.0], b: [x + 5.0, 0.0] }, Seg::Line { a: [x + 5.0, 0.0], b: [x + 5.0, 30.0] }, Seg::Line { a: [x + 5.0, 30.0], b: [x, 0.0] }] };
+        let mut rv = cut([40.0, 7.0, 10.0], 0.0, 1.0);
+        (rv.x, rv.y, rv.dir) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+        rv.plane = Plane::World { world: crate::program::WorldPlane::XY, offset: crate::program::Size::Number(10.0) };
+        rv.loops = vec![rect(40.0)];
+        let on = on_its_axis(rv.clone());
+        assert_eq!(on.plane, Plane::Frame { origin: [40.0, 0.0, 10.0], x_dir: rv.x, y_dir: rv.y });
+        assert_eq!(on.loops, vec![rect(0.0)]);
+        // One about the origin stays as it is.
+        (rv.origin, rv.loops) = ([0.0, 7.0, 10.0], vec![rect(0.0)]);
+        assert_eq!(on_its_axis(rv.clone()).plane, rv.plane);
+    }
 
     fn cut(origin: V3, turn: f64, far: f64) -> RevolveShape {
         let t = turn.to_radians();
