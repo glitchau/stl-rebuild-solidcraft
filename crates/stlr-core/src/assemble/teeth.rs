@@ -64,7 +64,7 @@ pub(super) fn teeth_repeat(t: &mut Tree, tol: f64) {
     let pattern = Pattern::Circular { axis: program::Axis { origin: o.map(super::round6), dir }, count: found.count as u32, angle: None, counted: None };
     let ring = format!("{label} pattern");
     let made = [
-        (feature(label.into(), Op::Extrude { sketch: one, extent: extent, operation }), kind),
+        (feature(label.into(), Op::Extrude { sketch: one, extent, operation }), kind),
         (feature(ring, Op::Pattern(program::Copies { features: vec![label.into()], pattern })), "pattern"),
     ];
     for (i, (f, kind)) in made.into_iter().enumerate() {
