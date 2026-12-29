@@ -1011,13 +1011,14 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     let finish = |mut built: Built, mode: &str, extra: Value, flex: bool, used: &Intent, checked: Option<Value>| -> Result<Value, PluginError> {
         let renames = intent::apply_names(intent, &mut built.features, &mut built.parameters)?;
         built.notes.extend(renames);
-        let check = match checked {
+        let mut check = match checked {
             Some(c) => c,
             None => {
                 host::progress(0.85, "Checking the rebuild against the STL");
                 check(&mesh, &built.body, settings.tolerance)?
             }
         };
+        check["compare"] = crate::compare::compare(&built.body, &reference, settings.tolerance);
         built.notes.extend(still_off(&check));
         let flex = if flex { crate::flex::flex(&crate::flex::named(&built.parameters), 0)? } else { Value::Null };
         if settings.keep_reference {

@@ -7,6 +7,7 @@ mod amounts;
 mod blend_build;
 mod builder;
 mod choices;
+mod compare;
 mod designer;
 mod dimensions;
 mod edge_sets;
