@@ -76,7 +76,7 @@ By default, `build.sh` looks for the version it is tested on in a folder beside 
 
 | Path | What's there |
 |---|---|
-| `DESIGN.md` | The design, its rules and its milestones. Read it first. |
+| `DESIGN.md` | The design, its rules, and a map of the code. Read it first. |
 | `DECISIONS.md` | Design decisions 169–250, with the reason. Decisions 1–168 belong to the retired design: see the git tag `legacy-slice-design`. |
 | `decisions/` | Every later design decision, one file each, named by the issue and part that made it. |
 | `STATUS.md` | Where the work stands. |

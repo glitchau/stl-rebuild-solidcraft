@@ -4,7 +4,7 @@ STL Rebuild is a SolidCraft plugin that rebuilds an STL exported from CAD as the
 
 ## How work is organised
 
-- **Issues can be large.** An issue holds a whole piece of work: a milestone from DESIGN.md §8, a feature, a bug or a clean-up. It carries the goal, the context, how success is measured, and the plan.
+- **Issues can be large.** An issue holds a whole piece of work: a milestone, a feature, a bug or a clean-up. It carries the goal, the context, how success is measured, and the plan.
 - **The plan is a list of parts.** Each part is one pull request. The issue lists the parts in the order they land, and links each part's pull request.
 - **Pull requests are small.** A pull request does one thing: about 300 changed lines of code and tests, and 500 at most. `Cargo.lock` doesn't count, and `golden/reports/` is committed only by a release. Its description is detailed, so a reviewer understands the change before reading the diff.
 - **Only maintainers merge into `master`.** The maintainers are the repository's owner and the people the owner gives write access. Contributors and coding agents never merge, even on a maintainer's account.
