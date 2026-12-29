@@ -1018,7 +1018,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 check(&mesh, &built.body, settings.tolerance)?
             }
         };
-        check["compare"] = crate::compare::compare(&built.body, &reference, settings.tolerance);
+        check["compare"] = crate::compare::compare(&mesh, &built.body, &reference, settings.tolerance, &check);
         built.notes.extend(still_off(&check));
         let flex = if flex { crate::flex::flex(&crate::flex::named(&built.parameters), 0)? } else { Value::Null };
         if settings.keep_reference {
@@ -1932,7 +1932,7 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
 /// its smooth neighbours over 8, a chord's sag on a circle. A flat facet has none. The second is for
 /// a facet's own allowance: without end where a neighbour bends by 30 to 60 degrees, which is an edge
 /// or a very coarse round, and nothing here tells the two apart.
-fn sag_bounds(mesh: &Mesh, beside: &[[Option<u32>; 3]]) -> Vec<(f64, f64)> {
+pub fn sag_bounds(mesh: &Mesh, beside: &[[Option<u32>; 3]]) -> Vec<(f64, f64)> {
     let smooth = SMOOTH_DEG.to_radians();
     let of = |i: usize, t: &[V3; 3]| {
         let (n, _) = mesh.normal_area(i)?;

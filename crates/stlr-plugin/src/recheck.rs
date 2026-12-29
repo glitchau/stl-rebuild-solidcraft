@@ -225,7 +225,7 @@ fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f6
         c.remove("listed");
     }
     if alone {
-        check["compare"] = compare::compare(body, reference, tolerance);
+        check["compare"] = compare::compare(mesh, body, reference, tolerance, &check);
     }
     // As a rebuild says it: nothing that the check's own mesh made look off was real.
     if check["verdict"] != "within tolerance" {
