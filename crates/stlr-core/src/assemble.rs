@@ -1104,9 +1104,13 @@ fn rounded_rectangle(lp: &Loop, snap_tol: f64) -> Option<Rounded> {
 /// Adds parameter `name` (made unique) with `value`; its name.
 fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, unit: Unit) -> String {
     let mut unique = name.clone();
-    let mut k = 2;
+    // A second `height_2` is `height_3`, not `height_2_2`.
+    let (stem, mut k) = match name.rsplit_once('_').and_then(|(stem, n)| Some((stem, n.parse::<usize>().ok()?))) {
+        Some((stem, n)) if n >= 2 => (stem, n + 1),
+        _ => (name.as_str(), 2),
+    };
     while params.iter().any(|p| p.name == unique) {
-        unique = format!("{name}_{k}");
+        unique = format!("{stem}_{k}");
         k += 1;
     }
     params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
@@ -1130,8 +1134,9 @@ fn ellipse_sizes(lp: &Loop, key: &str, params: &mut Vec<Parameter>, snap_tol: f6
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
 /// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
 /// `up`: as there.
-fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
-    let settled = if key == "base" && rectangle(lp).is_none() && lp.regular().is_none() { outline::settled(lp, up) } else { None };
+/// `whole`: the outline is the feature's own all round, so each of its sizes says something.
+fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, (up, whole): (bool, bool), params: &mut Vec<Parameter>, snap_tol: f64) {
+    let settled = if whole && rectangle(lp).is_none() && lp.regular().is_none() { outline::settled(lp, up) } else { None };
     if let (Some(on), Some(first)) = (&settled, sk.loops.first_mut()) {
         *first = curves(on);
     }
@@ -1185,10 +1190,10 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         let name = add_param(params, format!("{key}_{what}"), value, "profile.size", Unit::Mm);
         sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
         sk.constraints.push(Constraint::Regular((0..n).collect()));
-    } else if (key == "base" || round_outline::bent_sheet(lp))
+    } else if (whole || round_outline::bent_sheet(lp))
         && let Some((sizes, relations)) = outline::sizes(lp, up).or_else(|| round_outline::sizes(lp, up).filter(|_| profile_sizes(lp, up).is_empty()))
     {
-        // The base's sketch is on a plane of its own: its axes are the outline's.
+        // The sketch is on a plane of its own: its axes are the outline's.
         // Sizes of one name are one: two lugs as far from the middle.
         let mut named: Vec<(String, String)> = Vec::new();
         for s in sizes {
@@ -2874,8 +2879,21 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if sk.group {
                     sk.free = sk.loops.iter().enumerate().flat_map(|(k, l)| crate::free_curve::runs(l, k)).collect();
                 }
+                // A boss's height is how far it is pushed: its name is kept from its outline's sizes.
+                let mut pushed = None;
                 if !drawn {
-                    name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
+                    // A cut's outline goes on past the part, and what stands on a turned part is sized
+                    // from its walls ([`follow`]) (decision 442-p3.2).
+                    let turned = matches!(prog.features.first(), Some(Feature { op: Op::Revolve { .. }, .. }));
+                    let whole = first || p.adds && sk.face.is_none() && !turned && !round_outline::seated(outer);
+                    let at = params.len();
+                    if let Some(t) = p.to.filter(|_| whole && !first && !round_outline::bent_sheet(outer) && p.taper.abs() <= 1e-6) {
+                        pushed = Some(add_param(&mut params, format!("{key}_height"), profile::typed((t - sketch_level).abs(), snap_tol), "extent.distance", Unit::Mm));
+                    }
+                    name_sizes(&mut sk, outer, &key, (up, whole), &mut params, snap_tol);
+                    if pushed.is_some() {
+                        params[at..].rotate_left(1);
+                    }
                 }
                 // A rectangle that tapers to its point or ridge has no height of its own.
                 let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
@@ -2884,7 +2902,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
                         let what = if round_outline::bent_sheet(outer) { format!("{key}_{}", if up { "width" } else { "depth" }) } else if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
-                        let name = add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm);
+                        let name = pushed.take().unwrap_or_else(|| add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm));
                         Extent { distance: Some(Size::Expr(name)), direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() }
                     }
                     None => Extent { distance: None, direction: if p.towards > 0.0 { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
@@ -3100,7 +3118,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     let lp = profile::typed_loop(lp, snap_tol, move_tol);
                     let mut sk = program::Sketch::new(plane(lf.frame.normal, lf.frame.x, lf.frame.y, profile::typed(level, snap_tol)), vec![curves(&lp)]);
                     sk.name = Some(format!("{label} {} sketch", end.replace('_', " ")));
-                    name_sizes(&mut sk, &lp, &format!("{key}_{end}"), false, &mut params, snap_tol);
+                    name_sizes(&mut sk, &lp, &format!("{key}_{end}"), (false, false), &mut params, snap_tol);
                     sections.push(sk);
                 }
                 let operation = if first {
