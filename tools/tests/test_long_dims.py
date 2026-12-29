@@ -27,6 +27,14 @@ def sketch(*constraints: dict) -> dict:
 
 
 class LongDimensions(unittest.TestCase):
+    def test_every_length_is_listed_and_no_angle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "part.sc"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("document.json", json.dumps({"features": [sketch({"type": "distance", "value": 8.0}, {"type": "angle", "value": 0.5}, {"type": "radius", "value": 3.123})]}))
+            dims = long_dims.listed_values(path)
+        self.assertEqual([(d["type"], d["value"], d["long"]) for d in dims], [("distance", 8.0, False), ("radius", 3.123, True)])
+
     def test_two_places_is_not_long(self):
         for value in (12, 12.3, 12.35, 0.01, 0.29, 1234.57, 12.3500000004):
             self.assertFalse(long_dims.is_long(value), value)

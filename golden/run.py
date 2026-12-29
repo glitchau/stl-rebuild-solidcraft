@@ -566,6 +566,41 @@ def holds_section(results):
             "| Part | SolidCraft issue | Since | Why | Last result |", "|---|---|---|---|---|", *rows, ""]
 
 
+def drawn_as(value, dims):
+    """Where a sketch has `value`, or half of it, as a dimension without a name; None where none does."""
+    for part, how in ((value, ""), (value / 2, "half of it, ")):
+        hit = next((d for d in dims if abs(d["value"] - part) <= 1e-3), None)
+        if hit:
+            return f"{how}{hit['feature']} {hit['type'].replace('_', ' ')}"
+    return None
+
+
+def unnamed(r):
+    """The original's sizes that came back without a name: (name, value, where a sketch has it)."""
+    left = [(n, d["value"]) for n, d in r.get("dimensions", {}).items() if not d["parameter"]]
+    if not left:
+        return []
+    try:
+        dims = long_dims.listed_values(os.path.join(OUT, r["part"], f"{r['part']}.sc"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        dims = []
+    # How many there are of something is no length: a dimension of that value is another size.
+    return [(n, v, None if n.endswith("count") else drawn_as(v, dims)) for n, v in left]
+
+
+def unnamed_section(results):
+    """The sizes that gate G5 misses, as report lines."""
+    rows = [(r["part"], u) for r in results if r["status"] == "ok" and (u := unnamed(r))]
+    if not rows:
+        return []
+    total = sum(len(r.get("dimensions", {})) for r in results if r["status"] == "ok")
+    said = lambda n, v, at: f"{n} {v:g}" + (f" ({at})" if at else "")
+    return ["## Sizes without a name", "",
+            f"What G5 misses: {sum(len(u) for _, u in rows)} of the {total} sizes the parts were drawn with, in {len(rows)} parts. In brackets: a",
+            "sketch dimension of the rebuilt part with that value, which may be the size itself.", "",
+            "| Part | Sizes |", "|---|---|", *(f"| {n} | {'; '.join(said(*x) for x in u)} |" for n, u in rows), ""]
+
+
 def report(results):
     for r in results:  # the parts on hold too, which the gates leave out
         sketch_dims(r)
@@ -581,6 +616,7 @@ def report(results):
              *tiers_summary(results),
              *holds_section(held),
              *summary(results),
+             *unnamed_section(results),
              "G2: the share of the original's area made by a feature kind compatible with the rebuilt one (golden/face_kinds.py). Dof 0: sketches fully",
              "constrained. Beyond: the share of the STL's vertices beyond tolerance in the plugin's check;",
              "Area: the share of its surface beyond tolerance, over every residual region. Long dimensions: the sketch",
