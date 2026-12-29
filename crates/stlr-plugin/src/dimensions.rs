@@ -356,8 +356,8 @@ pub fn is_regular(run: &[P2]) -> bool {
 
 /// The relations a person gives a sketch that auto-constrain doesn't look for, each a constraint's
 /// kind and what it is between (decision 255-p1.1): a slanted line square or parallel to one drawn
-/// before it, one that runs through the origin, a regular polygon (decision 255-p2.1), and a centre
-/// straight above or beside the origin. A star's sides have theirs already ([`draw_star`]).
+/// before it, one that runs through the origin, a regular polygon (decision 255-p2.1), a centre
+/// straight above or beside the origin, and an edge along one of its axes (decision 443-p5.2). A star's sides have theirs already ([`draw_star`]).
 fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
     let lines = lines(inspected);
     let polygons = joined_polygons(inspected, &lines);
@@ -396,6 +396,14 @@ fn relations(inspected: &Value) -> Vec<(&'static str, Value)> {
         let on = at.map(|v| v.abs() <= DRAWN);
         if on[0] != on[1] {
             out.push((if on[0] { "vertical" } else { "horizontal" }, json!({"points": ["origin", centre]})));
+        }
+    }
+    // An edge along one of the origin's axes, past the origin: nothing else says its place, which is 0.
+    for c in inspected["curves"].as_array().into_iter().flatten().filter(|c| c["type"].as_str() == Some("line") && c["construction"].as_bool() != Some(true)) {
+        let (Some(a), Some(b), Some(start)) = (p2(&c["start_at"]), p2(&c["end_at"]), c["start"].as_str()) else { continue };
+        let on = [0, 1].map(|k| a[k].abs() <= DRAWN && b[k].abs() <= DRAWN);
+        if on[0] != on[1] && [a, b].iter().all(|p| p[0].hypot(p[1]) > 2.0 * DRAWN) {
+            out.push((if on[0] { "vertical" } else { "horizontal" }, json!({"points": ["origin", start]})));
         }
     }
     out
@@ -784,6 +792,16 @@ mod tests {
             arc("a1", [0.0, 4.0], 4.0, [3.872983, 3.0], [0.0, 0.0]),
         ]});
         assert_eq!(relations(&sketch), vec![("coincident", json!({"a": "origin", "b": "l1"})), ("vertical", json!({"points": ["origin", "a1.center"]}))]);
+    }
+
+    #[test]
+    fn an_edge_along_an_axis_is_level_with_the_origin() {
+        let sketch = |a: P2, b: P2| json!({"curves": [line("l1", a, b)]});
+        assert_eq!(relations(&sketch([15.0, 0.0], [-15.0, 0.0])), vec![("horizontal", json!({"points": ["origin", "l1.start"]}))]);
+        assert_eq!(relations(&sketch([0.0, 5.0], [0.0, 12.0])), vec![("vertical", json!({"points": ["origin", "l1.start"]}))]);
+        // One that starts at the origin is on it already, and one beside the axis has a distance.
+        assert!(relations(&sketch([0.0, 0.0], [0.0, 12.0])).is_empty());
+        assert!(relations(&sketch([15.0, 3.0], [-15.0, 3.0])).is_empty());
     }
 
     #[test]
