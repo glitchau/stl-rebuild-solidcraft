@@ -10,9 +10,9 @@ It is made for single parts exported from CAD, with clean, exact facets. It is n
 
 ## How well it works
 
-Measured with version 0.35.0 on SolidCraft 0.75.0:
+Measured with version 0.36.0 on SolidCraft 0.77.0:
 
-- 114 test parts with a known original all match it, each as an editable feature tree. One more is on hold for a SolidCraft bug.
+- 156 test parts with a known original all match it, each as an editable feature tree. In three of them one size can't be changed yet, because of SolidCraft bugs.
 - 43 parts that were not used to develop it all come back complete.
 - Of 14 STLs from real projects, ten come back complete. Four are unfinished: most of the part, with the missing features marked.
 
@@ -22,7 +22,7 @@ The full results are in [STATUS.md](https://github.com/glitchau/stl-rebuild-soli
 
 1. Open the STL in SolidCraft and choose **STL Rebuild > Rebuild open STL** on the Model ribbon. For a mesh of more than 16,384 triangles, use **Rebuild STL file** instead and choose its folder.
 2. Wait. A simple part takes seconds. A complex one takes several minutes.
-3. Read the reply. If the design is unfinished, follow the notes on the "Missing features" plane.
+3. Read the reply. If the design is unfinished, follow the notes on the "Missing features" plane. Then run **Check against the STL**: it takes away the notes of what you finished.
 
 If a rebuild runs out of SolidCraft's ten minutes, **Read STL only** opens by itself. It finds the design first, and **Build** then makes it.
 
