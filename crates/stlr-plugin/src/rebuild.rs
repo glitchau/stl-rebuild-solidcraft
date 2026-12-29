@@ -1018,7 +1018,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
             }
         };
         built.notes.extend(still_off(&check));
-        let flex = if flex { crate::flex::flex(&built.parameters)? } else { Value::Null };
+        let flex = if flex { crate::flex::flex(&crate::flex::named(&built.parameters), 0)? } else { Value::Null };
         if settings.keep_reference {
             host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
         }

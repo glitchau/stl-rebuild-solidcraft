@@ -8,7 +8,7 @@ use stlr_core::mesh::{Body, Mesh};
 
 use crate::craft::plugin::types::PluginError;
 use crate::rebuild::{self, round3};
-use crate::{designer, entries, features, form, host, marks, same_mesh};
+use crate::{designer, entries, features, flex, form, host, marks, same_mesh};
 
 /// A body of the design, as `document.inspect` measures it.
 struct Found<'a> {
@@ -48,14 +48,20 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         trees.push(one(part.as_ref().unwrap_or(&mesh), name, &pair.reference, measured, tolerance)?);
     }
     host::of_bodies(0, 1);
+    let sizes = if params["sizes"] == true { Some(try_sizes(&last)?) } else { None };
     host::progress(1.0, "Done");
     let mut notes = Vec::new();
     let others: Vec<&str> = all.iter().filter(|b| b.mesh.is_none() && !pair.bodies.iter().any(|n| n == b.name)).map(|b| b.name).collect();
     if !others.is_empty() {
         notes.push(json!(format!("the design has other bodies, which were not checked: {}. If the part was split, join its pieces first, or pick another one in `body`", others.join(", "))));
     }
+    let flex = sizes.map(|(flex, said)| {
+        notes.push(json!(said));
+        flex
+    });
     if trees.len() == 1 {
         let mut reply = trees.remove(0);
+        reply["flex_test"] = json!(flex);
         if let Some(own) = reply["notes"].as_array_mut() {
             own.append(&mut notes);
         }
@@ -69,7 +75,7 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         notes.push(json!(format!("the STL holds {} separate bodies, and the design {} of them", parts.len(), trees.len())));
     }
     let within = whole && trees.iter().all(|t| t["verdict"] == "within tolerance");
-    let mut reply = json!({"mode": "check", "reference": pair.reference, "verdict": if within { "within tolerance" } else { "outside tolerance" }, "notes": notes, "trees": trees});
+    let mut reply = json!({"mode": "check", "reference": pair.reference, "verdict": if within { "within tolerance" } else { "outside tolerance" }, "notes": notes, "flex_test": flex, "trees": trees});
     marks::follow(&mut reply);
     Ok(reply)
 }
@@ -149,6 +155,43 @@ fn reference(params: &Value, last: &Value, all: &[Found], name: &str, tolerance:
     } else {
         Err(host::invalid(host::FOLDER_FIELD, format!("{file} in this folder is not the STL that is in the design, or that mesh was moved")))
     }
+}
+
+/// A rebuild's size test on the design as it is now, and what came of it in words.
+fn try_sizes(last: &Value) -> Result<(Value, String), PluginError> {
+    let list = host::run("parameters.list", &json!({"filter": "user"}))?;
+    let (sizes, by_hand) = sizes(&list, last);
+    let flex = flex::flex(&sizes, by_hand)?;
+    let broke: Vec<&str> = flex["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true).filter_map(|r| r["name"].as_str()).collect();
+    let said = if sizes.is_empty() {
+        "the design has no named sizes to try".to_string()
+    } else if !broke.is_empty() {
+        format!("a changed size breaks the design: {}. `flex_test` says what each breaks", broke.join(", "))
+    } else if flex["untried"].is_null() {
+        format!("each of the {} sizes can be made 10% larger", sizes.len())
+    } else {
+        "no size that was tried breaks the design, and there was no time for some: `flex_test` names them".to_string()
+    };
+    Ok((flex, said))
+}
+
+/// The design's own sizes that something uses, and how many of them the last run did not make: those
+/// come first. One that follows another size is tried with it.
+fn sizes(list: &Value, last: &Value) -> (Vec<flex::Size>, usize) {
+    let programs = last["programs"].as_array().into_iter().flatten().chain(std::iter::once(&last["program"]));
+    let made: Vec<&str> = programs.flat_map(|p| p["parameters"].as_array().into_iter().flatten()).filter_map(|p| p["name"].as_str()).collect();
+    let free = |p: &&Value| p["uses"].as_array().is_none_or(Vec::is_empty) && p["used_by"].as_array().is_some_and(|u| !u.is_empty());
+    let (mut hand, mut own) = (Vec::new(), Vec::new());
+    for p in list["parameters"].as_array().into_iter().flatten().filter(free) {
+        let (Some(name), Some(value)) = (p["name"].as_str(), p["value"].as_f64().filter(|v| *v != 0.0)) else { continue };
+        // A whole number without a unit may be how many there are of something: it gets one more.
+        let count = p["expression"].as_str().is_some_and(|e| e.trim().parse::<i64>().is_ok());
+        let unit = if count { "" } else if p["unit"] == "deg" { "deg" } else { "mm" };
+        if made.contains(&name) { &mut own } else { &mut hand }.push((name.to_string(), value, unit));
+    }
+    let by_hand = hand.len();
+    hand.append(&mut own);
+    (hand, by_hand)
 }
 
 fn corners(b: &Value) -> Option<(V3, V3)> {
@@ -255,6 +298,15 @@ mod tests {
         assert_eq!(of(&one, Value::Null, None, Some("arm")), Err("mesh".into()));
         assert_eq!(of(&doc(&["arm"], &[]), Value::Null, None, None), Err("mesh".into()));
         assert_eq!(of(&doc(&["arm"], &["a", "b"]), Value::Null, None, None), Err("mesh".into()));
+    }
+
+    #[test]
+    fn the_sizes_added_by_hand_are_tried_first() {
+        let size = |name: &str, expression: &str, value: f64, unit: &str, uses: &[&str]| json!({"name": name, "expression": expression, "value": value, "unit": unit, "uses": uses, "used_by": ["d1"]});
+        let mut list = json!({"parameters": [size("base_length", "60 mm", 60.0, "mm", &[]), size("lean", "12 deg", 12.0, "deg", &[]), size("ribs", "4", 4.0, "mm", &[]), size("half", "base_length / 2", 30.0, "mm", &["base_length"]), size("spare", "3 mm", 3.0, "mm", &[])]});
+        list["parameters"][4]["used_by"] = json!([]);
+        let last = json!({"program": {"parameters": [{"name": "base_length"}]}});
+        assert_eq!(sizes(&list, &last), (vec![("lean".into(), 12.0, "deg"), ("ribs".into(), 4.0, ""), ("base_length".into(), 60.0, "mm")], 2));
     }
 
     #[test]
