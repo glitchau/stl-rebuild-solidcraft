@@ -91,6 +91,17 @@ No new workaround is added.
 - **Loft** through three or more curved sections no longer changes shape with where it lies (PR #33721).
 - **Unchanged:** `timeline.add` still refuses a number for `extent.distance`, and `inspect.parameter_variants` still takes up to 12 sets.
 
+## New in 0.76.0 (its release notes, 2026-12-28)
+
+- **Fillets and chamfers:**
+  - at the foot of a step whose top edge is rounded, one larger than the flat part of the wall can be refused where a hole, slot, rib or pin is in the way; before, it left a ledge (PR #38918). SolidCraft's advice is to make the hole or slot after the fillet;
+  - around the foot of a sloped plate on a bar with a rounded top, a fillet can be refused that 0.75.0 builds;
+  - one deeper than a notch that narrows downwards follows the notch's wall (PR #42534).
+- **Circular patterns:** an angle that stacks all copies on the original is refused, and one that stacks some gives a warning (PR #40214).
+- **Shells:** a small boss over a pocket's edge is hollowed, and a hole through a pocket's side keeps its wall (PR #42261, PR #41890). Some to the outside or to both sides are refused with a message now (PR #42481). One to the inside can still leave one of several touching solids full without a message (PR #41481).
+- **Moved faces** beside a fillet that rests on an edge are refused; the plugin moves none (PR #42682).
+- **Not in it:** the fix for the chamfer on a rim whose sketch plane is a hair off square (#39425), closed an hour after the release. `three-way-hub` stays on hold.
+
 ## New in 0.74.0 to 0.75.0 (their release notes, 2026-12-27)
 
 - **Chamfers:**
