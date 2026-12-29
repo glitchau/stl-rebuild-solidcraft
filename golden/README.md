@@ -1,6 +1,6 @@
 # The golden set
 
-Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do; tier E (109–110) are small parts whose equal holes make several patterns; tier F (111–114) are small parts with a loft between two sections or a round section swept along legs and bends; tier G (115) is a file of two separate bodies. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
+Parts designed in SolidCraft, exported as STL, rebuilt by the plugin, and compared with the originals. Tiers A–C (parts 1–96) are small parts, one or a few features each; tier D (97–108) are larger hydroponic parts that combine many features, as real parts do; tier E (109–110) are small parts whose equal holes make several patterns; tier F (111–114) are small parts with a loft between two sections or a round section swept along legs and bends; tier G (115) is a file of two separate bodies; tier H (from 116) are everyday parts that the plugin had never met when they were first rebuilt. Of those, the ones that don't pass every gate yet are tier U, listed in `not_yet.json`. Each original's feature tree is known, so a rebuild is judged on its tree as well as its shape: the gates G1–G9 in [DESIGN.md §7](../DESIGN.md#7-measuring-success).
 
 [reports/REPORT.md](reports/REPORT.md) and `reports/results.json` hold the numbers of the last release's run on `master` (only a release PR commits them; CONTRIBUTING.md, "Releases"): the gates for the whole set and for each tier, each part's result, and the parts on hold. A part is judged on whether its tree reads as designed, not on whether it is the original's own tree (decision 218).
 
@@ -14,7 +14,7 @@ The retired slice-based design's numbers on tiers A–C stay as the baseline to 
 | Path | What's there |
 |---|---|
 | `originals/` | The frozen parts: a submodule of [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens). Each part's `original.sc`, the script it was built from, its design dimensions and its measurement, listed with a SHA-256 in `manifest.json`. These never change. |
-| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch12.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16), `batch10.py` tier F's lofts (111–112, issue #9) and `batch11.py` its sweeps (113–114). `batch12.py` is tier G (several bodies in one file, 115, issue #128). Only used to add new parts. |
+| `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch13.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16), `batch10.py` tier F's lofts (111–112, issue #9) and `batch11.py` its sweeps (113–114). `batch12.py` is tier G (several bodies in one file, 115, issue #128). `batch13.py` is tier H (parts it had never met, 116–134, issue #446). Only used to add new parts. |
 | `reports/` | `REPORT.md` and `results.json`, which the runner rewrites. Commit them only in a release PR. |
 | `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
 | `freeze.py` | Adds newly defined parts to the frozen set. |
@@ -66,6 +66,10 @@ The plugin never works around a SolidCraft bug (decision 217). A part that fails
 When a SolidCraft release comes out:
 1. run the held parts with `--held`;
 2. take out the entry of each part that now passes.
+
+## Parts that don't pass yet
+
+A part whose rebuild is off, or misses a gate, for a reason that is the plugin's own is listed in `not_yet.json` with the issue that will mend it: tier U. It runs with the others and has its own lines in the report, but the gates leave it out. The run says when one passes every gate. Then take out its entry, in the pull request that mends it, and it is in tier H. A golden that passes a gate never goes back to tier U: that is a regression.
 
 ## Adding parts
 
