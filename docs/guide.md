@@ -96,8 +96,11 @@ The notes are in the list on the left, under **Annotations › Missing features*
 
 1. **Read the note.** "Missing" says what to add and where, such as a round hole, 8 mm across and 10 mm long. "Too much material" usually means that a cut is missing.
 2. **Add the feature** to the rebuilt body with SolidCraft's own tools.
-3. **Compare it with the STL.** Show the hidden mesh body, and check that the place matches.
-4. **Delete the note.** To remove all of them, delete "Missing features".
+3. **Check your work.** Open the **STL Rebuild** menu and choose **Check against the STL**, then run it. The notes of the places you closed go away, the open ones stay, and a place that got worse gets a new note. It changes none of your features.
+
+To see whether your new sizes can be changed too, tick **Try the sizes too** in that form. To remove all the notes at any time, delete "Missing features".
+
+> **Version 0.35.0 and older** don't have this check. Show the hidden mesh body, compare the place by eye, and delete the note yourself.
 
 If the list holds a long row of thin extrudes, the plugin found no usable design and built the shape in slices. You can use that solid as it is, but it is hard to edit.
 
@@ -122,6 +125,7 @@ All of them are in the **STL Rebuild** menu.
 |---|---|
 | Rebuild open STL | A small STL that is open in SolidCraft, up to 16,384 triangles. It needs no file or folder. |
 | Rebuild STL file | An STL of any size. |
+| Check against the STL | A design you finished or changed by hand. It says how well the part fits the STL now. |
 | Read STL only | An STL that ran out of time on a slow computer. It reads first, and then opens the form that builds. |
 | Analyse STL | Seeing what the plugin finds. It changes nothing. |
 | Build a design that was read | Building what "Read STL only" found. That form opens by itself. |
@@ -137,6 +141,7 @@ All of them are in the **STL Rebuild** menu.
 | "permission denied: command file.insert_mesh" | The STL is outside the approved folder, in version 0.35.0 or older. Move the STL into that folder, or update the plugin. |
 | Rebuild open STL refuses the mesh as too fine | It has more than 16,384 triangles. Use **Rebuild STL file**. |
 | "this design has no STL mesh to rebuild" | Open the STL first, with **File › Open…**. |
+| A form asks which unit the STL is in | The sizes look like another unit's, such as inches. **Apply** builds the part again in that unit. **Cancel** keeps it in millimetres. |
 | The part is far too large or too small | Undo, then choose the right **File units**. |
 | The run ends before the design is finished | Use **Read STL only**. Its form usually opens by itself. |
 
