@@ -2343,7 +2343,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let mut order: Vec<usize> = chosen.clone();
     if let Some((&base, rest)) = chosen.split_first() {
         let mut rest = rest.to_vec();
-        rest.sort_by_key(|&i| rank(all[i].kind));
+        // A piece the shell has no wall of stands on the outside as a boss does, whichever way it is
+        // drawn: the eye on a float's end (decision 582-p1.1).
+        let outer: Vec<u32> = chosen.iter().filter_map(|&i| if let Shape::Shell(sh) = &all[i].shape { Some(&sh.outer) } else { None }).flatten().copied().collect();
+        let solid = |i: usize| all[i].kind == Kind::Prism && !outer.is_empty() && !all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| outer.contains(&f));
+        rest.sort_by_key(|&i| rank(if solid(i) { Kind::Boss } else { all[i].kind }));
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
         // A hole that goes on from a wider one's drill point goes after it: SolidCraft would clear
