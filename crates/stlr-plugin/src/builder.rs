@@ -834,6 +834,7 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         let (kind, ids) = match c {
             program::Constraint::Tangent([a, b]) => ("tangent", [a, b].map(|&i| curves.get(i).and_then(|c| id_of(c)))),
             program::Constraint::Concentric([a, b]) => ("coincident", [a, b].map(|&i| curves.get(i).and_then(|c| middle_of(c)))),
+            program::Constraint::Radial(c) if same_axes => ("coincident", [Some("origin".to_string()), curves.get(*c).and_then(|c| id_of(c))]),
             program::Constraint::Centered { curve, on } if same_axes => ("coincident", [curves.get(*curve).and_then(|c| middle_of(c)), Some(if *on == program::SketchAxis::XAxis { "x" } else { "y" }.to_string())]),
             _ => continue,
         };
@@ -842,7 +843,11 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         if a == b {
             continue;
         }
-        step(&format!("sketch.constraint.{kind}"), json!({"a": a, "b": b}))?;
+        let mut args = json!({"a": a, "b": b});
+        if matches!(c, program::Constraint::Radial(_)) {
+            args["if_redundant"] = json!("skip");
+        }
+        step(&format!("sketch.constraint.{kind}"), args)?;
     }
     // Two corners at one place along an axis (decision 131-p4.1).
     for c in &sk.constraints {
