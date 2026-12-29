@@ -132,6 +132,59 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
     out
 }
 
+/// The Shell that hollows a loft among `found`, where the wall inside it runs at one distance from its
+/// own (decision 441-p3.1): open at the ends that both reach, and with a floor as thick as the wall
+/// where the inner one stops short.
+pub fn hollow(part: &Part, found: &[Candidate]) -> Option<Candidate> {
+    let tol = part.tol.max(1e-3);
+    found.iter().filter_map(|c| if let Shape::Loft(l) = &c.shape { Some((c, l)) } else { None }).filter(|(_, l)| l.adds).find_map(|(solid, outer)| {
+        let d = outer.frame.normal;
+        let ends = [outer.levels[0], outer.levels[outer.levels.len() - 1]];
+        let outside: Vec<u32> = solid.faces.iter().copied().filter(|&f| part.cap_side(f, d).is_none()).collect();
+        let corners = |faces: &[u32]| -> Vec<[V3; 3]> { faces.iter().flat_map(|f| &part.model.faces[*f as usize].triangles).filter_map(|t| part.mesh.corners(*t as usize)).collect() };
+        let tree = crate::deviation::Tree::new(corners(&outside));
+        rings(part, d).0.into_iter().filter(|r| !r.iter().any(|f| outside.contains(f))).find_map(|ring| {
+            // The wall under the middles and the corners of the inner facets, but where the nearest
+            // point of the outer wall is on its edge.
+            let own = corners(&ring);
+            let middles = own.iter().step_by(own.len() / 400 + 1).flat_map(|c| [geom::scale(geom::add(c[0], geom::add(c[1], c[2])), 1.0 / 3.0), c[0]]);
+            let on_edge = |p: V3| ends.iter().any(|h| (geom::dot(p, d) - h).abs() <= tol);
+            let mut wall: Vec<f64> = middles.filter_map(|p| tree.nearest(p)).filter(|(_, q)| !on_edge(*q)).map(|n| n.0).collect();
+            wall.sort_by(f64::total_cmp);
+            let t = *wall.get(wall.len() / 2)?;
+            // Chords lie inside the outer wall and outside the inner one's.
+            if t <= 2.0 * tol || t > 0.1 * part.size || wall.len() < 12 || wall[0] < t - part.tol || wall[wall.len() - 1] > t + part.tol {
+                return None;
+            }
+            let (lo, hi) = own.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(geom::dot(*p, d)), h.max(geom::dot(*p, d))));
+            let open = [(lo - ends[0]).abs() <= tol, (hi - ends[1]).abs() <= tol];
+            // A face of the ring's that faces along the loft: a rim beside an open end, or the floor.
+            let flat = |facing: f64, level: f64| -> Vec<u32> {
+                let near = |f: u32| ring.iter().any(|&r| part.model.edges.iter().any(|e| e.faces == [f, r] || e.faces == [r, f]));
+                (0..part.model.faces.len() as u32).filter(|&f| part.cap_side(f, d) == Some(facing) && (part.level(f, d) - level).abs() <= tol && near(f)).collect()
+            };
+            let (mut rims, mut faces) = (Vec::new(), ring.clone());
+            for (e, (level, out)) in [(lo, -1.0), (hi, 1.0)].into_iter().enumerate() {
+                if open[e] {
+                    rims.extend(flat(out, ends[e]));
+                } else {
+                    let floor = flat(-out, level);
+                    if ((level - ends[e]).abs() - t).abs() > 2.0 * tol || floor.is_empty() {
+                        return None;
+                    }
+                    faces.extend(floor);
+                }
+            }
+            if rims.is_empty() || rims.len() != open.iter().filter(|o| **o).count() {
+                return None;
+            }
+            let open = rims.iter().filter_map(|f| super::extrude::inside_point(part, *f)).collect();
+            let shape = super::shell::ShellShape { thickness: t, open, rims, outer: outside.clone(), inner_blends: Vec::new() };
+            Some(Candidate { kind: Kind::Shell, shape: Shape::Shell(shape), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: 0.9 })
+        })
+    })
+}
+
 /// The `n` faces that are `side` faces, in rings of those that share an edge (each face's edges in
 /// `edges`) that `joins` them: two faces and the edge's two vertices. By their first face, each in
 /// order: a map's own order changes from run to run.
@@ -489,5 +542,37 @@ pub(crate) mod tests {
     fn a_block_with_a_chamfered_top_is_no_loft() {
         // The walls stop at the chamfer, 2 below the top: each face runs only part of the way.
         assert!(lofts(&stacked(&[(20.0, 10.0, 0.0), (20.0, 10.0, 8.0), (18.0, 8.0, 10.0)])).is_empty());
+    }
+
+    /// A duct through [`lofted_block`]'s two rectangles, its wall `t` thick.
+    fn hollow_block(t: f64) -> crate::mesh::Mesh {
+        // The half width of the inner wall at `z`: the outer one's plane, moved in by `t`.
+        let inner = |from: f64, to: f64, z: f64| {
+            let lean = (to - from) / 25.0;
+            from + lean * z - t * lean.hypot(1.0)
+        };
+        let ring = |hx: f64, hy: f64, z: f64| [[-hx, -hy, z], [hx, -hy, z], [hx, hy, z], [-hx, hy, z]];
+        let rings: [[V3; 4]; 4] = [ring(20.0, 10.0, 0.0), ring(10.0, 15.0, 25.0), ring(inner(20.0, 10.0, 25.0), inner(10.0, 15.0, 25.0), 25.0), ring(inner(20.0, 10.0, 0.0), inner(10.0, 15.0, 0.0), 0.0)];
+        let mut soup = crate::stl::Soup::default();
+        for k in 0..4 {
+            let (from, to) = (rings[k], rings[(k + 1) % 4]);
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                soup.triangles.extend([[from[i], from[j], to[j]], [from[i], to[j], to[i]]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_hollow_loft_is_the_loft_and_a_shell() {
+        let mesh = hollow_block(2.0);
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Duct");
+        let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
+        // At the rims the tester doesn't see how thick a leaning wall is, for want of a wall beyond the end.
+        assert!(off <= 0.02 && made.len() == 2, "{off} {made:?}");
+        let size = |n: &str| tree.program.parameters.iter().find(|p| p.name == n).map(|p| p.value);
+        assert_eq!((size("wall_thickness"), size("base_height")), (Some(2.0), Some(25.0)), "{:?}", tree.program.parameters);
     }
 }
