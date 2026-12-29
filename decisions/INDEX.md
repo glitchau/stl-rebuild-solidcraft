@@ -23,6 +23,7 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [128-p2.1](128-p2.1.md): An STL of several separate bodies gets a designer tree for each of the 10 largest, in one design, and the routes don't run.
 - [160-p1.1](160-p1.1.md): A usable designer tree is kept with its gaps, however near the routes would come.
 - [160-p1.3](160-p1.3.md): A solid of the older routes says what it is, and where it is off.
+- [423-p6.1](423-p6.1.md): A design of the older routes also says that the reading was cut short.
 - [445-p4.1](445-p4.1.md): The bar slows down through the reading, and never goes back.
 - [518-p1.1](518-p1.1.md): The STL goes into the design before it is read, not after.
 
@@ -42,6 +43,7 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [393-p1.1](393-p1.1.md): SolidCraft 0.75.0 is the version the tools use.
 - [521-p1.1](521-p1.1.md): A ball end follows its pin's diameter, and a side beside an arc says how it meets it.
 - [521-p2.1](521-p2.1.md): The build, the runners and GitHub's build use SolidCraft 0.76.0, and the plugin asks for it.
+- [557-p1.1](557-p1.1.md): The build, the runners and GitHub's build use SolidCraft 0.77.0, and the plugin asks for it.
 
 ## Threads, knurls and helices
 
@@ -61,6 +63,12 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [235-p4.1](235-p4.1.md): A thread runs on to the face it is cut down to.
 - [422-p1.1](422-p1.1.md): A thread names its series, and its grooves side by side are counted.
 - [422-p2.1](422-p2.1.md): Inch and pipe threads are read as their standard sizes.
+- [422-p3.2](422-p3.2.md): Tapered pipe threads are read with their taper taken out.
+- [422-p3.3](422-p3.3.md): A tapered thread's length is the size's own, or a round one.
+- [422-p5.1](422-p5.1.md): Trapezoidal threads are read by their flanks of 15 degrees.
+- [422-p6.1](422-p6.1.md): A thread printed loose is its size with a clearance.
+- [422-p8.1](422-p8.1.md): A thread that stops short of a bolt's head is cut from the bolt's tip.
+- [422-p8.2](422-p8.2.md): A threaded shaft keeps its chamfered end.
 - [440-p2.1](440-p2.1.md): What is wound round an axis into a round part is one Coil cut, made last.
 - [440-p2.2](440-p2.2.md): Points are not settled where that loses a helix.
 - [440-p3.1](440-p3.1.md): A part that is one wound wire is one Coil.
@@ -119,6 +127,7 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [160-p4j.1](160-p4j.1.md): A proposed shell keeps only its own bore from being cut again.
 - [235-p20.1](235-p20.1.md): Feet on a body's underside don't keep it from being a shell.
 - [425-p2.1](425-p2.1.md): A closed hollow is a Shell with no opening.
+- [582-p1.1](582-p1.1.md): What stands on a part with a closed hollow may be larger than a foot.
 
 ## Fillets, chamfers and other blends
 
@@ -171,10 +180,16 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [428-p1.1](428-p1.1.md): The reply says what each round and chamfer cost.
 - [428-p2.1](428-p2.1.md): A large round is made set by set first, and a set SolidCraft refuses goes on in halves.
 - [429-p1.1](429-p1.1.md): A round is made before the next feature that cuts it or stands on it, and otherwise as late as it can share a feature.
+- [431-p2.1](431-p2.1.md): A region of SolidCraft's comparison counts where it is further off than the tolerance and the depth of the STL's facet there.
 - [435-p6.2](435-p6.2.md): The pieces of a curved profile are the shape's own, not rounds, and the features are read again with them.
 - [436-p1.1](436-p1.1.md): The rounded corners of a drafted box are pieces of cones along the pull, found from its walls.
 - [436-p2.1](436-p2.1.md): A rounded rectangle has a length, a width and one corner radius.
+- [436-p7.1](436-p7.1.md): A rounded STL's drafted faces go back to typed angles and places.
+- [436-p7.2](436-p7.2.md): A point where a flat face runs smoothly into a round is on the one whose side of their shared line it lies on.
 - [436-p8.1](436-p8.1.md): A limit that designers draw at gets a margin.
+- [439-p4.1](439-p4.1.md): A section that isn't a round is read off a leg next to a bend, and carried along.
+- [439-p4.2](439-p4.2.md): A plain bar bent in one plane stays an outline with fillets.
+- [442-p7.2](442-p7.2.md): Rings that belong together share one count.
 - [446-p4.1](446-p4.1.md): The goldens are also judged as they arrive: moved, turned, rounded or without a triangle, by the same gates.
 
 ## Holes
@@ -222,8 +237,11 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [437-p1.1](437-p1.1.md): Alike features in rows are one pattern, also in staggered rows and with places left out.
 - [437-p3.1](437-p3.1.md): Staggered rows with one step both ways have one spacing.
 - [442-p7.1](442-p7.1.md): How many copies a ring has is a size, and the size test gives it one more.
+- [442-p9.1](442-p9.1.md): How many copies a row or a grid has is a size too, where one more has its place on the part.
 - [443-p3.1](443-p3.1.md): An outline whose shape repeats eight times or more round its middle is a plain disc and one tooth, or one gap between teeth, in a circular pattern.
 - [443-p5.1](443-p5.1.md): A part whose two largest leaning walls mirror each other about a world axis keeps the world's axes.
+- [541-p3.2](541-p3.2.md): A row of two-profile sketches is one sketch and a pattern.
+- [556-p4.1](556-p4.1.md): Copies in an STL that is off may differ by what it is off.
 
 ## Turned parts and grooves
 
@@ -291,10 +309,12 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [235-p22.1](235-p22.1.md): A turned body whose profile has no line level with the sketch's origin is held where later features stand on it.
 - [235-p24.1](235-p24.1.md): The tip of a lug that comes to a point is measured from the wall the lug stands on.
 - [255-p1.2](255-p1.2.md): A relation that others fix already is taken out again.
+- [433-p5.1](433-p5.1.md): A turned part off the origin is sketched from its own axis.
 - [435-p6.1](435-p6.1.md): A turned part whose profile follows a curve is read from a cut through its axis.
 - [435-p6.3](435-p6.3.md): A turned part's profile needs faces of the part on each of its straight pieces.
 - [436-p3.1](436-p3.1.md): Two cones about one axis that lean alike are the two sides of a wall.
 - [442-p6.1](442-p6.1.md): A slot or lug whose two sides are as far to either side of the axis has its whole width as one size.
+- [443-p5.4](443-p5.4.md): A ball's room is placed by its middle.
 
 ## Drafted and stepped parts
 
@@ -323,6 +343,7 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [436-p4.2](436-p4.2.md): Two tapers are the same when their far ends are.
 - [436-p5.1](436-p5.1.md): A stack of steps goes on from its largest straight piece, each drawn where it meets the one before.
 - [442-p4.1](442-p4.1.md): An outline with slanted sides has named sizes where they fix every corner exactly once.
+- [443-p5.3](443-p5.3.md): A tapered arm keeps its two widths.
 - [445-p6.1](445-p6.1.md): The reading says which step it is at, also where it can't end early.
 
 ## Questions to a person
@@ -369,6 +390,7 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [383-p4.1](383-p4.1.md): A job that only reads may look for trees until 510 s, and adds to the nearest one until 570 s.
 - [383-p5.1](383-p5.1.md): After a rebuild that ran out of time and left the design unfinished, the form of Read STL only opens, filled in; its run opens Build with what it found; and that run takes the unfinished design out first.
 - [423-p1.1](423-p1.1.md): The plugin asks SolidCraft for 512 MiB of memory.
+- [423-p5.1](423-p5.1.md): The reading ends when its data takes three quarters of the memory, and the plugin builds what it has read.
 - [424-p1.1](424-p1.1.md): The search and `assemble`, its fallback, share the test points, the greedy covers and the greedy tree.
 - [445-p3.1](445-p3.1.md): The form gives one range for the time, not one by the file's size.
 
@@ -387,6 +409,9 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [160-p4r.1](160-p4r.1.md): A gap's note points at a place that is off, not at the middle of its faces.
 - [383-p3.1](383-p3.1.md): `build` takes a reading in place of a Program, and goes on from it exactly as `rebuild` would.
 - [427-p1.1](427-p1.1.md): The reply says when a file's sizes look like another unit's.
+- [427-p3.1](427-p3.1.md): Where an STL looks to be in another unit, the app's form asks which, and builds it again.
+- [431-p1.1](431-p1.1.md): The check's reply also has SolidCraft's own comparison, `check.compare`, and nothing is judged by it yet.
+- [444-p2.1](444-p2.1.md): After a `check` the notes in the design follow: a closed gap's goes, an open one's stays, a new gap gets one.
 - [445-p2.1](445-p2.1.md): The plugin's entries stand in one ribbon group, each with an icon of its own.
 - [518-p7.1](518-p7.1.md): The form of Rebuild STL file fills itself in from the STL that is open in the design.
 - [532-p1.1](532-p1.1.md): `rebuild` gives `ask` no default in the manifest, and its form ticks the box itself.
@@ -417,6 +442,10 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [315-p1.1](315-p1.1.md): A design is built once in a run: the one that waits is kept behind a checkpoint.
 - [385-p1.1](385-p1.1.md): The tester looks for an edge on its arc, not on the chord.
 - [421-p1.1](421-p1.1.md): A complete design is returned at once, also where only the check's own mesh made it look off.
+- [423-p4.1](423-p4.1.md): The check holds one copy of each mesh, and of SolidCraft's answers only the word it needs.
+- [444-p1.1](444-p1.1.md): `check` compares the design with the STL's mesh that the rebuild left in it, and finds both by what the last run kept.
+- [444-p3.1](444-p3.1.md): `check` tries the sizes only when asked, those added by hand first.
+- [447-p5.1](447-p5.1.md): A pull request that adds a source file adds its line to DESIGN.md's code map, and a check says so.
 
 ## Sketches, sizes and names
 
@@ -451,8 +480,11 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [430-p1.1](430-p1.1.md): Sizes are tried alone while that is quick, and past that in groups, so that none is left out.
 - [435-p1.2](435-p1.2.md): A drawn outline is one group in its sketch, with no sizes of its own.
 - [438-p3.1](438-p3.1.md): A regular polygon has one named size: across its flats, or its side when it has an odd number.
+- [442-p3.2](442-p3.2.md): A boss's outline has named sizes as the base's does.
 - [442-p5.1](442-p5.1.md): An outline with arcs has named sizes where relations and sizes together hold all of it, each saying something new.
 - [443-p5.2](443-p5.2.md): An edge that runs along one of the origin's axes is said to be level with the origin.
+- [541-p3.3](541-p3.3.md): A lip is as far in from the plate's edge as it was, and its hooks go with it.
+- [541-p4.1](541-p4.1.md): The corners of what stands on a leaning foot are in the sketch, as the foot's are.
 
 ## Faces and the mesh
 
@@ -551,7 +583,12 @@ newest decisions too, and with words only those whose title has them. Each decis
 - [435-p3.1](435-p3.1.md): What stands on a pocket's floor is joined after the pocket, so a cut into it does something.
 - [437-p4.1](437-p4.1.md): An outline is drawn along a flat's edge only when it could be a new one.
 - [438-p1.1](438-p1.1.md): A pocket's outline is read from its mouth, even when its floor is in pieces.
+- [541-p1.1](541-p1.1.md): A bent sheet is one outline with its arcs, pushed along its bends.
+- [541-p3.1](541-p3.1.md): A lip round a lid is one ring, and what stands on it is a boss of its own.
+- [541-p4.2](541-p4.2.md): A room in a thin wall is sized by that wall.
+- [556-p1.1](556-p1.1.md): A corner cut starts at the very level of the end it is cut from.
 
 ## The repository and how work flows
 
+- [420-p2.1](420-p2.1.md): The README and the guide say that the first session after an install or an update is slower.
 - [447-p4.1](447-p4.1.md): The index of decisions is made by a script, and only a release writes it.

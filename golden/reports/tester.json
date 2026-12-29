@@ -6,7 +6,7 @@
   "known": 3655,
   "agree": 3655,
   "unknown_share": 0.11157024793388426,
-  "ms": 15,
+  "ms": 109,
   "wrong": []
  },
  {
@@ -16,7 +16,7 @@
   "known": 3641,
   "agree": 3641,
   "unknown_share": 0.07164711881693009,
-  "ms": 3,
+  "ms": 19,
   "wrong": []
  },
  {
@@ -26,7 +26,17 @@
   "known": 4015,
   "agree": 4015,
   "unknown_share": 0.003227408142999044,
-  "ms": 120,
+  "ms": 169,
+  "wrong": []
+ },
+ {
+  "part": "ball-socket",
+  "route": "designer",
+  "points": 4060,
+  "known": 3732,
+  "agree": 3732,
+  "unknown_share": 0.08078817733990151,
+  "ms": 278,
   "wrong": []
  },
  {
@@ -36,17 +46,17 @@
   "known": 3944,
   "agree": 3944,
   "unknown_share": 0.00025348542458814016,
-  "ms": 24,
+  "ms": 142,
   "wrong": []
  },
  {
   "part": "bent-bracket",
   "route": "designer",
   "points": 3953,
-  "known": 3461,
-  "agree": 3461,
-  "unknown_share": 0.12446243359473819,
-  "ms": 13,
+  "known": 3951,
+  "agree": 3951,
+  "unknown_share": 0.0005059448520111642,
+  "ms": 77,
   "wrong": []
  },
  {
@@ -56,7 +66,7 @@
   "known": 4169,
   "agree": 4169,
   "unknown_share": 0.0011978917105893716,
-  "ms": 56,
+  "ms": 264,
   "wrong": []
  },
  {
@@ -66,7 +76,7 @@
   "known": 3856,
   "agree": 3856,
   "unknown_share": 0.0015535991714137332,
-  "ms": 62,
+  "ms": 251,
   "wrong": []
  },
  {
@@ -76,7 +86,7 @@
   "known": 2896,
   "agree": 2896,
   "unknown_share": 0.27199597787833085,
-  "ms": 4,
+  "ms": 36,
   "wrong": []
  },
  {
@@ -86,7 +96,7 @@
   "known": 2782,
   "agree": 2782,
   "unknown_share": 0.3010050251256281,
-  "ms": 73,
+  "ms": 298,
   "wrong": []
  },
  {
@@ -96,7 +106,7 @@
   "known": 3439,
   "agree": 3439,
   "unknown_share": 0.16387065402382694,
-  "ms": 19,
+  "ms": 164,
   "wrong": []
  },
  {
@@ -106,7 +116,7 @@
   "known": 3415,
   "agree": 3415,
   "unknown_share": 0.1711165048543689,
-  "ms": 22,
+  "ms": 140,
   "wrong": []
  },
  {
@@ -116,7 +126,7 @@
   "known": 2747,
   "agree": 2747,
   "unknown_share": 0.3097989949748744,
-  "ms": 89,
+  "ms": 275,
   "wrong": []
  },
  {
@@ -126,7 +136,7 @@
   "known": 3107,
   "agree": 3107,
   "unknown_share": 0.2462396894711305,
-  "ms": 43,
+  "ms": 337,
   "wrong": []
  },
  {
@@ -136,7 +146,7 @@
   "known": 3808,
   "agree": 3808,
   "unknown_share": 0.07347931873479319,
-  "ms": 12,
+  "ms": 47,
   "wrong": []
  },
  {
@@ -146,7 +156,7 @@
   "known": 3907,
   "agree": 3907,
   "unknown_share": 0.023005751437859434,
-  "ms": 36,
+  "ms": 175,
   "wrong": []
  },
  {
@@ -156,7 +166,7 @@
   "known": 3685,
   "agree": 3685,
   "unknown_share": 0.0526992287917738,
-  "ms": 19,
+  "ms": 108,
   "wrong": []
  },
  {
@@ -166,7 +176,27 @@
   "known": 4039,
   "agree": 4039,
   "unknown_share": 0.0009893643334157876,
-  "ms": 12,
+  "ms": 48,
+  "wrong": []
+ },
+ {
+  "part": "boss-track",
+  "route": "designer",
+  "points": 4032,
+  "known": 4017,
+  "agree": 4017,
+  "unknown_share": 0.0037202380952381375,
+  "ms": 29,
+  "wrong": []
+ },
+ {
+  "part": "bottle-cap",
+  "route": "designer",
+  "points": 3929,
+  "known": 2583,
+  "agree": 2583,
+  "unknown_share": 0.3425808093662509,
+  "ms": 68,
   "wrong": []
  },
  {
@@ -176,7 +206,17 @@
   "known": 3033,
   "agree": 3033,
   "unknown_share": 0.23176291793313075,
-  "ms": 103,
+  "ms": 117,
+  "wrong": []
+ },
+ {
+  "part": "cable-chain-link",
+  "route": "designer",
+  "points": 3940,
+  "known": 3932,
+  "agree": 3932,
+  "unknown_share": 0.0020304568527919065,
+  "ms": 28,
   "wrong": []
  },
  {
@@ -186,7 +226,17 @@
   "known": 3894,
   "agree": 3894,
   "unknown_share": 0.004092071611253245,
-  "ms": 23,
+  "ms": 63,
+  "wrong": []
+ },
+ {
+  "part": "caster-fork",
+  "route": "designer",
+  "points": 4077,
+  "known": 3925,
+  "agree": 3925,
+  "unknown_share": 0.03728231542801075,
+  "ms": 64,
   "wrong": []
  },
  {
@@ -196,7 +246,7 @@
   "known": 3753,
   "agree": 3753,
   "unknown_share": 0.08730544747081714,
-  "ms": 4,
+  "ms": 11,
   "wrong": []
  },
  {
@@ -206,7 +256,7 @@
   "known": 2954,
   "agree": 2954,
   "unknown_share": 0.2613153288322081,
-  "ms": 4,
+  "ms": 13,
   "wrong": []
  },
  {
@@ -226,7 +276,27 @@
   "known": 3962,
   "agree": 3962,
   "unknown_share": 0.01565217391304352,
-  "ms": 48,
+  "ms": 51,
+  "wrong": []
+ },
+ {
+  "part": "closed-float",
+  "route": "designer",
+  "points": 3972,
+  "known": 1807,
+  "agree": 1807,
+  "unknown_share": 0.5450654582074521,
+  "ms": 489,
+  "wrong": []
+ },
+ {
+  "part": "closed-groove",
+  "route": "designer",
+  "points": 4022,
+  "known": 4017,
+  "agree": 4017,
+  "unknown_share": 0.0012431626056688128,
+  "ms": 257,
   "wrong": []
  },
  {
@@ -236,7 +306,7 @@
   "known": 3982,
   "agree": 3982,
   "unknown_share": 0.0007528230865746499,
-  "ms": 14,
+  "ms": 40,
   "wrong": []
  },
  {
@@ -246,7 +316,7 @@
   "known": 4079,
   "agree": 4079,
   "unknown_share": 0.0014687882496939864,
-  "ms": 33,
+  "ms": 79,
   "wrong": []
  },
  {
@@ -256,7 +326,7 @@
   "known": 3583,
   "agree": 3583,
   "unknown_share": 0.1341227646205897,
-  "ms": 118,
+  "ms": 211,
   "wrong": []
  },
  {
@@ -266,7 +336,7 @@
   "known": 3957,
   "agree": 3957,
   "unknown_share": 0.0010098459984851926,
-  "ms": 74,
+  "ms": 68,
   "wrong": []
  },
  {
@@ -276,7 +346,7 @@
   "known": 3751,
   "agree": 3751,
   "unknown_share": 0.09176755447941887,
-  "ms": 47,
+  "ms": 87,
   "wrong": []
  },
  {
@@ -286,7 +356,7 @@
   "known": 4217,
   "agree": 4217,
   "unknown_share": 0.001184272856466162,
-  "ms": 286,
+  "ms": 317,
   "wrong": []
  },
  {
@@ -296,7 +366,7 @@
   "known": 3976,
   "agree": 3976,
   "unknown_share": 0.0012559658377292449,
-  "ms": 72,
+  "ms": 77,
   "wrong": []
  },
  {
@@ -306,7 +376,7 @@
   "known": 4065,
   "agree": 4065,
   "unknown_share": 0.0014738393515106862,
-  "ms": 26,
+  "ms": 46,
   "wrong": []
  },
  {
@@ -316,7 +386,7 @@
   "known": 4128,
   "agree": 4128,
   "unknown_share": 0.0012097749818533732,
-  "ms": 23,
+  "ms": 40,
   "wrong": []
  },
  {
@@ -326,7 +396,7 @@
   "known": 3820,
   "agree": 3820,
   "unknown_share": 0.032421479229989836,
-  "ms": 30,
+  "ms": 33,
   "wrong": []
  },
  {
@@ -336,7 +406,7 @@
   "known": 3954,
   "agree": 3954,
   "unknown_share": 0.0017672304973491704,
-  "ms": 34,
+  "ms": 46,
   "wrong": []
  },
  {
@@ -346,7 +416,7 @@
   "known": 3861,
   "agree": 3861,
   "unknown_share": 0.0018097207859358866,
-  "ms": 3,
+  "ms": 4,
   "wrong": []
  },
  {
@@ -356,7 +426,7 @@
   "known": 3813,
   "agree": 3812,
   "unknown_share": 0.009095634095634075,
-  "ms": 129,
+  "ms": 254,
   "wrong": [
    [
     [
@@ -370,13 +440,23 @@
   ]
  },
  {
+  "part": "ellipse-plate",
+  "route": "designer",
+  "points": 3783,
+  "known": 3777,
+  "agree": 3777,
+  "unknown_share": 0.0015860428231562196,
+  "ms": 46,
+  "wrong": []
+ },
+ {
   "part": "enclosure-lid",
   "route": "designer",
   "points": 4027,
   "known": 2845,
   "agree": 2845,
   "unknown_share": 0.2935187484479762,
-  "ms": 284,
+  "ms": 368,
   "wrong": []
  },
  {
@@ -386,7 +466,17 @@
   "known": 4049,
   "agree": 4049,
   "unknown_share": 0.018899927307971853,
-  "ms": 53,
+  "ms": 144,
+  "wrong": []
+ },
+ {
+  "part": "fan-duct",
+  "route": "designer",
+  "points": 3976,
+  "known": 3906,
+  "agree": 3906,
+  "unknown_share": 0.017605633802816878,
+  "ms": 106,
   "wrong": []
  },
  {
@@ -396,7 +486,7 @@
   "known": 3768,
   "agree": 3768,
   "unknown_share": 0.05064247921390774,
-  "ms": 33,
+  "ms": 88,
   "wrong": []
  },
  {
@@ -406,7 +496,7 @@
   "known": 2858,
   "agree": 2858,
   "unknown_share": 0.2855,
-  "ms": 74,
+  "ms": 120,
   "wrong": []
  },
  {
@@ -416,7 +506,7 @@
   "known": 3548,
   "agree": 3548,
   "unknown_share": 0.11477045908183636,
-  "ms": 39,
+  "ms": 66,
   "wrong": []
  },
  {
@@ -426,7 +516,7 @@
   "known": 4046,
   "agree": 4046,
   "unknown_share": 0.002711363076164708,
-  "ms": 94,
+  "ms": 129,
   "wrong": []
  },
  {
@@ -436,7 +526,7 @@
   "known": 3911,
   "agree": 3911,
   "unknown_share": 0.01906195134186106,
-  "ms": 43,
+  "ms": 60,
   "wrong": []
  },
  {
@@ -446,7 +536,7 @@
   "known": 3977,
   "agree": 3977,
   "unknown_share": 0.0007537688442210699,
-  "ms": 67,
+  "ms": 77,
   "wrong": []
  },
  {
@@ -456,7 +546,7 @@
   "known": 3991,
   "agree": 3991,
   "unknown_share": 0.0005008765339343801,
-  "ms": 39,
+  "ms": 89,
   "wrong": []
  },
  {
@@ -466,7 +556,7 @@
   "known": 4077,
   "agree": 4077,
   "unknown_share": 0.0,
-  "ms": 45,
+  "ms": 113,
   "wrong": []
  },
  {
@@ -476,7 +566,7 @@
   "known": 3903,
   "agree": 3903,
   "unknown_share": 0.042443572129538754,
-  "ms": 52,
+  "ms": 80,
   "wrong": []
  },
  {
@@ -486,7 +576,7 @@
   "known": 2663,
   "agree": 2663,
   "unknown_share": 0.3133058277462609,
-  "ms": 52,
+  "ms": 78,
   "wrong": []
  },
  {
@@ -496,7 +586,7 @@
   "known": 3546,
   "agree": 3546,
   "unknown_share": 0.07991696938245973,
-  "ms": 53,
+  "ms": 196,
   "wrong": []
  },
  {
@@ -506,7 +596,7 @@
   "known": 4032,
   "agree": 4032,
   "unknown_share": 0.0004957858205255627,
-  "ms": 6,
+  "ms": 16,
   "wrong": []
  },
  {
@@ -516,7 +606,17 @@
   "known": 4025,
   "agree": 4025,
   "unknown_share": 0.00519031141868509,
-  "ms": 8,
+  "ms": 9,
+  "wrong": []
+ },
+ {
+  "part": "helical-gear",
+  "route": "designer",
+  "points": 3830,
+  "known": 3822,
+  "agree": 3822,
+  "unknown_share": 0.002088772845952991,
+  "ms": 43,
   "wrong": []
  },
  {
@@ -526,7 +626,7 @@
   "known": 3762,
   "agree": 3762,
   "unknown_share": 0.02865995352439965,
-  "ms": 19,
+  "ms": 74,
   "wrong": []
  },
  {
@@ -536,7 +636,7 @@
   "known": 3923,
   "agree": 3923,
   "unknown_share": 0.005072279989855488,
-  "ms": 12,
+  "ms": 41,
   "wrong": []
  },
  {
@@ -546,7 +646,7 @@
   "known": 3982,
   "agree": 3982,
   "unknown_share": 0.01751788798420928,
-  "ms": 43,
+  "ms": 98,
   "wrong": []
  },
  {
@@ -556,7 +656,7 @@
   "known": 3845,
   "agree": 3845,
   "unknown_share": 0.004401864319005688,
-  "ms": 76,
+  "ms": 154,
   "wrong": []
  },
  {
@@ -566,7 +666,27 @@
   "known": 4023,
   "agree": 4023,
   "unknown_share": 0.000993295257015192,
-  "ms": 63,
+  "ms": 105,
+  "wrong": []
+ },
+ {
+  "part": "honeycomb-panel",
+  "route": "designer",
+  "points": 3797,
+  "known": 3690,
+  "agree": 3690,
+  "unknown_share": 0.02818014221754017,
+  "ms": 52,
+  "wrong": []
+ },
+ {
+  "part": "hose-barb",
+  "route": "designer",
+  "points": 4012,
+  "known": 3903,
+  "agree": 3903,
+  "unknown_share": 0.027168494516450648,
+  "ms": 58,
   "wrong": []
  },
  {
@@ -576,7 +696,7 @@
   "known": 3986,
   "agree": 3986,
   "unknown_share": 0.0012528188423953646,
-  "ms": 21,
+  "ms": 48,
   "wrong": []
  },
  {
@@ -586,7 +706,7 @@
   "known": 3647,
   "agree": 3647,
   "unknown_share": 0.052727272727272734,
-  "ms": 33,
+  "ms": 100,
   "wrong": []
  },
  {
@@ -596,7 +716,7 @@
   "known": 3709,
   "agree": 3709,
   "unknown_share": 0.04061045007759956,
-  "ms": 26,
+  "ms": 48,
   "wrong": []
  },
  {
@@ -606,7 +726,7 @@
   "known": 3797,
   "agree": 3797,
   "unknown_share": 0.041887458995710336,
-  "ms": 23,
+  "ms": 47,
   "wrong": []
  },
  {
@@ -616,7 +736,7 @@
   "known": 3560,
   "agree": 3560,
   "unknown_share": 0.0973630831643002,
-  "ms": 21,
+  "ms": 57,
   "wrong": []
  },
  {
@@ -626,7 +746,27 @@
   "known": 3695,
   "agree": 3695,
   "unknown_share": 0.0016211834639286993,
-  "ms": 12,
+  "ms": 15,
+  "wrong": []
+ },
+ {
+  "part": "lever-hub",
+  "route": "designer",
+  "points": 3893,
+  "known": 3711,
+  "agree": 3711,
+  "unknown_share": 0.0467505779604418,
+  "ms": 79,
+  "wrong": []
+ },
+ {
+  "part": "lid-snap-hooks",
+  "route": "designer",
+  "points": 3945,
+  "known": 3871,
+  "agree": 3871,
+  "unknown_share": 0.018757921419518375,
+  "ms": 20,
   "wrong": []
  },
  {
@@ -636,7 +776,7 @@
   "known": 3353,
   "agree": 3353,
   "unknown_share": 0.16174999999999995,
-  "ms": 57,
+  "ms": 103,
   "wrong": []
  },
  {
@@ -646,7 +786,17 @@
   "known": 4020,
   "agree": 4020,
   "unknown_share": 0.0009940357852882276,
-  "ms": 38,
+  "ms": 62,
+  "wrong": []
+ },
+ {
+  "part": "manifold",
+  "route": "designer",
+  "points": 4050,
+  "known": 4046,
+  "agree": 4046,
+  "unknown_share": 0.0009876543209876854,
+  "ms": 286,
   "wrong": []
  },
  {
@@ -656,7 +806,17 @@
   "known": 3985,
   "agree": 3985,
   "unknown_share": 0.0017535070140280995,
-  "ms": 9,
+  "ms": 39,
+  "wrong": []
+ },
+ {
+  "part": "moulded-case",
+  "route": "designer",
+  "points": 3926,
+  "known": 2829,
+  "agree": 2829,
+  "unknown_share": 0.2794192562404483,
+  "ms": 1122,
   "wrong": []
  },
  {
@@ -666,7 +826,7 @@
   "known": 3898,
   "agree": 3898,
   "unknown_share": 0.03776845223401626,
-  "ms": 45,
+  "ms": 74,
   "wrong": []
  },
  {
@@ -676,7 +836,17 @@
   "known": 3683,
   "agree": 3683,
   "unknown_share": 0.044369486248053924,
-  "ms": 43,
+  "ms": 73,
+  "wrong": []
+ },
+ {
+  "part": "offset-loft",
+  "route": "designer",
+  "points": 3992,
+  "known": 3991,
+  "agree": 3991,
+  "unknown_share": 0.00025050100200396663,
+  "ms": 53,
   "wrong": []
  },
  {
@@ -686,7 +856,7 @@
   "known": 2598,
   "agree": 2598,
   "unknown_share": 0.3447667087011349,
-  "ms": 237,
+  "ms": 333,
   "wrong": []
  },
  {
@@ -696,7 +866,7 @@
   "known": 3954,
   "agree": 3954,
   "unknown_share": 0.0012629451881788212,
-  "ms": 69,
+  "ms": 105,
   "wrong": []
  },
  {
@@ -706,7 +876,27 @@
   "known": 3807,
   "agree": 3807,
   "unknown_share": 0.021588280647648395,
-  "ms": 54,
+  "ms": 97,
+  "wrong": []
+ },
+ {
+  "part": "pebble",
+  "route": "designer",
+  "points": 3900,
+  "known": 1393,
+  "agree": 1393,
+  "unknown_share": 0.6428205128205129,
+  "ms": 257,
+  "wrong": []
+ },
+ {
+  "part": "phone-stand",
+  "route": "designer",
+  "points": 3944,
+  "known": 3764,
+  "agree": 3764,
+  "unknown_share": 0.045638945233265726,
+  "ms": 59,
   "wrong": []
  },
  {
@@ -716,7 +906,27 @@
   "known": 4000,
   "agree": 4000,
   "unknown_share": 0.0012484394506866447,
-  "ms": 30,
+  "ms": 130,
+  "wrong": []
+ },
+ {
+  "part": "pipe-stub",
+  "route": "designer",
+  "points": 3976,
+  "known": 3836,
+  "agree": 3836,
+  "unknown_share": 0.035211267605633756,
+  "ms": 43,
+  "wrong": []
+ },
+ {
+  "part": "plug-g14",
+  "route": "designer",
+  "points": 3925,
+  "known": 2196,
+  "agree": 2196,
+  "unknown_share": 0.4405095541401274,
+  "ms": 103,
   "wrong": []
  },
  {
@@ -726,7 +936,7 @@
   "known": 3716,
   "agree": 3716,
   "unknown_share": 0.09652321906151229,
-  "ms": 40,
+  "ms": 45,
   "wrong": []
  },
  {
@@ -736,7 +946,17 @@
   "known": 3996,
   "agree": 3996,
   "unknown_share": 0.0019980019980020414,
-  "ms": 10,
+  "ms": 23,
+  "wrong": []
+ },
+ {
+  "part": "posts-in-tray",
+  "route": "designer",
+  "points": 4104,
+  "known": 2949,
+  "agree": 2949,
+  "unknown_share": 0.2814327485380117,
+  "ms": 348,
   "wrong": []
  },
  {
@@ -746,7 +966,7 @@
   "known": 4064,
   "agree": 4064,
   "unknown_share": 0.013352755523185267,
-  "ms": 42,
+  "ms": 77,
   "wrong": []
  },
  {
@@ -756,18 +976,48 @@
   "known": 3988,
   "agree": 3988,
   "unknown_share": 0.0010020040080159776,
-  "ms": 57,
+  "ms": 169,
+  "wrong": []
+ },
+ {
+  "part": "raised-letters",
+  "route": "designer",
+  "points": 4152,
+  "known": 4120,
+  "agree": 4120,
+  "unknown_share": 0.0077071290944122905,
+  "ms": 34,
+  "wrong": []
+ },
+ {
+  "part": "ratchet-wheel",
+  "route": "designer",
+  "points": 3846,
+  "known": 3822,
+  "agree": 3822,
+  "unknown_share": 0.006240249609984372,
+  "ms": 60,
   "wrong": []
  },
  {
   "part": "rect-tube",
   "route": "designer",
   "points": 4014,
-  "known": 1927,
-  "agree": 1927,
-  "unknown_share": 0.5199302441454907,
-  "ms": 309,
-  "wrong": []
+  "known": 1961,
+  "agree": 1960,
+  "unknown_share": 0.5114598903836571,
+  "ms": 519,
+  "wrong": [
+   [
+    [
+     5.009866097510063,
+     3.1181969972504553,
+     0.26151820254388813
+    ],
+    "in",
+    "outside"
+   ]
+  ]
  },
  {
   "part": "reducer-coupler",
@@ -776,7 +1026,7 @@
   "known": 3448,
   "agree": 3448,
   "unknown_share": 0.1557296767874633,
-  "ms": 77,
+  "ms": 149,
   "wrong": []
  },
  {
@@ -786,7 +1036,7 @@
   "known": 3958,
   "agree": 3958,
   "unknown_share": 0.00252016129032262,
-  "ms": 8,
+  "ms": 20,
   "wrong": []
  },
  {
@@ -796,7 +1046,17 @@
   "known": 3815,
   "agree": 3815,
   "unknown_share": 0.023547478884054285,
-  "ms": 8,
+  "ms": 19,
+  "wrong": []
+ },
+ {
+  "part": "rod-two-planes",
+  "route": "designer",
+  "points": 3932,
+  "known": 3931,
+  "agree": 3931,
+  "unknown_share": 0.00025432349949139343,
+  "ms": 77,
   "wrong": []
  },
  {
@@ -806,7 +1066,7 @@
   "known": 3648,
   "agree": 3648,
   "unknown_share": 0.09523809523809523,
-  "ms": 20,
+  "ms": 35,
   "wrong": []
  },
  {
@@ -816,7 +1076,7 @@
   "known": 4013,
   "agree": 4013,
   "unknown_share": 0.0029813664596273215,
-  "ms": 41,
+  "ms": 142,
   "wrong": []
  },
  {
@@ -826,7 +1086,7 @@
   "known": 3102,
   "agree": 3102,
   "unknown_share": 0.22060301507537683,
-  "ms": 55,
+  "ms": 71,
   "wrong": []
  },
  {
@@ -836,7 +1096,7 @@
   "known": 3590,
   "agree": 3590,
   "unknown_share": 0.14401525989508823,
-  "ms": 70,
+  "ms": 174,
   "wrong": []
  },
  {
@@ -846,7 +1106,27 @@
   "known": 3899,
   "agree": 3899,
   "unknown_share": 0.03298611111111116,
-  "ms": 44,
+  "ms": 89,
+  "wrong": []
+ },
+ {
+  "part": "screw-two-start",
+  "route": "designer",
+  "points": 3836,
+  "known": 1960,
+  "agree": 1960,
+  "unknown_share": 0.4890510948905109,
+  "ms": 354,
+  "wrong": []
+ },
+ {
+  "part": "screw-unf",
+  "route": "designer",
+  "points": 3803,
+  "known": 2052,
+  "agree": 2052,
+  "unknown_share": 0.4604259794898764,
+  "ms": 292,
   "wrong": []
  },
  {
@@ -856,7 +1136,7 @@
   "known": 3754,
   "agree": 3754,
   "unknown_share": 0.05464618484009065,
-  "ms": 79,
+  "ms": 208,
   "wrong": []
  },
  {
@@ -866,7 +1146,17 @@
   "known": 3773,
   "agree": 3773,
   "unknown_share": 0.05957128614157525,
-  "ms": 35,
+  "ms": 49,
+  "wrong": []
+ },
+ {
+  "part": "sheet-tab",
+  "route": "designer",
+  "points": 3981,
+  "known": 3969,
+  "agree": 3969,
+  "unknown_share": 0.0030143180105500766,
+  "ms": 15,
   "wrong": []
  },
  {
@@ -876,7 +1166,7 @@
   "known": 2634,
   "agree": 2634,
   "unknown_share": 0.3331645569620253,
-  "ms": 495,
+  "ms": 616,
   "wrong": []
  },
  {
@@ -886,7 +1176,7 @@
   "known": 2833,
   "agree": 2833,
   "unknown_share": 0.2835103692463329,
-  "ms": 643,
+  "ms": 913,
   "wrong": []
  },
  {
@@ -896,7 +1186,7 @@
   "known": 2839,
   "agree": 2839,
   "unknown_share": 0.2816295546558705,
-  "ms": 587,
+  "ms": 784,
   "wrong": []
  },
  {
@@ -906,7 +1196,17 @@
   "known": 3961,
   "agree": 3961,
   "unknown_share": 0.00025239777889951576,
-  "ms": 12,
+  "ms": 15,
+  "wrong": []
+ },
+ {
+  "part": "slope-boss",
+  "route": "designer",
+  "points": 3997,
+  "known": 3884,
+  "agree": 3884,
+  "unknown_share": 0.02827120340255196,
+  "ms": 26,
   "wrong": []
  },
  {
@@ -916,7 +1216,7 @@
   "known": 3172,
   "agree": 3172,
   "unknown_share": 0.20080624842529604,
-  "ms": 3,
+  "ms": 4,
   "wrong": []
  },
  {
@@ -926,7 +1226,7 @@
   "known": 3904,
   "agree": 3904,
   "unknown_share": 0.031746031746031744,
-  "ms": 39,
+  "ms": 134,
   "wrong": []
  },
  {
@@ -936,7 +1236,27 @@
   "known": 3833,
   "agree": 3833,
   "unknown_share": 0.0020827909398594135,
-  "ms": 55,
+  "ms": 61,
+  "wrong": []
+ },
+ {
+  "part": "slots-brick",
+  "route": "designer",
+  "points": 3769,
+  "known": 3757,
+  "agree": 3757,
+  "unknown_share": 0.0031838684001060935,
+  "ms": 16,
+  "wrong": []
+ },
+ {
+  "part": "slots-row",
+  "route": "designer",
+  "points": 3679,
+  "known": 3668,
+  "agree": 3668,
+  "unknown_share": 0.002989942919271571,
+  "ms": 150,
   "wrong": []
  },
  {
@@ -946,7 +1266,7 @@
   "known": 4222,
   "agree": 4222,
   "unknown_share": 0.0009465215333648302,
-  "ms": 110,
+  "ms": 240,
   "wrong": []
  },
  {
@@ -956,7 +1276,7 @@
   "known": 4159,
   "agree": 4159,
   "unknown_share": 0.0007208073041806706,
-  "ms": 25,
+  "ms": 56,
   "wrong": []
  },
  {
@@ -966,7 +1286,57 @@
   "known": 3894,
   "agree": 3894,
   "unknown_share": 0.005871840694408936,
-  "ms": 6,
+  "ms": 4,
+  "wrong": []
+ },
+ {
+  "part": "socket-screw",
+  "route": "designer",
+  "points": 3817,
+  "known": 2205,
+  "agree": 2205,
+  "unknown_share": 0.42232119465548856,
+  "ms": 319,
+  "wrong": []
+ },
+ {
+  "part": "spline-plate",
+  "route": "designer",
+  "points": 3850,
+  "known": 3846,
+  "agree": 3846,
+  "unknown_share": 0.0010389610389610615,
+  "ms": 142,
+  "wrong": []
+ },
+ {
+  "part": "spool-adapter",
+  "route": "designer",
+  "points": 3993,
+  "known": 3919,
+  "agree": 3919,
+  "unknown_share": 0.018532431755572287,
+  "ms": 183,
+  "wrong": []
+ },
+ {
+  "part": "spring",
+  "route": "designer",
+  "points": 3895,
+  "known": 3890,
+  "agree": 3890,
+  "unknown_share": 0.0012836970474967568,
+  "ms": 276,
+  "wrong": []
+ },
+ {
+  "part": "square-vase",
+  "route": "designer",
+  "points": 3962,
+  "known": 3088,
+  "agree": 3088,
+  "unknown_share": 0.22059565875820297,
+  "ms": 6443,
   "wrong": []
  },
  {
@@ -976,7 +1346,7 @@
   "known": 4066,
   "agree": 4066,
   "unknown_share": 0.002453385672227637,
-  "ms": 11,
+  "ms": 52,
   "wrong": []
  },
  {
@@ -986,7 +1356,17 @@
   "known": 2848,
   "agree": 2848,
   "unknown_share": 0.29136601144563323,
-  "ms": 93,
+  "ms": 322,
+  "wrong": []
+ },
+ {
+  "part": "stepped-bin",
+  "route": "designer",
+  "points": 3959,
+  "known": 3871,
+  "agree": 3871,
+  "unknown_share": 0.022227835311947497,
+  "ms": 143,
   "wrong": []
  },
  {
@@ -996,7 +1376,7 @@
   "known": 4001,
   "agree": 4001,
   "unknown_share": 0.001497379585724934,
-  "ms": 3,
+  "ms": 10,
   "wrong": []
  },
  {
@@ -1006,7 +1386,7 @@
   "known": 3764,
   "agree": 3764,
   "unknown_share": 0.059235191202199444,
-  "ms": 53,
+  "ms": 97,
   "wrong": []
  },
  {
@@ -1016,7 +1396,7 @@
   "known": 3984,
   "agree": 3984,
   "unknown_share": 0.01896084708199952,
-  "ms": 90,
+  "ms": 191,
   "wrong": []
  },
  {
@@ -1026,7 +1406,7 @@
   "known": 4045,
   "agree": 4045,
   "unknown_share": 0.0009878982464806008,
-  "ms": 15,
+  "ms": 30,
   "wrong": []
  },
  {
@@ -1036,7 +1416,7 @@
   "known": 3862,
   "agree": 3862,
   "unknown_share": 0.02646836400302499,
-  "ms": 29,
+  "ms": 34,
   "wrong": []
  },
  {
@@ -1046,7 +1426,17 @@
   "known": 3695,
   "agree": 3695,
   "unknown_share": 0.04274611398963735,
-  "ms": 51,
+  "ms": 61,
+  "wrong": []
+ },
+ {
+  "part": "thread-m8-lh",
+  "route": "designer",
+  "points": 3946,
+  "known": 2167,
+  "agree": 2167,
+  "unknown_share": 0.45083628991383684,
+  "ms": 184,
   "wrong": []
  },
  {
@@ -1056,7 +1446,27 @@
   "known": 1054,
   "agree": 1054,
   "unknown_share": 0.7281403146762961,
-  "ms": 100,
+  "ms": 200,
+  "wrong": []
+ },
+ {
+  "part": "three-way-hub",
+  "route": "designer",
+  "points": 3866,
+  "known": 3020,
+  "agree": 3020,
+  "unknown_share": 0.2188308329022245,
+  "ms": 876,
+  "wrong": []
+ },
+ {
+  "part": "timing-gear",
+  "route": "designer",
+  "points": 3964,
+  "known": 3950,
+  "agree": 3950,
+  "unknown_share": 0.003531786074672083,
+  "ms": 207,
   "wrong": []
  },
  {
@@ -1066,7 +1476,7 @@
   "known": 3203,
   "agree": 3203,
   "unknown_share": 0.19764529058116231,
-  "ms": 717,
+  "ms": 1048,
   "wrong": []
  },
  {
@@ -1076,7 +1486,7 @@
   "known": 3489,
   "agree": 3489,
   "unknown_share": 0.12005044136191678,
-  "ms": 62,
+  "ms": 80,
   "wrong": []
  },
  {
@@ -1086,7 +1496,7 @@
   "known": 3472,
   "agree": 3472,
   "unknown_share": 0.11608961303462317,
-  "ms": 3,
+  "ms": 7,
   "wrong": []
  },
  {
@@ -1096,7 +1506,7 @@
   "known": 3996,
   "agree": 3996,
   "unknown_share": 0.027973729019703186,
-  "ms": 59,
+  "ms": 139,
   "wrong": []
  },
  {
@@ -1106,7 +1516,17 @@
   "known": 3729,
   "agree": 3729,
   "unknown_share": 0.0703066566940912,
-  "ms": 17,
+  "ms": 19,
+  "wrong": []
+ },
+ {
+  "part": "v-crank",
+  "route": "designer",
+  "points": 3997,
+  "known": 3987,
+  "agree": 3987,
+  "unknown_share": 0.002501876407305481,
+  "ms": 54,
   "wrong": []
  },
  {
@@ -1116,7 +1536,7 @@
   "known": 3990,
   "agree": 3990,
   "unknown_share": 0.0,
-  "ms": 31,
+  "ms": 47,
   "wrong": []
  },
  {
@@ -1126,7 +1546,7 @@
   "known": 3682,
   "agree": 3682,
   "unknown_share": 0.06548223350253812,
-  "ms": 9,
+  "ms": 17,
   "wrong": []
  },
  {
@@ -1136,7 +1556,17 @@
   "known": 3999,
   "agree": 3999,
   "unknown_share": 0.0017473789316025945,
-  "ms": 10,
+  "ms": 13,
+  "wrong": []
+ },
+ {
+  "part": "windows-gap",
+  "route": "designer",
+  "points": 3657,
+  "known": 3648,
+  "agree": 3648,
+  "unknown_share": 0.0024610336341263084,
+  "ms": 33,
   "wrong": []
  }
 ]

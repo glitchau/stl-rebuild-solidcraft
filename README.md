@@ -28,6 +28,7 @@ Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glit
 | Read STL only | STL Rebuild group, menu | For an STL that a slow computer can't rebuild in SolidCraft's ten minutes: only reads it, and then opens Build with what it found. Its form opens by itself after a rebuild that ran out of time. |
 | Analyse STL | STL Rebuild group, menu | Shows how it would build the part. Changes nothing. |
 | Build | STL Rebuild group | Builds what it is given: what Read STL only found, or a Program (for agents). |
+| Check against the STL | STL Rebuild group, menu | For a design you finished or changed by hand: says how well it fits the STL now, and takes away the notes of the gaps you closed. Changes no feature. |
 | STL Rebuild Help | STL Rebuild group, menu | The workflow, for people and agents. |
 
 ### Why it asks for a folder
@@ -52,8 +53,7 @@ When the reply's `design` says `unfinished`, the model is most of the part and `
 
 1. **Read the note.** "Missing" says which feature to add, such as "a round hole, 22 mm across and 30 mm long, in Base", or how large the place is where the plugin can't name it. "Too much material" usually means that a cut is missing there. The design may already have the feature: a later cut can take a lug away, and a later boss can fill a bore. Then change the order, or cut again.
 2. **Add the feature** in SolidCraft, on the rebuilt body. The STL is in the design as a hidden mesh body to measure from.
-3. **Compare the two bodies** (`inspect.compare`) at your tolerance. The place should no longer differ.
-4. **Delete the note.** Deleting the annotation plane removes all of them.
+3. **Run Check against the STL** (`stl-rebuild.check` for an agent). It compares the part with the STL again. The notes of closed gaps go away, the open ones stay, and a place that got worse gets a new note.
 
 An agent can also add the feature to the reply's `program` and run Build, which checks the part again. It does one or the other: building again loses what was added by hand. The steps for agents are in [the skill](agent/skills/stl-rebuild/SKILL.md) and, for SolidCraft's own Assistant, in [this prompt](agent/assistant-prompt.md).
 
@@ -107,15 +107,15 @@ Each kind of shape, with a golden part as the example. The goldens are in [stl-r
 | Equal features in a row, a grid, a circle or staggered rows, also with places left out | Pattern | `honeycomb-panel` | |
 | Fillets and chamfers | Fillet, Chamfer | `block-three-blends` | Some that SolidCraft refuses ([#400](https://github.com/glitchau/stl-rebuild-solidcraft/issues/400)) |
 | Even walls, open or closed all round | Shell | `shelled-box`, `closed-float` | |
-| Drafted walls | Extrude with a taper | `moulded-case` | Drafted parts whose STL has two decimals ([#436](https://github.com/glitchau/stl-rebuild-solidcraft/issues/436)) |
+| Drafted walls | Extrude with a taper | `moulded-case` | Some drafted parts whose STL has two decimals ([#436](https://github.com/glitchau/stl-rebuild-solidcraft/issues/436)) |
 | Ellipses and free curves | Ellipse or spline in the sketch | `ellipse-plate`, `spline-plate` | A curved dome on a part that isn't turned ([#435](https://github.com/glitchau/stl-rebuild-solidcraft/issues/435)) |
 | Letters, raised or cut in | Extrude of their outlines, not text | `raised-letters` | |
-| Metric, inch and straight pipe threads, with up to three starts | Thread | `tapped-hole-m6`, `screw-unf` | Tapered and trapezoidal threads, and the angle at which a groove starts ([#422](https://github.com/glitchau/stl-rebuild-solidcraft/issues/422)) |
+| Metric, inch, trapezoidal and pipe threads (straight and tapered), with up to three starts | Thread | `tapped-hole-m6`, `screw-unf` | |
 | Springs, helical tracks | Coil | `spring`, `boss-track` | |
 | Gears and ratchets | One tooth and a pattern, or a twisted outline | `timing-gear`, `helical-gear` | Round sizes in a helical gear's outline ([#440](https://github.com/glitchau/stl-rebuild-solidcraft/issues/440)) |
-| Rods, tubes and grooves along a path | Sweep | `bent-tube`, `closed-groove` | A section that isn't round ([#439](https://github.com/glitchau/stl-rebuild-solidcraft/issues/439)) |
+| Rods, tubes and grooves along a path | Sweep | `bent-tube`, `closed-groove` | Some sections that aren't round, on a path that bends in two planes ([#439](https://github.com/glitchau/stl-rebuild-solidcraft/issues/439)) |
 | Transitions between two or more outlines | Loft | `lofted-neck`, `square-vase` | |
-| A sheet bent once | Extrude of its side | `sheet-tab` | One outline with arcs ([#541](https://github.com/glitchau/stl-rebuild-solidcraft/issues/541)) |
+| A sheet bent once | Extrude of its side, one outline with arcs | `sheet-tab` | |
 
 What it can't read is named in the reply and marked in the design. Scans, sculpted shapes and assemblies are not what it is for.
 
