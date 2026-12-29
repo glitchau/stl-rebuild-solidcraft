@@ -50,7 +50,8 @@ A release starts from an issue titled `Release 0.N.M`. Its pull request:
 1. is titled `Release 0.N.M`, says `Fixes #<the release issue>`, and lists the pull requests it releases;
 2. bumps `version` in `stl-rebuild/plugin.json` by the largest `Version:` line among them: `minor` over `patch` over `none`;
 3. runs `./build.sh`, every tier of goldens, the held parts and the user board on `master`'s head, and commits `golden/reports/`;
-4. updates STATUS.md from those numbers.
+4. updates STATUS.md from those numbers;
+5. compares it with the release that the Workshop lists now: what is new, what got better and what got worse, both measured alike. The same comparison goes into the notes of the GitHub release, and there is no release without it.
 
 It changes no code: if `master` doesn't build or a run shows a regression, the fix is a pull request of its own. `tools/pr_check.py` lets only a pull request titled `Release` change the version, `golden/reports/` or STATUS.md.
 
