@@ -1,5 +1,5 @@
 //! The `check` entry: a design that somebody went on with by hand is compared with its STL again
-//! (issue #444). It builds nothing: the body, the STL's mesh in the design and the plugin's own
+//! (issue #444). It changes no feature and no size, only the notes at the gaps: the body, the STL's mesh in the design and the plugin's own
 //! check are all there already.
 
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use stlr_core::mesh::{Body, Mesh};
 
 use crate::craft::plugin::types::PluginError;
 use crate::rebuild::{self, round3};
-use crate::{designer, entries, features, form, host, same_mesh};
+use crate::{designer, entries, features, form, host, marks, same_mesh};
 
 /// A body of the design, as `document.inspect` measures it.
 struct Found<'a> {
@@ -59,6 +59,7 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         if let Some(own) = reply["notes"].as_array_mut() {
             own.append(&mut notes);
         }
+        marks::follow(&mut reply);
         return Ok(reply);
     }
     let off = trees.iter().filter(|t| t["design"] != "complete").count();
@@ -68,7 +69,9 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         notes.push(json!(format!("the STL holds {} separate bodies, and the design {} of them", parts.len(), trees.len())));
     }
     let within = whole && trees.iter().all(|t| t["verdict"] == "within tolerance");
-    Ok(json!({"mode": "check", "reference": pair.reference, "verdict": if within { "within tolerance" } else { "outside tolerance" }, "notes": notes, "trees": trees}))
+    let mut reply = json!({"mode": "check", "reference": pair.reference, "verdict": if within { "within tolerance" } else { "outside tolerance" }, "notes": notes, "trees": trees});
+    marks::follow(&mut reply);
+    Ok(reply)
 }
 
 fn found(doc: &Value) -> Vec<Found<'_>> {
@@ -193,6 +196,7 @@ fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f6
         notes.push(rebuild::complete(&reply));
     } else {
         if let Some(by) = moved(mesh, measured, tolerance) {
+            reply["moved_mm"] = json!(round3(by));
             notes.push(format!("`{body}` is as large as the STL but lies {:?} mm from it: it looks moved. Move it back, then check again", round3(by)));
         }
         notes.extend(rebuild::far_off(&reply).map(|far| format!("Unfinished: {far}")));
