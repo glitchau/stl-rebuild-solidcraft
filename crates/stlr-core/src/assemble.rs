@@ -2560,8 +2560,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         if free.contains(&pair)
             && let Some((others, dir, step)) = pairs_behind(pair, &free, &prism)
         {
-            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: others.len() as u32 + 1, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
-            patterns.push((pair.0, std::iter::once(pair.0).chain(others.into_iter().flat_map(|(c, d)| [c, d])).collect(), pattern));
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: others.len() as u32 / 2 + 1, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
+            patterns.push((pair.0, std::iter::once(pair.0).chain(others).collect(), pattern));
         }
     }
     // Equal branches turned about an axis (the base's, then the axis finder's, largest first): the
@@ -3776,8 +3776,8 @@ fn moved_along(p: &crate::recognise::Prism, q: &crate::recognise::Prism) -> Opti
 
 /// The row that the two prisms of one sketch, `a` and `b`, begin: the other pairs that are both of
 /// them moved evenly along their direction, such as the two hooks at a lid's other end (decision
-/// 541-p3.2). The other pairs' places, the way the row runs and its step.
-fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn(usize) -> Option<crate::recognise::Prism>) -> Option<(Vec<(usize, usize)>, V3, f64)> {
+/// 541-p3.2). The other pairs' members, the way the row runs and its step.
+fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn(usize) -> Option<crate::recognise::Prism>) -> Option<(Vec<usize>, V3, f64)> {
     let (p, q) = (prism(a)?, prism(b)?);
     let mut row: Vec<(f64, (usize, usize))> = pairs.iter().filter(|x| **x != (a, b)).filter_map(|&(c, d)| {
         let (r, s) = (prism(c)?, prism(d)?);
@@ -3787,7 +3787,7 @@ fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn
     row.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
     let step = row.first()?.0;
     let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * (k + 1) as f64).abs() <= 1e-3);
-    (step.abs() > 1e-3 && even).then(|| (row.iter().map(|r| r.1).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
+    (step.abs() > 1e-3 && even).then(|| (row.iter().flat_map(|r| [r.1.0, r.1.1]).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
 }
 
 /// The row prism `i` begins: three or more of `prisms` that are it moved evenly along its own
