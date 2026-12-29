@@ -552,7 +552,9 @@ impl Tester {
             }
             Op::Hole(h) => {
                 let d = h.direction.and_then(geom::unit).ok_or_else(|| format!("{}: a hole without a direction", f.id))?;
-                let mut starts: Vec<(V3, V3)> = h.at.iter().map(|p| (*p, d)).collect();
+                let circle = h.circle.as_ref().map(size).transpose()?;
+                let on = |p: V3| circle.zip(h.on_circle(p)).map_or(p, |(c, (middle, out))| geom::add(middle, geom::scale(out, 0.5 * c)));
+                let mut starts: Vec<(V3, V3)> = h.at.iter().map(|p| (on(*p), d)).collect();
                 if let Some(p) = &h.pattern {
                     let maps = pattern_maps(p, size)?;
                     let seeds = starts.clone();
@@ -2074,7 +2076,7 @@ mod tests {
             depth: None,
             counterbore: None,
             countersink: None,
-            tip_angle: None,
+            tip_angle: None, circle: None,
             pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 15.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
             plane: None,
             face: None,
@@ -2245,7 +2247,7 @@ mod tests {
     fn trees_that_begin_alike_score_the_same_from_the_answers_kept() {
         let mesh = crate::mesh::Mesh::weld(&crate::mesh::tests::box_soup([-20.0, -10.0, 0.0], [20.0, 10.0, 5.0]), 1e-9);
         let (pts, volume) = (crate::sample::points(&mesh, 0.05, 300, 200, 1e7), mesh.stats().volume.abs());
-        let hole = |x: f64| Hole { at: vec![[x, 0.0, 5.0]], direction: Some([0.0, 0.0, -1.0]), diameter: 4.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, pattern: None, plane: None, face: None };
+        let hole = |x: f64| Hole { at: vec![[x, 0.0, 5.0]], direction: Some([0.0, 0.0, -1.0]), diameter: 4.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, circle: None, pattern: None, plane: None, face: None };
         let shelled = || {
             let mut p = plate();
             p.features.push(feat("Shell", Op::Shell(crate::program::Shelled { faces: vec![[0.0, 0.0, 5.0]], thickness: 1.0.into() })));

@@ -1085,7 +1085,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             depth: g.depth.map(|_| named("depth")),
             counterbore: g.cb.map(|_| program::Counterbore { diameter: named("cb_diameter"), depth: named("cb_depth") }),
             countersink: cs.map(|_| program::Countersink { diameter: named("cs_diameter"), angle: 90.0.into() }),
-            tip_angle: None,
+            tip_angle: None, circle: None,
             pattern,
             plane: Some(level_frame(ctx, g.level, g.down)),
             face,

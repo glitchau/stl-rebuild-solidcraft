@@ -3199,7 +3199,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     id: label.clone(),
                     name: Some(label.clone()),
                     after: Vec::new(),
-                    op: Op::Hole(Hole {
+                    op: Op::Hole(on_circle(Hole {
                         at,
                         direction: Some(h0.into.map(round6)),
                         diameter: Size::Expr(dia),
@@ -3208,9 +3208,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         countersink,
                         tip_angle,
                         pattern: pattern.clone(),
+                        circle: None,
                         plane: None,
                         face: h0.mouth_face.and_then(|g| crate::recognise::extrude::inside_point(part, g)).map(|q| q.map(round6)),
-                    }),
+                    }, &key, &mut params)),
                     explains: Some(Explains { faces, area_mm2: (area * 100.0).round() / 100.0, sharp_edges: Vec::new() }),
                     confidence: 1.0,
                 });
@@ -3926,6 +3927,20 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
         Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), centred, skip },
         Pattern::Circular { axis, count, angle } => Pattern::Circular { axis, count, angle: angle.as_ref().map(value) },
     }
+}
+
+/// `h` with the circle its pattern goes round named, where that is a round number (decision
+/// 442-p3.1).
+fn on_circle(mut h: Hole, key: &str, params: &mut Vec<Parameter>) -> Hole {
+    if let [at] = h.at[..]
+        && let Some((middle, _)) = h.on_circle(at)
+    {
+        let across = 2.0 * geom::norm(geom::sub(at, middle));
+        if outline::is_round(across) {
+            h.circle = Some(Size::Expr(add_param(params, format!("{key}_circle_diameter"), (across * 100.0).round() / 100.0, "pattern.circle", Unit::Mm)));
+        }
+    }
+    h
 }
 
 /// Holes at `points` drilled along `into` as one Hole feature: their seeds and a pattern when
@@ -6441,6 +6456,33 @@ mod tests {
         assert!(matches!(pattern, Some(Pattern::Circular { count: 6, .. })) && seed == [six[2]], "{seed:?}");
         let three = ring(20.0, 120.0, 3);
         assert_eq!(pattern_of(&three, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).0, [three[0]]);
+    }
+
+    #[test]
+    fn a_ring_of_holes_has_its_circles_diameter_where_that_is_round() {
+        // Golden flange-oring-groove: six holes on a circle of 66, not at the origin.
+        let ring = |across: f64| Hole {
+            at: vec![[5.0 + 0.5 * across, 0.0, 12.0]],
+            direction: Some([0.0, 0.0, -1.0]),
+            diameter: 9.0.into(),
+            depth: None,
+            counterbore: None,
+            countersink: None,
+            tip_angle: None,
+            pattern: Some(Pattern::Circular { axis: program::Axis { origin: [5.0, 0.0, 0.0], dir: [0.0, 0.0, -1.0] }, count: 6, angle: None }),
+            circle: None,
+            plane: None,
+            face: None,
+        };
+        let mut params = Vec::new();
+        let h = on_circle(ring(66.0), "hole_1", &mut params);
+        assert_eq!(h.circle, Some(Size::Expr("hole_1_circle_diameter".into())));
+        assert_eq!(params[0].value, 66.0);
+        // Seen from the middle, at the holes' own level.
+        assert_eq!(h.on_circle(h.at[0]), Some(([5.0, 0.0, 12.0], [1.0, 0.0, 0.0])));
+        assert_eq!(on_circle(ring(66.123_4), "hole_2", &mut params).circle, None);
+        assert_eq!(on_circle(Hole { pattern: None, ..ring(66.0) }, "hole_3", &mut params).circle, None);
+        assert_eq!(params.len(), 1);
     }
 
     #[test]
