@@ -6,6 +6,7 @@
 //! hole walls, floors) and walls over a range of heights (a wall shared by a base and a boss
 //! standing flush on it is explained in two parts).
 
+pub mod bent;
 mod beside;
 pub mod block;
 pub mod bore;
@@ -586,6 +587,10 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         rail::split_walls(part, c, &sides);
     }
     out.extend(slots);
+    step("bent sheets");
+    let sheets = bent::sheets(part);
+    out.retain(|c| !bent::sharp_form(c, &sheets, part.tol));
+    out.extend(sheets);
     step("levels");
     out.extend(level::levels(part));
     step("coves");
