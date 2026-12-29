@@ -239,8 +239,9 @@ pub fn load_body_at(name: &str, chord: Option<f64>) -> Result<Mesh, PluginError>
     Ok(mesh)
 }
 
-/// The most triangles a rebuild takes. Set when the plugin asked for 128 MiB: a 500,000-triangle cylinder
-/// rebuilds and a 600,000-triangle one runs out of memory (plugin 0.6.0; decision 66).
+/// The most triangles a rebuild takes. Measured on plugin 0.35.0 with
+/// SolidCraft 0.77.0 (decision 423-p5.1): near it a rebuild takes up to 243 of its 512 MiB, and up
+/// to 262 of its 600 s.
 pub const MAX_TRIANGLES: usize = 500_000;
 
 /// The largest and smallest part this plugin rebuilds, across its largest size, in mm. SolidCraft

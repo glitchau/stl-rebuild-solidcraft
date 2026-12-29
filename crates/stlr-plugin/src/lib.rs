@@ -16,6 +16,7 @@ mod features;
 mod flex;
 mod form;
 mod group;
+mod heap;
 mod host;
 mod intent;
 mod marks;
