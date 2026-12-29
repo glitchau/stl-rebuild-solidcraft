@@ -919,7 +919,8 @@ fn between_feet(sketch: &program::Sketch, plane: &program::Plane, p: V3, q: V3) 
     let feet = feet(sketch);
     let foot = |c: [f64; 2]| feet.iter().find(|f| (c[f.k] - f.middle()).abs() <= SAME && (c[1 - f.k] - f.level).abs() <= SAME);
     let (mut a, mut b) = (foot(p)?, foot(q)?);
-    if a.k != b.k || (p[1 - a.k] - q[1 - a.k]).abs() > SAME {
+    // Two in a row along the body stand on one foot: nothing in the sketch says how far apart.
+    if a.k != b.k || (p[1 - a.k] - q[1 - a.k]).abs() > SAME || (a.middle() - b.middle()).abs() <= SAME {
         return None;
     }
     if a.middle() > b.middle() {
@@ -2180,6 +2181,9 @@ mod tests {
         let holes = |y: f64| format!(r#", {{"id": "Holes 1", "kind": "hole", "at": [[37, {y}, 10], [-37, {y}, 10]], "direction": [0, -1, 0], "diameter": 3}}"#);
         assert_eq!(channel(6.0, 6.0, &holes(20.0)).0, r#"Expr("l - a / 2 - b / 2")"#);
         assert_eq!(channel(6.0, 6.0, &holes(4.0)).0, "none");
+        // Two in a row along the body, on one wall: no length of the sketch runs between them.
+        let row = r#", {"id": "Holes 1", "kind": "hole", "at": [[37, 20, 10], [37, 20, 60]], "direction": [0, -1, 0], "diameter": 3}"#;
+        assert_eq!(channel(6.0, 6.0, row).0, "none");
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod search;
 pub(crate) mod setback;
 mod ties;
 mod open_ends;
+mod outline;
 mod places;
 mod reach;
 mod rims;
@@ -1177,6 +1178,16 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         let name = add_param(params, format!("{key}_{what}"), value, "profile.size", Unit::Mm);
         sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
         sk.constraints.push(Constraint::Regular((0..n).collect()));
+    } else if key == "base"
+        && let Some((sizes, levels)) = outline::sizes(lp, up)
+    {
+        // The base's sketch is on a plane of its own: its axes are the outline's.
+        for s in sizes {
+            let (value, unit) = if s.kind == DimensionKind::Angle { (s.value, Unit::Deg) } else { (profile::typed(s.value, snap_tol), Unit::Mm) };
+            let name = add_param(params, format!("{key}_{}", s.name), value, "profile.size", unit);
+            sk.dimensions.push(Dimension { name, kind: s.kind, curve: s.curve, to: s.to, along: s.along });
+        }
+        sk.constraints.extend(levels);
     } else {
         for (name, kind, curve, to, value) in profile_sizes(lp, up) {
             let n = add_param(params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
