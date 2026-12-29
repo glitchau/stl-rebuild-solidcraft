@@ -636,12 +636,15 @@ impl Tester {
             }
             Op::Thread(t) => {
                 let dir = geom::unit(t.dir).ok_or("a thread's direction is zero")?;
-                let depth = 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0;
+                let trapezoidal = t.size.contains("Tr");
+                // Across: a trapezoid's half pitch and its clearance on either side, half a mm at most.
+                let depth = if trapezoidal { t.pitch + 1.0 } else { 0.625 * 0.866_025_403_784_438_6 * t.pitch * 2.0 };
                 let band = crate::thread::Thread {
                     origin: t.from,
                     dir,
                     pitch: t.pitch,
                     starts: 1,
+                    trapezoidal,
                     right_hand: !t.left,
                     internal: false,
                     major: t.diameter,
