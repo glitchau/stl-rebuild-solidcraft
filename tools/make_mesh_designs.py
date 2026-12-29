@@ -142,6 +142,12 @@ def main():
     ]
     second = {"command": "solid.chamfer", "params": {"edges": [[40, 15, 20]], "distance": 5, "name": "Chamfer 2"}}
     make('chamfer-left.sc', rebuilt)
+    # With two sizes of its own: the chamfer's holds when it grows, and the slot's moves it off the part.
+    size = lambda n, v: {"command": "parameters.add", "params": {"name": n, "expression": v}}
+    make('sizes-by-hand.sc', [size("bevel", "5 mm"), size("inset", "38 mm"), *rebuilt[:-1],
+                              {"command": "solid.chamfer", "params": {"edges": [[20, 0, 20]], "distance": "bevel", "name": "Chamfer 1"}},
+                              {"command": "solid.box", "params": {"length": 1, "width": 5, "height": 20, "corner": ["inset", 15, 0], "operation": "cut",
+                                                                  "targets": ["double-chamfer"], "name": "Slot"}}])
     make('chamfers-made.sc', rebuilt + [second, {"command": "body.rename", "params": {"body": "double-chamfer", "name": "wedge"}}])
     make('chamfers-moved.sc', rebuilt + [second, {"command": "solid.move", "params": {"bodies": ["double-chamfer"], "translate": [7, 0, 0]}}])
     # The plugin's own unfinished design of block-pocket.stl, without its pocket and with a boss it doesn't have, and a

@@ -1,0 +1,30 @@
+{
+  "entry": "check",
+  "description": "On request the sizes added by hand are tried: one holds when it grows, the other moves its slot off the part",
+  "design": "designs/sizes-by-hand.sc",
+  "params": {
+    "sizes": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "design": "unfinished",
+        "flex_test": {
+          "results": [
+            {
+              "name": "bevel +10%",
+              "ok": true
+            },
+            {
+              "name": "inset +10%",
+              "ok": false,
+              "broke": [
+                "Slot"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}
