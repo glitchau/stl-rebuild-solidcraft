@@ -19,11 +19,11 @@ def is_long(value):
     return abs(value - round(value, 2)) > NOISE
 
 
-def count(path):
-    """{"total": dimensions, "long": [{"feature", "type", "value"}, ...]} for a saved design."""
+def listed_values(path):
+    """Each sketch dimension of a saved design that sets a length: its feature, type and value in mm."""
     with zipfile.ZipFile(path) as z:
         features = json.loads(z.read("document.json"))["features"]
-    total, long = 0, []
+    out = []
     for f in features:
         sketch = f.get("sketch")
         if not isinstance(sketch, dict):
@@ -32,10 +32,14 @@ def count(path):
             value = c.get("value")
             if c.get("type") == "angle" or c.get("driven") or not isinstance(value, (int, float)):
                 continue
-            total += 1
-            if is_long(value):
-                long.append({"feature": f.get("name") or f.get("id"), "type": c["type"], "value": round(value, 9)})
-    return {"total": total, "long": long}
+            out.append({"feature": f.get("name") or f.get("id"), "type": c["type"], "value": round(value, 9), "long": is_long(value)})
+    return out
+
+
+def count(path):
+    """{"total": dimensions, "long": [{"feature", "type", "value"}, ...]} for a saved design."""
+    dims = listed_values(path)
+    return {"total": len(dims), "long": [{k: d[k] for k in ("feature", "type", "value")} for d in dims if d["long"]]}
 
 
 def listed(long, most=8):
