@@ -8,7 +8,7 @@ use stlr_core::mesh::{Body, Mesh};
 
 use crate::craft::plugin::types::PluginError;
 use crate::rebuild::{self, round3};
-use crate::{designer, entries, features, flex, form, host, marks, same_mesh};
+use crate::{compare, designer, entries, features, flex, form, host, marks, same_mesh};
 
 /// A body of the design, as `document.inspect` measures it.
 struct Found<'a> {
@@ -45,7 +45,7 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         // Its own body of the STL, unless one design was made for all of them.
         let own = (parts.len() > 1 && last["body"] != json!(name)).then(|| several.and_then(|s| s.iter().position(|b| b == name)).filter(|i| *i < parts.len()).unwrap_or_else(|| nearest(&parts, measured)));
         let part = own.and_then(|i| parts.get(i)).map(|b| mesh.body(b));
-        trees.push(one(part.as_ref().unwrap_or(&mesh), name, &pair.reference, measured, tolerance)?);
+        trees.push(one(part.as_ref().unwrap_or(&mesh), name, &pair.reference, measured, tolerance, parts.len() == 1)?);
     }
     host::of_bodies(0, 1);
     let sizes = if params["sizes"] == true { Some(try_sizes(&last)?) } else { None };
@@ -214,8 +214,8 @@ fn moved(mesh: &Mesh, measured: &Value, tolerance: f64) -> Option<V3> {
     (geom::norm(geom::sub(a, b)) <= 2.0 * tolerance && geom::norm(a) > 2.0 * tolerance).then_some(a)
 }
 
-/// One body against its STL, as a rebuild's reply says it.
-fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f64) -> Result<Value, PluginError> {
+/// One body against its STL, as a rebuild's reply says it. `alone`: the STL holds no other one.
+fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f64, alone: bool) -> Result<Value, PluginError> {
     host::progress(0.1, "Comparing the part with the STL");
     let mut check = rebuild::check_faces(mesh, body, tolerance, &[])?;
     let places = check["places"].take();
@@ -223,6 +223,9 @@ fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f6
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
         c.remove("listed");
+    }
+    if alone {
+        check["compare"] = compare::compare(body, reference, tolerance);
     }
     // As a rebuild says it: nothing that the check's own mesh made look off was real.
     if check["verdict"] != "within tolerance" {

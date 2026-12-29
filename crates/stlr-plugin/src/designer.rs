@@ -770,6 +770,10 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         c.remove("still");
         c.remove("listed");
     }
+    // The mesh in the design holds all of an STL's bodies, and SolidCraft compares two whole ones.
+    if found.len() == 1 && !matches!(source, Source::Part(_)) {
+        check["compare"] = crate::compare::compare(&body, &reference, tolerance);
+    }
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
         let idle = |g: &Value| g["why"].as_str().is_some_and(|w| w.ends_with(IDLE));
