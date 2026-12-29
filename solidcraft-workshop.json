@@ -5,7 +5,7 @@
   "kind": "plugin",
   "version": "0.35.0",
   "licence": "Apache-2.0",
-  "min_app_version": "0.75.0",
+  "min_app_version": "0.76.0",
   "summary": "Turns an STL exported from CAD into an editable feature tree: sketches, extrudes, holes, patterns, fillets and chamfers.",
   "description": "WORKSHOP.md",
   "category": "importers",
