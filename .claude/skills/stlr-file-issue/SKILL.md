@@ -10,13 +10,13 @@ An issue can be large. It holds what a reader needs to understand the work: the 
 ## Before you open one
 
 - Search open and closed issues and PRs first: `gh issue list --state all --search "<words>"` and `gh pr list --state all --search "<words>"`. Comment on an existing issue rather than open a second one.
-- One issue per goal: a milestone in DESIGN.md §8, a feature, a bug or a clean-up. Don't bundle two goals because they touch the same code.
+- One issue per goal: a milestone, a feature, a bug or a clean-up. Don't bundle two goals because they touch the same code.
 - A bug in SolidCraft itself goes on SolidCraft's tracker, with generic wording that never names this plugin (DESIGN.md §2, rule 9). Here, open the issue that tracks what it holds back, such as goldens on hold, and label it `blocked by SolidCraft`.
 
 ## The title
 
-`Area: the outcome in plain words`, as for a pull request (`stlr-file-pr`). A milestone keeps its name from DESIGN.md §8:
-- `T4: search, verification and clean-up`
+`Area: the outcome in plain words`, as for a pull request (`stlr-file-pr`). Examples:
+- `Helix: springs, helical tracks and twisted teeth are read`
 - `Revolve: turned bodies broken by ribs or ports keep one revolve`
 - `Goldens: the end cap's counterbore is read as a plain hole` (a bug)
 
