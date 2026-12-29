@@ -10,6 +10,16 @@
    "issue": "tangency-labs/solidcraft#43833",
    "since": "2026-12-29",
    "why": "The part is rebuilt exactly, but its width can't be changed: SolidCraft's Auto Constrain leaves out the tangent where a line meets an arc on the sketch's origin, and gives the arc a radius of its own instead."
+  },
+  "spring": {
+   "issue": "tangency-labs/solidcraft#43966",
+   "since": "2026-12-30",
+   "why": "The part is rebuilt exactly, but its coil's diameter can't be changed. Where a point on the sketch's x axis has its distance from the origin as a dimension, SolidCraft's Auto Constrain adds the same length again as a horizontal distance, reports no freedom left, and then refuses every other value. On the y axis it adds a horizontal distance of 0, which is right."
+  },
+  "offset-loft": {
+   "issue": "tangency-labs/solidcraft#43966",
+   "since": "2026-12-30",
+   "why": "As spring: how far the upper round lies to the side can't be changed."
   }
  }
 }
