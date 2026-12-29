@@ -1001,6 +1001,11 @@ impl Program {
         self.call(|p| strip(p, format!("_{k}")), |n| strip(n, format!(" ({k})")));
     }
 
+    /// The parameter `from` called `to`, wherever it is used.
+    pub fn rename_parameter(&mut self, from: &str, to: &str) {
+        self.call(|p| if p == from { to.to_string() } else { p.to_string() }, str::to_string);
+    }
+
     /// Gives every parameter and every feature and sketch a new name.
     fn call(&mut self, parameter: impl Fn(&str) -> String, name: impl Fn(&str) -> String) {
         // Each old name, a stand-in and the new one: a new name can be another's old one.

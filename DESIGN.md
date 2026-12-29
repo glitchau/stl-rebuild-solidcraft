@@ -531,6 +531,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `assemble/teeth.rs` | An outline that repeats round a circle: a disc and one tooth |
 | `assemble/turned.rs` | Pieces turned about an axis of their own |
 | `assemble/wall.rs` | A ring's wall, named, with the inner outline measured from the outer one |
+| `assemble/corners.rs` | Corners drawn in the outline where they follow a leaning foot's, and a room sized by its wall |
 | `assemble/lips.rs` | A lip's distance from the plate's edge, and its hooks held to it |
 | `assemble/coil.rs` | Helical tracks as one feature |
 | `assemble/letters.rs` | All letters on a flat as one cut |
