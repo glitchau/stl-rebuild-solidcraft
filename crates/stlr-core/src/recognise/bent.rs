@@ -100,6 +100,18 @@ pub fn sheets(part: &Part) -> Vec<Candidate> {
     out
 }
 
+/// Whether `c` is one of `sheets` drawn with sharp bends: between the same ends, with the same flats.
+pub fn sharp_form(c: &Candidate, sheets: &[Candidate], tol: f64) -> bool {
+    let faces = |c: &Candidate| c.walls.iter().map(|w| w.face).collect::<std::collections::BTreeSet<_>>();
+    let ends = |p: &Prism| p.to.map(|t| (p.sketch.min(t), p.sketch.max(t)));
+    let Shape::Prism(p) = &c.shape else { return false };
+    sheets.iter().any(|s| {
+        let Shape::Prism(q) = &s.shape else { return false };
+        let level = ends(p).zip(ends(q)).is_some_and(|(a, b)| (a.0 - b.0).abs() <= tol && (a.1 - b.1).abs() <= tol);
+        p.adds && level && geom::dot(p.frame.normal, q.frame.normal) >= CAP_COS && faces(c) == faces(s)
+    })
+}
+
 /// The outline of the sheet through `steps`, pushed along its bends.
 fn sheet(part: &Part, steps: &[(&Bend, usize)]) -> Option<Candidate> {
     let tol = part.tol;
@@ -216,4 +228,61 @@ fn sheet(part: &Part, steps: &[(&Bend, usize)]) -> Option<Candidate> {
         short: Vec::new(),
         confidence: 0.9,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Mesh;
+    use crate::mesh::tests::cells;
+
+    /// A sheet 1.5 thick: 30 long, then round a quarter bend of 2 inside, and up another 20. It is 40
+    /// wide up to the bend where `plate`, and 12 from there. `outside`: the outside round's radius.
+    fn sheet_of(plate: bool, outside: f64) -> Mesh {
+        const N: usize = 16;
+        let steps: Vec<f64> = (0..=N + 2).map(|i| i as f64).collect();
+        let to = |p: V3| -> V3 {
+            let (i, up) = (p[0] as usize, p[2]);
+            let (x, z) = match i {
+                0 => (0.0, up),
+                i if i == N + 2 => (30.0 + 3.5 - up, 3.5 + 20.0),
+                i => {
+                    let turn = std::f64::consts::FRAC_PI_2 * (i - 1) as f64 / N as f64;
+                    // The inside round's middle, and the outside's, as far from both of its flats.
+                    let (r, c) = if up > 0.0 { (2.0, 3.5) } else { (outside, outside) };
+                    (33.5 - c + r * turn.sin(), c - r * turn.cos())
+                }
+            };
+            [x, p[1], z]
+        };
+        cells([&steps, &[-20.0, -6.0, 6.0, 20.0], &[0.0, 1.5]], &|[i, j, _]| j == 1 || (plate && i == 0), &to)
+    }
+
+    fn tree(mesh: &Mesh) -> crate::assemble::Tree {
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        crate::assemble::tree_and_candidates(mesh, 0.05, u64::MAX, "Part").0
+    }
+
+    #[test]
+    fn a_bent_strip_is_one_outline() {
+        let t = tree(&sheet_of(false, 3.5));
+        assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude"]);
+        let value = |name: &str| t.program.parameters.iter().find(|p| p.name == name).map(|p| p.value);
+        assert_eq!([value("base_radius"), value("base_thickness")], [Some(2.0), Some(1.5)], "{:?}", t.program.parameters);
+    }
+
+    #[test]
+    fn a_tab_bent_up_from_a_plate_is_the_plate_and_one_outline() {
+        let mesh = sheet_of(true, 3.5);
+        let t = tree(&mesh);
+        assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "extrude"], "{:?}", t.program.parameters);
+        let (off, _) = crate::evaluate::score(&t.program, &mesh, 0.05).expect("a score");
+        assert!(off.surface_share < 0.01 && off.volume_share < 0.01, "{off:?}");
+    }
+
+    #[test]
+    fn rounds_about_two_lines_are_fillets() {
+        let t = tree(&sheet_of(false, 1.5));
+        assert!(t.kinds.iter().any(|k| k.1 == "fillet"), "{:?}", t.kinds);
+    }
 }

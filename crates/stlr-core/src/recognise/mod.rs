@@ -588,7 +588,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     }
     out.extend(slots);
     step("bent sheets");
-    out.extend(bent::sheets(part));
+    let sheets = bent::sheets(part);
+    out.retain(|c| !bent::sharp_form(c, &sheets, part.tol));
+    out.extend(sheets);
     step("levels");
     out.extend(level::levels(part));
     step("coves");
