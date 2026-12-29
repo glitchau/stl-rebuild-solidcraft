@@ -293,6 +293,7 @@ fn whole(params: &Value, intent: Intent, source: &Source) -> Result<Value, Plugi
     let reply = crate::designer::say_rest(combined(params, intent, source)?, params, source);
     crate::reading::record(&before)?;
     crate::reading::offer(&reply, params)?;
+    crate::other_unit::offer(&before, &reply, params)?;
     Ok(reply)
 }
 

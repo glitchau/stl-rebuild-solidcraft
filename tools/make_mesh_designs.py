@@ -166,6 +166,8 @@ def main():
                                                 "targets": ["block-pocket"], "name": "Pocket"}},
         {"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5, "corner": [3, 3, 20], "operation": "join", "targets": ["block-pocket"], "name": "Boss 2"}},
     ])
+    # An STL in inches that was read in millimetres.
+    make_rebuilt('inches-as-mm.sc', 'mm-sizes-in-inches.stl')
     # An STL of over 16,384 triangles, hidden by the rebuild that made its design.
     make_rebuilt('fine-block-built.sc', 'fine-block.stl')
     # One of the two bodies of an STL, rebuilt by hand.

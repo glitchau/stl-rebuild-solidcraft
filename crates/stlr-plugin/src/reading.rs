@@ -75,6 +75,7 @@ fn same_call(params: &Value, fields: &[&str]) -> Value {
 pub fn offer(reply: &Value, params: &Value) -> Result<(), PluginError> {
     let done = reply["design"] == "complete" || reply["verdict"] == "within tolerance";
     let asks_already = reply["choices"]["person_needed"] == true; // See `choices::ask`.
+    let asks_already = asks_already || !reply["units_hint"].is_null(); // See `other_unit::offer`.
     if params["ask"] != true || done || asks_already || !host::wants_a_reading() {
         return Ok(());
     }

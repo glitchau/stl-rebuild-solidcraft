@@ -300,6 +300,7 @@ Each change is kept only if the test still passes:
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
 | `check` | Compares a design somebody went on with by hand with its STL again, and lists the gaps that are left (decision 444-p1.1). Builds nothing: only the notes at the gaps change, as one undo step (decision 444-p2.1). |
 | `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply takes out the design built before and builds the chosen one, as one undo step. SolidCraft lists every entry in its Plugins menu, so there it says when there is nothing to choose. |
+| `units` | The follow-up form of a run whose STL looks to be in another unit than millimetres. It shows both sizes, and Apply takes out the design built before and builds it again in the unit chosen, as one undo step (decision 427-p3.1). |
 | `help` | The entries, the agent workflow and the choices. |
 
 **The reply:**

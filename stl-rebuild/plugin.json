@@ -394,6 +394,66 @@
         }
       },
       {
+        "name": "units",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "x-solidcraft-icon": "icons/units.svg",
+          "title": "This STL may be in another unit",
+          "x-solidcraft-field-order": "declared",
+          "required": [
+            "units"
+          ],
+          "properties": {
+            "built": {
+              "type": "string",
+              "title": "Built now",
+              "description": "The part's size with the file read in millimetres. Cancel keeps it",
+              "default": ""
+            },
+            "likely": {
+              "type": "string",
+              "title": "In the likely unit",
+              "description": "The part's size in the unit that makes most of its sizes round",
+              "default": ""
+            },
+            "units": {
+              "type": "string",
+              "title": "File units",
+              "description": "Takes out the design built before and builds it again in this unit, as one undo step",
+              "default": "in",
+              "oneOf": [
+                {
+                  "const": "in",
+                  "title": "Inches"
+                },
+                {
+                  "const": "cm",
+                  "title": "Centimetres"
+                },
+                {
+                  "const": "m",
+                  "title": "Metres"
+                },
+                {
+                  "const": "ft",
+                  "title": "Feet"
+                }
+              ]
+            },
+            "folder": {
+              "type": "string",
+              "title": "Approved folder (over 1 MB)",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for files over 1 MB, as for the rebuild"
+            }
+          }
+        }
+      },
+      {
         "name": "build",
         "effect": "edit",
         "job": true,
@@ -667,6 +727,7 @@
           "analyse",
           "build",
           "choose",
+          "units",
           "-",
           "help"
         ]
