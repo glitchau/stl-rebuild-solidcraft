@@ -16,6 +16,8 @@ pub struct Mesh {
     /// How far its points may be off their surfaces, where that is more than an STL's numbers are
     /// off ([`crate::settle`]).
     pub(crate) off: f64,
+    /// How far its points were off before they were put back on their surfaces.
+    pub(crate) was_off: f64,
     /// [`crate::segment::patches`] at [`crate::segment::SHARP_DEG`], made once: every stage of
     /// the analysis asks for it, and on a big mesh it is most of the cost.
     sharp_patches: std::sync::OnceLock<crate::segment::Patches>,
@@ -69,7 +71,13 @@ impl Mesh {
     /// coordinates, so a tiny tolerance only merges float noise).
     /// The same triangles on moved vertices, with nothing cached from this mesh.
     pub fn moved(&self, vertices: Vec<V3>) -> Mesh {
-        Mesh { vertices, triangles: self.triangles.clone(), dropped_degenerate: self.dropped_degenerate, weld: self.weld, ..Mesh::default() }
+        Mesh { vertices, triangles: self.triangles.clone(), dropped_degenerate: self.dropped_degenerate, weld: self.weld, was_off: self.was_off, ..Mesh::default() }
+    }
+
+    /// How far apart, in mm, the same length may be found on two copies of a feature. Its ends are
+    /// where fitted walls meet, which lie further off than the STL's points do (decision 556-p4.1).
+    pub(crate) fn alike(&self) -> f64 {
+        (6.0 * self.was_off).clamp(1e-3, 0.015)
     }
 
     /// Other triangles on the same vertices, with nothing cached from this mesh.
