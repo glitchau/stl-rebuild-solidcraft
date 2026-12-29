@@ -811,6 +811,25 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
         let (Some(a), Some(b)) = (curves.get(*a).and_then(|c| id_of(c)), curves.get(*b).and_then(|c| id_of(c))) else { continue };
         step("sketch.constraint.equal", json!({"curves": [a, b]}))?;
     }
+    // Smooth joins, and arcs about one middle (decision 442-p5.1).
+    let middle_of = |c: &Curve| -> Option<String> {
+        let id = id_of(c)?;
+        drawn.iter().find(|x| x["id"].as_str() == Some(id.as_str())).and_then(|x| x["center"].as_str().map(str::to_string))
+    };
+    for c in &sk.constraints {
+        let (kind, ids) = match c {
+            program::Constraint::Tangent([a, b]) => ("tangent", [a, b].map(|&i| curves.get(i).and_then(|c| id_of(c)))),
+            program::Constraint::Concentric([a, b]) => ("coincident", [a, b].map(|&i| curves.get(i).and_then(|c| middle_of(c)))),
+            program::Constraint::Centered { curve, on } if same_axes => ("coincident", [curves.get(*curve).and_then(|c| middle_of(c)), Some(if *on == program::SketchAxis::XAxis { "x" } else { "y" }.to_string())]),
+            _ => continue,
+        };
+        let [Some(a), Some(b)] = ids else { continue };
+        // Arcs drawn about one place share its point already.
+        if a == b {
+            continue;
+        }
+        step(&format!("sketch.constraint.{kind}"), json!({"a": a, "b": b}))?;
+    }
     // Two corners at one place along an axis (decision 131-p4.1).
     for c in &sk.constraints {
         let program::Constraint::Level { ends: [a, b], along } = c else { continue };
@@ -838,7 +857,8 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
                     Some(t) => curves.get(t).and_then(|c| point_of(c.end())),
                     None => Some("origin".to_string()),
                 };
-                let (Some(from), Some(to)) = (from, point_of(c.end())) else { continue };
+                let to = if d.kind == program::DimensionKind::Middle { middle_of(c) } else { point_of(c.end()) };
+                let (Some(from), Some(to)) = (from, to) else { continue };
                 (vec![from, to], if axis == program::SketchAxis::XAxis { "horizontal" } else { "vertical" })
             };
             let value = sizes.get(params, &Size::Expr(d.name.clone()))?;
@@ -868,7 +888,7 @@ fn dimension(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, sketc
             program::DimensionKind::Length => "length",
             program::DimensionKind::Radius => "radius",
             program::DimensionKind::Diameter => "diameter",
-            program::DimensionKind::Distance => "distance",
+            program::DimensionKind::Distance | program::DimensionKind::Middle => "distance",
             program::DimensionKind::Angle => "angle",
         };
         let value = sizes.get(params, &Size::Expr(d.name.clone()))?;

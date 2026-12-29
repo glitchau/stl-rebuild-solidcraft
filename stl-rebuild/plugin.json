@@ -52,6 +52,7 @@
       "sketch.constraint.perpendicular",
       "sketch.constraint.polygon",
       "sketch.constraint.symmetry",
+      "sketch.constraint.tangent",
       "sketch.constraint.vertical",
       "sketch.dimension",
       "sketch.ellipse",
