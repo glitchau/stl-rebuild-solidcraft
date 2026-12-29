@@ -3049,10 +3049,16 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 let label = if first { "Base".to_string() } else { format!("Loft {k}") };
                 let key = if first { "base".to_string() } else { format!("loft_{k}") };
                 let mut sections = Vec::new();
-                for (end, (lp, level)) in ["start", "end"].into_iter().zip(lf.loops.iter().zip(lf.levels)) {
+                for (n, (lp, &level)) in lf.loops.iter().zip(&lf.levels).enumerate() {
+                    let end = match n {
+                        0 => "start".to_string(),
+                        n if n + 1 == lf.loops.len() => "end".to_string(),
+                        1 if lf.loops.len() == 3 => "middle".to_string(),
+                        n => format!("middle_{n}"),
+                    };
                     let lp = profile::typed_loop(lp, snap_tol, move_tol);
                     let mut sk = program::Sketch::new(plane(lf.frame.normal, lf.frame.x, lf.frame.y, profile::typed(level, snap_tol)), vec![curves(&lp)]);
-                    sk.name = Some(format!("{label} {end} sketch"));
+                    sk.name = Some(format!("{label} {} sketch", end.replace('_', " ")));
                     name_sizes(&mut sk, &lp, &format!("{key}_{end}"), false, &mut params, snap_tol);
                     sections.push(sk);
                 }

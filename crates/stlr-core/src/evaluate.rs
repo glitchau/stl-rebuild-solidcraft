@@ -1738,6 +1738,9 @@ fn loft_tool(frames: &[Frame], loops: &[Vec<Loop>]) -> Option<Tool> {
         return Some(Tool::Hull { lo: lo.map(|v| v - grow), hi: hi.map(|v| v + grow) });
     }
     let mut spans = Vec::new();
+    if let Some(l) = smooth(f0, &heights, loops, &local) {
+        return Some(Tool::Loft(l));
+    }
     for k in 0..frames.len() - 1 {
         let (mut from, mut to, mut slack) = (Vec::new(), Vec::new(), 0.0f64);
         for (a, b) in loops[k].iter().zip(&loops[k + 1]) {
@@ -1759,6 +1762,33 @@ fn loft_tool(frames: &[Frame], loops: &[Vec<Loop>]) -> Option<Tool> {
         spans.push(Span { from, to, slack });
     }
     Some(Tool::Loft(Lofted { frame: f0, heights, spans }))
+}
+
+/// A loft through three sections or more of as many corners each: SolidCraft's own walls ([`crate::skin`]),
+/// cut in thin layers. `None`: it has two, or their corners aren't one to one.
+fn smooth(frame: Frame, sections: &[f64], loops: &[Vec<Loop>], local: &dyn Fn(usize, Vec<P2>) -> Vec<P2>) -> Option<Lofted> {
+    const LAYERS: usize = 48;
+    const FINE: usize = 4;
+    let [_, _, _, ..] = sections else { return None };
+    if loops.iter().any(|l| l.len() != 1 || l[0].segs.len() != loops[0][0].segs.len()) {
+        return None;
+    }
+    let mut points: Vec<Vec<P2>> = Vec::new();
+    for (k, l) in loops.iter().enumerate() {
+        let own = local(k, crate::skin::points(&l[0], FINE));
+        points.push(match points.first() {
+            Some(first) => paired(first, own, FINE * crate::skin::PER),
+            None => own,
+        });
+    }
+    let skin = crate::skin::Skin::new(sections, &points, &crate::skin::measured(&loops[0][0], FINE, 0))?;
+    let (from, to) = (sections[0], sections[sections.len() - 1]);
+    let heights: Vec<f64> = (0..=LAYERS).map(|i| from + (to - from) * i as f64 / LAYERS as f64).collect();
+    let layers: Vec<Vec<P2>> = heights.iter().map(|&h| crate::skin::mixed(&points, &skin.at(h))).collect();
+    // A layer's straight walls are off the curve by an eighth of its bend.
+    let bend = layers.windows(3).flat_map(|w| (0..w[1].len()).map(move |i| (w[0][i][0] + w[2][i][0] - 2.0 * w[1][i][0]).hypot(w[0][i][1] + w[2][i][1] - 2.0 * w[1][i][1]))).fold(0.0, f64::max);
+    let spans = layers.windows(2).map(|w| Span { from: vec![w[0].clone()], to: vec![w[1].clone()], slack: 0.125 * bend }).collect();
+    Some(Lofted { frame, heights, spans })
 }
 
 impl Lofted {
@@ -1790,7 +1820,7 @@ impl Lofted {
 }
 
 /// `per` points along each segment, from its start: each corner is a multiple of `per` along.
-fn corner_points(lp: &Loop, per: usize) -> Vec<P2> {
+pub(crate) fn corner_points(lp: &Loop, per: usize) -> Vec<P2> {
     let mut out = Vec::new();
     for s in &lp.segs {
         for i in 0..per {
@@ -1847,7 +1877,7 @@ fn ccw(mut pts: Vec<P2>) -> Vec<P2> {
 
 /// `b` turned round (by a multiple of `step` points) to pair best with `a`: the least sum of
 /// squared distances, each loop about its own centre.
-fn paired(a: &[P2], b: Vec<P2>, step: usize) -> Vec<P2> {
+pub(crate) fn paired(a: &[P2], b: Vec<P2>, step: usize) -> Vec<P2> {
     let n = a.len();
     if n == 0 || b.len() != n {
         return b;

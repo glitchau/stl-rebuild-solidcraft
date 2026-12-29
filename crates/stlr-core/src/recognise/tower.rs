@@ -375,7 +375,7 @@ fn ceiling(part: &Part, frame: &Frame, room: &mut Candidate, roof: u32) -> Vec<C
             let walls = room.walls.iter().filter(|w| part.span(w.face, e).1 > l[0] + tol).map(|w| WallSpan { lo: l[0], hi: l[1].min(part.span(w.face, e).1), ..*w }).filter(|w| w.hi > w.lo).collect();
             out.push(Candidate {
                 kind: Kind::Loft,
-                shape: Shape::Loft(super::loft::LoftShape { frame: *frame, levels: [l[0], l[1]], loops: [section(l[0]), section(l[1])], adds: false }),
+                shape: Shape::Loft(super::loft::LoftShape { frame: *frame, levels: vec![l[0], l[1]], loops: vec![section(l[0]), section(l[1])], adds: false }),
                 faces,
                 walls,
                 needs: vec![roof],

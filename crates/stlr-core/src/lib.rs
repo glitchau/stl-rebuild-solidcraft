@@ -37,6 +37,7 @@ pub mod sample;
 pub mod segment;
 pub mod settle;
 pub mod sharp;
+pub mod skin;
 pub mod slice;
 pub mod stl;
 pub mod surface;

@@ -293,7 +293,7 @@ fn candidate_json(i: usize, c: &Candidate) -> Value {
         Shape::Revolve(rv) => turned_json(rv),
         Shape::Loft(lf) => json!({
             "direction": round3(lf.frame.normal),
-            "section_levels_mm": lf.levels.map(r2),
+            "section_levels_mm": lf.levels.iter().map(|v| r2(*v)).collect::<Vec<_>>(),
             "adds": lf.adds,
             "section_curves": lf.loops.iter().map(|l| l.segs.len()).collect::<Vec<_>>(),
         }),
