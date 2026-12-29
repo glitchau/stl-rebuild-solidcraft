@@ -766,8 +766,9 @@ pub(super) fn sides_touch(program: &mut Program) {
     }
 }
 
-/// How many there are in a ring of three or more is a size, such as `hole_1_count` (decision 442-p7.1);
-/// for holes only where one more has something to drill into too, as `solid` says of a point: four
+/// How many there are in a ring, a row or a grid of three or more is a size, such as `hole_1_count`
+/// (decisions 442-p7.1 and 442-p9.1). In a row or a grid only where one more has its place on the part
+/// ([`next_fits`]); in a ring that is asked of holes only: they have a count where one more has something to drill into too, as `solid` says of a point: four
 /// holes in the arms of a cross are four.
 pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
     let Program { features, parameters, .. } = program;
@@ -776,7 +777,20 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
         Size::Number(v) => Some(*v),
         Size::Expr(e) => crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok(),
     };
-    for f in features {
+    // Which ways of each feature's row or grid have room for one more.
+    let room: Vec<[bool; 2]> = features
+        .iter()
+        .map(|f| {
+            let (of, pattern): (Vec<&Op>, _) = match &f.op {
+                Op::Pattern(c) => (features.iter().filter(|g| c.features.contains(&g.id)).map(|g| &g.op).collect(), &c.pattern),
+                Op::Hole(h) => (vec![&f.op], h.pattern.as_ref()?),
+                _ => return None,
+            };
+            Some([0, 1].map(|way| next_fits(&of, pattern, way, parameters, &value, solid)))
+        })
+        .map(|r| r.unwrap_or_default())
+        .collect();
+    for (f, room) in features.iter_mut().zip(room) {
         if let Op::Hole(h) = &f.op
             && !one_more_fits(h, &value, solid)
         {
@@ -785,10 +799,17 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
         // `Holes 1` has its other sizes as `hole_1_…`.
         let key = f.id.trim_end_matches(" pattern").to_lowercase().replace(' ', "_").replace("holes_", "hole_");
         let (Op::Pattern(program::Copies { pattern, .. }) | Op::Hole(program::Hole { pattern: Some(pattern), .. })) = &mut f.op else { continue };
-        if let program::Pattern::Circular { count, counted: counted @ None, .. } = pattern
-            && *count > 2
-        {
-            *counted = Some(Size::Expr(super::add_param(parameters, format!("{key}_count"), f64::from(*count), "pattern.count", Unit::Count)));
+        let mut named = |count: u32| Some(Size::Expr(super::add_param(parameters, format!("{key}_count"), f64::from(count), "pattern.count", Unit::Count)));
+        match pattern {
+            program::Pattern::Circular { count, counted: counted @ None, .. } if *count > 2 => *counted = named(*count),
+            program::Pattern::Grid { count1, count2, counted, .. } => {
+                for ((count, counted), room) in [Some(*count1), *count2].into_iter().zip(counted).zip(room) {
+                    if let Some(n) = count.filter(|n| *n > 2 && room) {
+                        *counted = named(n);
+                    }
+                }
+            }
+            program::Pattern::Circular { .. } => {}
         }
     }
 }
@@ -842,6 +863,82 @@ fn rounds_of(op: &Op, parameters: &[Parameter], rounds: &mut Vec<(V3, V3)>) {
     if let Some(d) = dir.and_then(geom::unit) {
         rounds.extend(at.into_iter().map(|p| (p, d)));
     }
+}
+
+/// Whether a row or a grid of the features `of` has room for one more along its first or second
+/// direction (`way`): where that one would go, the part is the same all round as at the last copy,
+/// and what the copy adds or cuts is not there yet.
+fn next_fits(of: &[&Op], pattern: &program::Pattern, way: usize, parameters: &[Parameter], value: &dyn Fn(&Size) -> Option<f64>, solid: &dyn Fn(V3) -> bool) -> bool {
+    let program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred: false, skip, .. } = pattern else { return false };
+    let step = |dir: &V3, spacing: &Size| Some(geom::scale(geom::unit(*dir)?, value(spacing)?));
+    let second = dir2.as_ref().zip(spacing2.as_ref()).and_then(|(d, s)| step(d, s));
+    let (Some(first), true) = (step(dir1, spacing1), skip.is_empty()) else { return false };
+    let (along, n, beside, m) = match (way, second, *count2) {
+        (0, _, _) => (first, *count1, second.unwrap_or_default(), count2.unwrap_or(1)),
+        (_, Some(second), Some(n)) => (second, n, first, *count1),
+        _ => return false,
+    };
+    // A hole in a copied boss is in the next one too, so only the boss is asked.
+    let joins = |op: &Op| matches!(op, Op::Extrude { operation: Operation::Join, .. });
+    let asked: Vec<&Op> = if of.iter().any(|op| joins(op)) { of.iter().copied().filter(|op| joins(op)).collect() } else { of.to_vec() };
+    let Some(samples) = asked.iter().map(|op| round_and_in(op, parameters, value)).collect::<Option<Vec<_>>>() else { return false };
+    !samples.is_empty()
+        && (0..m).all(|j| {
+            let last = geom::add(geom::scale(along, f64::from(n - 1)), geom::scale(beside, f64::from(j)));
+            let next = geom::add(last, along);
+            samples.iter().zip(&asked).all(|((round, within), op)| {
+                let at = |p: &V3, by: V3| solid(geom::add(*p, by));
+                // What the feature leaves behind: material where it joins, none where it cuts.
+                let made: Vec<&V3> = within.iter().filter(|p| at(p, last) == joins(op)).collect();
+                !made.is_empty() && made.iter().all(|p| at(p, next) != joins(op)) && round.iter().all(|p| at(p, last) == at(p, next))
+            })
+        })
+}
+
+/// Points round a feature's first copy, a little outside its outline, near both its ends and past them,
+/// and points in it.
+fn round_and_in(op: &Op, parameters: &[Parameter], value: &dyn Fn(&Size) -> Option<f64>) -> Option<(Vec<V3>, Vec<V3>)> {
+    const PAST: f64 = 0.3;
+    // The outline about its middle, the way it runs, and from where to where.
+    let (outline, middle, up, [from, to]) = match op {
+        Op::Hole(h) => {
+            let (into, wide) = (geom::unit(h.direction?)?, value(&h.diameter)?);
+            let side = geom::scale(crate::recognise::Frame::along(into).x, 0.5 * wide);
+            let ring = |p: &V3| (0..8).map(|i| geom::add(*p, crate::evaluate::rotate(side, [0.0; 3], into, f64::from(i) * std::f64::consts::FRAC_PI_4))).collect::<Vec<V3>>();
+            let [at] = h.at[..] else { return None };
+            (ring(&at), at, into, [0.0, 2.0 * PAST])
+        }
+        Op::Extrude { sketch, extent, .. } => {
+            let plane = super::numbered(parameters, &sketch.plane);
+            let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|q| world_of(&plane, q));
+            let up = geom::unit(geom::cross(geom::sub(x?, o?), geom::sub(y?, o?)))?;
+            // Cut through all: only near the sketch is known to be the feature's.
+            let deep = extent.distance.as_ref().map_or(Some(2.0 * PAST), value)?;
+            let ends = match extent.direction {
+                program::ExtentDirection::Positive => [0.0, deep],
+                program::ExtentDirection::Negative => [-deep, 0.0],
+                program::ExtentDirection::Symmetric => [-0.5 * deep, 0.5 * deep],
+            };
+            let (lo, hi) = span(&sketch.loops)?;
+            let points = sketch.loops.first()?.iter().flat_map(|c| match c {
+                Curve::Line([a, b]) => (0..4).map(|i| f64::from(i) / 4.0).map(|t| [0, 1].map(|k| a[k] + t * (b[k] - a[k]))).collect(),
+                c => along_curve(c),
+            });
+            (points.filter_map(|q| world_of(&plane, q)).collect(), world_of(&plane, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])])?, up, ends)
+        }
+        _ => return None,
+    };
+    let moved = |by: f64, high: f64| -> Vec<V3> {
+        outline
+            .iter()
+            .filter_map(|p| {
+                let out = geom::sub(*p, middle);
+                Some(geom::add(geom::add(*p, geom::scale(geom::unit(out)?, by.max(-0.5 * geom::norm(out)))), geom::scale(up, high)))
+            })
+            .collect()
+    };
+    let half = 0.5 * (from + to);
+    Some(([from - PAST, from + PAST, half, to - PAST, to + PAST].into_iter().flat_map(|h| moved(PAST, h)).collect(), moved(-PAST, half)))
 }
 
 /// Whether each hole of `h`'s ring starts in the part with one hole more in it. The part is taken as
@@ -1194,7 +1291,7 @@ pub(super) fn feet_follow(program: &mut Program) {
     for k in 0..rest.len() {
         let (before, now) = rest.split_at_mut(k);
         match &mut now[0].op {
-            Op::Pattern(program::Copies { features, pattern: program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred: false, skip } }) if skip.is_empty() => {
+            Op::Pattern(program::Copies { features, pattern: program::Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted: [None, None], centred: false, skip } }) if skip.is_empty() => {
                 let seed = before.iter().find(|f| features.first() == Some(&f.id)).and_then(|f| {
                     let Op::Extrude { sketch, .. } = &f.op else { return None };
                     let (lo, hi) = span(&sketch.loops)?;
@@ -1218,7 +1315,7 @@ pub(super) fn feet_follow(program: &mut Program) {
                 let u = geom::sub(at[1], at[0]);
                 h.at.truncate(1);
                 h.at[0] = at[0];
-                h.pattern = Some(program::Pattern::Grid { dir1: geom::scale(u, 1.0 / geom::norm(u)), count1: 2, spacing1: Size::Expr(by), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() });
+                h.pattern = Some(program::Pattern::Grid { dir1: geom::scale(u, 1.0 / geom::norm(u)), count1: 2, spacing1: Size::Expr(by), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() });
             }
             _ => {}
         }
@@ -2494,6 +2591,59 @@ mod tests {
         };
         assert_eq!(ring(3), (Some("lug_1_count".into()), vec![("lug_1_count".to_string(), 3.0, Unit::Count)]));
         assert_eq!(ring(2), (None, vec![]));
+    }
+
+    /// `count` round-ended slots 8 apart, cut into the part `solid`: the names their counts get.
+    fn slots(solid: &dyn Fn(V3) -> bool, count: u32) -> Vec<(String, f64)> {
+        let json = format!(
+            r#"{{"schema": "stl-rebuild.program/1", "body_name": "vent", "parameters": [],
+            "features": [{{"id": "Cut 1", "kind": "extrude", "operation": "cut", "extent": {{"distance": 3, "direction": "negative"}}, "sketch": {{"plane": {{"world": "XY", "offset": 3}},
+            "loops": [[{{"line": [[1.5, -8], [1.5, 8]]}}, {{"arc": {{"center": [0, 8], "radius": 1.5, "start": [1.5, 8], "end": [-1.5, 8], "ccw": true}}}},
+            {{"line": [[-1.5, 8], [-1.5, -8]]}}, {{"arc": {{"center": [0, -8], "radius": 1.5, "start": [-1.5, -8], "end": [1.5, -8], "ccw": true}}}}]]}}}},
+            {{"id": "Cut 1 pattern", "kind": "pattern", "features": ["Cut 1"], "pattern": {{"type": "grid", "dir1": [1, 0, 0], "count1": {count}, "spacing1": 8}}}}]}}"#
+        );
+        let mut p = Program::from_json(&json).unwrap();
+        counts_named(&mut p, solid);
+        p.parameters.iter().map(|q| (q.name.clone(), q.value)).collect()
+    }
+
+    #[test]
+    fn a_row_has_its_count_where_one_more_fits() {
+        let plate = |to: f64, n: i32| {
+            move |q: V3| {
+                let cut = (0..n).any(|k| (q[0] - 8.0 * f64::from(k)).hypot((q[1].abs() - 8.0).max(0.0)) < 1.5);
+                (-20.0..to).contains(&q[0]) && q[1].abs() < 20.0 && (0.0..3.0).contains(&q[2]) && !cut
+            }
+        };
+        assert_eq!(slots(&plate(40.0, 4), 4), [("cut_1_count".to_string(), 4.0)]);
+        // The plate ends in the next one, or just past the last.
+        assert_eq!(slots(&plate(33.0, 4), 4), []);
+        assert_eq!(slots(&plate(28.0, 4), 4), []);
+        // Something else is cut there already, and a pair.
+        assert_eq!(slots(&plate(60.0, 5), 4), []);
+        assert_eq!(slots(&plate(40.0, 2), 2), []);
+        // A wall stands beside the next one.
+        let wall = |q: V3| plate(60.0, 4)(q) || (q[0] > 30.0 && q[1].abs() < 20.0 && q[2] >= 3.0 && q[2] < 9.0);
+        assert_eq!(slots(&wall, 4), []);
+    }
+
+    #[test]
+    fn a_rung_past_the_rails_ends_is_none() {
+        // Three rungs 30 apart between two rails that end at `to`: a fourth would hang in the air.
+        let rungs = |to: f64| {
+            let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "rack", "parameters": [],
+                "features": [{"id": "Boss 1", "kind": "extrude", "operation": "join", "extent": {"distance": 60, "direction": "positive"},
+                "sketch": {"plane": {"world": "YZ", "offset": 0}, "loops": [[{"circle": {"center": [20, 12], "radius": 3}}]]}},
+                {"id": "Boss 1 pattern", "kind": "pattern", "features": ["Boss 1"], "pattern": {"type": "grid", "dir1": [0, 1, 0], "count1": 3, "spacing1": 30}}]}"#;
+            let mut p = Program::from_json(json).unwrap();
+            counts_named(&mut p, &|q| {
+                let rail = (0.0..4.0).contains(&q[0]) || (56.0..60.0).contains(&q[0]);
+                let rung = (0..3).any(|k| (q[1] - 20.0 - 30.0 * f64::from(k)).hypot(q[2] - 12.0) < 3.0);
+                (0.0..60.0).contains(&q[0]) && (rung || (rail && (0.0..to).contains(&q[1]) && (0.0..25.0).contains(&q[2])))
+            });
+            p.parameters.len()
+        };
+        assert_eq!([rungs(100.0), rungs(130.0)], [0, 1]);
     }
 
     #[test]
