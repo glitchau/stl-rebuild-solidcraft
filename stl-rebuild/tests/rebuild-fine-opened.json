@@ -1,0 +1,33 @@
+{
+  "entry": "rebuild",
+  "description": "The STL has 16,400 triangles, more than SolidCraft hands a plugin, and is open in the design: that mesh is the reference, and nothing is inserted (issue #518 part 2)",
+  "design": "designs/fine-block-opened.sc",
+  "params": {
+    "file": "fine-block.stl",
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer"
+      }
+    },
+    "tolerance": 0.05,
+    "model": {
+      "body_count": 2
+    }
+  }
+}
