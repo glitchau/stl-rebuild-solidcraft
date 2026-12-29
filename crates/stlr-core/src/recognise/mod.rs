@@ -22,7 +22,7 @@ pub mod full_round;
 pub mod groove;
 pub mod hole;
 pub mod lettering;
-mod lip;
+pub mod lip;
 pub mod level;
 mod between;
 pub mod loft;

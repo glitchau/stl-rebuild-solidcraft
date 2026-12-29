@@ -10,6 +10,10 @@ use super::extrude::{inside_point, reach, runs};
 use super::trace::trace_loop;
 use super::{Candidate, Frame, Kind, Part, Prism, Shape, WallSpan};
 
+/// How sure a lip is. No other candidate has this value: what stands on a lip shares its sides, and
+/// the search tells a lip by it.
+pub const CONFIDENCE: f64 = 0.92;
+
 /// The lips along `d` whose top is in pieces: each a ring between two outlines, up from the face
 /// both are drawn on. A lip whose top is whole is read from its top.
 pub fn lips(part: &Part, d: V3) -> Vec<Candidate> {
@@ -59,7 +63,7 @@ pub fn lips(part: &Part, d: V3) -> Vec<Candidate> {
                 walls: spans,
                 needs: vec![c, floor],
                 short: Vec::new(),
-                confidence: 0.9,
+                confidence: CONFIDENCE,
             });
         }
     }

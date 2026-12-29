@@ -71,6 +71,8 @@ struct Cover {
     whole: Vec<bool>,
     /// Per face, per direction: covered intervals.
     spans: HashMap<(u32, usize), Vec<(f64, f64)>>,
+    /// The sides of the lips in it: what stands on a lip goes on along them ([`Cover::crossed_share`]).
+    lips: Vec<u32>,
 }
 
 struct Ctx<'a> {
@@ -172,7 +174,7 @@ fn polygon_area(poly: &[V3]) -> f64 {
 
 impl Cover {
     fn new(n: usize) -> Cover {
-        Cover { whole: vec![false; n], spans: HashMap::new() }
+        Cover { whole: vec![false; n], spans: HashMap::new(), lips: Vec::new() }
     }
 
     /// How much of face `f` is explained, 0 to 1.
@@ -189,12 +191,12 @@ impl Cover {
             let slack = 2.0 * ctx.part.same_level();
             best = best.max(if covered >= len - slack { 1.0 } else { covered / len });
         }
-        if best < 1.0 { best.max(self.crossed_share(ctx, f)) } else { best }
+        if best < 1.0 && self.lips.contains(&f) { best.max(self.crossed_share(ctx, f)) } else { best }
     }
 
-    /// How much of the flat face `f` is explained along two directions together: a lip's inside with
-    /// the hooks that go on up from it, each as wide as it is (decision 541-p3.1). 0 where one
-    /// direction has all its spans.
+    /// How much of a lip's flat side `f` is explained along two directions together: the lip's own
+    /// height, and over it the hooks that go on up from it, each as wide as it is (decision
+    /// 541-p3.1). 0 where one direction has all its spans.
     fn crossed_share(&self, ctx: &Ctx, f: u32) -> f64 {
         let along: Vec<(V3, &Vec<(f64, f64)>)> = (0..ctx.dirs.len()).filter_map(|k| Some((ctx.dirs[k], self.spans.get(&(f, k))?))).collect();
         let [(d, first), (e, second)] = along[..] else { return 0.0 };
@@ -232,7 +234,7 @@ impl Cover {
     /// of every face's spans (decision 424-p7.1).
     fn of(&self, ctx: &Ctx, faces: &[u32]) -> Cover {
         let spans = faces.iter().flat_map(|&f| (0..ctx.dirs.len()).map(move |k| (f, k))).filter_map(|key| Some((key, self.spans.get(&key)?.clone()))).collect();
-        Cover { whole: self.whole.clone(), spans }
+        Cover { whole: self.whole.clone(), spans, lips: self.lips.clone() }
     }
 
     fn explained(&self, ctx: &Ctx, f: u32) -> bool {
@@ -244,6 +246,9 @@ impl Cover {
             if let Some(w) = self.whole.get_mut(f as usize) {
                 *w = true;
             }
+        }
+        if c.confidence == crate::recognise::lip::CONFIDENCE {
+            self.lips.extend(c.walls.iter().map(|w| w.face));
         }
         let slack = ctx.part.same_level();
         for w in &c.walls {
