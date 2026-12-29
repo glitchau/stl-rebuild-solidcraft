@@ -76,6 +76,45 @@ struct Arc {
     smooth: [bool; 2],
 }
 
+/// Whether `lp` is a bent sheet's edge (decision 541-p1.1): each of its arcs runs on smoothly at both
+/// ends, and turns about one middle with another as far round, a thickness further out or in.
+pub fn bent_sheet(lp: &Loop) -> bool {
+    let n = lp.segs.len();
+    let arcs: Vec<(P2, f64, f64, bool)> = (lp.segs.iter().enumerate())
+        .filter_map(|(i, s)| {
+            let Seg::Arc { c, r, a, b, ccw } = s else { return None };
+            let runs_on = |q: &P2, other: &Seg| matches!(other, Seg::Line { a, b } if { let (d, v) = (unit(sub(*b, *a)), unit(sub(*q, *c))); (d[0] * v[0] + d[1] * v[1]).abs() <= SAME });
+            (runs_on(a, &lp.segs[(i + n - 1) % n]) && runs_on(b, &lp.segs[(i + 1) % n])).then_some((*c, *r, turn(s), *ccw))
+        })
+        .collect();
+    let all = lp.segs.iter().filter(|s| !matches!(s, Seg::Line { .. })).count();
+    let Some(thick) = arcs.first().and_then(|a| arcs.iter().find(|b| pair(a, b)).map(|b| (a.1 - b.1).abs())) else { return false };
+    all == arcs.len() && arcs.iter().all(|a| arcs.iter().any(|b| pair(a, b) && ((a.1 - b.1).abs() - thick).abs() <= SAME))
+}
+
+/// Whether `lp` is fitted to a round that something else makes: a rib's foot on a cap, hollow between
+/// two corners. It follows that round, so a radius of its own would part them (decision 442-p3.2).
+pub fn seated(lp: &Loop) -> bool {
+    let (n, round) = (lp.segs.len(), lp.signed_area().signum());
+    (0..n).any(|i| {
+        let Seg::Arc { c, a, b, ccw, .. } = &lp.segs[i] else { return false };
+        // At a corner, the side there doesn't run on along the arc.
+        let corner = |q: &P2, other: &Seg| match other {
+            Seg::Line { a, b } => {
+                let (d, v) = (unit(sub(*b, *a)), unit(sub(*q, *c)));
+                (d[0] * v[0] + d[1] * v[1]).abs() > SAME
+            }
+            _ => false,
+        };
+        (*ccw == (round < 0.0)) && corner(a, &lp.segs[(i + n - 1) % n]) && corner(b, &lp.segs[(i + 1) % n])
+    })
+}
+
+/// Whether two arcs (middle, radius, turn, way round) are the two sides of one bend.
+fn pair(a: &(P2, f64, f64, bool), b: &(P2, f64, f64, bool)) -> bool {
+    (0..2).all(|x| (a.0[x] - b.0[x]).abs() <= SAME) && (a.1 - b.1).abs() > SAME && (a.2 - b.2).abs() <= SAME && a.3 != b.3
+}
+
 /// The sizes of `lp`, an outline of lines and one or more arcs, and the relations between its curves.
 /// `up`: the sketch's y is the world's up. `None`: a size would be no round number, there would be too
 /// many, or they don't hold it all.
@@ -210,7 +249,11 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     };
     let plain = |kind, curve, to, along, value| Size { name: String::new(), kind, curve, to, along, value };
     // Half round or more has a diameter, a boss's or a bore's, also where a gap parts it.
-    for (k, a) in arcs.iter().enumerate() {
+    // A bend has its inside radius and the sheet's thickness: the outside follows.
+    let sheet = bent_sheet(lp);
+    let inside = |a: &Arc| !arcs.iter().any(|b| (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME) && b.r < a.r - SAME);
+    let thick = arcs.iter().find(|a| sheet && inside(a)).and_then(|a| arcs.iter().find(|b| b.r > a.r + SAME && (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME)).map(|b| b.r - a.r));
+    for (k, a) in arcs.iter().enumerate().filter(|(_, a)| !sheet || inside(a)) {
         let whole: f64 = arcs.iter().filter(|b| (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME) && (a.r - b.r).abs() <= SAME).map(|b| turn(&segs[b.curve])).sum();
         let (what, kind, value) = if whole >= PI - 1e-6 { ("diameter", DimensionKind::Diameter, 2.0 * a.r) } else { ("radius", DimensionKind::Radius, a.r) };
         take(&mut out, what, plain(kind, a.curve, None, None, value), &[(radius(k), 1.0)]);
@@ -240,15 +283,19 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
             let whole = (0..n).find(|&s| runs[s] == Some(axis) && ((p[s][axis] - p[next(s)][axis]).abs() - (p[i][axis] - p[j][axis]).abs()).abs() <= 1e-6);
             let (size, row) = whole.map_or_else(|| run(i, j, axis), |s| run(s, next(s), axis));
             take(&mut out, base(axis), size, &row);
+        } else if let Some(s) = (0..n).filter(|&s| runs[s] == Some(axis)).max_by(|&s, &t| (p[s][axis] - p[next(s)][axis]).abs().total_cmp(&(p[t][axis] - p[next(t)][axis]).abs())) {
+            // An arm's foot, whose slanted sides run on to a round end.
+            let (size, row) = run(s, next(s), axis);
+            take(&mut out, base(axis), size, &row);
         }
     }
     // Where an arc's middle is, from the side nearest the sketch's own axis: a boss's or a bore's, then
     // (last of all) a rounded corner's and what is left.
     let middles = |out: &mut Vec<Size>, take: &mut Take, last: bool| {
         for (k, a) in arcs.iter().enumerate() {
-            let (s, e) = (unit(sub(p[a.curve], a.c)), unit(sub(p[next(a.curve)], a.c)));
-            let half = (s[0] * e[1] - s[1] * e[0]).abs() <= SAME;
-            if !last && a.smooth == [true; 2] && !half {
+            // A round end, not a rounded corner: a tapered arm's turns a little less than half round.
+            let end = turn(&segs[a.curve]) >= 2.0 * PI / 3.0;
+            if !last && a.smooth == [true; 2] && !end {
                 continue;
             }
             for axis in 0..2 {
@@ -290,7 +337,8 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     for (_, i, j, axis) in between {
         let (i, j) = own_length(i, j, axis);
         let (size, row) = run(i, j, axis);
-        take(&mut out, base(axis), size, &row);
+        let what = if thick.is_some_and(|t| (t - size.value).abs() <= SAME) { "thickness" } else { base(axis) };
+        take(&mut out, what, size, &row);
     }
     // A slanted side's angle, or how far it runs each way.
     for i in (0..n).filter(|&i| runs[i].is_none() && matches!(segs[i], Seg::Line { .. })) {
@@ -303,9 +351,13 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
             let e = next(i);
             take(&mut out, "angle", plain(DimensionKind::Angle, i, None, Some(along), whole), &[(2 * e, -d[1]), (2 * e + 1, d[0]), (2 * i, d[1]), (2 * i + 1, -d[0])]);
         }
+        // Where it meets an arc follows from both, so a number nearly round there is chance.
+        let met = of(&arcs, before(i)).or(of(&arcs, next(i))).is_some();
         for axis in 0..2 {
             let (size, row) = run(next(i), i, axis);
-            take(&mut out, base(axis), size, &row);
+            if !met || (size.value * 100.0 - (size.value * 100.0).round()).abs() <= 5e-3 {
+                take(&mut out, base(axis), size, &row);
+            }
         }
     }
     middles(&mut out, &mut take, true);
@@ -333,6 +385,32 @@ mod tests {
         own.iter().map(|s| (s.0.to_string(), s.1)).collect()
     }
 
+    #[test]
+    fn a_tapered_arm_with_a_round_end_has_its_foots_length() {
+        // Golden caster-fork: a foot of 30 whose sides run on to a round of 9, 38 away.
+        let (x, y) = (8.893_710_875, -39.379_096_398);
+        let arm = Loop { segs: vec![line([-15.0, 0.0], [-x, y]), Seg::Arc { c: [0.0, -38.0], r: 9.0, a: [-x, y], b: [x, y], ccw: true }, line([x, y], [15.0, 0.0]), line([15.0, 0.0], [-15.0, 0.0])] };
+        assert_eq!(named(&arm), list(&[("radius", 9.0), ("length", 30.0), ("center_height", 38.0)]));
+        assert!(!seated(&arm));
+    }
+
+    #[test]
+    fn where_a_slant_meets_an_arc_is_no_size() {
+        // v-crank: an arm that narrows from 18 onto a boss of 16, 80 away, meets it 76.2992 along.
+        let (x, y) = (76.299_169, 7.092_521);
+        let arm = Loop { segs: vec![line([x, -y], [0.0, -9.0]), line([0.0, -9.0], [0.0, 9.0]), line([0.0, 9.0], [x, y]), Seg::Arc { c: [80.0, 0.0], r: 8.0, a: [x, y], b: [x, -y], ccw: false }] };
+        assert!(sizes(&arm, false).is_none());
+    }
+
+    #[test]
+    fn a_rib_on_a_round_is_seated_on_it() {
+        // Golden bottle-cap: a rib 1.2 wide from a cap of 17 out to 18.2.
+        let x = (17.0f64 * 17.0 - 0.36).sqrt();
+        let rib = Loop { segs: vec![line([x, -0.6], [18.2, -0.6]), line([18.2, -0.6], [18.2, 0.6]), line([18.2, 0.6], [x, 0.6]), Seg::Arc { c: [0.0, 0.0], r: 17.0, a: [x, 0.6], b: [x, -0.6], ccw: false }] };
+        assert!(seated(&rib) && seated(&rib.reversed()));
+        assert!(!seated(&pillow()));
+    }
+
     /// Golden pillow-block: a foot 80 long and 10 high, and a round top of 18 about a bore 28 up.
     fn pillow() -> Loop {
         Loop {
@@ -356,6 +434,28 @@ mod tests {
         let relations = sizes(&pillow(), true).unwrap().1;
         assert!(relations.iter().any(|c| matches!(c, Constraint::Symmetric { about: SketchAxis::YAxis, .. })), "{relations:?}");
         assert!(relations.contains(&Constraint::Tangent([2, 3])), "{relations:?}");
+    }
+
+    /// Golden sheet-tab: 1.5 thick, 40 long and bent up 25 high, 1.5 inside its bend.
+    fn tab() -> Loop {
+        Loop {
+            segs: vec![
+                line([-20.0, 0.0], [17.0, 0.0]),
+                Seg::Arc { c: [17.0, 3.0], r: 3.0, a: [17.0, 0.0], b: [20.0, 3.0], ccw: true },
+                line([20.0, 3.0], [20.0, 25.0]),
+                line([20.0, 25.0], [18.5, 25.0]),
+                line([18.5, 25.0], [18.5, 3.0]),
+                Seg::Arc { c: [17.0, 3.0], r: 1.5, a: [18.5, 3.0], b: [17.0, 1.5], ccw: false },
+                line([17.0, 1.5], [-20.0, 1.5]),
+                line([-20.0, 1.5], [-20.0, 0.0]),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_bent_sheet_has_its_inside_radius_and_one_thickness() {
+        assert!(bent_sheet(&tab()) && !bent_sheet(&pillow()));
+        assert_eq!(named(&tab()), list(&[("radius", 1.5), ("length", 40.0), ("height", 25.0), ("thickness", 1.5)]));
     }
 
     #[test]
