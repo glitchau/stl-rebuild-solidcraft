@@ -31,6 +31,9 @@ pub struct Thread {
     /// Where the thread starts and ends along `dir`, measured from `origin` (mm).
     pub start: f64,
     pub end: f64,
+    /// Where SolidCraft cuts it from and to: it starts at an end of the shaft or hole, so a thread
+    /// that stops short of a head is cut from its other end ([`cut`]).
+    pub cut: [f64; 2],
     /// The standard size it matches, as `M24x1.5`, `3/8-24 UNF` or `G1/4`, when one does.
     pub designation: Option<String>,
     /// Its nominal diameter: the ISO size's, else the major diameter read (mm).
@@ -327,6 +330,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         minor,
         start,
         end,
+        cut: if groove.is_some() { [start, end] } else { cut(mesh.vertices.iter().map(|v| polar_at(*v, origin, (x, y, d))), (start, end), 0.5 * if internal { minor } else { major }, pitch, near) },
         designation: iso.as_ref().map(|i| i.1.clone()),
         diameter,
         residual,
@@ -390,6 +394,31 @@ fn ends_at(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), (
     }
     let one = |(lo, hi): (f64, f64)| (hi - lo <= tol && hi >= lo).then_some(0.5 * (lo + hi));
     (one(before), one(after))
+}
+
+/// How much further along its shaft or hole a groove that stops there reaches than the length
+/// SolidCraft gives a thread, in pitches: half its mouth, which is all but an eighth of the pitch.
+const STOPS: f64 = 0.4375;
+
+/// Where a thread read from `start` to `end` is cut from and to: from the end where its plain wall
+/// (of radius `wall`) doesn't go on, to the middle of the groove where it stops within that wall
+/// (decision 422-p8.1).
+fn cut(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), wall: f64, pitch: f64, near: f64) -> [f64; 2] {
+    let (mut below, mut above) = (false, false);
+    // Where the wall itself ends: before a chamfer, which the thread runs off through.
+    let (mut first, mut last) = (end, start);
+    for (z, r) in points.filter(|p| (p.1 - wall).abs() <= near) {
+        below |= z < start - 0.25 * pitch;
+        above |= z > end + 0.25 * pitch;
+        if (r - wall).abs() <= 0.2 * near {
+            (first, last) = (first.min(z), last.max(z));
+        }
+    }
+    match (below, above) {
+        (false, true) => [first, end - STOPS * pitch],
+        (true, false) => [last, start + STOPS * pitch],
+        _ => [start, end],
+    }
 }
 
 /// `p`'s height and distance from the axis through `origin`.
@@ -527,13 +556,13 @@ impl Thread {
 /// With the triangle of `mesh` that each of its triangles is (a piece of), empty where none was cut.
 pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> (Mesh, Vec<u32>) {
     let near = |t: &Thread| tol.max(0.05 * t.pitch);
-    let cones: Vec<[Option<(f64, f64, f64)>; 2]> = threads.iter().map(|t| [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| countersink(mesh, t, at, way, tol))).collect();
+    let cones: Vec<[Option<(f64, f64, f64)>; 2]> = threads.iter().map(|t| [(t.start, 1.0), (t.end, -1.0)].map(|(at, way)| if t.internal { countersink(mesh, t, at, way, tol) } else { tip(mesh, t, at, way, tol) })).collect();
     // The chamfer's inner edge, which no vertex marks where the groove runs through it.
     let mut split: Option<Mesh> = None;
     let mut of: Vec<u32> = Vec::new();
     for (t, ends) in threads.iter().zip(&cones) {
         for ((at, rim, slope), way) in ends.iter().zip([1.0, -1.0]).filter_map(|(c, way)| c.map(|c| (c, way))) {
-            let level = at + way * (rim - 0.5 * t.plain()) / slope;
+            let level = at + way * (rim - 0.5 * t.plain()).abs() / slope;
             let (cut, from) = split_at(split.as_ref().unwrap_or(mesh), t, level, near(t), 0.2 * tol);
             of = if split.is_none() { from } else { from.iter().filter_map(|&k| of.get(k as usize).copied()).collect() };
             split = Some(cut);
@@ -547,7 +576,12 @@ pub fn nominal(mesh: &Mesh, threads: &[Thread], tol: f64) -> (Mesh, Vec<u32>) {
             let (z, r) = t.polar(*v);
             if r > 1e-9 && z > t.start - near && z < t.end + near && r > 0.5 * t.minor - near && r < 0.5 * t.major + near {
                 let foot = geom::add(t.origin, geom::scale(t.dir, z));
-                let plain = cones.iter().flatten().map(|(at, rim, slope)| rim - (z - at).abs() * slope).fold(0.5 * t.plain(), f64::max);
+                let cones = cones.iter().flatten();
+                let plain = if t.internal {
+                    cones.map(|(at, rim, slope)| rim - (z - at).abs() * slope).fold(0.5 * t.plain(), f64::max)
+                } else {
+                    cones.map(|(at, rim, slope)| rim + (z - at).abs() * slope).fold(0.5 * t.plain(), f64::min)
+                };
                 *v = geom::add(foot, geom::scale(geom::sub(*v, foot), plain / r));
             }
         }
@@ -620,7 +654,32 @@ fn countersink(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(
     // The innermost ring: the groove's flank and floor can hold more of the end's vertices than a
     // small chamfer's edge does.
     let middle = rim.windows(12).find(|w| w[11] - w[0] <= 0.2 * tol).map(|w| w[6])?;
-    let on = |v: &u32| polar.get(*v as usize).is_some_and(|p| (p.0 - at).abs() <= 0.2 * tol && (p.1 - middle).abs() <= 0.2 * tol);
+    slope(mesh, t, (at, middle), way, tol).map(|s| (at, middle, s))
+}
+
+/// The chamfer on a shaft's end past its thread's flanks, which end near `at`: the end's height, the
+/// chamfer's radius there and how much wider it gets with each mm `way` into the shaft. The groove
+/// cuts through it, and a shaft pressed plain to its end would lose it (decision 422-p8.2).
+fn tip(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(f64, f64, f64)> {
+    let near = |p: &(f64, f64)| p.1 <= 0.5 * t.plain() + tol;
+    let polar: Vec<(f64, f64)> = mesh.vertices.iter().map(|v| t.polar(*v)).filter(near).collect();
+    // The shaft's own end: nothing of it lies further out.
+    let end = polar.iter().map(|p| -way * p.0).fold(f64::NEG_INFINITY, f64::max) * -way;
+    if (end - at).abs() > t.pitch {
+        return None;
+    }
+    let mut rim: Vec<f64> = polar.iter().filter(|p| (p.0 - end).abs() <= 0.2 * tol).map(|p| p.1).collect();
+    rim.sort_by(|a, b| b.total_cmp(a));
+    let widest = rim.windows(12).next().filter(|w| w[0] - w[11] <= 0.2 * tol).map(|w| w[6])?;
+    if widest > 0.5 * t.plain() - tol {
+        return None;
+    }
+    slope(mesh, t, (end, widest), way, tol).map(|s| (end, widest, s))
+}
+
+/// How much the radius of the cone that meets the ring `(at, radius)` changes with each mm along the axis.
+fn slope(mesh: &Mesh, t: &Thread, (at, radius): (f64, f64), way: f64, tol: f64) -> Option<f64> {
+    let on = |v: &u32| mesh.vertices.get(*v as usize).map(|v| t.polar(*v)).is_some_and(|p| (p.0 - at).abs() <= 0.2 * tol && (p.1 - radius).abs() <= 0.2 * tol);
     let mut slopes: Vec<(f64, f64)> = Vec::new();
     for (k, tri) in mesh.triangles.iter().enumerate() {
         if tri.iter().any(on)
@@ -633,7 +692,7 @@ fn countersink(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(
         }
     }
     slopes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    slopes.get(slopes.len() / 2).map(|s| (at, middle, s.0))
+    slopes.get(slopes.len() / 2).map(|s| s.0)
 }
 
 /// How far a vertex is past the groove's own height at its angle, in pitches from 0 to 1.
@@ -940,6 +999,21 @@ mod tests {
         assert_eq!(at(&[(15.5, 13.4), (15.5, 13.4), (7.0, 14.0), (0.0, 16.0)]), (None, Some(15.5)));
         // Points at more than one level are no end, and one further on is another feature's.
         assert_eq!(at(&[(15.5, 13.4), (15.8, 13.4), (18.0, 14.0), (-1.0, 14.0)]), (None, None));
+    }
+
+    #[test]
+    fn a_thread_is_cut_from_the_end_where_its_wall_stops() {
+        // Read from 9.6 to 29.2 on a shank from 4 to 29.2; its groove stops half a mouth early.
+        let shank = || [(4.0, 3.0), (9.6, 3.0), (29.2, 3.0), (30.0, 2.4)].into_iter();
+        let [from, to] = cut(shank(), (9.6, 29.2), 3.0, 1.0, 0.05);
+        assert!((from - 29.2).abs() < 1e-9 && (to - 10.0375).abs() < 1e-9, "{from} {to}");
+        // The other way up, and a thread over the whole of its shaft.
+        let [from, to] = cut(shank().map(|(z, r)| (-z, r)), (-29.2, -9.6), 3.0, 1.0, 0.05);
+        assert!((from + 29.2).abs() < 1e-9 && (to + 10.0375).abs() < 1e-9, "{from} {to}");
+        assert_eq!(cut(shank(), (4.0, 29.2), 3.0, 1.0, 0.05), [4.0, 29.2]);
+        // A chamfered end: the flanks run on through it, and the wall stops before it.
+        let tip = [(4.0, 3.0), (9.6, 3.0), (28.5, 3.0), (28.53, 2.97), (29.2, 2.3)].into_iter();
+        assert_eq!(cut(tip, (9.6, 29.2), 3.0, 1.0, 0.05)[0], 28.5);
     }
 
     #[test]

@@ -648,6 +648,7 @@ impl Tester {
                     minor: t.diameter - depth,
                     start: 0.0,
                     end: t.length,
+                    cut: [0.0, t.length],
                     designation: None,
                     diameter: t.diameter,
                     residual: 0.0,
