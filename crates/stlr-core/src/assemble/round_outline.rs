@@ -76,6 +76,27 @@ struct Arc {
     smooth: [bool; 2],
 }
 
+/// Whether `lp` is a bent sheet's edge (decision 541-p1.1): each of its arcs runs on smoothly at both
+/// ends, and turns about one middle with another as far round, a thickness further out or in.
+pub fn bent_sheet(lp: &Loop) -> bool {
+    let n = lp.segs.len();
+    let arcs: Vec<(P2, f64, f64, bool)> = (lp.segs.iter().enumerate())
+        .filter_map(|(i, s)| {
+            let Seg::Arc { c, r, a, b, ccw } = s else { return None };
+            let runs_on = |q: &P2, other: &Seg| matches!(other, Seg::Line { a, b } if { let (d, v) = (unit(sub(*b, *a)), unit(sub(*q, *c))); (d[0] * v[0] + d[1] * v[1]).abs() <= SAME });
+            (runs_on(a, &lp.segs[(i + n - 1) % n]) && runs_on(b, &lp.segs[(i + 1) % n])).then_some((*c, *r, turn(s), *ccw))
+        })
+        .collect();
+    let all = lp.segs.iter().filter(|s| !matches!(s, Seg::Line { .. })).count();
+    let Some(thick) = arcs.first().and_then(|a| arcs.iter().find(|b| pair(a, b)).map(|b| (a.1 - b.1).abs())) else { return false };
+    all == arcs.len() && arcs.iter().all(|a| arcs.iter().any(|b| pair(a, b) && ((a.1 - b.1).abs() - thick).abs() <= SAME))
+}
+
+/// Whether two arcs (middle, radius, turn, way round) are the two sides of one bend.
+fn pair(a: &(P2, f64, f64, bool), b: &(P2, f64, f64, bool)) -> bool {
+    (0..2).all(|x| (a.0[x] - b.0[x]).abs() <= SAME) && (a.1 - b.1).abs() > SAME && (a.2 - b.2).abs() <= SAME && a.3 != b.3
+}
+
 /// The sizes of `lp`, an outline of lines and one or more arcs, and the relations between its curves.
 /// `up`: the sketch's y is the world's up. `None`: a size would be no round number, there would be too
 /// many, or they don't hold it all.
@@ -210,7 +231,11 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     };
     let plain = |kind, curve, to, along, value| Size { name: String::new(), kind, curve, to, along, value };
     // Half round or more has a diameter, a boss's or a bore's, also where a gap parts it.
-    for (k, a) in arcs.iter().enumerate() {
+    // A bend has its inside radius and the sheet's thickness: the outside follows.
+    let sheet = bent_sheet(lp);
+    let inside = |a: &Arc| !arcs.iter().any(|b| (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME) && b.r < a.r - SAME);
+    let thick = arcs.iter().find(|a| sheet && inside(a)).and_then(|a| arcs.iter().find(|b| b.r > a.r + SAME && (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME)).map(|b| b.r - a.r));
+    for (k, a) in arcs.iter().enumerate().filter(|(_, a)| !sheet || inside(a)) {
         let whole: f64 = arcs.iter().filter(|b| (0..2).all(|x| (a.c[x] - b.c[x]).abs() <= SAME) && (a.r - b.r).abs() <= SAME).map(|b| turn(&segs[b.curve])).sum();
         let (what, kind, value) = if whole >= PI - 1e-6 { ("diameter", DimensionKind::Diameter, 2.0 * a.r) } else { ("radius", DimensionKind::Radius, a.r) };
         take(&mut out, what, plain(kind, a.curve, None, None, value), &[(radius(k), 1.0)]);
@@ -290,7 +315,8 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     for (_, i, j, axis) in between {
         let (i, j) = own_length(i, j, axis);
         let (size, row) = run(i, j, axis);
-        take(&mut out, base(axis), size, &row);
+        let what = if thick.is_some_and(|t| (t - size.value).abs() <= SAME) { "thickness" } else { base(axis) };
+        take(&mut out, what, size, &row);
     }
     // A slanted side's angle, or how far it runs each way.
     for i in (0..n).filter(|&i| runs[i].is_none() && matches!(segs[i], Seg::Line { .. })) {
@@ -356,6 +382,28 @@ mod tests {
         let relations = sizes(&pillow(), true).unwrap().1;
         assert!(relations.iter().any(|c| matches!(c, Constraint::Symmetric { about: SketchAxis::YAxis, .. })), "{relations:?}");
         assert!(relations.contains(&Constraint::Tangent([2, 3])), "{relations:?}");
+    }
+
+    /// Golden sheet-tab: 1.5 thick, 40 long and bent up 25 high, 1.5 inside its bend.
+    fn tab() -> Loop {
+        Loop {
+            segs: vec![
+                line([-20.0, 0.0], [17.0, 0.0]),
+                Seg::Arc { c: [17.0, 3.0], r: 3.0, a: [17.0, 0.0], b: [20.0, 3.0], ccw: true },
+                line([20.0, 3.0], [20.0, 25.0]),
+                line([20.0, 25.0], [18.5, 25.0]),
+                line([18.5, 25.0], [18.5, 3.0]),
+                Seg::Arc { c: [17.0, 3.0], r: 1.5, a: [18.5, 3.0], b: [17.0, 1.5], ccw: false },
+                line([17.0, 1.5], [-20.0, 1.5]),
+                line([-20.0, 1.5], [-20.0, 0.0]),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_bent_sheet_has_its_inside_radius_and_one_thickness() {
+        assert!(bent_sheet(&tab()) && !bent_sheet(&pillow()));
+        assert_eq!(named(&tab()), list(&[("radius", 1.5), ("length", 40.0), ("height", 25.0), ("thickness", 1.5)]));
     }
 
     #[test]

@@ -1180,7 +1180,7 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         let name = add_param(params, format!("{key}_{what}"), value, "profile.size", Unit::Mm);
         sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
         sk.constraints.push(Constraint::Regular((0..n).collect()));
-    } else if key == "base"
+    } else if (key == "base" || round_outline::bent_sheet(lp))
         && let Some((sizes, relations)) = outline::sizes(lp, up).or_else(|| round_outline::sizes(lp, up).filter(|_| profile_sizes(lp, up).is_empty()))
     {
         // The base's sketch is on a plane of its own: its axes are the outline's.
@@ -2862,7 +2862,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     Some(t) if to_tip => Extent { distance: None, direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
-                        let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
+                        let what = if round_outline::bent_sheet(outer) { format!("{key}_{}", if up { "width" } else { "depth" }) } else if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
                         let name = add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm);
                         Extent { distance: Some(Size::Expr(name)), direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() }
                     }
