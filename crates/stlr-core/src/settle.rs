@@ -145,7 +145,9 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| !f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
     }
-    Some(moved(&flat, &on, error))
+    let mut settled = moved(&flat, &on, error);
+    settled.was_off = error;
+    Some(settled)
 }
 
 /// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
@@ -329,6 +331,8 @@ mod tests {
             let found = error(&mesh, 0.05);
             assert!((0.002..0.0125).contains(&found), "{found}");
             let done = settled(&mesh, 0.05).expect("it is rough");
+            // Copies in it may differ by more, also once it is read in another frame.
+            assert!(done.moved(done.vertices.clone()).alike() > 0.01 && mesh.alike() == 1e-3);
             for (p, q) in post().vertices.iter().zip(&done.vertices).take(288) {
                 let r = (q[0] - 20.0).hypot(q[1] - 15.0);
                 let own = (p[0] - 20.0).hypot(p[1] - 15.0).round();

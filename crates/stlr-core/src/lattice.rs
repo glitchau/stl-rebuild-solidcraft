@@ -12,9 +12,6 @@ const FEWEST: usize = 8;
 const FEWEST_FULL: usize = 6;
 /// The most points looked at, as each is compared with every other.
 const MOST: usize = 4000;
-/// How far, in mm, a point may be from its place.
-const OFF: f64 = 2e-3;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lattice {
     /// The point that is copied.
@@ -57,12 +54,12 @@ fn length(a: P2) -> f64 {
 }
 
 /// The rows that `points` lie in; `None` when they don't, or when too many places are empty.
-pub fn lattice(points: &[P2]) -> Option<Lattice> {
+pub fn lattice(points: &[P2], off: f64) -> Option<Lattice> {
     let n = points.len();
     if !(FEWEST_FULL..=MOST).contains(&n) {
         return None;
     }
-    let (origin, steps) = basis(points)?;
+    let (origin, steps) = basis(points, off)?;
     let [a, b] = steps;
     let (sum, less) = ([a[0] + b[0], a[1] + b[1]], sub(a, b));
     // Every pair of short steps that reaches the same points, either way along each.
@@ -72,7 +69,7 @@ pub fn lattice(points: &[P2]) -> Option<Lattice> {
             for turn in 0..4 {
                 let way = |s: P2, back: bool| if back { [-s[0], -s[1]] } else { s };
                 let steps = [way(u, turn % 2 == 1), way(v, turn > 1)];
-                let Some(l) = laid_out(points, origin, steps) else { continue };
+                let Some(l) = laid_out(points, origin, steps, off) else { continue };
                 // From a corner before from the middle, the fewest places, then along x and up y.
                 let along = |s: P2, k: usize| (-1e6 * s[k] / length(s)).round() as i64;
                 let key = (l.centred, l.counts[0] as usize * l.counts[1] as usize, along(steps[0], 0), along(steps[1], 1));
@@ -86,14 +83,14 @@ pub fn lattice(points: &[P2]) -> Option<Lattice> {
 }
 
 /// A point of the grid and its two shortest steps, by least squares over every point.
-fn basis(points: &[P2]) -> Option<(P2, [P2; 2])> {
+fn basis(points: &[P2], off: f64) -> Option<(P2, [P2; 2])> {
     let shortest = |ok: &dyn Fn(P2) -> bool| {
         let mut best: Option<(f64, P2)> = None;
         for (i, &p) in points.iter().enumerate() {
             for &q in &points[i + 1..] {
                 let d = sub(q, p);
                 let l = length(d);
-                if l > OFF && best.is_none_or(|x| l < x.0 - OFF) && ok(d) {
+                if l > off && best.is_none_or(|x| l < x.0 - off) && ok(d) {
                     best = Some((l, d));
                 }
             }
@@ -142,12 +139,12 @@ fn place(p: P2, o: P2, [a, b]: [P2; 2]) -> [f64; 2] {
 
 /// The pattern along `steps` that makes `points`: from the corner where one stands, else from the
 /// middle.
-fn laid_out(points: &[P2], origin: P2, steps: [P2; 2]) -> Option<Lattice> {
+fn laid_out(points: &[P2], origin: P2, steps: [P2; 2], off: f64) -> Option<Lattice> {
     let mut at: Vec<[i32; 2]> = Vec::with_capacity(points.len());
     for &p in points {
         let q = place(p, origin, steps).map(f64::round);
         let there = [0, 1].map(|k| origin[k] + q[0] * steps[0][k] + q[1] * steps[1][k]);
-        if length(sub(p, there)) > OFF {
+        if length(sub(p, there)) > off {
             return None;
         }
         at.push(q.map(|v| v as i32));
@@ -223,16 +220,23 @@ mod tests {
     #[test]
     fn a_grid_with_gaps_skips_them() {
         let points = grid(6, 4, |i, j| (i, j) != (2, 1) && (i, j) != (5, 3));
-        let l = lattice(&points).expect("a grid");
+        let l = lattice(&points, 2e-3).expect("a grid");
         assert!(same(&points, &l), "{l:?}");
         assert_eq!((l.counts[0] * l.counts[1], l.skip.len(), l.centred), (24, 2, false));
+    }
+
+    #[test]
+    fn a_grid_of_a_rough_stl_is_found_within_its_error() {
+        let points: Vec<P2> = grid(5, 4, |i, j| i != 2 || j != 1).iter().enumerate().map(|(k, p)| [p[0] + 0.004 * (k % 3) as f64, p[1] - 0.004 * (k % 2) as f64]).collect();
+        assert_eq!(lattice(&points, 2e-3), None);
+        assert_eq!(lattice(&points, 0.02).expect("a grid").skip.len(), 1);
     }
 
     #[test]
     fn staggered_rows_have_one_step_both_ways() {
         for rows in [3, 5, 8] {
             let points = staggered(rows);
-            let l = lattice(&points).unwrap_or_else(|| panic!("{rows} rows"));
+            let l = lattice(&points, 2e-3).unwrap_or_else(|| panic!("{rows} rows"));
             assert!(same(&points, &l), "{l:?}");
             assert!(l.steps.iter().all(|s| (length(*s) - 8.0).abs() < 1e-6), "{l:?}");
         }
@@ -241,19 +245,19 @@ mod tests {
     #[test]
     fn a_round_sieve_goes_out_from_its_middle() {
         let points = grid(9, 9, |i, j| (i - 4).pow(2) + (j - 4).pow(2) <= 18);
-        let l = lattice(&points).expect("a sieve");
+        let l = lattice(&points, 2e-3).expect("a sieve");
         assert!(l.centred && same(&points, &l), "{l:?}");
     }
 
     #[test]
     fn a_few_odd_points_are_no_rows() {
         // Four corners and the middle; a ring of six round one; places too far apart; one off its place.
-        assert_eq!(lattice(&[[0.0, 0.0], [20.0, 0.0], [0.0, 20.0], [20.0, 20.0], [10.0, 10.0]]), None);
+        assert_eq!(lattice(&[[0.0, 0.0], [20.0, 0.0], [0.0, 20.0], [20.0, 20.0], [10.0, 10.0]], 2e-3), None);
         let ring: Vec<P2> = (0..6).map(|k| (f64::from(k) * std::f64::consts::FRAC_PI_3).sin_cos()).map(|(s, c)| [10.0 * c, 10.0 * s]).chain([[0.0, 0.0]]).collect();
-        assert_eq!(lattice(&ring), None);
-        assert_eq!(lattice(&grid(6, 6, |i, j| (i * j + 2 * i + j) % 4 == 0)), None);
+        assert_eq!(lattice(&ring, 2e-3), None);
+        assert_eq!(lattice(&grid(6, 6, |i, j| (i * j + 2 * i + j) % 4 == 0), 2e-3), None);
         let mut off = grid(5, 3, |_, _| true);
         off[7][0] += 0.05;
-        assert_eq!(lattice(&off), None);
+        assert_eq!(lattice(&off, 2e-3), None);
     }
 }
