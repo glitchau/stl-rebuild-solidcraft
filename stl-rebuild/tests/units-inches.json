@@ -1,0 +1,36 @@
+{
+  "entry": "units",
+  "description": "The design read in millimetres is taken out with its mesh, and the STL is built again in inches",
+  "design": "designs/inches-as-mm.sc",
+  "params": {
+    "units": "in"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "design": "complete",
+        "check": {
+          "volume_mm3": {
+            "stl": 10552.59
+          }
+        }
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.05
+  }
+}

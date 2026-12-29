@@ -8,7 +8,7 @@ plugin run.
 ---
 
 Use the STL Rebuild plugin's tools (stl-rebuild.analyse, stl-rebuild.rebuild,
-stl-rebuild.choose, stl-rebuild.build, stl-rebuild.help) to rebuild the STL I name as the feature tree a designer would have drawn, then
+stl-rebuild.choose, stl-rebuild.build, stl-rebuild.check, stl-rebuild.help) to rebuild the STL I name as the feature tree a designer would have drawn, then
 make that tree read well.
 
 1. Call stl-rebuild.help once and follow it.
@@ -31,10 +31,10 @@ make that tree read well.
    - Check that the gap is gone and that there is no new one. If not, undo it. After a build, read
      design: complete means that nothing is left to finish, even if the verdict says outside
      tolerance; unfinished means that its gaps say what is left. After adding a feature by hand, run
-     inspect.compare with the rebuilt body as a, the STL's mesh body (reference in the reply) as b, and
-     my tolerance, and read regions.
-   - A note on the annotation plane "Missing features" marks each missing feature. Delete the note
-     of one you added by hand.
+     stl-rebuild.check without parameters and read the same fields. It compares the design as it is
+     now with the STL and changes no feature.
+   - A note on the annotation plane "Missing features" marks each missing feature. build and check keep
+     the notes up to date, so leave them alone.
 6. Improve the tree by editing the Program: give the features and parameters names that say what
    they are, merge or split features, reorder them, turn equal features into a pattern. Never add a
    feature just to close a gap, and never use legacy_routes. If you finished the design by hand,

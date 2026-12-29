@@ -22,4 +22,6 @@ The same as an entry of DECISIONS.md:
 
 ## Reading them
 
+**By subject:** [INDEX.md](INDEX.md) lists every decision, as of the last release. `python -I tools/decision_index.py` prints the same list with the newest ones too, and `python -I tools/decision_index.py thread start` only those with both words in the title. Don't edit the index in a pull request: a release writes it.
+
 The decisions in the order they were made: `git log --diff-filter=A --format=%as --name-only -- decisions/`. The files of one issue: `ls decisions/9-*`. A decision that overturns another names it, and the older file gains a line `**Overturned by decision <name>.**` at its top.

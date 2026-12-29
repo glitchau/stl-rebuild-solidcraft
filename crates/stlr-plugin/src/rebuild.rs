@@ -257,7 +257,7 @@ fn unfinished(reply: &Value) -> String {
 }
 
 /// A complete design's note, also where the check's own mesh is too coarse to show it.
-fn complete(reply: &Value) -> String {
+pub fn complete(reply: &Value) -> String {
     if reply["verdict"].as_str() == Some("within tolerance") {
         return "the designer tree is within tolerance".to_string();
     }
@@ -293,6 +293,7 @@ fn whole(params: &Value, intent: Intent, source: &Source) -> Result<Value, Plugi
     let reply = crate::designer::say_rest(combined(params, intent, source)?, params, source);
     crate::reading::record(&before)?;
     crate::reading::offer(&reply, params)?;
+    crate::other_unit::offer(&before, &reply, params)?;
     Ok(reply)
 }
 
@@ -554,6 +555,8 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
         "tolerance_mm": tolerance,
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
+        "reference": reply["reference"].clone(),
+        "units": params["units"].clone(),
     });
     crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)?;
     // The notes of a run before it go; its own come once it is the solid kept (`name_places`).
@@ -1008,15 +1011,16 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
     let finish = |mut built: Built, mode: &str, extra: Value, flex: bool, used: &Intent, checked: Option<Value>| -> Result<Value, PluginError> {
         let renames = intent::apply_names(intent, &mut built.features, &mut built.parameters)?;
         built.notes.extend(renames);
-        let check = match checked {
+        let mut check = match checked {
             Some(c) => c,
             None => {
                 host::progress(0.85, "Checking the rebuild against the STL");
                 check(&mesh, &built.body, settings.tolerance)?
             }
         };
+        check["compare"] = crate::compare::compare(&built.body, &reference, settings.tolerance);
         built.notes.extend(still_off(&check));
-        let flex = if flex { crate::flex::flex(&built.parameters)? } else { Value::Null };
+        let flex = if flex { crate::flex::flex(&crate::flex::named(&built.parameters), 0)? } else { Value::Null };
         if settings.keep_reference {
             host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
         }

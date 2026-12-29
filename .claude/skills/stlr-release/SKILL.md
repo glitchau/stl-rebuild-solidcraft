@@ -14,14 +14,14 @@ The maintainer asks for a release when they want `master`'s numbers current: aft
 - **Is there anything to release?** `python -I tools/release_plan.py` lists the pull requests merged since the last version change, each with its `Version:` answer, and prints the next version. It exits 1 when nothing has merged.
 - **Read every `unknown`.** A PR with no `Version:` line (from before #54, or merged with an edited message): read its description and decide minor (a new ability), patch (a fix to what the plugin builds or replies) or none (tooling, documents, refactors). Say what you decided in the release PR.
 - **The newest SolidCraft.** `gh release list --repo tangency-labs/solidcraft`. If a release is newer than the CLI `build.sh` uses, switching is its own issue and PR first (decision 214); a release measures what `master` uses, it doesn't switch. The PR that switches the CLI also moves `min_host_version` in `stl-rebuild/plugin.json` and `min_app_version` in `solidcraft-workshop.json`: the floor is the version the goldens ran on (decision 445-p1.1).
-- **Nothing else heavy runs.** The release run takes the machine for about 40 minutes. Wrap it in the shared lock if the machine has one (one build or golden run at a time, AGENTS.md).
+- **Nothing else heavy runs.** The release run takes the machine for about 40 minutes, and longer by one more run of every tier for each of the four kinds in step 3 of the run. Wrap it in the shared lock if the machine has one (one build or golden run at a time, AGENTS.md).
 
 ## 2. The release issue
 
 Open an issue titled `Release 0.N.M` (the version `release_plan.py` printed):
 - **Goal:** the version, the golden reports and STATUS.md describe `master`'s head.
 - **Background:** the pull requests since the last release, from `python -I tools/release_plan.py --markdown`, and the SolidCraft CLI in use.
-- **Done when:** the version is 0.N.M; `golden/reports/` and STATUS.md come from a run of every tier, the held parts, the offline score, the tester check and the user board on `master`'s head.
+- **Done when:** the version is 0.N.M; `golden/reports/` and STATUS.md come from a run of every tier, the goldens as they arrive, the held parts, the offline score, the tester check and the user board on `master`'s head.
 - **Parts:** the release PR. A problem the run finds becomes a part before it (see 5).
 
 Label it `in progress` once its PR is open.
@@ -42,10 +42,11 @@ Each step one at a time, `--jobs 14` on a 16-core machine (fewer elsewhere). In 
 
 1. `./build.sh --zip`: the tests, clippy, the WASM build, `plugin check`, the plugin's test cases, and `dist/stl-rebuild-0.N.M.zip`, which the runners install.
 2. `cargo build --release -p stlr-core --example compare` (every golden fails without it), then `python -I golden/run.py --jobs 14`: every tier. It writes `golden/reports/REPORT.md` and `results.json`, and compares with `origin/master`'s committed results.
-3. `python -I golden/run.py --held --jobs 5`: the parts in `golden/holds.json`. A held part that now passes comes off hold in a PR of its own, never in the release.
-4. `cargo build --release -p stlr-core --example tree --example tester`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`.
-5. `python -I golden/tester_check.py --jobs 14`: `golden/reports/tester.json`.
-6. The user board: `python -I tools/user_runs.py <the maintainer's STLs> --csv ../stlr-user-runs/runs-release-0NM.csv --label "release 0.N.M" --jobs 14`. The STLs and the CSV stay outside the repository; only summaries go into STATUS.md and the PR.
+3. The goldens as they arrive (#432 to #434, #446): `for k in moved turned rounded missing; do python -I golden/run.py --arrives $k --jobs 14; done`, then `python -I golden/run.py --report`, which adds the section "As they arrive" to REPORT.md. It counts only results of the zip that step 2 ran, so don't build again in between. Then `python -I golden/faults.py --jobs 14`, which exits 1 when a fault isn't mended or refused.
+4. `python -I golden/run.py --held --jobs 5`: the parts in `golden/holds.json`. A held part that now passes comes off hold in a PR of its own, never in the release.
+5. `cargo build --release -p stlr-core --example tree --example tester`, then `python -I golden/offline_score.py --jobs 14`: `golden/reports/offline.json`. With the same example, `python -I golden/copies.py --jobs 14`: how many designs stay the same in five positions and at 0.01 mm.
+6. `python -I golden/tester_check.py --jobs 14`: `golden/reports/tester.json`.
+7. The user board: `python -I tools/user_runs.py <the maintainer's STLs> --csv ../stlr-user-runs/runs-release-0NM.csv --label "release 0.N.M" --jobs 14`. The STLs and the CSV stay outside the repository; only summaries go into STATUS.md and the PR.
 
 Compare each with the last release's numbers (STATUS.md on `master`, and the previous board CSV).
 
@@ -55,6 +56,7 @@ The release PR never fixes anything: it changes no code.
 
 - **`master` doesn't build** (two PRs that each built alone meet badly): open a small fix PR as part of the release issue, stack the release branch on it, and say so on both.
 - **A golden or board result got worse:** find the PR that moved it (its Validation section, or a run of the commit before it). Report it in the release PR's Validation with the PR's number, and open an issue for the fix unless one is open. Go on with the release: it records `master` as it is.
+- **A golden is lost as it arrives,** and wasn't in the last release's "As they arrive": that is a regression, as a golden that got worse is. One that the last release lost too is listed, and stays with its issue (#432 to #434).
 - **A SolidCraft bug:** reproduce it from scratch, post it on SolidCraft's tracker with generic wording, and hold the golden in a PR of its own (DESIGN.md §2, rule 9).
 
 ## 6. The documents
@@ -66,10 +68,15 @@ Update it from the run, and nothing else:
 - the milestone table, where a merged PR finished or started one;
 - the gates table: a column for 0.N.M (all tiers, the part count) beside the last release's;
 - the tier table, from REPORT.md;
+- a table "As they arrive", from REPORT.md's section: for each change (moved, turned, rounded to 0.01 mm, one triangle missing), the parts run, the shape matches and the parts that pass every gate, plain → changed, beside the last release's. Under it, the parts lost by name, and one line from `copies.py`: how many designs stay the same, for each kind of copy;
 - the user board: each STL's kept tree, how far off, and its change since the last release, as summaries;
 - holds and the upstream SolidCraft issues still open.
 
 If the maintainer keeps a status document elsewhere, update it from STATUS.md once the release merges.
+
+### The index of decisions
+
+`python -I tools/decision_index.py --write` lists the decisions merged since the last release in `decisions/INDEX.md` too. Look through the new lines: one under a wrong subject needs better words in the script, in a pull request of its own.
 
 ### The user guide and the README
 
@@ -125,6 +132,7 @@ The release of the pull requests merged since <last release or commit>: <count>.
 ## Validation
 - `./build.sh --zip`: … plugin test cases pass.
 - Goldens, by tier, last release → 0.N.M: the gates, and each golden whose match or route changed, with the PR that changed it.
+- Goldens as they arrive: the report's table, last release → 0.N.M, and each part newly lost.
 - Held parts: which still fail, on which SolidCraft issue.
 - Offline score and tester check: the means, before → after.
 - User guide: followed from start to end in SolidCraft <version> with this release's zip.
