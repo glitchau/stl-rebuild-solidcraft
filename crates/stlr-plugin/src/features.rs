@@ -1076,6 +1076,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
                     dir2: dir2.map(|(d2, _, _)| vector(ctx, d2)),
                     count2: dir2.map(|(_, c2, _)| c2 as u32),
                     spacing2: dir2.map(|_| named("spacing_2")),
+                    counted: [None, None],
                     centred: false,
                     skip: Vec::new(),
                 };
