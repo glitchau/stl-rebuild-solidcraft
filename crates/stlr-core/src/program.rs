@@ -618,6 +618,8 @@ pub enum Constraint {
     Tangent([usize; 2]),
     /// An arc's middle on one of the sketch's axes (decision 442-p5.1).
     Centered { curve: usize, on: SketchAxis },
+    /// A line that points at the sketch's origin (decision 521-p1.1).
+    Radial(usize),
     /// Two arcs about one middle (decision 442-p5.1).
     Concentric([usize; 2]),
     /// Two curves' ends at one place along one of the sketch's axes (decision 131-p4.1).
@@ -1417,7 +1419,7 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     for c in &s.constraints {
         let used: Vec<usize> = match c {
             Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Tangent(curves) | Constraint::Concentric(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
-            Constraint::Horizontal(a) | Constraint::Vertical(a) | Constraint::Centered { curve: a, .. } => vec![*a],
+            Constraint::Horizontal(a) | Constraint::Vertical(a) | Constraint::Radial(a) | Constraint::Centered { curve: a, .. } => vec![*a],
             Constraint::Regular(curves) => curves.clone(),
             Constraint::Measured { end, name, .. } => {
                 if !names.contains(&name.as_str()) {

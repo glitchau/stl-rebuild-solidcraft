@@ -2053,6 +2053,7 @@ fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2
         Constraint::Tangent(p) => Constraint::Tangent(p.map(moved)),
         Constraint::Centered { curve, on } => Constraint::Centered { curve: moved(curve), on },
         Constraint::Concentric(p) => Constraint::Concentric(p.map(moved)),
+        Constraint::Radial(c) => Constraint::Radial(moved(c)),
         Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
         Constraint::Regular(curves) => Constraint::Regular(curves.into_iter().map(moved).collect()),
         Constraint::Measured { end, along, name } => Constraint::Measured { end: moved(end), along, name },
@@ -4404,6 +4405,9 @@ impl Reading {
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
         follow::widths_named(&mut t.program);
+        follow::ball_ends_follow(&mut t.program);
+        follow::sides_radial(&mut t.program);
+        follow::sides_touch(&mut t.program);
         follow::counts_named(&mut t.program, &|q| self.mesh.contains(q));
         follow::path_sizes(&mut t.program);
         follow::loft_sizes(&mut t.program);

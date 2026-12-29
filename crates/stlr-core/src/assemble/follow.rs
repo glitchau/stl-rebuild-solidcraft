@@ -664,6 +664,108 @@ pub(super) fn widths_named(program: &mut Program) {
     }
 }
 
+/// A turned part's ball end has half the diameter that it rounds as its radius (decision 521-p1.1):
+/// with a size of its own, a wider pin had slanted sides, or none at all.
+pub(super) fn ball_ends_follow(program: &mut Program) {
+    let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
+    let mut left: Vec<String> = Vec::new();
+    for f in &mut program.features {
+        let Op::Revolve { sketch, axis, angle: None, .. } = &mut f.op else { continue };
+        let [lp] = &sketch.loops[..] else { continue };
+        let n = lp.len();
+        let out = |q: [f64; 2]| world_of(&sketch.plane, q).map_or(f64::INFINITY, |p| off_axis(p, (axis.origin, axis.dir)));
+        // The dimension that gives how far off the axis a line along it is.
+        let side = |i: usize| {
+            let Curve::Line([a, b]) = &lp[i] else { return None };
+            let d = sketch.dimensions.iter().find(|d| d.curve == i && d.to.is_none() && d.kind == DimensionKind::Distance && d.name.ends_with(" / 2"))?;
+            ((out(*a) - out(*b)).abs() <= SAME).then(|| (out(*a), d.name.clone()))
+        };
+        let mut to: Vec<(usize, String)> = Vec::new();
+        for (k, d) in sketch.dimensions.iter().enumerate().filter(|(_, d)| d.kind == DimensionKind::Radius && d.curve < n) {
+            let Curve::Arc { center, radius, .. } = &lp[d.curve] else { continue };
+            if out(*center) > SAME || !values.contains_key(&d.name) {
+                continue;
+            }
+            let ends = [(d.curve + n - 1) % n, (d.curve + 1) % n];
+            if let Some((_, name)) = ends.into_iter().filter_map(side).find(|(r, _)| (r - radius).abs() <= SAME) {
+                to.push((k, name));
+            }
+        }
+        for (k, name) in to {
+            left.push(std::mem::replace(&mut sketch.dimensions[k].name, name));
+        }
+    }
+    left.retain(|n| !still_used(program, n));
+    program.parameters.retain(|p| !left.contains(&p.name));
+}
+
+/// Whether anything in `program` names the size `name`.
+fn still_used(program: &mut Program, name: &str) -> bool {
+    program.features.iter_mut().any(|f| {
+        let mut sketches: Vec<&program::Sketch> = Vec::new();
+        match &f.op {
+            Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. } => sketches.push(sketch),
+            Op::Loft(_) | Op::Sweep(_) => return true,
+            _ => {}
+        }
+        sketches.iter().any(|s| s.dimensions.iter().any(|d| program::words(&d.name).contains(&name))) || f.sizes_mut().iter().any(|s| matches!(s, Size::Expr(e) if program::words(e).contains(&name)))
+    })
+}
+
+/// A side between two arcs about the sketch's origin points at the origin, whatever their radii
+/// (decision 521-p1.1). Lines along the sketch's axes are held already.
+pub(super) fn sides_radial(program: &mut Program) {
+    for f in &mut program.features {
+        let (Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. }) = &mut f.op else { continue };
+        let mut held = Vec::new();
+        let mut first = 0;
+        for lp in &sketch.loops {
+            let n = lp.len();
+            let about = |c: &Curve| matches!(c, Curve::Arc { center, .. } if center[0].hypot(center[1]) <= SAME);
+            for (i, c) in lp.iter().enumerate() {
+                let Curve::Line([a, b]) = c else { continue };
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let long = d[0].hypot(d[1]);
+                let slanted = d[0].abs() > SAME && d[1].abs() > SAME;
+                if slanted && about(&lp[(i + n - 1) % n]) && about(&lp[(i + 1) % n]) && ((a[0] * d[1] - a[1] * d[0]) / long).abs() <= SAME {
+                    held.push(Constraint::Radial(first + i));
+                }
+            }
+            first += n;
+        }
+        sketch.constraints.extend(held);
+    }
+}
+
+/// A side that touches an arc about the sketch's origin, with the arc's own size as its distance, is
+/// held by the touch alone (decision 521-p1.1). The one size given twice left their corner free to
+/// slide a little along the side: 0.0002 mm off, the cut beside it was refused.
+pub(super) fn sides_touch(program: &mut Program) {
+    for f in &mut program.features {
+        let (Op::Extrude { sketch, .. } | Op::Revolve { sketch, .. }) = &mut f.op else { continue };
+        let mut first = 0;
+        for lp in &sketch.loops {
+            let n = lp.len();
+            for (i, c) in lp.iter().enumerate() {
+                let Curve::Line([a, b]) = c else { continue };
+                let line = first + i;
+                let Some(k) = sketch.dimensions.iter().position(|d| d.curve == line && d.to.is_none() && d.kind == DimensionKind::Distance) else { continue };
+                // The arc beside it, and the corner where they meet.
+                let touched = [((i + n - 1) % n, a, b), ((i + 1) % n, b, a)].into_iter().find(|&(j, at, far)| {
+                    matches!(&lp[j], Curve::Arc { center, .. } if center[0].hypot(center[1]) <= SAME)
+                        && ((far[0] - at[0]) * at[0] + (far[1] - at[1]) * at[1]).abs() <= SAME * at[0].hypot(at[1])
+                        && sketch.dimensions.iter().any(|d| d.curve == first + j && d.kind == DimensionKind::Radius && d.name == sketch.dimensions[k].name)
+                });
+                if let Some((j, ..)) = touched {
+                    sketch.dimensions.remove(k);
+                    sketch.constraints.push(Constraint::Tangent([first + j, line]));
+                }
+            }
+            first += n;
+        }
+    }
+}
+
 /// How many there are in a ring of three or more is a size, such as `hole_1_count` (decision 442-p7.1);
 /// for holes only where one more has something to drill into too, as `solid` says of a point: four
 /// holes in the arms of a cross are four.
@@ -2256,6 +2358,72 @@ mod tests {
         };
         assert_eq!(slot(-8.0), (["step_1_across / 2", "step_1_across / 2", "28"].map(String::from).to_vec(), vec![("step_1_across".to_string(), 16.0)]));
         assert_eq!(slot(-7.0), (["7", "8", "28"].map(String::from).to_vec(), vec![]));
+    }
+
+    #[test]
+    fn a_ball_end_has_half_the_pins_diameter() {
+        // A pin about the sketch's y, with a ball of `r` at its foot: 5 is half its diameter.
+        let pin = |r: f64, x: f64| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "pin", "parameters": [{{"name": "d", "value": 10}}, {{"name": "ball", "value": {r}}}, {{"name": "l", "value": 40}}],
+                "features": [{{"id": "Base", "kind": "revolve", "operation": "new", "axis": {{"origin": [0, 0, 0], "dir": [0, 1, 0]}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"arc": {{"center": [{x}, 5], "radius": {r}, "start": [0, 0], "end": [5, 5], "ccw": true}}}}, {{"line": [[5, 5], [5, 40]]}}, {{"line": [[5, 40], [0, 40]]}}, {{"line": [[0, 40], [0, 0]]}}]],
+                "dimensions": [{{"name": "d / 2", "type": "distance", "curve": 1}}, {{"name": "ball", "type": "radius", "curve": 0}}, {{"name": "l", "type": "length", "curve": 3}}]}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            ball_ends_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Revolve { sketch, .. } = &p.features[0].op else { panic!() };
+            (sketch.dimensions[1].name.clone(), p.parameters.len())
+        };
+        assert_eq!(pin(5.0, 0.0), ("d / 2".to_string(), 2));
+        // A dome flatter than a ball, and a round whose middle is off the axis, keep their size.
+        assert_eq!(pin(8.0, 0.0), ("ball".to_string(), 3));
+        assert_eq!(pin(5.0, 1.0), ("ball".to_string(), 3));
+    }
+
+    #[test]
+    fn a_side_between_two_arcs_points_at_their_middle() {
+        // The sector of a ring from 10 to 12, from 0 to 45 degrees; `off` moves the slanted side's inner end.
+        let sector = |off: f64| {
+            let (i, o) = (10.0 * std::f64::consts::FRAC_1_SQRT_2, 12.0 * std::f64::consts::FRAC_1_SQRT_2);
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "ring", "parameters": [],
+                "features": [{{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 10, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"line": [[10, 0], [12, 0]]}}, {{"arc": {{"center": [0, 0], "radius": 12, "start": [12, 0], "end": [{o}, {o}], "ccw": true}}}}, {{"line": [[{o}, {o}], [{i}, {y}]]}},
+                {{"arc": {{"center": [0, 0], "radius": 10, "start": [{i}, {y}], "end": [10, 0], "ccw": false}}}}]]}}}}]}}"#,
+                y = i + off
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            sides_radial(&mut p);
+            let Op::Extrude { sketch, .. } = &p.features[0].op else { panic!() };
+            sketch.constraints.clone()
+        };
+        assert_eq!(sector(0.0), vec![Constraint::Radial(2)]);
+        assert_eq!(sector(0.1), vec![]);
+    }
+
+    #[test]
+    fn a_side_that_touches_an_arc_of_its_own_size_is_held_by_the_touch() {
+        // A quarter of a disc of 10, its side at x = 10 running up from `y`, `named` as its distance.
+        let quarter = |named: &str, y: f64| {
+            let x = (100.0 - y * y).sqrt();
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "q", "parameters": [{{"name": "r", "value": 10}}, {{"name": "s", "value": 10}}],
+                "features": [{{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 5, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"arc": {{"center": [0, 0], "radius": 10, "start": [0, -10], "end": [{x}, {y}], "ccw": true}}}}, {{"line": [[{x}, {y}], [{x}, 20]]}}, {{"line": [[{x}, 20], [0, 20]]}}, {{"line": [[0, 20], [0, -10]]}}]],
+                "dimensions": [{{"name": "r", "type": "radius", "curve": 0}}, {{"name": "{named}", "type": "distance", "curve": 1}}]}}}}]}}"#
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            sides_touch(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { sketch, .. } = &p.features[0].op else { panic!() };
+            (sketch.dimensions.len(), sketch.constraints.clone())
+        };
+        assert_eq!(quarter("r", 0.0), (1, vec![Constraint::Tangent([0, 1])]));
+        // A size of its own, and a corner where the side doesn't touch, stay.
+        assert_eq!(quarter("s", 0.0), (2, vec![]));
+        assert_eq!(quarter("r", 6.0), (2, vec![]));
     }
 
     #[test]
