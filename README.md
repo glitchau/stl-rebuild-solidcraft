@@ -87,7 +87,7 @@ Clone with `--recurse-submodules` to get the golden originals too.
 ## Known limits
 
 - A plugin can read at most 16,384 triangles of an open mesh body, so "Rebuild open STL" refuses larger meshes. Use "Rebuild STL file" for those.
-- A plugin can read at most 1 MiB of a file it is handed, so "Rebuild STL file" needs the folder field for a larger STL.
+- A plugin can read at most 1 MiB of a file it is handed, so "Rebuild STL file" needs the folder field for a larger STL. Pick the folder approved at install there, or one inside it: SolidCraft ends the run for any other.
 - An STL that holds several separate bodies gets a feature tree for each of the 10 largest. How they fit together is not modelled.
 
 ## Licence

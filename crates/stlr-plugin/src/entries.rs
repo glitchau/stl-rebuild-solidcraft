@@ -23,7 +23,7 @@ Entries:\n\
 - help: this text.\n\
 \n\
 The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
-For a file over 1 MB, also pick that folder in the STL folder field. STL files have no unit: say which one the file is in (default mm).\n\
+For a file over 1 MB, also pick that folder, or one inside it, in the folder field: SolidCraft ends the run for any other. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
 The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude (its `extent` can `twist`), revolve, sweep, coil, loft, hole, fillet, chamfer, pattern, mirror, shell or draft, \
 its sketch, extent (a distance, through all, up to a face, two sides, a taper) and operation or its sizes, and `explains`: the face model's faces it stands for), and `leftovers`: the gaps. \
@@ -187,7 +187,8 @@ pub fn mesh_body(params: &Value) -> Result<String, PluginError> {
     if count > MAX_BODY_TRIANGLES {
         return Err(PluginError::Unsupported(format!(
             "`{name}` has {count} triangles, and SolidCraft hands a plugin at most {MAX_BODY_TRIANGLES} of a mesh in the design. \
-             Use Rebuild STL file instead (Plugins > STL Rebuild), which reads the file itself"
+             Use Rebuild STL file instead (Plugins > STL Rebuild), which reads the file itself. The file must be in the STL folder \
+             approved for the plugin: Preferences > Plugins shows which one that is, and changes it"
         )));
     }
     Ok(name)

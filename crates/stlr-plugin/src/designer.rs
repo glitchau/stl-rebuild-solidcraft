@@ -546,6 +546,14 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     if found.len() > 1 && given.is_none() {
         return each_body(params, source, &file, &settings, &mesh, &found);
     }
+    // What the design holds before the run: its names, so that the tree gets names of its own, and
+    // its features, so that `choose` can take the run back.
+    let taken = if matches!(source, Source::Part(_)) { Taken::default() } else { taken(source)? };
+    let held = if matches!(source, Source::Part(_)) { None } else { Some(choices::held()?) };
+    // The STL in the design, hidden, as the reference. Before the reading: SolidCraft ends the run
+    // here when the STL is not in the folder approved at install (decision 518-p1.1).
+    host::progress(0.01, "Inserting the STL as the reference mesh");
+    let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name, &mesh)?;
     host::progress(0.02, "Finding the faces");
     let mut read = read_once(&mesh, tolerance, &settings.body_name, work);
     // Two designs that fit as well (decision 8-p2.1): the one asked for, else the plugin's own.
@@ -570,11 +578,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     program.body_name = settings.body_name.clone();
     let proposed = given_is_none(&program, &tree.program);
 
-    // With a question, what the design holds before the run, so that `choose` can take it back.
-    let held = tie.as_ref().map(|_| choices::held()).transpose()?;
+    let held = held.filter(|_| tie.is_some());
     // Names of its own: for each of several bodies, and where an earlier run's are in the design
     // (with that run's number, to take them back).
-    let taken = if matches!(source, Source::Part(_)) { Taken::default() } else { taken(source)? };
     let own_names = |program: &mut Program| {
         program.body_name = rebuild::free_name(settings.body_name.clone(), &taken.bodies);
         if let Source::Part(part) = source {
@@ -586,10 +592,6 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         Some(k)
     };
     let mut nth = own_names(&mut program);
-
-    // The STL in the design, hidden, as the reference.
-    host::progress(host::BUILD, "Inserting the STL as the reference mesh");
-    let reference = rebuild::reference_mesh(params, source, &file, &settings.body_name, &mesh)?;
 
     // The features, one by one.
     host::progress(host::BUILD, "Building the features");
