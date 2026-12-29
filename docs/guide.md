@@ -14,7 +14,7 @@ It is made for an STL of **one part that was exported from CAD**. It isn't meant
 8. [The other commands](#the-other-commands)
 9. [If something goes wrong](#if-something-goes-wrong)
 
-The pictures show SolidCraft 0.76.0 and sample parts from this repository.
+The pictures show SolidCraft 0.76.0 and 0.77.0, and sample parts from this repository.
 
 ## 1. Install the plugin
 
@@ -96,7 +96,7 @@ The notes are in the list on the left, under **Annotations › Missing features*
 
 1. **Read the note.** "Missing" says what to add and where, such as a round hole, 8 mm across and 10 mm long. "Too much material" usually means that a cut is missing.
 2. **Add the feature** to the rebuilt body with SolidCraft's own tools.
-3. **Check your work.** Open the **STL Rebuild** menu and choose **Check against the STL**, then run it. The notes of the places you closed go away, the open ones stay, and a place that got worse gets a new note. It changes none of your features.
+3. **Check your work.** Open the **STL Rebuild** menu and choose **Check against the STL**, then press **Check**. You can leave its fields as they are. The notes of the places you closed go away, the open ones stay, and a place that got worse gets a new note. It changes none of your features.
 
 To see whether your new sizes can be changed too, tick **Try the sizes too** in that form. To remove all the notes at any time, delete "Missing features".
 
@@ -130,6 +130,7 @@ All of them are in the **STL Rebuild** menu.
 | Analyse STL | Seeing what the plugin finds. It changes nothing. |
 | Build a design that was read | Building what "Read STL only" found. That form opens by itself. |
 | Two designs fit this STL | Switching to the other design, after a rebuild that asked which one you want. |
+| This STL may be in another unit | Building the part again in another unit. That form opens by itself, when the sizes look like inches, centimetres or metres. |
 | STL Rebuild Help | A short description of every command, for people and AI agents. |
 
 ## If something goes wrong
