@@ -74,6 +74,10 @@ Update it from the run, and nothing else:
 
 If the maintainer keeps a status document elsewhere, update it from STATUS.md once the release merges.
 
+### The index of decisions
+
+`python -I tools/decision_index.py --write` lists the decisions merged since the last release in `decisions/INDEX.md` too. Look through the new lines: one under a wrong subject needs better words in the script, in a pull request of its own.
+
 ### The user guide and the README
 
 **Every release brings `docs/guide.md` and `README.md` up to date.** People who install the release read them, so both describe the plugin as it is in 0.N.M.

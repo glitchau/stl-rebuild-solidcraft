@@ -267,6 +267,7 @@ class DiffChecks(unittest.TestCase):
     def test_decision_files_are_named_by_their_part(self) -> None:
         self.write("decisions/9-p3a.1.md", "**A choice.** *(2026-12-19, issue #9 part 3a)*\n")
         self.write("decisions/54-p2.2.md", "**Another.**\n")
+        self.write("decisions/INDEX.md", "# Decisions by subject\n")
         self.commit("good names")
         self.assertTrue(pr_check.check_decisions(self.facts()).ok)
         self.write("decisions/0251-title.md", "**Numbered.**\n")

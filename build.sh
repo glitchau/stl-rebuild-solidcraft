@@ -13,6 +13,7 @@ CLI_LIMITS=(--plugin-limits tools/plugin-limits.json)
 python -I tools/tests/test_long_dims.py
 python -I tools/tests/test_bodies.py
 python -I tools/tests/test_arrivals.py
+python -I tools/tests/test_decision_index.py
 cargo test -p stlr-core --quiet
 cargo test -p stlr-plugin --quiet
 cargo clippy -p stlr-core --all-targets --quiet -- -D warnings
