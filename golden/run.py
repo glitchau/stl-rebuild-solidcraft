@@ -96,6 +96,15 @@ def load_holds():
 
 HOLDS = load_holds()
 
+
+def load_not_yet():
+    """Tier U: parts that don't pass every gate yet, each with the issue that will mend it (#446)."""
+    with open(os.path.join(HERE, "not_yet.json"), encoding="utf-8") as f:
+        return json.load(f)["parts"]
+
+
+NOT_YET = load_not_yet()
+
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
     ROOT, "..", "solidcraft-0.76.0", "cli", "solidcraft-cli-0.76.0-windows-x64", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
@@ -427,7 +436,8 @@ def long_of(dims):
 
 
 def gates_summary(results):
-    """The gates for the set, as report lines: the headline."""
+    """The gates for the set but tier U, as report lines: the headline."""
+    results = [r for r in results if r["part"] not in NOT_YET]
     rows = [(r, gates(r)) for r in results]
     ok = [(r, g) for r, g in rows if g]
     if not ok:
@@ -457,14 +467,18 @@ def gates_summary(results):
 
 # The tiers of the golden set (golden/README.md): small parts, blends, feature types, the hydroponic
 # system's complex parts (decision 215), repeated features in several patterns (issue #16),
-# lofts and sweeps (issue #9), and files of several separate bodies (issue #128).
+# lofts and sweeps (issue #9), files of several separate bodies (issue #128), and parts that the plugin had
+# never met when they were first rebuilt (issue #446).
 TIERS = (("A", 1, 60, "small parts"), ("B", 61, 80, "blends"), ("C", 81, 96, "feature types"),
          ("D", 97, 108, "hydroponic system, complex parts"),
          ("E", 109, 110, "repeated features in several patterns"), ("F", 111, 114, "lofts and sweeps"),
-         ("G", 115, None, "several bodies in one file"))
+         ("G", 115, 115, "several bodies in one file"),
+         ("H", 116, None, "parts it had never met"), ("U", None, None, "parts that don't pass every gate yet"))
 
 
 def tier_of(name):
+    if name in NOT_YET:
+        return "U"
     n = PARTS.get(name, {}).get("number", 0)
     return next((t for t, lo, hi, _ in TIERS if lo <= n and (hi is None or n <= hi)), "?")
 
@@ -481,13 +495,29 @@ def tiers_summary(results):
         ok = [g for g in (gates(r) for r in rs) if g]
         rec = [g["G5"] for g in ok if g["G5"] is not None]
         failed = len(rs) - len(ok)
-        rows.append(f"| {t} | {lo}–{hi or last} | {what} | {len(rs)}{f' ({failed} failed)' if failed else ''} | {sum(1 for r in rs if r.get('golden') == 'match')} | "
+        rows.append(f"| {t} | {f'{lo}–{hi or last}' if lo else 'golden/not_yet.json'} | {what} | {len(rs)}{f' ({failed} failed)' if failed else ''} | {sum(1 for r in rs if r.get('golden') == 'match')} | "
                     f"{sum(1 for g in ok if g['G1'])} | {mean([g['G2'] for g in ok if g['G2'] is not None]):.3f} | {sum(1 for g in ok if g['G4'])} | "
                     f"{100 * mean(rec):.1f}% | {mean([g['original_features'] for g in ok]):.1f} → {mean([g['features'] for g in ok]):.1f} | "
                     f"{long_of([g['G9'] for g in ok if g['G9'] is not None])} |")
     return ["## Gates by tier", "",
             "| Tier | Parts | What | Run | Shape match | G1 (designer tree) | G2 face kinds | G4 geometry | G5 named sizes | Features, original → rebuilt (mean) | G9 long dimensions |",
             "|---|---|---|---|---|---|---|---|---|---|---|", *rows, ""] if rows else []
+
+
+def passes(r):
+    """Whether a part passes every gate that asks something of each part."""
+    g = gates(r)
+    return bool(r.get("golden") == "match" and g and all(g[k] for k in ("G1", "G3", "G4", "G6", "G7")) and not g["G8"] and not (g["G9"] or {}).get("long"))
+
+
+def not_yet_section(results):
+    """Tier U's parts, with the issue each waits on, as report lines."""
+    if not results:
+        return []
+    return ["## Tier U: not passing every gate yet", "",
+            "Left out of the gates above. A part that passes them all moves to tier H: take its entry out of `golden/not_yet.json`.", "",
+            "| Part | Passes now | Issue | Why |", "|---|---|---|---|",
+            *[f"| {r['part']} | {'yes' if passes(r) else 'no'} | #{NOT_YET[r['part']]['issue']} | {NOT_YET[r['part']]['why']} |" for r in results], ""]
 
 
 def reply_of(r):
@@ -618,6 +648,7 @@ def report(results):
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
              *gates_summary(results),
              *tiers_summary(results),
+             *not_yet_section([r for r in results if r["part"] in NOT_YET]),
              *holds_section(held),
              *summary(results),
              *unnamed_section(results),
@@ -791,6 +822,10 @@ def main():
     for line in tiers_summary(results):
         if line.startswith("| ") and not line.startswith("| Tier"):
             print(line)
+    unmet = [r for r in results if r["part"] in NOT_YET]
+    if unmet:
+        ready = [r["part"] for r in unmet if passes(r)]
+        print(f"tier U: {len(ready)} of {len(unmet)} pass every gate now{': ' + ', '.join(ready) if ready else ''} (golden/not_yet.json)")
     if STYLE != "standard":
         usual = {r["part"] for r in committed_results() if r.get("golden") == "match"}
         lost = [r["part"] for r in results if r.get("golden") != "match" and r["part"] in usual]
