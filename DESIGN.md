@@ -298,6 +298,7 @@ Each change is kept only if the test still passes:
 | `rebuild`, `rebuild-mesh` | The search and verification (§4). A usable tree is kept with its gaps (decision 160-p1.1). When there is none, the 0.8.0 routes run too, and the solid nearer the STL both ways is kept (decision 208). They also run beside an unfinished tree of at most five features, and win if they fit with no more. `choices` answers questions up front. `legacy_routes: true` runs the routes alone. |
 | `analyse` | Returns the face model, the proposals, the trees considered with their scores, the Program and the gaps. Changes nothing. |
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
+| `check` | Compares a design somebody went on with by hand with its STL again, and lists the gaps that are left (decision 444-p1.1). Builds nothing. |
 | `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply takes out the design built before and builds the chosen one, as one undo step. SolidCraft lists every entry in its Plugins menu, so there it says when there is nothing to choose. |
 | `help` | The entries, the agent workflow and the choices. |
 

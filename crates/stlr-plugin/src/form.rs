@@ -86,7 +86,7 @@ pub fn needs_folder(params: &Value) -> Result<(), PluginError> {
     Ok(())
 }
 
-fn too_large(triangles: u64) -> bool {
+pub fn too_large(triangles: u64) -> bool {
     HEADER + PER_TRIANGLE * triangles > SMALL_FILE
 }
 

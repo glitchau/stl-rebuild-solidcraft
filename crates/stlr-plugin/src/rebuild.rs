@@ -257,7 +257,7 @@ fn unfinished(reply: &Value) -> String {
 }
 
 /// A complete design's note, also where the check's own mesh is too coarse to show it.
-fn complete(reply: &Value) -> String {
+pub fn complete(reply: &Value) -> String {
     if reply["verdict"].as_str() == Some("within tolerance") {
         return "the designer tree is within tolerance".to_string();
     }
@@ -554,6 +554,8 @@ fn run(params: &Value, intent: Intent, source: &Source) -> Result<Value, PluginE
         "tolerance_mm": tolerance,
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
+        "reference": reply["reference"].clone(),
+        "units": params["units"].clone(),
     });
     crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)?;
     // The notes of a run before it go; its own come once it is the solid kept (`name_places`).
