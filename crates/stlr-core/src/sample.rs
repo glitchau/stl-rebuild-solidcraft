@@ -76,20 +76,22 @@ fn surface_points(mesh: &Mesh, tolerance: f64, count: usize) -> Vec<Point> {
 
 /// Points off the facets `on`, each nearest to its own of the facets `near`.
 fn surface_points_of(mesh: &Mesh, tolerance: f64, count: usize, near: &dyn Fn(usize) -> bool, on: &dyn Fn(usize) -> bool) -> Vec<Point> {
-    let tris: Vec<(usize, [V3; 3], V3, f64)> =
-        (0..mesh.triangles.len()).filter(|&t| near(t)).filter_map(|t| Some((t, mesh.corners(t)?, mesh.normal_area(t)?.0, mesh.normal_area(t)?.1))).filter(|x| x.3 > 0.0).collect();
-    let total: f64 = tris.iter().filter(|x| on(x.0)).map(|x| x.3).sum();
+    // Only the facets' numbers: their corners are in the tree, and a big mesh has no room for more
+    // copies of itself (decision 423-p4.1).
+    let tris: Vec<u32> = (0..mesh.triangles.len()).filter(|&t| near(t)).filter(|&t| mesh.corners(t).is_some() && mesh.normal_area(t).is_some_and(|n| n.1 > 0.0)).filter_map(|t| u32::try_from(t).ok()).collect();
+    let total: f64 = tris.iter().map(|&t| t as usize).filter(|&t| on(t)).filter_map(|t| mesh.normal_area(t)).map(|n| n.1).sum();
     if tris.is_empty() || total <= 0.0 || count == 0 {
         return Vec::new();
     }
     let neighbours = mesh.neighbours();
     let smooth = SMOOTH_DEG.to_radians();
-    let tree = Tree::new(tris.iter().map(|x| x.1).collect());
+    let tree = Tree::new(tris.iter().filter_map(|&t| mesh.corners(t as usize)).collect());
     let step = total / count as f64;
     let mut out = Vec::with_capacity(2 * count);
     // Stratified by area: the k-th point falls where the running area passes (k + 0.5) steps.
     let (mut run, mut k) = (0.0, 0usize);
-    for (i, (t, c, n, area)) in tris.iter().enumerate().filter(|(_, x)| on(x.0)) {
+    for (i, t) in tris.iter().map(|&t| t as usize).enumerate().filter(|&(_, t)| on(t)) {
+        let (Some(c), Some((n, area))) = (mesh.corners(t), mesh.normal_area(t)) else { continue };
         run += area;
         while k < count && (k as f64 + 0.5) * step <= run {
             let (mut u, mut v) = r2(k);
@@ -99,18 +101,18 @@ fn surface_points_of(mesh: &Mesh, tolerance: f64, count: usize, near: &dyn Fn(us
             k += 1;
             let at = geom::add(c[0], geom::add(geom::scale(geom::sub(c[1], c[0]), u), geom::scale(geom::sub(c[2], c[0]), v)));
             let bend = neighbours
-                .get(*t)
+                .get(t)
                 .into_iter()
                 .flatten()
                 .flatten()
                 .filter_map(|m| mesh.normal_area(*m as usize))
-                .map(|(m, _)| geom::dot(*n, m).clamp(-1.0, 1.0).acos())
+                .map(|(m, _)| geom::dot(n, m).clamp(-1.0, 1.0).acos())
                 .filter(|a| *a < smooth)
                 .fold(0.0, f64::max);
             let long = [(0, 1), (1, 2), (2, 0)].iter().map(|&(a, b)| geom::norm(geom::sub(c[a], c[b]))).fold(0.0, f64::max);
             let d = 2.0 * (tolerance + long * bend / 8.0);
             for (sign, inside) in [(1.0, false), (-1.0, true)] {
-                let p = geom::add(at, geom::scale(*n, sign * d));
+                let p = geom::add(at, geom::scale(n, sign * d));
                 // Its own facet must still be the nearest: else it crossed another face.
                 if tree.nearest_triangle(p).is_some_and(|(dist, _, j)| j == i || dist >= 0.75 * d) {
                     out.push(Point { p, inside, band: Band::Surface, weight: step });

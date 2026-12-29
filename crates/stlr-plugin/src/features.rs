@@ -488,19 +488,32 @@ pub fn onto_surface(body: &str, points: &[V3], into: V3, limit: f64) -> Result<V
 
 /// `inside`, `outside` or `on` for each point, against `body`'s exact faces.
 pub fn classify(body: &str, points: &[V3]) -> Result<Vec<String>, String> {
-    Ok(classified(body, points)?.iter().map(|r| r["class"].as_str().unwrap_or("").to_string()).collect())
+    // The word alone of each answer: a big part's check asks about 100,000 points, and SolidCraft's
+    // whole answers to them took 60 MB (decision 423-p4.1).
+    let mut out = Vec::with_capacity(points.len());
+    classify_each(body, points, |r| out.push(r["class"].as_str().unwrap_or("").to_string()))?;
+    Ok(out)
 }
 
 /// SolidCraft's whole answer for each point: `class`, and the `face` a point is on.
 pub fn classified(body: &str, points: &[V3]) -> Result<Vec<Value>, String> {
     let mut out = Vec::with_capacity(points.len());
+    classify_each(body, points, |r| out.push(r))?;
+    Ok(out)
+}
+
+/// Asks SolidCraft about the points, 256 at a time, and hands on its answer to each in turn.
+fn classify_each(body: &str, points: &[V3], mut take: impl FnMut(Value)) -> Result<(), String> {
     for chunk in points.chunks(256) {
         let pts: Vec<V3> = chunk.iter().map(|p| round3(*p)).collect();
-        let reply = step("inspect.classify_points", json!({"body": body, "points": pts}))?;
-        let results = reply["results"].as_array().cloned().unwrap_or_default();
-        out.extend((0..chunk.len()).map(|i| results.get(i).cloned().unwrap_or(Value::Null)));
+        let mut reply = step("inspect.classify_points", json!({"body": body, "points": pts}))?;
+        let mut results = match reply["results"].take() {
+            Value::Array(all) => all.into_iter(),
+            _ => Vec::new().into_iter(),
+        };
+        (0..chunk.len()).for_each(|_| take(results.next().unwrap_or(Value::Null)));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// [`classify`]'s answer as the comparison takes it (`None`: SolidCraft couldn't say).

@@ -146,6 +146,11 @@ impl Tree {
         self.tris.get(i)
     }
 
+    /// All its triangles, as given to [`Tree::new`]: whoever needs both keeps no copy of their own.
+    pub fn triangles(&self) -> &[[V3; 3]] {
+        &self.tris
+    }
+
     /// As [`Tree::nearest`], with the index of the nearest triangle.
     pub fn nearest_triangle(&self, p: V3) -> Option<(f64, V3, usize)> {
         if self.tris.is_empty() {
@@ -241,8 +246,12 @@ pub fn one_way(points: &[V3], tree: &Tree, tolerance: f64) -> OneWay {
 /// and a [`Tree`] of them answers each nearest-point question by looking at nearly all of them:
 /// golden arch-rack's rails ran a plugin out of fuel that way. At most `limit` triangles.
 pub fn split_long(tris: &[[V3; 3]], max_len: f64, limit: usize) -> Vec<[V3; 3]> {
-    let mut out: Vec<[V3; 3]> = Vec::with_capacity(tris.len());
-    let mut todo: Vec<[V3; 3]> = tris.to_vec();
+    split_long_all(tris.to_vec(), max_len, limit)
+}
+
+/// [`split_long`] of triangles nobody needs any more: it makes no copy of them.
+pub fn split_long_all(mut todo: Vec<[V3; 3]>, max_len: f64, limit: usize) -> Vec<[V3; 3]> {
+    let mut out: Vec<[V3; 3]> = Vec::with_capacity(todo.len());
     while let Some(t) = todo.pop() {
         let len = |a: V3, b: V3| geom::norm(geom::sub(a, b));
         let edges = [len(t[0], t[1]), len(t[1], t[2]), len(t[2], t[0])];
