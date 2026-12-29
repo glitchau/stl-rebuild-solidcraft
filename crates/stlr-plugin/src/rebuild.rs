@@ -1620,7 +1620,7 @@ pub fn stl_tree(mesh: &Mesh) -> std::rc::Rc<Tree> {
         // surface, so every distance is the same.
         let stats = mesh.stats();
         let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
-        let tree = std::rc::Rc::new(Tree::new(deviation::split_long(&tris, size / 40.0, 400_000)));
+        let tree = std::rc::Rc::new(Tree::new(deviation::split_long_all(tris, size / 40.0, 400_000)));
         *cell = Some((key, tree.clone()));
         tree
     })
@@ -1696,12 +1696,18 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
         let faces = host::run("model.faces", &json!({"body": body}))?;
         surface::distinct(&surfaces(&faces))
     };
+    // Before the trees below: its own holds the whole STL, and is gone again (decision 423-p4.1).
+    let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
     let rebuilt_tris = surface::split_on(&rebuilt_tris, &surfaces, size / 40.0, 200_000);
-    let stl_tris: Vec<[V3; 3]> = (0..mesh.triangles.len()).filter_map(|t| mesh.corners(t)).collect();
-    let rebuilt_tree = Tree::new(rebuilt_tris.clone());
+    // The STL's triangles are asked of the mesh one by one, and the model's of their tree: a copy
+    // of a big STL is 8 MB (decision 423-p4.1).
+    let facet = |t: usize| mesh.corners(t).unwrap_or_default();
+    let facets = mesh.triangles.len();
+    let rebuilt_tree = Tree::new(rebuilt_tris);
+    let rebuilt_tris = rebuilt_tree.triangles();
 
     let exact = |p: V3| surface::distance(p, &rebuilt_tree, &surfaces, chord).map(|(d, _)| d);
     // Each vertex of the STL measured once (the deviation, the count measured by mesh and the
@@ -1733,19 +1739,19 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let sag = mesh.triangles
         .iter()
         .zip(&bounds)
-        .zip(&stl_tris)
-        .filter(|((ids, _), _)| ids.iter().all(|v| within(*v)))
-        .filter_map(|((_, bound), t)| Some(exact(middle(t))?.min(bound.0)))
+        .enumerate()
+        .filter(|(_, (ids, _))| ids.iter().all(|v| within(*v)))
+        .filter_map(|(t, (_, bound))| Some(exact(middle(&facet(t)))?.min(bound.0)))
         .fold(0.0, f64::max);
     // Measured from the rebuild's exact surfaces, not its facets: the mesh's chord then doesn't
     // count against it (HYDRO_5 went from 0.036 to 0.064 mm with a coarser mesh, decision 143).
-    let rebuilt_points: Vec<V3> = deviation::vertices(&rebuilt_tris).into_iter().map(|p| surface::onto(p, &surfaces, chord)).collect();
+    let rebuilt_points: Vec<V3> = deviation::vertices(rebuilt_tris).into_iter().map(|p| surface::onto(p, &surfaces, chord)).collect();
     let rebuilt_to_stl = deviation::one_way(&rebuilt_points, &stl_tree(mesh), tolerance + sag);
     // The rebuild's own area beyond tolerance: each of its facets (split to a fortieth of the
     // part) whose middle, on its exact surface, lies farther from the STL. A sheet of no
     // thickness has no volume and stands off no STL point, so only this side sees it (golden
     // boss-on-slope's floating boss; #13, decision 13-p2.1).
-    let rebuilt_beyond = if full { rebuilt_beyond(&rebuilt_tris, &surfaces, chord, &stl_tree(mesh), tolerance + sag) } else { (0.0, 0.0) };
+    let rebuilt_beyond = if full { rebuilt_beyond(rebuilt_tris, &surfaces, chord, &stl_tree(mesh), tolerance + sag) } else { (0.0, 0.0) };
     let ok = stl_to_rebuilt.max <= tolerance && rebuilt_to_stl.max <= tolerance + sag;
     let one = |w: &OneWay| {
         json!({
@@ -1789,7 +1795,6 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
     let area_of = |kind: Option<&str>| found.iter().filter(|r| kind.is_none_or(|k| r.kind() == k)).map(|r| r.area).sum::<f64>();
     let beyond_area = area_of(None) + 0.0; // an empty sum is -0.0
     let beyond_area_share = if stats.area > 0.0 { beyond_area / stats.area } else { 0.0 };
-    let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let (mut small, mut within) = (0, tolerance);
     let mut still = vec![false; if let Listed::Faces(faces, _) = &listed { faces.len() } else { 0 }];
     // What is off in each listed face or gap: the area lacking material, that with too much, the most in mm.
@@ -1813,11 +1818,11 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // How far each triangle of the STL is off, where it is off at all. The measure allows for
             // the chord of the model's whole mesh: one that fits only by that, and not by the mesh's
             // own error there, is asked about too (decisions 160-p4s.1 and 160-p4t.1).
-            let here = |t: usize| surface::distance_here(middle(&stl_tris[t]), &rebuilt_tree, &surfaces);
+            let here = |t: usize| surface::distance_here(middle(&facet(t)), &rebuilt_tree, &surfaces);
             let mut lenient: Vec<(f64, usize)> = Vec::new();
-            let mut offs: Vec<Option<f64>> = stl_tris.iter().enumerate().map(|(t, tri)| {
+            let mut offs: Vec<Option<f64>> = (0..facets).map(|t| {
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
-                let mid = exact(middle(tri)).unwrap_or(0.0);
+                let mid = exact(middle(&facet(t))).unwrap_or(0.0);
                 let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
                 if fits && here(t).is_some_and(|d| d > limits[t]) {
                     lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
@@ -1836,23 +1841,23 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                     let mut found: Vec<(usize, u32, f64)> = Vec::new();
                     let area = |t: u32| mesh.normal_area(t as usize).map_or(0.0, |n| n.1);
                     for (f, &t) in faces.iter().enumerate().flat_map(|(f, ts)| ts.iter().map(move |t| (f, t))) {
-                        let Some((tri, by)) = stl_tris.get(t as usize).and_then(|tri| Some((tri, off_by(t as usize)?))) else { continue };
+                        let Some(by) = off_by(t as usize) else { continue };
                         if by <= sure(t as usize) {
-                            doubts.stand_off(found.len(), sides(t as usize, middle(tri)));
+                            doubts.stand_off(found.len(), sides(t as usize, middle(&facet(t as usize))));
                         }
                         found.push((f, t, by));
                     }
                     let real = doubts.settle(body, found.len(), |p| mesh.contains(p))?;
                     for (&(f, t, by), _) in found.iter().zip(&real).filter(|(_, real)| **real) {
-                        let missing = beyond(middle(&stl_tris[t as usize]));
+                        let missing = beyond(middle(&facet(t as usize)));
                         amounts[f][usize::from(!missing)] += area(t);
                         amounts[f][2] = amounts[f][2].max(by);
-                        spots[f].push((area(t), farthest(&stl_tris[t as usize], mesh.triangles[t as usize].map(|v| distances[v as usize].unwrap_or(0.0)), &exact)));
+                        spots[f].push((area(t), farthest(&facet(t as usize), mesh.triangles[t as usize].map(|v| distances[v as usize].unwrap_or(0.0)), &exact)));
                     }
-                    let mut listed = vec![false; stl_tris.len()];
+                    let mut listed = vec![false; facets];
                     for ((ts, of), still) in faces.iter().zip(&amounts).zip(&mut still) {
                         *still = of[0] + of[1] > share * ts.iter().map(|t| area(*t)).sum::<f64>();
-                        ts.iter().filter(|t| *still && (**t as usize) < stl_tris.len()).for_each(|t| listed[*t as usize] = true);
+                        ts.iter().filter(|t| *still && (**t as usize) < facets).for_each(|t| listed[*t as usize] = true);
                     }
                     listed
                 }
@@ -1860,18 +1865,19 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             let mut doubts = Doubts::default();
             let mut off: Vec<residual::Off> = Vec::new();
             // Where each off triangle of the STL is in the list; a listed one is in no place.
-            let mut index: Vec<Option<usize>> = vec![None; stl_tris.len()];
-            for (t, tri) in stl_tris.iter().enumerate().filter(|(t, _)| !listed.get(*t).copied().unwrap_or(false)) {
+            let mut index: Vec<Option<usize>> = vec![None; facets];
+            for t in (0..facets).filter(|t| !listed.get(*t).copied().unwrap_or(false)) {
                 let Some(by) = off_by(t) else { continue };
+                let tri = facet(t);
                 index[t] = Some(off.len());
                 if by <= sure(t) {
-                    doubts.stand_off(off.len(), sides(t, middle(tri)));
+                    doubts.stand_off(off.len(), sides(t, middle(&tri)));
                 }
-                off.push(residual::Off { corners: *tri, middle: middle(tri), missing: beyond(middle(tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
+                off.push(residual::Off { corners: tri, middle: middle(&tri), missing: beyond(middle(&tri)), stl: true, triangle: u32::try_from(t).ok(), beside: None, known: false });
             }
             // Of the mesh's own triangles: `stl_tree`'s are split, with other numbers.
-            let stl = Tree::new(stl_tris.clone());
-            for tri in &rebuilt_tris {
+            let stl = Tree::new((0..facets).map(facet).collect());
+            for tri in rebuilt_tris {
                 let mid = surface::onto(middle(tri), &surfaces, chord);
                 let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limits[n.2]) else { continue };
                 if d <= sure(t) {
