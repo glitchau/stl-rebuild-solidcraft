@@ -29,6 +29,9 @@ const MEET: f64 = 2e-5;
 
 /// Two flat pieces that meet at less than this, in degrees, can be facets of one round face.
 const FACET_DEG: f64 = 35.0;
+/// Only an STL rounded more coarsely than this (mm) has its leaning faces and its rounds' edges put on
+/// typed places (issue #436 part 7): a finer one's are told well enough by their points.
+const COARSE: f64 = 2e-3;
 
 /// A flat piece of the mesh.
 struct Flat {
@@ -132,14 +135,14 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     }
     let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
     // A narrow triangle on an edge can be read with the wrong one of its two faces: a point is also on
-    // the faces of the points round it that it is as good as on, where they cross.
+    // the faces of the points round it that it is as good as on, where it can be told apart.
     let mut more: Vec<(usize, Surface)> = Vec::new();
     for t in &mesh.triangles {
         let t = t.map(|v| v as usize);
-        for v in t.into_iter().filter(|v| !on[*v].is_empty()) {
+        for v in t.into_iter().filter(|v| error > COARSE && !on[*v].is_empty()) {
             let p = flat.vertices[v];
             let beside = t.iter().filter(|u| **u != v).flat_map(|u| &on[*u]);
-            let also = beside.filter(|s| !on[v].contains(s) && s.distance(p) <= error && on[v].iter().all(|o| crossing(o, s, p)));
+            let also = beside.filter(|s| !on[v].contains(s) && s.distance(p) <= error && on[v].iter().all(|o| told_apart(o, s, p)));
             more.extend(also.map(|s| (v, s.clone())));
         }
     }
@@ -149,7 +152,7 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
         }
     }
     let mut from = flat.vertices.clone();
-    for (p, on) in from.iter_mut().zip(&mut on).filter(|(_, on)| on.len() > 1) {
+    for (p, on) in from.iter_mut().zip(&mut on).filter(|(_, on)| error > COARSE && on.len() > 1) {
         *p = own_side(*p, on, &rounds, error);
     }
     // A sliver's points are mostly on the faces round it.
@@ -196,9 +199,11 @@ impl Round {
     }
 }
 
-/// Whether two faces cross at `p`, and don't run into each other smoothly.
-fn crossing(a: &Surface, b: &Surface, p: V3) -> bool {
-    a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97)
+/// Whether a point near `p` on both faces can be told to be on one, the other or both: they cross
+/// there, or a corner's fillet goes on as a straight one ([`own_side`]).
+fn told_apart(a: &Surface, b: &Surface, p: V3) -> bool {
+    let crossing = a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97);
+    crossing || matches!((a, b), (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. }))
 }
 
 /// How `p` lies from the line through `origin` along `axis`, square to it.
@@ -355,7 +360,7 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     // The facets of a round face are left to it.
     let cos = FACET_DEG.to_radians().cos();
     let mut flat = vec![true; out.len()];
-    let mut alone = vec![true; out.len()];
+    let mut alone = vec![error > COARSE; out.len()];
     for (t, others) in near.iter().enumerate() {
         for u in others.iter().flatten() {
             let (Some(a), Some(b)) = (out.get(of[t]), out.get(of[*u as usize])) else { continue };
