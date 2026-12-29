@@ -1,6 +1,6 @@
 ---
 name: stlr-release
-description: "Use when the maintainer asks for a release of the STL Rebuild plugin, or to make the version, golden reports and STATUS.md current: the release issue, the version bump from the merged PRs' Version: lines, the full run on master's head, STATUS.md and the Release 0.N.M pull request. Never merges."
+description: "Use when the maintainer asks for a release of the STL Rebuild plugin, or to make the version, golden reports and STATUS.md current: the release issue, the version bump from the merged PRs' Version: lines, the full run on master's head, STATUS.md, the user guide and README brought up to date, and the Release 0.N.M pull request. Never merges."
 ---
 
 # Making a release
@@ -34,7 +34,7 @@ git worktree add ../stlr-<issue>-release -b <issue>-p1-release-0-N-M origin/mast
 cd ../stlr-<issue>-release && git submodule update --init
 ```
 
-Change `"version"` in `stl-rebuild/plugin.json`, and the same number in `solidcraft-workshop.json`: its `version` and the zip's name. In `WORKSHOP.md`, "How well it works" gets the new version's numbers. Nothing else is edited by hand except STATUS.md (step 6).
+Change `"version"` in `stl-rebuild/plugin.json`, and the same number in `solidcraft-workshop.json`: its `version` and the zip's name. In `WORKSHOP.md`, "How well it works" gets the new version's numbers. Nothing else is edited by hand except the documents of step 6.
 
 ## 4. The run, on this head
 
@@ -57,7 +57,9 @@ The release PR never fixes anything: it changes no code.
 - **A golden or board result got worse:** find the PR that moved it (its Validation section, or a run of the commit before it). Report it in the release PR's Validation with the PR's number, and open an issue for the fix unless one is open. Go on with the release: it records `master` as it is.
 - **A SolidCraft bug:** reproduce it from scratch, post it on SolidCraft's tracker with generic wording, and hold the golden in a PR of its own (DESIGN.md §2, rule 9).
 
-## 6. STATUS.md
+## 6. The documents
+
+### STATUS.md
 
 Update it from the run, and nothing else:
 - the summary's first lines: the version, the date, the SolidCraft CLI;
@@ -68,6 +70,17 @@ Update it from the run, and nothing else:
 - holds and the upstream SolidCraft issues still open.
 
 If the maintainer keeps a status document elsewhere, update it from STATUS.md once the release merges.
+
+### The user guide and the README
+
+**Every release brings `docs/guide.md` and `README.md` up to date.** People who install the release read them, so both describe the plugin as it is in 0.N.M.
+
+1. **List what a user meets differently.** Go through the merged pull requests of step 1 for changed commands, form fields, defaults, messages, limits and install questions, and for a new SolidCraft version.
+2. **Follow the guide from start to end** in SolidCraft, with this release's zip on a clean profile. Correct each step, table row and message that no longer matches.
+3. **Take a picture again when it no longer matches** what SolidCraft shows. The pictures are in `docs/guide/`. Show goldens or the repository's test parts only, never the maintainer's STLs, and no user name in a path.
+4. **Bring the version notes up to date.** What the guide calls new after 0.A.B is in 0.N.M now. Drop a note about a version too old to matter.
+5. **Check the README** for the same changes: "Using it", its table of commands, "Why it asks for a folder" and "Known limits".
+6. **Say in the release PR what changed in each,** or "checked, nothing to change". A release without that line isn't ready.
 
 ## 7. The comparison with the release before
 
@@ -107,12 +120,14 @@ The release of the pull requests merged since <last release or commit>: <count>.
 - `stl-rebuild/plugin.json`: 0.A.B → 0.N.M (the largest answer: minor | patch).
 - `golden/reports/`: the run on this head (<SolidCraft CLI>).
 - STATUS.md: from that run.
+- `docs/guide.md`, its pictures and `README.md`: <what changed in each, or "checked, nothing to change">.
 
 ## Validation
 - `./build.sh --zip`: … plugin test cases pass.
 - Goldens, by tier, last release → 0.N.M: the gates, and each golden whose match or route changed, with the PR that changed it.
 - Held parts: which still fail, on which SolidCraft issue.
 - Offline score and tester check: the means, before → after.
+- User guide: followed from start to end in SolidCraft <version> with this release's zip.
 - User board: each STL's kept tree and off share, before → after, as summaries.
 - `### Compared with 0.A.B`: the table and the text of step 7.
 - Regressions found, with their PR and issue (step 5).
