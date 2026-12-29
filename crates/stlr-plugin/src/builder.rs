@@ -1148,7 +1148,7 @@ fn moved(origin: V3, n: V3, by: &str) -> [Value; 3] {
 fn position(params: &mut Params, sizes: &mut Sizes, h: &Hole, at: V3) -> Result<Value, String> {
     let plane = h.plane.as_ref();
     let mut p = json!(round3(at));
-    if let (Some(across @ Size::Expr(_)), Some((middle, out))) = (&h.circle, h.on_circle(at))
+    if let Some((across @ Size::Expr(_), middle, out)) = h.placed(at)
         && let Some(d) = sizes.get(params, across)?.as_str()
     {
         p = json!(moved(middle, out, &format!("({d}) / 2")));
@@ -1162,6 +1162,45 @@ fn position(params: &mut Params, sizes: &mut Sizes, h: &Hole, at: V3) -> Result<
         }
     }
     Ok(p)
+}
+
+/// Draws a hole of a pair at `at` in the sketch: half of `apart` from `middle`, the way `out`, so the
+/// pair moves apart evenly (decision 442-p8.1). It is dimensioned from the sketch's origin, or, level
+/// with the origin, placed by an expression, as a distance of nothing has no side. It is not joined
+/// to a point it is drawn on (the origin, a round's middle on the face): it is to move.
+fn spread(sketch: &Sketch, at: V3, middle: V3, out: V3, apart: &str) -> Result<Value, String> {
+    let (p, m, e) = (sketch.at(at), sketch.at(middle), sketch.at(geom::add(middle, out)));
+    // In line with neither of the sketch's axes, the pair stays where it was read.
+    let along = (0..2).find(|k| (e[*k] - m[*k]).abs() > 1.0 - 1e-6);
+    let mut point = json!(p);
+    if let Some(k) = along.filter(|k| p[*k].abs() < 1e-6) {
+        point[k] = json!(on_axis(m[k], e[k] - m[k], apart));
+    }
+    let made = step("sketch.point", json!({"point": point, "connect": false}))?;
+    if let (Some(k), [drawn]) = (along.filter(|k| p[*k].abs() >= 1e-6), &made["created"]["points"].as_array().cloned().unwrap_or_default()[..]) {
+        step("sketch.dimension", json!({"entities": ["origin", drawn], "type": if k == 0 { "distance_x" } else { "distance_y" }, "value": from_origin(m[k], e[k] - m[k], apart), "scale_sketch": false}))?;
+    }
+    Ok(made)
+}
+
+/// The coordinate that lies half of `apart` from `middle`, up or down as `way` says.
+fn on_axis(middle: f64, way: f64, apart: &str) -> String {
+    // Twelve places, as in [`moved`].
+    let m = (middle * 1e12).round() / 1e12;
+    format!("{m} {} ({apart}) / 2", if way > 0.0 { '+' } else { '-' })
+}
+
+/// How far from the origin a place is that lies half of `apart` from `middle`, up or down as `way` says.
+/// SolidCraft takes such a distance without its sign.
+fn from_origin(middle: f64, way: f64, apart: &str) -> String {
+    // Twelve places, as in [`moved`].
+    let m = (middle.abs() * 1e12).round() / 1e12;
+    match (m == 0.0, (middle > 0.0) == (way > 0.0)) {
+        (true, _) => format!("({apart}) / 2"),
+        (false, true) => format!("{m} + ({apart}) / 2"),
+        // Between the origin and the middle, or past the origin: the second is told by its size.
+        (false, false) => format!("abs({m} - ({apart}) / 2)"),
+    }
 }
 
 /// The plane as `sketch.create` takes it.
@@ -1754,7 +1793,13 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
         for p in &h.at {
-            let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
+            let made = match h.placed(*p) {
+                Some((apart @ Size::Expr(_), middle, out)) => {
+                    let by = sizes.get(params, apart)?;
+                    spread(&sketch, *p, middle, out, by.as_str().unwrap_or_default())?
+                }
+                _ => step("sketch.point", json!({"point": sketch.at(*p)}))?,
+            };
             ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
         let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, if params.1.one_program { Points::Free } else { Points::Still })?;
@@ -1808,7 +1853,19 @@ mod tests {
     use stlr_core::program::{Axis, WorldPlane};
 
     fn holes(at: V3, pattern: Pattern) -> Hole {
-        Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, circle: None, pattern: Some(pattern), plane: None, face: None }
+        Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, circle: None, spacing: None, pattern: Some(pattern), plane: None, face: None }
+    }
+
+    #[test]
+    fn a_pair_moves_apart_from_its_middle() {
+        assert_eq!(from_origin(0.0, 1.0, "s"), "(s) / 2");
+        assert_eq!(from_origin(5.0, 1.0, "s"), "5 + (s) / 2");
+        assert_eq!(from_origin(-5.0, -1.0, "s"), "5 + (s) / 2");
+        // The hole on the origin's side, at 5 less half the spacing: on either side of the origin.
+        assert_eq!(from_origin(5.0, -1.0, "s"), "abs(5 - (s) / 2)");
+        // Level with the origin: a coordinate, with its sign.
+        assert_eq!(on_axis(40.0, -1.0, "s"), "40 - (s) / 2");
+        assert_eq!(on_axis(-40.0, 1.0, "s"), "-40 + (s) / 2");
     }
 
     #[test]
