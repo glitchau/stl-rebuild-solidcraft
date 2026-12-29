@@ -457,6 +457,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `turn_faces.rs` | A turned part's half profile, from its faces |
 | `helix.rs` | Helical surfaces of any lead and section |
 | `thread.rs` | Threads, and their standard sizes |
+| `thread/trapezoid.rs` | Trapezoidal threads of lead screws |
 | `knurl.rs` | Knurls |
 | **Outlines** | |
 | `profile.rs` | Loops of lines, arcs and circles, and the round numbers a designer types |
@@ -485,6 +486,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `recognise/between.rs` | A loft's sections between its ends |
 | `recognise/sweep.rs` | Sweeps |
 | `recognise/lettering.rs` | Letters |
+| `recognise/bent.rs` | A sheet bent round, as one outline |
 | `recognise/block.rs` | Blocks from their large flat walls |
 | `recognise/ring.rs` | A body from the ring of its outer walls |
 | `recognise/tower.rs` | Storeys one above the other |

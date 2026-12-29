@@ -783,6 +783,10 @@ pub enum Pattern {
         count2: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spacing2: Option<Size>,
+        /// How many there are along each direction as a size, which goes before `count1` and `count2`
+        /// (decision 442-p9.1).
+        #[serde(default, skip_serializing_if = "uncounted")]
+        counted: [Option<Size>; 2],
         /// The copies go out from the first both ways along each direction, and not one way.
         #[serde(default, skip_serializing_if = "is_false")]
         centred: bool,
@@ -839,10 +843,14 @@ pub struct Leftover {
     pub centre: Option<P3>,
 }
 
+fn uncounted(counted: &[Option<Size>; 2]) -> bool {
+    counted.iter().all(Option::is_none)
+}
+
 impl Pattern {
     fn sizes_mut(&mut self) -> Vec<&mut Size> {
         match self {
-            Pattern::Grid { spacing1, spacing2, .. } => std::iter::once(spacing1).chain(spacing2.as_mut()).collect(),
+            Pattern::Grid { spacing1, spacing2, counted, .. } => std::iter::once(spacing1).chain(spacing2.as_mut()).chain(counted.iter_mut().flatten()).collect(),
             Pattern::Circular { angle, counted, .. } => angle.as_mut().into_iter().chain(counted.as_mut()).collect(),
         }
     }
@@ -850,14 +858,18 @@ impl Pattern {
     /// Its sizes, and what is wrong with its counts and directions.
     fn check<'a>(&'a self, at: &str, bad: &mut Vec<String>, sizes: &mut Vec<&'a Size>) {
         match self {
-            Pattern::Grid { count1, spacing1, dir2, count2, spacing2, skip, .. } => {
+            Pattern::Grid { count1, spacing1, dir2, count2, spacing2, counted, skip, .. } => {
                 sizes.push(spacing1);
+                sizes.extend(counted.iter().flatten());
                 sizes.extend(spacing2.as_ref());
                 if *count1 < 1 || count2.is_some_and(|c| c < 1) {
                     bad.push(format!("{at}: a pattern's counts are at least 1"));
                 }
                 if dir2.is_some() != count2.is_some() || dir2.is_some() != spacing2.is_some() {
                     bad.push(format!("{at}: a grid's second direction needs dir2, count2 and spacing2 together"));
+                }
+                if counted[1].is_some() && dir2.is_none() {
+                    bad.push(format!("{at}: a row has no second count"));
                 }
                 if skip.iter().any(|&k| k < 2 || k > count1.saturating_mul(count2.unwrap_or(1))) {
                     bad.push(format!("{at}: a grid skips places from 2 to its last"));
@@ -1774,7 +1786,7 @@ mod tests {
                 counterbore: None,
                 countersink: Some(Countersink { diameter: "2 * d".into(), angle: 90.0.into() }),
                 tip_angle: None, circle: None, spacing: None,
-                pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
+                pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() }),
                 plane: None,
                 face: None,
             }),
