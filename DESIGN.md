@@ -5,7 +5,7 @@
 - On 2026-12-09 the design moved from reading the part once to **trial and error** (decisions 214–220). The plugin proposes the ways the part could have been made, tests them against the STL, and keeps the one that matches it and reads as designed.
 
 Related documents:
-- Decisions 169–250: [DECISIONS.md](DECISIONS.md); later ones, one file each: [decisions/](decisions/README.md).
+- Decisions 169–250: [DECISIONS.md](DECISIONS.md); later ones, one file each: [decisions/](decisions/README.md); all of them by subject: [decisions/INDEX.md](decisions/INDEX.md).
 - SolidCraft's platform facts and limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 - Progress: [STATUS.md](STATUS.md).
 

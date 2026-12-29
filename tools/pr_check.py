@@ -37,7 +37,7 @@ from pathlib import Path
 
 BUDGET = 500
 # Files a tool writes. They don't count towards the size budget.
-GENERATED = (re.compile(r"^golden/reports/"), re.compile(r"^Cargo\.lock$"))
+GENERATED = (re.compile(r"^golden/reports/"), re.compile(r"^Cargo\.lock$"), re.compile(r"^decisions/INDEX\.md$"))
 # Files whose existing lines are test expectations: a changed or deleted line needs "Test change:".
 TEST_FILES = (re.compile(r"^crates/[^/]+/tests/"), re.compile(r"^stl-rebuild/tests/"))
 # Any change here takes a golden out of the gates, or puts one back.
@@ -47,7 +47,7 @@ MANIFEST = "stl-rebuild/plugin.json"
 # Decisions 169-250 live in DECISIONS.md; later ones are one file each in decisions/.
 OLD_DECISIONS = "DECISIONS.md"
 DECISION_ENTRY = re.compile(r"^\+\d+\.[ \t]", re.M)
-DECISION_FILE = re.compile(r"^decisions/(?:README\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
+DECISION_FILE = re.compile(r"^decisions/(?:README\.md|INDEX\.md|\d+-p[0-9a-z]+\.\d+\.md)$")
 # Files only a release PR changes: the golden run's reports and STATUS.md describe `master`.
 RELEASE_ONLY = (re.compile(r"^golden/reports/"), re.compile(r"^STATUS\.md$"))
 RELEASE_TITLE = re.compile(r"^[ \t]*release\b", re.I)
