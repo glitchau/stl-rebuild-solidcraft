@@ -36,6 +36,7 @@
       "note.add",
       "note.delete",
       "note.list",
+      "note.update",
       "parameters.add",
       "parameters.change",
       "parameters.delete",
