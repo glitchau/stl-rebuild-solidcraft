@@ -20,6 +20,7 @@ mod intent;
 mod marks;
 mod mended;
 mod multi;
+mod other_unit;
 mod reading;
 mod rebuild;
 mod recheck;
@@ -62,6 +63,7 @@ impl Guest for Plugin {
             "read" => reading::read(&params)?,
             "rebuild-mesh" => rebuild::rebuild_mesh(&params)?,
             "choose" => choices::choose(&params)?,
+            "units" => other_unit::read_again(&params)?,
             "build" => rebuild::build(&params)?,
             "check" => recheck::check(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
