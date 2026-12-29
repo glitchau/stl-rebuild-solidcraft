@@ -25,6 +25,11 @@ pub(super) fn typed(v: f64, error: f64) -> f64 {
     steps.into_iter().find_map(on).unwrap_or(v)
 }
 
+/// `degrees` as a designer types an angle, where it is that but for `turn` (radians).
+pub(super) fn typed_angle(degrees: f64, turn: f64) -> Option<f64> {
+    [5.0, 1.0, 0.5].into_iter().map(|s| (degrees / s).round() * s).find(|t| (t - degrees).abs().to_radians() <= turn)
+}
+
 /// Whether `points` are on `s` but for the error. A face found on a rough mesh has a few points of
 /// the faces beside it.
 fn on(s: &Surface, points: &[V3], error: f64) -> bool {
@@ -132,27 +137,51 @@ impl Known {
     }
 
     fn cone(&self, apex: V3, d: V3, half_angle: f64, points: &[V3]) -> Option<Surface> {
-        let on = self.axis(apex, d);
-        // Each point as its place along the axis and its distance from it.
-        let at: Vec<(f64, f64)> = points
-            .iter()
-            .map(|p| {
-                let v = geom::sub(*p, on);
-                let h = geom::dot(v, d);
-                (h, geom::norm(geom::sub(v, geom::scale(d, h))))
-            })
-            .collect();
-        let (lo, hi) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
-        let rise = geom::dot(geom::sub(apex, on), d);
-        let up = at.iter().map(|p| p.0 - rise).sum::<f64>() >= 0.0;
+        let (u, v) = geom::frame(d);
+        let at: Vec<[f64; 3]> = points.iter().map(|p| [geom::dot(*p, u), geom::dot(*p, v), geom::dot(*p, d)]).collect();
+        let (lo, hi) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])));
+        let top = geom::dot(apex, d);
+        let back = if at.iter().map(|p| p[2] - top).sum::<f64>() >= 0.0 { -1.0 } else { 1.0 };
         let long = ((hi - lo) / half_angle.cos()).max(1e-9);
         let degrees = half_angle.to_degrees();
-        let angle = [5.0, 1.0, 0.5].into_iter().map(|s| (degrees / s).round() * s).find(|t| (t - degrees).abs().to_radians() <= 3.0 * self.error / long).unwrap_or(degrees).to_radians();
-        // The height that suits the points best at that angle.
-        let back = if up { -1.0 } else { 1.0 };
-        let height = at.iter().map(|(h, r)| h + back * r / angle.tan()).sum::<f64>() / at.len() as f64;
+        let angle = typed_angle(degrees, 3.0 * self.error / long).unwrap_or(degrees).to_radians();
+        // At that angle a corner's middle is far better known than it was with the angle and the
+        // direction free: a quarter of a low cone lies nearly as well on one a tenth of a mm beside it.
+        let middle = [geom::dot(apex, u), geom::dot(apex, v)];
+        let (c, _) = cone_fit(&at, middle, top, back * angle.tan())?;
+        let on = self.axis(geom::add(geom::scale(u, c[0]), geom::scale(v, c[1])), d);
+        // The height that suits the points best about that axis.
+        let c = [geom::dot(on, u), geom::dot(on, v)];
+        let height = at.iter().map(|p| p[2] + back * (p[0] - c[0]).hypot(p[1] - c[1]) / angle.tan()).sum::<f64>() / at.len() as f64;
+        // At 45 degrees it is a radius from a level.
+        let height = if (angle.tan() - 1.0).abs() < 1e-9 { typed(height, self.error) } else { height };
         height.is_finite().then(|| Surface::Cone { apex: geom::add(on, geom::scale(d, height)), axis: d, half_angle: angle })
     }
+}
+
+/// The middle and the apex's height of the cone about the third axis that suits `points` best, where
+/// its radius changes by `-slope` with each mm up, from a first guess.
+fn cone_fit(points: &[[f64; 3]], middle: [f64; 2], top: f64, slope: f64) -> Option<([f64; 2], f64)> {
+    let (mut c, mut top) = (middle, top);
+    for _ in 0..20 {
+        // Each point's distance from the axis less the cone's radius there, and how it changes.
+        let (mut m, mut r) = ([[0.0; 3]; 3], [0.0; 3]);
+        for p in points {
+            let (x, y) = (p[0] - c[0], p[1] - c[1]);
+            let far = x.hypot(y).max(1e-9);
+            let (off, by) = (far - slope * (top - p[2]), [-x / far, -y / far, -slope]);
+            for i in 0..3 {
+                r[i] -= by[i] * off;
+                (0..3).for_each(|j| m[i][j] += by[i] * by[j]);
+            }
+        }
+        let step = crate::fit3d::solve3(m, r)?;
+        (c, top) = ([c[0] + step[0], c[1] + step[1]], top + step[2]);
+        if geom::norm(step) < 1e-9 {
+            break;
+        }
+    }
+    (top.is_finite() && c.iter().all(|v| v.is_finite())).then_some((c, top))
 }
 
 #[cfg(test)]

@@ -126,6 +126,10 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
     }
+    let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
+    for (p, on) in flat.vertices.iter().zip(&mut on).filter(|(_, on)| on.len() > 1) {
+        own_side(*p, on, &rounds, error);
+    }
     // A sliver's points are mostly on the faces round it.
     for _ in 0..2 {
         let mut more: Vec<(usize, Surface)> = Vec::new();
@@ -146,6 +150,63 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
     }
     Some(moved(&flat, &on, error))
+}
+
+/// A round face that flat ones can run into: a point of its axis, the axis's direction, and which way
+/// from it the face lies.
+struct Round {
+    surface: Surface,
+    origin: V3,
+    axis: V3,
+    middle: V3,
+}
+
+impl Round {
+    fn of(surface: &Surface, points: impl Iterator<Item = V3>) -> Option<Round> {
+        let (origin, axis) = match surface {
+            Surface::Cylinder { origin, axis, .. } => (*origin, *axis),
+            Surface::Cone { apex, axis, .. } => (*apex, *axis),
+            _ => return None,
+        };
+        let (sum, n) = points.fold(([0.0; 3], 0.0), |(sum, n), p| (geom::add(sum, across(p, origin, axis)), n + 1.0));
+        Some(Round { surface: surface.clone(), origin, axis, middle: geom::scale(sum, 1.0 / f64::max(n, 1.0)) })
+    }
+}
+
+/// How `p` lies from the line through `origin` along `axis`, square to it.
+fn across(p: V3, origin: V3, axis: V3) -> V3 {
+    let v = geom::sub(p, origin);
+    geom::sub(v, geom::scale(axis, geom::dot(v, axis)))
+}
+
+/// The point `p` near a round face and a flat one that runs into it smoothly is on the one whose side
+/// of the line they share it lies on (decision 436-p7.2). The first few points of the round are as
+/// near the flat face as the error, and which of the two is nearer says nothing.
+fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) {
+    let near = 2.0 * BAND * error;
+    let mut other: Vec<Surface> = Vec::new();
+    for r in rounds.iter().filter(|r| on.contains(&r.surface)) {
+        for s in on.iter() {
+            let Surface::Plane { normal, .. } = s else { continue };
+            let Some(out) = geom::unit(geom::sub(*normal, geom::scale(r.axis, geom::dot(*normal, r.axis)))) else { continue };
+            let from = across(p, r.origin, r.axis);
+            let far = geom::dot(from, out);
+            // The round's point straight out from its axis towards the flat face: on it, where they touch.
+            let foot = r.surface.project(geom::add(geom::sub(p, from), geom::scale(out, far)));
+            let along = geom::cross(r.axis, out);
+            let way = geom::dot(r.middle, along);
+            if s.distance(foot) > error || way.abs() <= near {
+                continue;
+            }
+            let side = geom::dot(from, along) * way.signum();
+            if side > near {
+                other.push(s.clone());
+            } else if side < -near {
+                other.push(r.surface.clone());
+            }
+        }
+    }
+    on.retain(|s| !other.contains(s));
 }
 
 /// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
@@ -265,6 +326,7 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
                     n = geom::unit(geom::sub(n, geom::scale(*k, geom::dot(*k, n)))).unwrap_or(n);
                 }
             }
+            n = leaning(n, turn).unwrap_or(n);
             known.push(n);
         }
         // Still through its points.
@@ -276,6 +338,18 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
         }
     }
     out
+}
+
+/// `n` square to one axis and leaning from another by a whole or half angle in degrees, where it is
+/// that but for `turn`: a drafted wall or a chamfer (decision 436-p7.1).
+fn leaning(n: V3, turn: f64) -> Option<V3> {
+    let square = (0..3).find(|k| n[*k].abs() < 1e-9)?;
+    let (i, j) = ((square + 1) % 3, (square + 2) % 3);
+    let degrees = n[j].atan2(n[i]).to_degrees();
+    let typed = tidy::typed_angle(degrees, turn)?.to_radians();
+    let mut out = [0.0; 3];
+    (out[i], out[j]) = (typed.cos(), typed.sin());
+    Some(out)
 }
 
 /// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,

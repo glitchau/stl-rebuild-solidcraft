@@ -194,7 +194,7 @@ fn centre_point(s: &Sample) -> Option<V3> {
     solve3(m, r)
 }
 
-fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<V3> {
+pub(crate) fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<V3> {
     let mut a: Vec<Vec<f64>> = (0..3).map(|i| vec![m[i][0], m[i][1], m[i][2], r[i]]).collect();
     let x = solve(&mut a)?;
     Some([x[0], x[1], x[2]])
