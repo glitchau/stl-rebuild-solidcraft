@@ -1,8 +1,6 @@
 {
  "_about": "Tier U (issue #446): golden parts that don't pass every gate yet. Each names the issue that will mend it. They run with the others but stay out of the gates. When one passes every gate, its entry is removed and it is in tier H.",
  "parts": {
-  "lever-hub": {"issue": 443, "why": "one long dimension: the length of an arm's side that ends where it meets a round"},
-  "ball-socket": {"issue": 443, "why": "one long dimension: where the ball's round meets the top, instead of its diameter"},
   "lid-snap-hooks": {"issue": 541, "why": "the lip's two outlines cross when one of them grows"}
  }
 }
