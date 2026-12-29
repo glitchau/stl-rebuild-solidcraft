@@ -20,20 +20,22 @@ const MAX_CURVES: usize = 32;
 /// The least a hole or a round across the loft turns (30°), in radians.
 const MIN_TURN: f64 = std::f64::consts::FRAC_PI_6;
 
-/// A loft through two sections on planes square to the frame's normal.
+/// A loft through sections on planes square to the frame's normal.
 #[derive(Debug, Clone)]
 pub struct LoftShape {
     pub frame: Frame,
-    /// The sections' levels along the normal, lower first, and their loops.
-    pub levels: [f64; 2],
-    pub loops: [Loop; 2],
+    /// The sections' levels along the normal, lowest first, and their loops.
+    pub levels: Vec<f64>,
+    pub loops: Vec<Loop>,
     /// Whether it adds material (else it cuts).
     pub adds: bool,
 }
 
-/// The lofts along `d`.
-pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
-    let frame = Frame::along(d);
+/// Rings of faces, the edges of all of them, and which faces may be in a ring.
+type Rings = (Vec<Vec<u32>>, HashMap<(u32, u32), EdgeUses>, Vec<bool>);
+
+/// The faces that are no caps of `d`, in rings of those that share an edge.
+fn rings(part: &Part, d: V3) -> Rings {
     let mesh = part.mesh;
     let n = part.model.faces.len();
     // Faces the sharp model takes for blends count too: on a curved loft some patches read as
@@ -58,13 +60,35 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         }
     }
     // Side faces sharing an edge are one ring.
-    let level = |v: u32| frame.level(mesh.vertices[v as usize]);
-    let mut rings = joined(n, &side, &edges, |_, _, _, _| true);
+    let rings = joined(n, &side, &edges, |_, _, _, _| true);
+    (rings, edges, side)
+}
+
+/// The directions from one flat end of the part to another, with all of it between them.
+pub fn ends(part: &Part) -> Vec<V3> {
+    let flats: Vec<(V3, V3)> = (0..part.model.faces.len()).filter_map(|f| if let Some(Surface::Plane { point, .. }) = part.surface(f as u32) { Some((part.outward[f], *point)) } else { None }).collect();
+    let outside = |(n, p): &(V3, V3)| part.mesh.vertices.iter().all(|v| geom::dot(geom::sub(*v, *p), *n) <= part.tol);
+    let mut out: Vec<V3> = Vec::new();
+    for (i, a) in flats.iter().enumerate() {
+        if flats[i + 1..].iter().any(|b| geom::dot(a.0, b.0) <= -super::CAP_COS && outside(a) && outside(b)) && !out.iter().any(|d| geom::dot(*d, a.0).abs() >= super::CAP_COS) {
+            let k = (0..3).max_by(|&i, &j| a.0[i].abs().total_cmp(&a.0[j].abs())).unwrap_or(0);
+            let d = if a.0[k] < 0.0 { geom::scale(a.0, -1.0) } else { a.0 };
+            out.push([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|w| geom::dot(*w, d) >= super::CAP_COS).unwrap_or(d));
+        }
+    }
+    out
+}
+
+/// The lofts along `d`.
+pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
+    let frame = Frame::along(d);
+    let (mut rings, edges, side) = rings(part, d);
+    let level = |v: u32| frame.level(part.mesh.vertices[v as usize]);
     // A straight collar on the end of a loft shares the loft's ring, and is no part of it: where a
     // wall that runs along `d` meets one that leans, at one level all the way, the ring is read in
     // two parts as well.
     let folds = |f: u32, g: u32, a: u32, b: u32| part.is_wall(f, d) != part.is_wall(g, d) && (level(a) - level(b)).abs() <= part.same_level();
-    let parts = joined(n, &side, &edges, |f, g, a, b| !folds(f, g, a, b));
+    let parts = joined(side.len(), &side, &edges, |f, g, a, b| !folds(f, g, a, b));
     rings.extend(parts.into_iter().filter(|r| !rings.contains(r)).collect::<Vec<_>>());
     let mut out = Vec::new();
     for ring in rings {
@@ -83,9 +107,14 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
             _ => false,
         };
         // Walls a prism makes, drafted or not, and surfaces a revolve makes, are theirs.
-        if faces.is_empty() || faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }))) {
+        // But a wall that bends on its way through three sections is read in pieces of such surfaces.
+        // Nor does a slanted wall between two circles stop being one where each piece looks like a round.
+        let rounds = faces.is_empty();
+        let faces = if rounds { ring.clone() } else { faces };
+        if faces.iter().all(|&f| part.is_wall(f, d)) {
             continue;
         }
+        let theirs = faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. })));
         // The ring's open ends: edges of its triangles used once, chained the way they run.
         let mut next: BTreeMap<u32, u32> = BTreeMap::new();
         for uses in edges.values() {
@@ -95,7 +124,8 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
             }
         }
         let Some(ends) = chains(next) else { continue };
-        if let Some(c) = loft(part, &frame, &faces, &ring, &ends) {
+        let Some(c) = loft(part, &frame, &faces, &ring, &ends, theirs || rounds) else { continue };
+        if !rounds || matches!(&c.shape, Shape::Loft(l) if l.levels.len() == 2) {
             out.push(c);
         }
     }
@@ -146,8 +176,9 @@ fn chains(mut next: BTreeMap<u32, u32>) -> Option<Vec<Vec<u32>>> {
 }
 
 /// The loft of a ring whose open ends are `ends`: two closed loops, each on one level, the levels
-/// apart. `faces`: the ring's faces the sharp model keeps.
-fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32>]) -> Option<Candidate> {
+/// apart. `faces`: the ring's faces the sharp model keeps. `theirs`: another kind of feature has such
+/// walls, unless they bend through a section between the ends.
+fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32>], theirs: bool) -> Option<Candidate> {
     let [a, b] = ends else { return None };
     let tol = part.tol.max(1e-6);
     // Each end's level: its lowest point at the lower end, its highest at the upper one, where the
@@ -171,12 +202,10 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     // along the direction, not to a loft. Leaning walls aren't held to this: the face model can
     // read a curved wall as many small flat patches.
     let reach = 2.0 * tol;
-    if faces.iter().any(|&f| {
+    let partway = faces.iter().any(|&f| {
         let (lo, hi) = part.sharp_span(f, frame.normal);
         part.is_wall(f, frame.normal) && (lo > l0 + reach || hi < l1 - reach)
-    }) {
-        return None;
-    }
+    });
     let flat = |chain: &[u32]| -> Vec<[f64; 2]> { chain.iter().map(|&v| frame.to2(part.mesh.vertices[v as usize])).collect() };
     let (p0, p1) = (flat(&c0), flat(&c1));
     let loops = [crate::slice::read_loop(&p0, tol), crate::slice::read_loop(&p1, tol)];
@@ -185,22 +214,33 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     if loops.iter().any(|l| l.segs.is_empty() || l.segs.len() > MAX_CURVES || l.area() <= tol * tol) {
         return None;
     }
+    let wall = part.mesh.with(ring.iter().flat_map(|&f| &part.model.faces[f as usize].triangles).filter_map(|&t| part.mesh.triangles.get(t as usize)).copied().collect());
+    let read = super::between::sections(&wall, frame, [l0, l1], &loops, tol);
+    // Straight walls between two circles that aren't on one axis are no cone's or cylinder's, though
+    // pieces of them look like one.
+    let oblique = read.is_some() && loops[0].circle().zip(loops[1].circle()).is_some_and(|((a, _), (b, _))| (a[0] - b[0]).hypot(a[1] - b[1]) > 2.0 * tol);
+    let (between, start) = read.unwrap_or_default();
+    let straight = between.is_empty();
+    if straight && !oblique && (theirs || partway) {
+        return None;
+    }
     // Two sections alike, one over the other, make an extrude, not a loft.
     let bounds = |ps: &[[f64; 2]]| ps.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]);
     let (b0, b1) = (bounds(&p0), bounds(&p1));
-    if (0..4).all(|k| (b0[k] - b1[k]).abs() <= tol) && (loops[0].area() - loops[1].area()).abs() <= tol * (loops[0].area().sqrt() + loops[1].area().sqrt()) {
+    if straight && (0..4).all(|k| (b0[k] - b1[k]).abs() <= tol) && (loops[0].area() - loops[1].area()).abs() <= tol * (loops[0].area().sqrt() + loops[1].area().sqrt()) {
         return None;
     }
     // Flat walls that all lean the same way, in or out, make a tapered extrude, or an extrude
     // and a Draft (decision 6-p8b.1); a loft between polygons has walls leaning both ways. The cones
     // round a tapered extrude's corners lean as its walls do (decision 436-p1.1).
     let leans: Vec<f64> = faces.iter().filter(|&&f| part.blends.drafted.contains(&f) || matches!(part.surface(f), Some(Surface::Plane { .. }))).map(|&f| geom::dot(part.outward[f as usize], frame.normal)).collect();
-    if leans.len() == faces.len() && !(leans.iter().any(|&s| s > 1e-3) && leans.iter().any(|&s| s < -1e-3)) {
+    if straight && !oblique && leans.len() == faces.len() && !(leans.iter().any(|&s| s > 1e-3) && leans.iter().any(|&s| s < -1e-3)) {
         return None;
     }
     // Two circles on one axis make a cone: a revolve's or a tapered extrude's (decision 200).
     if let (Some((c0, _)), Some((c1, _))) = (loops[0].circle(), loops[1].circle())
         && (c0[0] - c1[0]).hypot(c0[1] - c1[1]) <= tol
+        && between.iter().all(|(_, l)| l.circle().is_some_and(|(c, _)| (c0[0] - c[0]).hypot(c0[1] - c[1]) <= tol))
     {
         return None;
     }
@@ -225,7 +265,7 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     // size, with its edges.
     let rims: std::collections::HashSet<(u32, u32)> = ends.iter().flat_map(|c| (0..c.len()).map(|i| (c[(i + 1) % c.len()], c[i]))).collect();
     let borders = |f: &u32| part.model.faces[*f as usize].triangles.iter().filter_map(|&t| part.mesh.triangles.get(t as usize)).any(|t| (0..3).any(|k| rims.contains(&(t[k], t[(k + 1) % 3]))));
-    let beside: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| part.sharp.kept(f) && part.cap_side(f, d).is_some() && borders(&f)).collect();
+    let beside: Vec<u32> = (0..part.model.faces.len() as u32).filter(|&f| (!straight || part.sharp.kept(f)) && part.cap_side(f, d).is_some() && borders(&f)).collect();
     for g in faces.iter().flat_map(|&f| part.sharp.neighbours(f)).map(|n| n.0).chain(beside) {
         let Some(side) = part.cap_side(g, d) else { continue };
         let at = part.level(g, d);
@@ -235,12 +275,27 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
             list.push(g);
         }
     }
+    let [mut first, last] = loops;
+    if !straight {
+        // The corner it starts at says how the wall runs ([`crate::skin`]).
+        if first.signed_area() < 0.0 {
+            first = first.reversed();
+        }
+        first.segs.rotate_left(start);
+    }
+    let (mut levels, mut loops) = (vec![l0], vec![first]);
+    for (h, l) in between {
+        levels.push(h);
+        loops.push(l);
+    }
+    levels.push(l1);
+    loops.push(last);
     // It explains the patches of its walls read as blends too: no blend is there to build.
     let mut explained = ring.to_vec();
     explained.extend(caps);
     Some(Candidate {
         kind: Kind::Loft,
-        shape: Shape::Loft(LoftShape { frame: *frame, levels: [l0, l1], loops, adds }),
+        shape: Shape::Loft(LoftShape { frame: *frame, levels, loops, adds }),
         faces: explained,
         walls: Vec::new(),
         needs,
@@ -392,9 +447,14 @@ pub(crate) mod tests {
                 let wall = model.faces.iter_mut().find(|f| f.triangles.iter().all(|&t| top(t))).expect("the wall's top");
                 wall.surface = Some(Surface::Cylinder { origin, axis: [0.0, 1.0, 0.0], radius });
             })
-            .len()
+            .iter()
+            .map(|c| if let Shape::Loft(l) = &c.shape { l.levels.len() } else { 0 })
+            .collect::<Vec<_>>()
         };
-        assert_eq!((with(20.0), with(4.0)), (1, 0));
+        // The round's is only taken with sections between the ends, which the wall's own points show: it
+        // bends by half a mm. Straight from end to end it would be the round's.
+        let (scrap, round) = (with(20.0), with(4.0));
+        assert!(scrap.len() == 1 && round.len() == 1 && round[0] > 2, "{scrap:?} {round:?}");
     }
 
     #[test]

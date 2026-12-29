@@ -22,6 +22,7 @@ pub mod groove;
 pub mod hole;
 pub mod lettering;
 pub mod level;
+mod between;
 pub mod loft;
 pub mod notch;
 pub mod obround;
@@ -488,6 +489,14 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
         step("blocks");
         let blocks = block::blocks(part, d, &out);
         out.extend(blocks);
+    }
+    // A loft's two ends can look like chamfers between its walls, which are no direction above.
+    let tried: Vec<V3> = directions(part).into_iter().take(max_dirs).collect();
+    for d in loft::ends(part) {
+        if !tried.iter().any(|t| geom::dot(*t, d).abs() >= CAP_COS) {
+            step("along");
+            out.extend(loft::along(part, d));
+        }
     }
     for d in directions(part).into_iter().take(max_dirs) {
         step("rooms");
