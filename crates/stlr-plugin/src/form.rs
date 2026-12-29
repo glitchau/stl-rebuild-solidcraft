@@ -30,7 +30,7 @@ pub fn fields(values: &Value) -> Result<Value, PluginError> {
 fn patches(open: Option<&str>, folder: Option<&str>) -> Value {
     let mut out = Map::new();
     if let Some(folder) = folder {
-        out.insert("folder".into(), json!({"default": folder, "hint": "The folder of the last STL. If Rebuild stays grey, pick it again, or approve it in Preferences > Plugins"}));
+        out.insert("folder".into(), json!({"default": folder, "hint": "The folder of the last STL. If Rebuild stays grey, pick it again. To approve it for every run, install the plugin again and pick it there"}));
     }
     if let Some(file) = open {
         out.insert("file".into(), json!({"default": file, "hint": "The STL open in this design"}));
