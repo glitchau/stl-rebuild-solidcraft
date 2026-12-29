@@ -1104,9 +1104,13 @@ fn rounded_rectangle(lp: &Loop, snap_tol: f64) -> Option<Rounded> {
 /// Adds parameter `name` (made unique) with `value`; its name.
 fn add_param(params: &mut Vec<Parameter>, name: String, value: f64, role: &str, unit: Unit) -> String {
     let mut unique = name.clone();
-    let mut k = 2;
+    // A second `height_2` is `height_3`, not `height_2_2`.
+    let (stem, mut k) = match name.rsplit_once('_').and_then(|(stem, n)| Some((stem, n.parse::<usize>().ok()?))) {
+        Some((stem, n)) if n >= 2 => (stem, n + 1),
+        _ => (name.as_str(), 2),
+    };
     while params.iter().any(|p| p.name == unique) {
-        unique = format!("{name}_{k}");
+        unique = format!("{stem}_{k}");
         k += 1;
     }
     params.push(Parameter { name: unique.clone(), value: round6(value), role: role.to_string(), comment: String::new(), unit });
@@ -1130,7 +1134,13 @@ fn ellipse_sizes(lp: &Loop, key: &str, params: &mut Vec<Parameter>, snap_tol: f6
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
 /// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
 /// `up`: as there.
-fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
+/// `whole`: the outline is the feature's own all round, so each of its sizes says something.
+fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, (up, whole): (bool, bool), params: &mut Vec<Parameter>, snap_tol: f64) {
+    let settled = if whole && rectangle(lp).is_none() && lp.regular().is_none() { outline::settled(lp, up) } else { None };
+    if let (Some(on), Some(first)) = (&settled, sk.loops.first_mut()) {
+        *first = curves(on);
+    }
+    let lp = settled.as_ref().unwrap_or(lp);
     if let Some((w, h)) = rectangle(lp) {
         let (wn, hn) = (format!("{key}_length"), format!("{key}_width"));
         let wn = add_param(params, wn, profile::typed(w, snap_tol), "profile.length", Unit::Mm);
@@ -1180,10 +1190,10 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         let name = add_param(params, format!("{key}_{what}"), value, "profile.size", Unit::Mm);
         sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
         sk.constraints.push(Constraint::Regular((0..n).collect()));
-    } else if key == "base"
+    } else if (whole || round_outline::bent_sheet(lp))
         && let Some((sizes, relations)) = outline::sizes(lp, up).or_else(|| round_outline::sizes(lp, up).filter(|_| profile_sizes(lp, up).is_empty()))
     {
-        // The base's sketch is on a plane of its own: its axes are the outline's.
+        // The sketch is on a plane of its own: its axes are the outline's.
         // Sizes of one name are one: two lugs as far from the middle.
         let mut named: Vec<(String, String)> = Vec::new();
         for s in sizes {
@@ -1861,6 +1871,22 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5
         };
         let set: Vec<bool> = (0..n).map(|p| rt(pts[p]).0 <= 1e-6 || same(&mut uf, p, axis)).collect();
+        // An arc's end on a flat is where the arc's middle puts it, at a round distance from the flat (a
+        // ball's room open at the top of its socket, decision 443-p5.4).
+        let middle = (0..n).filter(|&p| !set[p]).find_map(|p| {
+            [p, (p + n - 1) % n].into_iter().find_map(|i| {
+                let (Piece::Arc(c), Seg::Arc { c: centre, .. }) = (kinds[i], &segs[i]) else { return None };
+                let deep = (rt(pts[p]).1 - rt(*centre).1).abs();
+                (deep > 1e-6 && round(deep) && !same(&mut uf, n + p, c + 1)).then_some((p, i, c, deep))
+            })
+        });
+        if let Some((p, i, c, deep)) = middle {
+            tie(&mut uf, n + p, c + 1);
+            let name = named(&out, "center_offset");
+            out.push((name, DimensionKind::Middle, i, deep, false, (Some((p + n - 1) % n), Some(along_axis))));
+            settle(&mut uf, &mut pts, &mut out);
+            continue;
+        }
         let beside = (0..n).filter(|&p| !set[p]).find_map(|p| {
             let before = (p + n - 1) % n;
             [(p, next(p)), (before, before)].into_iter().find(|&(i, q)| {
@@ -2461,7 +2487,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let free = |j: usize| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
         let prisms: Vec<(usize, &crate::recognise::Prism)> = order.iter().skip(1).filter(|&&j| free(j) && all[j].kind == all[i].kind).filter_map(|&j| if let Shape::Prism(q) = &all[j].shape { Some((j, q)) } else { None }).collect();
         if let Some((members, dir, step)) = row_behind(i, &prisms) {
-            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() };
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
             patterns.push((i, members, pattern));
         }
     }
@@ -2853,8 +2879,21 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 if sk.group {
                     sk.free = sk.loops.iter().enumerate().flat_map(|(k, l)| crate::free_curve::runs(l, k)).collect();
                 }
+                // A boss's height is how far it is pushed: its name is kept from its outline's sizes.
+                let mut pushed = None;
                 if !drawn {
-                    name_sizes(&mut sk, outer, &key, up, &mut params, snap_tol);
+                    // A cut's outline goes on past the part, and what stands on a turned part is sized
+                    // from its walls ([`follow`]) (decision 442-p3.2).
+                    let turned = matches!(prog.features.first(), Some(Feature { op: Op::Revolve { .. }, .. }));
+                    let whole = first || p.adds && sk.face.is_none() && !turned && !round_outline::seated(outer);
+                    let at = params.len();
+                    if let Some(t) = p.to.filter(|_| whole && !first && !round_outline::bent_sheet(outer) && p.taper.abs() <= 1e-6) {
+                        pushed = Some(add_param(&mut params, format!("{key}_height"), profile::typed((t - sketch_level).abs(), snap_tol), "extent.distance", Unit::Mm));
+                    }
+                    name_sizes(&mut sk, outer, &key, (up, whole), &mut params, snap_tol);
+                    if pushed.is_some() {
+                        params[at..].rotate_left(1);
+                    }
                 }
                 // A rectangle that tapers to its point or ridge has no height of its own.
                 let to_tip = p.to.is_some_and(|t| tapers_shut(&p.outer, p.taper, (t - sketch_level).abs(), part.tol));
@@ -2862,8 +2901,8 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     Some(t) if to_tip => Extent { distance: None, direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
                     Some(t) => {
                         let dist = (t - sketch_level).abs();
-                        let what = if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
-                        let name = add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm);
+                        let what = if round_outline::bent_sheet(outer) { format!("{key}_{}", if up { "width" } else { "depth" }) } else if first { "base_height".to_string() } else if p.adds { format!("{key}_height") } else { format!("{key}_depth") };
+                        let name = pushed.take().unwrap_or_else(|| add_param(&mut params, what, profile::typed(dist, snap_tol), "extent.distance", Unit::Mm));
                         Extent { distance: Some(Size::Expr(name)), direction: if t > sketch_level { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() }
                     }
                     None => Extent { distance: None, direction: if p.towards > 0.0 { ExtentDirection::Positive } else { ExtentDirection::Negative }, ..Default::default() },
@@ -3079,7 +3118,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     let lp = profile::typed_loop(lp, snap_tol, move_tol);
                     let mut sk = program::Sketch::new(plane(lf.frame.normal, lf.frame.x, lf.frame.y, profile::typed(level, snap_tol)), vec![curves(&lp)]);
                     sk.name = Some(format!("{label} {} sketch", end.replace('_', " ")));
-                    name_sizes(&mut sk, &lp, &format!("{key}_{end}"), false, &mut params, snap_tol);
+                    name_sizes(&mut sk, &lp, &format!("{key}_{end}"), (false, false), &mut params, snap_tol);
                     sections.push(sk);
                 }
                 let operation = if first {
@@ -3926,7 +3965,7 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
         n => n.clone(),
     };
     match p {
-        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), centred, skip },
+        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), counted, centred, skip },
         Pattern::Circular { axis, count, counted, angle } => Pattern::Circular { axis, count, counted, angle: angle.as_ref().map(value) },
     }
 }
@@ -3971,13 +4010,13 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         let mut pat = None;
         if xs.len() >= 2 {
             let s1 = name("spacing", snap(xs[1] - xs[0], tol));
-            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() });
+            pat = Some(Pattern::Grid { dir1: frame.x, count1: xs.len() as u32, spacing1: Size::Expr(s1), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() });
         }
         if ys.len() >= 2 {
             let s2 = name("spacing2", snap(ys[1] - ys[0], tol));
             pat = match pat {
-                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)), centred: false, skip: Vec::new() }),
-                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
+                Some(Pattern::Grid { dir1, count1, spacing1, .. }) => Some(Pattern::Grid { dir1, count1, spacing1, dir2: Some(frame.y), count2: Some(ys.len() as u32), spacing2: Some(Size::Expr(s2)), counted: [None, None], centred: false, skip: Vec::new() }),
+                _ => Some(Pattern::Grid { dir1: frame.y, count1: ys.len() as u32, spacing1: Size::Expr(s2), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() }),
             };
         }
         return (vec![seed], pat);
@@ -4043,7 +4082,7 @@ fn rows(seed: &V3, l: &crate::lattice::Lattice, frame: &crate::recognise::Frame,
     let [(s1, dir1), (s2, dir2)] = [typed(0), typed(1)];
     let spacing1 = name("spacing", s1);
     let spacing2 = if (s1 - s2).abs() <= 1e-6 { spacing1.clone() } else { name("spacing2", s2) };
-    let pattern = Pattern::Grid { dir1, count1: l.counts[0], spacing1: Size::Expr(spacing1), dir2: Some(dir2), count2: Some(l.counts[1]), spacing2: Some(Size::Expr(spacing2)), centred: l.centred, skip: l.skip.clone() };
+    let pattern = Pattern::Grid { dir1, count1: l.counts[0], spacing1: Size::Expr(spacing1), dir2: Some(dir2), count2: Some(l.counts[1]), spacing2: Some(Size::Expr(spacing2)), counted: [None, None], centred: l.centred, skip: l.skip.clone() };
     (vec![*seed], Some(pattern))
 }
 
@@ -4536,7 +4575,8 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
     let threads = if t.program.features.is_empty() { &[] } else { threads };
     for (k, th) in threads.iter().enumerate() {
         let id = format!("Thread {}", k + 1);
-        let from = geom::add(th.origin, geom::scale(th.dir, th.start));
+        let [first, last] = th.cut;
+        let from = geom::add(th.origin, geom::scale(th.dir, first));
         let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
         let (x, _) = geom::frame(th.dir);
         let groove = th.groove.map(|g| {
@@ -4557,8 +4597,8 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
             op: Op::Thread(program::Threaded {
                 face: geom::add(mid, geom::scale(x, 0.5 * th.plain())).map(round6),
                 from: from.map(round6),
-                dir: th.dir,
-                length: round6(th.end - th.start),
+                dir: geom::scale(th.dir, (last - first).signum()),
+                length: round6((last - first).abs()),
                 size: th.spec(),
                 diameter: th.diameter,
                 pitch: th.pitch,
@@ -5285,7 +5325,7 @@ mod tests {
                 id: format!("Step {}", faces[0]),
                 name: None,
                 after: Vec::new(),
-                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() } }),
+                op: Op::Pattern(crate::program::Copies { features: Vec::new(), pattern: crate::program::Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 1, spacing1: 1.0.into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() } }),
                 explains: Some(crate::program::Explains { faces, area_mm2: 0.0, sharp_edges: Vec::new() }),
                 confidence: 1.0,
             });
