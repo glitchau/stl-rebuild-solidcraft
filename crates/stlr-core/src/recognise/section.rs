@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_half_round_handle_is_one_sweep() {
-        let half: Vec<[f64; 2]> = circle(5.0, 0.0, 186.0, 31).into_iter().map(|p| [p[0], p[1] - 2.0]).collect();
+        let half: Vec<[f64; 2]> = circle(5.0, 0.0, 190.0, 19).into_iter().map(|p| [p[0], p[1] - 2.0]).collect();
         let (kinds, sizes) = tree(&carried(&[(20.0, None), (12.0, Some(true)), (50.0, None), (12.0, Some(true)), (20.0, None)], &half, false));
         assert_eq!(kinds, ["sweep"]);
         let has = |n: &str, v: f64| sizes.iter().any(|(m, w)| m == n && *w == v);
