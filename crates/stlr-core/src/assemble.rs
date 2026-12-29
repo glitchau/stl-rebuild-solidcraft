@@ -3209,7 +3209,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         countersink,
                         tip_angle,
                         pattern: pattern.clone(),
-                        circle: None,
+                        circle: None, spacing: None,
                         plane: None,
                         face: h0.mouth_face.and_then(|g| crate::recognise::extrude::inside_point(part, g)).map(|q| q.map(round6)),
                     }, &key, &mut params)),
@@ -4409,6 +4409,7 @@ impl Reading {
         follow::sides_radial(&mut t.program);
         follow::sides_touch(&mut t.program);
         follow::counts_named(&mut t.program, &|q| self.mesh.contains(q));
+        follow::pairs_named(&mut t.program);
         follow::path_sizes(&mut t.program);
         follow::loft_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
@@ -6476,7 +6477,7 @@ mod tests {
             countersink: None,
             tip_angle: None,
             pattern: Some(Pattern::Circular { axis: program::Axis { origin: [5.0, 0.0, 0.0], dir: [0.0, 0.0, -1.0] }, count: 6, angle: None, counted: None }),
-            circle: None,
+            circle: None, spacing: None,
             plane: None,
             face: None,
         };

@@ -793,6 +793,22 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
     }
 }
 
+/// How far apart the two holes of a pair are is a size, where they are in line with one of the
+/// world's axes and that is a round number (decision 442-p8.1).
+pub(super) fn pairs_named(program: &mut Program) {
+    let Program { features, parameters, .. } = program;
+    for f in features {
+        let key = f.id.to_lowercase().replace(' ', "_").replace("holes_", "hole_");
+        let Op::Hole(h) = &mut f.op else { continue };
+        let (None, None, [a, b]) = (&h.pattern, &h.spacing, &h.at[..]) else { continue };
+        let run = geom::sub(*b, *a);
+        let apart = geom::norm(run);
+        if run.iter().filter(|r| r.abs() > 1e-6).count() == 1 && super::outline::is_round(apart) {
+            h.spacing = Some(Size::Expr(super::add_param(parameters, format!("{key}_spacing"), tidy(apart), "pattern.spacing", Unit::Mm)));
+        }
+    }
+}
+
 /// Whether each hole of `h`'s ring starts in the part with one hole more in it. The part is taken as
 /// it was before the ring was drilled.
 fn one_more_fits(h: &program::Hole, value: &dyn Fn(&Size) -> Option<f64>, solid: &dyn Fn(V3) -> bool) -> bool {
@@ -2443,6 +2459,27 @@ mod tests {
         };
         assert_eq!(ring(3), (Some("lug_1_count".into()), vec![("lug_1_count".to_string(), 3.0, Unit::Count)]));
         assert_eq!(ring(2), (None, vec![]));
+    }
+
+    #[test]
+    fn a_pair_of_holes_in_line_with_an_axis_has_its_spacing() {
+        let pair = |to: [f64; 3]| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "block", "parameters": [],
+                "features": [{{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"distance": 10, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"circle": {{"center": [0, 0], "radius": 60}}}}]]}}}}, {{"id": "Holes 2", "kind": "hole", "at": [[-26, 15, 10], [{}, {}, {}]], "direction": [0, 0, -1], "diameter": 8.5}}]}}"#,
+                to[0], to[1], to[2]
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            pairs_named(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Hole(h) = &p.features[1].op else { panic!() };
+            (h.placed([-26.0, 15.0, 10.0]).map(|(_, m, out)| (m, out)), p.parameters.iter().map(|q| (q.name.clone(), q.value)).collect::<Vec<_>>())
+        };
+        assert_eq!(pair([36.0, 15.0, 10.0]), (Some(([5.0, 15.0, 10.0], [-1.0, 0.0, 0.0])), vec![("hole_2_spacing".to_string(), 62.0)]));
+        // On a slant, and at no round number.
+        assert_eq!(pair([36.0, 18.0, 10.0]), (None, vec![]));
+        assert_eq!(pair([36.123_4, 15.0, 10.0]), (None, vec![]));
     }
 
     #[test]

@@ -719,6 +719,10 @@ pub struct Hole {
     /// ([`Hole::on_circle`]; decision 442-p3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circle: Option<Size>,
+    /// How far apart the two holes of a pair are: it places both, from the middle between them
+    /// ([`Hole::placed`]; decision 442-p8.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<Size>,
     /// The plane the holes start on, facing against `direction`: holes in no pattern are drilled
     /// from points sketched on it, and its x and y are the sideways directions looked along round
     /// each hole. Left out: a plane through the first point, square to the direction.
@@ -738,6 +742,16 @@ impl Hole {
         let dir = geom::unit(axis.dir)?;
         let middle = geom::add(axis.origin, geom::scale(dir, geom::dot(geom::sub(at, axis.origin), dir)));
         Some((middle, geom::unit(geom::sub(at, middle))?))
+    }
+
+    /// The size that places `at`, one of the holes: it is half that size from a point, along a way out.
+    pub fn placed(&self, at: P3) -> Option<(&Size, P3, P3)> {
+        if let Some(across) = &self.circle {
+            return self.on_circle(at).map(|(middle, out)| (across, middle, out));
+        }
+        let (Some(apart), None, [a, b]) = (&self.spacing, &self.pattern, &self.at[..]) else { return None };
+        let middle = geom::scale(geom::add(*a, *b), 0.5);
+        Some((apart, middle, geom::unit(geom::sub(at, middle))?))
     }
 }
 
@@ -912,6 +926,7 @@ impl Feature {
                 }
                 out.extend(h.tip_angle.as_mut());
                 out.extend(h.circle.as_mut());
+                out.extend(h.spacing.as_mut());
                 out.extend(h.pattern.as_mut().map(Pattern::sizes_mut).unwrap_or_default());
                 out.extend(h.plane.as_mut().and_then(plane));
             }
@@ -1103,6 +1118,7 @@ impl Program {
                     sizes.extend(h.depth.as_ref());
                     sizes.extend(h.tip_angle.as_ref());
                     sizes.extend(h.circle.as_ref());
+                    sizes.extend(h.spacing.as_ref());
                     if let Some(c) = &h.counterbore {
                         sizes.extend([&c.diameter, &c.depth]);
                     }
@@ -1614,7 +1630,7 @@ mod tests {
                 depth: Some(5.0.into()),
                 counterbore: Some(Counterbore { diameter: 6.0.into(), depth: 1.0.into() }),
                 countersink: None,
-                tip_angle: Some("118 deg".into()), circle: None,
+                tip_angle: Some("118 deg".into()), circle: None, spacing: None,
                 plane: None,
                 face: Some([1.0, 1.0, 10.0]),
                 pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()), counted: None }),
@@ -1757,7 +1773,7 @@ mod tests {
                 depth: Some(4.0.into()),
                 counterbore: None,
                 countersink: Some(Countersink { diameter: "2 * d".into(), angle: 90.0.into() }),
-                tip_angle: None, circle: None,
+                tip_angle: None, circle: None, spacing: None,
                 pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
                 plane: None,
                 face: None,
