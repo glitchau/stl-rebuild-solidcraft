@@ -596,6 +596,8 @@ pub enum DimensionKind {
     Diameter,
     Distance,
     Angle,
+    /// From the end of `to` to the middle of the arc `curve`, along an axis (decision 442-p5.1).
+    Middle,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -608,6 +610,12 @@ pub enum Constraint {
     Equal([usize; 2]),
     /// Two lines along one straight line (decision 9-p4d.1).
     Collinear([usize; 2]),
+    /// Two curves that run on smoothly into each other (decision 442-p5.1).
+    Tangent([usize; 2]),
+    /// An arc's middle on one of the sketch's axes (decision 442-p5.1).
+    Centered { curve: usize, on: SketchAxis },
+    /// Two arcs about one middle (decision 442-p5.1).
+    Concentric([usize; 2]),
     /// Two curves' ends at one place along one of the sketch's axes (decision 131-p4.1).
     Level { ends: [usize; 2], along: SketchAxis },
     /// Where a curve's end is along one of the sketch's axes, measured: a read-only size (a driven
@@ -1384,8 +1392,8 @@ fn check_sketch<'a>(s: &'a Sketch, names: &[&str], at: &str, bad: &mut Vec<Strin
     }
     for c in &s.constraints {
         let used: Vec<usize> = match c {
-            Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
-            Constraint::Horizontal(a) | Constraint::Vertical(a) => vec![*a],
+            Constraint::Symmetric { curves, .. } | Constraint::Equal(curves) | Constraint::Collinear(curves) | Constraint::Tangent(curves) | Constraint::Concentric(curves) | Constraint::Level { ends: curves, .. } => curves.to_vec(),
+            Constraint::Horizontal(a) | Constraint::Vertical(a) | Constraint::Centered { curve: a, .. } => vec![*a],
             Constraint::Regular(curves) => curves.clone(),
             Constraint::Measured { end, name, .. } => {
                 if !names.contains(&name.as_str()) {

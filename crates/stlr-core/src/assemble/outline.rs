@@ -6,10 +6,10 @@ use crate::profile::{Loop, P2, Seg};
 use crate::program::{Constraint, DimensionKind, SketchAxis};
 
 /// The most sizes an outline gets: more say less than the drawing does (a gear's flanks).
-const MOST: usize = 12;
+pub const MOST: usize = 12;
 /// A length is round where it is this near to hundredths of a mm, and an angle to half degrees.
 const ROUND_MM: f64 = 1e-3;
-const ROUND_DEG: f64 = 0.005;
+pub const ROUND_DEG: f64 = 0.005;
 
 /// A size: its name's end, its kind, its curve, the other curve, the axis it runs along, its value.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +45,7 @@ impl Tied {
     }
 }
 
-fn is_round(v: f64) -> bool {
+pub fn is_round(v: f64) -> bool {
     (v - (100.0 * v).round() / 100.0).abs() <= ROUND_MM
 }
 
@@ -126,7 +126,7 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     (whole && out.len() <= MOST && out.iter().all(|s| s.kind == DimensionKind::Angle || is_round(s.value))).then_some((out, levels))
 }
 
-const AXES: [SketchAxis; 2] = [SketchAxis::XAxis, SketchAxis::YAxis];
+pub const AXES: [SketchAxis; 2] = [SketchAxis::XAxis, SketchAxis::YAxis];
 
 #[cfg(test)]
 mod tests {

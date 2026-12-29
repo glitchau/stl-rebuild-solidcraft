@@ -24,6 +24,7 @@ mod outline;
 mod places;
 mod reach;
 mod rims;
+mod round_outline;
 mod turned;
 
 use crate::blends::BlendKind;
@@ -1179,15 +1180,18 @@ fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: 
         sk.dimensions.push(Dimension { name, kind, curve: 0, to, along: None });
         sk.constraints.push(Constraint::Regular((0..n).collect()));
     } else if key == "base"
-        && let Some((sizes, levels)) = outline::sizes(lp, up)
+        && let Some((sizes, relations)) = outline::sizes(lp, up).or_else(|| round_outline::sizes(lp, up).filter(|_| profile_sizes(lp, up).is_empty()))
     {
         // The base's sketch is on a plane of its own: its axes are the outline's.
+        // Sizes of one name are one: two lugs as far from the middle.
+        let mut named: Vec<(String, String)> = Vec::new();
         for s in sizes {
             let (value, unit) = if s.kind == DimensionKind::Angle { (s.value, Unit::Deg) } else { (profile::typed(s.value, snap_tol), Unit::Mm) };
-            let name = add_param(params, format!("{key}_{}", s.name), value, "profile.size", unit);
+            let name = named.iter().find(|n| n.0 == s.name).map(|n| n.1.clone()).unwrap_or_else(|| add_param(params, format!("{key}_{}", s.name), value, "profile.size", unit));
+            named.push((s.name, name.clone()));
             sk.dimensions.push(Dimension { name, kind: s.kind, curve: s.curve, to: s.to, along: s.along });
         }
-        sk.constraints.extend(levels);
+        sk.constraints.extend(relations);
     } else {
         for (name, kind, curve, to, value) in profile_sizes(lp, up) {
             let n = add_param(params, format!("{key}_{name}"), if kind == DimensionKind::Angle { snap(value, snap_tol) } else { profile::typed(value, snap_tol) }, "profile.size", if kind == DimensionKind::Angle { Unit::Deg } else { Unit::Mm });
@@ -2046,6 +2050,9 @@ fn name_inner(sk: &mut program::Sketch, l: usize, lp: &Loop, (at, dir): ([f64; 2
         Constraint::Vertical(i) => Constraint::Vertical(moved(i)),
         Constraint::Equal(p) => Constraint::Equal(p.map(moved)),
         Constraint::Collinear(p) => Constraint::Collinear(p.map(moved)),
+        Constraint::Tangent(p) => Constraint::Tangent(p.map(moved)),
+        Constraint::Centered { curve, on } => Constraint::Centered { curve: moved(curve), on },
+        Constraint::Concentric(p) => Constraint::Concentric(p.map(moved)),
         Constraint::Level { ends, along } => Constraint::Level { ends: ends.map(moved), along },
         Constraint::Regular(curves) => Constraint::Regular(curves.into_iter().map(moved).collect()),
         Constraint::Measured { end, along, name } => Constraint::Measured { end: moved(end), along, name },
