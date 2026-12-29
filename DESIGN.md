@@ -490,6 +490,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `recognise/sweep.rs` | Sweeps |
 | `recognise/lettering.rs` | Letters |
 | `recognise/bent.rs` | A sheet bent round, as one outline |
+| `recognise/lip.rs` | A lip round a lid as one ring, and what stands on it |
 | `recognise/block.rs` | Blocks from their large flat walls |
 | `recognise/ring.rs` | A body from the ring of its outer walls |
 | `recognise/tower.rs` | Storeys one above the other |
@@ -529,6 +530,8 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `assemble/setback.rs` | Setback corners |
 | `assemble/teeth.rs` | An outline that repeats round a circle: a disc and one tooth |
 | `assemble/turned.rs` | Pieces turned about an axis of their own |
+| `assemble/wall.rs` | A ring's wall, named, with the inner outline measured from the outer one |
+| `assemble/lips.rs` | A lip's distance from the plate's edge, and its hooks held to it |
 | `assemble/coil.rs` | Helical tracks as one feature |
 | `assemble/letters.rs` | All letters on a flat as one cut |
 | `assemble/outline.rs` | Sizes of an outline with slanted sides |

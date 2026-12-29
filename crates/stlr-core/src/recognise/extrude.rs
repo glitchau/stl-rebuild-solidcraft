@@ -102,7 +102,7 @@ fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> boo
 /// whether a run of that kind is traced (the others are bridged); `push(kind)`: how far it is
 /// pushed out. Leaning walls' points are moved onto their traces at `at`.
 #[allow(clippy::too_many_arguments)]
-fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
+pub(super) fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
     runs_with(part, frame, l, keep, push, cap, at, (false, false))
 }
 

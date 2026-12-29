@@ -16,6 +16,7 @@ mod bores;
 mod coil;
 mod follow;
 mod letters;
+mod lips;
 pub mod search;
 pub(crate) mod setback;
 mod ties;
@@ -27,6 +28,7 @@ mod rims;
 mod round_outline;
 mod teeth;
 mod turned;
+mod wall;
 
 use crate::blends::BlendKind;
 use crate::faces::EdgeKind;
@@ -70,6 +72,8 @@ struct Cover {
     whole: Vec<bool>,
     /// Per face, per direction: covered intervals.
     spans: HashMap<(u32, usize), Vec<(f64, f64)>>,
+    /// The sides of the lips in it: what stands on a lip goes on along them ([`Cover::crossed_share`]).
+    lips: Vec<u32>,
 }
 
 struct Ctx<'a> {
@@ -144,9 +148,34 @@ fn merge_spans(v: &mut Vec<(f64, f64)>, slack: f64) {
     *v = out;
 }
 
+/// The part of the flat polygon `poly` where `way * (p·n)` is at least `at`.
+fn clipped(poly: Vec<V3>, n: V3, way: f64, at: f64) -> Vec<V3> {
+    if at == f64::NEG_INFINITY {
+        return poly;
+    }
+    let off = |p: &V3| way * geom::dot(*p, n) - at;
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for (i, p) in poly.iter().enumerate() {
+        let q = &poly[(i + 1) % poly.len()];
+        let (a, b) = (off(p), off(q));
+        if a >= 0.0 {
+            out.push(*p);
+        }
+        if (a >= 0.0) != (b >= 0.0) {
+            out.push(geom::add(*p, geom::scale(geom::sub(*q, *p), a / (a - b))));
+        }
+    }
+    out
+}
+
+/// The area of a flat convex polygon.
+fn polygon_area(poly: &[V3]) -> f64 {
+    poly.windows(2).skip(1).map(|w| 0.5 * geom::norm(geom::cross(geom::sub(w[0], poly[0]), geom::sub(w[1], poly[0])))).sum()
+}
+
 impl Cover {
     fn new(n: usize) -> Cover {
-        Cover { whole: vec![false; n], spans: HashMap::new() }
+        Cover { whole: vec![false; n], spans: HashMap::new(), lips: Vec::new() }
     }
 
     /// How much of face `f` is explained, 0 to 1.
@@ -163,14 +192,50 @@ impl Cover {
             let slack = 2.0 * ctx.part.same_level();
             best = best.max(if covered >= len - slack { 1.0 } else { covered / len });
         }
-        best
+        if best < 1.0 && self.lips.contains(&f) { best.max(self.crossed_share(ctx, f)) } else { best }
+    }
+
+    /// How much of a lip's flat side `f` is explained along two directions together: the lip's own
+    /// height, and over it the hooks that go on up from it, each as wide as it is (decision
+    /// 541-p3.1). 0 where one direction has all its spans.
+    fn crossed_share(&self, ctx: &Ctx, f: u32) -> f64 {
+        let along: Vec<(V3, &Vec<(f64, f64)>)> = (0..ctx.dirs.len()).filter_map(|k| Some((ctx.dirs[k], self.spans.get(&(f, k))?))).collect();
+        let [(d, first), (e, second)] = along[..] else { return 0.0 };
+        if geom::dot(d, e).abs() > 1e-6 || !matches!(ctx.part.surface(f), Some(crate::surface::Surface::Plane { .. })) {
+            return 0.0;
+        }
+        let slack = 2.0 * ctx.part.same_level();
+        // What the spans along one direction leave of the face.
+        let open = |spans: &[(f64, f64)]| -> Vec<(f64, f64)> {
+            let mut from = f64::NEG_INFINITY;
+            let mut out = Vec::new();
+            for &(a, b) in spans {
+                out.push((from, a));
+                from = b;
+            }
+            out.push((from, f64::INFINITY));
+            out
+        };
+        let (rows, columns) = (open(first), open(second));
+        let Some(face) = ctx.part.model.faces.get(f as usize) else { return 0.0 };
+        let mut left = 0.0;
+        for t in face.triangles.iter().filter_map(|&t| ctx.part.mesh.corners(t as usize)) {
+            for r in &rows {
+                for c in &columns {
+                    let piece = [(d, 1.0, r.0), (d, -1.0, -r.1), (e, 1.0, c.0), (e, -1.0, -c.1)].into_iter().fold(t.to_vec(), |poly, (n, way, at)| clipped(poly, n, way, at));
+                    left += polygon_area(&piece);
+                }
+            }
+        }
+        let area = ctx.part.area(f);
+        if left <= slack * area.sqrt() { 1.0 } else { 1.0 - left / area }
     }
 
     /// What it knows of `faces`: enough to weigh a candidate that touches no others, without a copy
     /// of every face's spans (decision 424-p7.1).
     fn of(&self, ctx: &Ctx, faces: &[u32]) -> Cover {
         let spans = faces.iter().flat_map(|&f| (0..ctx.dirs.len()).map(move |k| (f, k))).filter_map(|key| Some((key, self.spans.get(&key)?.clone()))).collect();
-        Cover { whole: self.whole.clone(), spans }
+        Cover { whole: self.whole.clone(), spans, lips: self.lips.clone() }
     }
 
     fn explained(&self, ctx: &Ctx, f: u32) -> bool {
@@ -182,6 +247,9 @@ impl Cover {
             if let Some(w) = self.whole.get_mut(f as usize) {
                 *w = true;
             }
+        }
+        if c.confidence == crate::recognise::lip::CONFIDENCE {
+            self.lips.extend(c.walls.iter().map(|w| w.face));
         }
         let slack = ctx.part.same_level();
         for w in &c.walls {
@@ -2496,6 +2564,17 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             patterns.push((i, members, pattern));
         }
     }
+    // Two in one sketch, and the same two again behind them: a row of that sketch's feature.
+    for &pair in &pairs {
+        let free: Vec<(usize, usize)> = pairs.iter().copied().filter(|x| !patterns.iter().any(|(_, m, _)| m.contains(&x.0))).collect();
+        let prism = |j: usize| if let Shape::Prism(q) = &all[j].shape { Some(q.clone()) } else { None };
+        if free.contains(&pair)
+            && let Some((others, dir, step)) = pairs_behind(pair, &free, &prism, alike)
+        {
+            let pattern = Pattern::Grid { dir1: dir.map(round6), count1: others.len() as u32 / 2 + 1, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
+            patterns.push((pair.0, std::iter::once(pair.0).chain(others).collect(), pattern));
+        }
+    }
     // Equal branches turned about an axis (the base's, then the axis finder's, largest first): the
     // first and a circular pattern of it (decision 235).
     let branch = |j: usize| -> Option<&crate::recognise::Prism> {
@@ -2896,6 +2975,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                         pushed = Some(add_param(&mut params, format!("{key}_height"), profile::typed((t - sketch_level).abs(), snap_tol), "extent.distance", Unit::Mm));
                     }
                     name_sizes(&mut sk, outer, &key, (up, whole), &mut params, snap_tol);
+                    if p.adds {
+                        wall::follows(&mut sk, &key, &mut params, snap_tol);
+                    }
                     if pushed.is_some() {
                         params[at..].rotate_left(1);
                     }
@@ -3687,26 +3769,44 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism, alike:
         }
 }
 
+/// How far along its own direction prism `p` moves to be `q`, whichever end each was drawn from;
+/// `None` when it doesn't. A tapered or drafted one has two unlike ends.
+fn moved_along(p: &crate::recognise::Prism, q: &crate::recognise::Prism, alike: f64) -> Option<f64> {
+    p.to?;
+    let turned_round = geom::dot(p.frame.normal, q.frame.normal) < 0.0;
+    if turned_round && (q.taper != 0.0 || q.draft.is_some()) {
+        return None;
+    }
+    let mut q = if turned_round { flipped(q) } else { q.clone() };
+    let step = q.sketch - p.sketch;
+    q.sketch = p.sketch;
+    q.to = q.to.map(|t| t - step);
+    let same_axes = geom::norm(geom::sub(q.frame.x, p.frame.x)) < 1e-9 && geom::norm(geom::sub(q.frame.y, p.frame.y)) < 1e-9;
+    (same_axes && alike_prisms(p, &q, alike) && same_loop(&p.outer, &q.outer, alike)).then_some(step)
+}
+
+/// The row that the two prisms of one sketch, `a` and `b`, begin: the other pairs that are both of
+/// them moved evenly along their direction, such as the two hooks at a lid's other end (decision
+/// 541-p3.2). The other pairs' members, the way the row runs and its step.
+fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn(usize) -> Option<crate::recognise::Prism>, alike: f64) -> Option<(Vec<usize>, V3, f64)> {
+    let (p, q) = (prism(a)?, prism(b)?);
+    let mut row: Vec<(f64, (usize, usize))> = pairs.iter().filter(|x| **x != (a, b)).filter_map(|&(c, d)| {
+        let (r, s) = (prism(c)?, prism(d)?);
+        let both = |r, s| moved_along(&p, r, alike).zip(moved_along(&q, s, alike)).filter(|(x, y)| (x - y).abs() <= alike).map(|x| x.0);
+        Some((both(&r, &s).or_else(|| both(&s, &r))?, (c, d)))
+    }).collect();
+    row.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
+    let step = row.first()?.0;
+    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * (k + 1) as f64).abs() <= alike);
+    (step.abs() > 1e-3 && even).then(|| (row.iter().flat_map(|r| [r.1.0, r.1.1]).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
+}
+
 /// The row prism `i` begins: three or more of `prisms` that are it moved evenly along its own
 /// direction, whichever end each was drawn from. Their places in order, the way the row runs and
 /// its step; `None` when `i` is not at an end of its row.
 fn row_behind(i: usize, prisms: &[(usize, &crate::recognise::Prism)], alike: f64) -> Option<(Vec<usize>, V3, f64)> {
     let p = prisms.iter().find(|(j, _)| *j == i)?.1;
-    p.to?;
-    // How far along its direction each copy is. A tapered or drafted one has two unlike ends.
-    let along = |q: &crate::recognise::Prism| {
-        let turned_round = geom::dot(p.frame.normal, q.frame.normal) < 0.0;
-        if turned_round && (q.taper != 0.0 || q.draft.is_some()) {
-            return None;
-        }
-        let mut q = if turned_round { flipped(q) } else { q.clone() };
-        let step = q.sketch - p.sketch;
-        q.sketch = p.sketch;
-        q.to = q.to.map(|t| t - step);
-        let same_axes = geom::norm(geom::sub(q.frame.x, p.frame.x)) < 1e-9 && geom::norm(geom::sub(q.frame.y, p.frame.y)) < 1e-9;
-        (same_axes && alike_prisms(p, &q, alike) && same_loop(&p.outer, &q.outer, alike)).then_some(step)
-    };
-    let mut row: Vec<(f64, usize)> = prisms.iter().filter_map(|&(j, q)| Some((along(q)?, j))).collect();
+    let mut row: Vec<(f64, usize)> = prisms.iter().filter_map(|&(j, q)| Some((moved_along(p, q, alike)?, j))).collect();
     row.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
     let step = row.get(1)?.0;
     let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * k as f64).abs() <= alike);
@@ -4432,6 +4532,7 @@ impl Reading {
             }
         }
         letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
+        lips::lips_follow(&mut t.program);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
         ends_follow(&mut t.program);
