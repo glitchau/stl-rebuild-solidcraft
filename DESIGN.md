@@ -460,6 +460,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `helix.rs` | Helical surfaces of any lead and section |
 | `thread.rs` | Threads, and their standard sizes |
 | `thread/trapezoid.rs` | Trapezoidal threads of lead screws |
+| `thread/tapered.rs` | Tapered pipe threads, NPT and BSPT |
 | `knurl.rs` | Knurls |
 | **Outlines** | |
 | `profile.rs` | Loops of lines, arcs and circles, and the round numbers a designer types |

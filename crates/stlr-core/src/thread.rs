@@ -6,6 +6,7 @@
 //! how much of the spread of the flank vertices' radii the phase explains: the true ones explain
 //! nearly all of it. ISO metric pitches are tried first, then a scan for any other.
 
+pub(crate) mod tapered;
 mod trapezoid;
 
 use crate::fit::circle_fit;
@@ -43,6 +44,9 @@ pub struct Thread {
     /// How far its whole profile stands away from the material past its size's, for a loose fit in
     /// print (mm): 0 for a thread of its size (decision 422-p6.1).
     pub clearance: f64,
+    /// A tapered pipe thread's: how much its radii shrink with each mm along `dir`, and its crest's
+    /// radius level with `origin` (decision 422-p3.2).
+    pub taper: Option<(f64, f64)>,
     /// Its nominal diameter: the ISO size's, else the major diameter read (mm).
     pub diameter: f64,
     /// The share of the radii's spread the helical phase leaves unexplained: near 0 for a thread.
@@ -158,7 +162,13 @@ pub fn along(mesh: &Mesh, d: V3, tol: f64) -> Vec<Thread> {
     // Flank triangles: a 60-degree thread's flanks lean 30 degrees off square to the axis, so
     // their normals lean 30 degrees off it (|n·d| = 0.87): not a cap (1), a wall (0) or a
     // 45-degree chamfer (0.71).
-    let v_shaped = flanked(mesh, (x, y, d), tol, false);
+    let mut v_shaped = flanked(mesh, (x, y, d), tol, false);
+    // A cone's thread fits one round a cylinder badly, sometimes as two of them.
+    while let Some(t) = v_shaped.iter().filter(|t| t.taper.is_none() && t.residual > tapered::DOUBTFUL).find_map(|t| tapered::read(mesh, (x, y, d), tol, t)) {
+        let apart = |u: &Thread| geom::norm(geom::sub(u.origin, t.origin)) > 0.25 * t.major || u.start > t.end || u.end < t.start;
+        v_shaped.retain(|u| u.taper.is_some() || apart(u));
+        v_shaped.push(t);
+    }
     if v_shaped.is_empty() { flanked(mesh, (x, y, d), tol, true) } else { v_shaped }
 }
 
@@ -361,6 +371,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, (pitch, if trapezoidal { 0.5 * trapezoid::MOUTH } else { STOPS }), near) },
         designation: iso.as_ref().map(|i| i.1.clone()),
         clearance: if groove.is_some() { 0.0 } else { clearance },
+        taper: None,
         diameter,
         residual,
         triangles: flank,
@@ -708,7 +719,7 @@ fn tip(mesh: &Mesh, t: &Thread, at: f64, way: f64, tol: f64) -> Option<(f64, f64
     let mut rim: Vec<f64> = polar.iter().filter(|p| (p.0 - end).abs() <= 0.2 * tol).map(|p| p.1).collect();
     rim.sort_by(|a, b| b.total_cmp(a));
     let widest = rim.windows(12).next().filter(|w| w[0] - w[11] <= 0.2 * tol).map(|w| w[6])?;
-    if widest > 0.5 * t.plain() - tol {
+    if widest > t.taper.map_or(0.5 * t.plain(), |(k, crest)| crest - k * end) - tol {
         return None;
     }
     slope(mesh, t, (end, widest), way, tol).map(|s| (end, widest, s))
