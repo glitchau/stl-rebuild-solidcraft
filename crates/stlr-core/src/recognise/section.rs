@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_half_round_handle_is_one_sweep() {
-        let half = circle(5.0, 0.0, 186.0, 31);
+        let half: Vec<[f64; 2]> = circle(5.0, 0.0, 186.0, 31).into_iter().map(|p| [p[0], p[1] - 2.0]).collect();
         let (kinds, sizes) = tree(&carried(&[(20.0, None), (12.0, Some(true)), (50.0, None), (12.0, Some(true)), (20.0, None)], &half, false));
         assert_eq!(kinds, ["sweep"]);
         let has = |n: &str, v: f64| sizes.iter().any(|(m, w)| m == n && *w == v);
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn an_angle_keeps_its_section_round_a_bend() {
         let angle = [[0.0, 0.0], [12.0, 0.0], [12.0, 2.0], [2.0, 2.0], [2.0, 12.0], [0.0, 12.0]];
-        let (kinds, _) = tree(&carried(&[(30.0, None), (20.0, Some(true)), (40.0, None)], &angle.map(|p| [p[0] - 14.0, p[1]]), false));
+        let (kinds, _) = tree(&carried(&[(30.0, None), (20.0, Some(true)), (40.0, None)], &angle.map(|p| [p[0] - 1.0, p[1] - 1.0]), false));
         assert_eq!(kinds, ["sweep"]);
     }
 }
