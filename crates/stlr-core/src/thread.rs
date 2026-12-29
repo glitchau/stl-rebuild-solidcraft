@@ -330,7 +330,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         minor,
         start,
         end,
-        cut: if groove.is_some() { [start, end] } else { cut(mesh.vertices.iter().map(|v| polar_at(*v, origin, (x, y, d))), (start, end), 0.5 * if internal { minor } else { major }, pitch, near) },
+        cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, pitch, near) },
         designation: iso.as_ref().map(|i| i.1.clone()),
         diameter,
         residual,
@@ -402,21 +402,28 @@ const STOPS: f64 = 0.4375;
 
 /// Where a thread read from `start` to `end` is cut from and to: from the end where its plain wall
 /// (of radius `wall`) doesn't go on, to the middle of the groove where it stops within that wall
-/// (decision 422-p8.1).
-fn cut(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), wall: f64, pitch: f64, near: f64) -> [f64; 2] {
+/// (decision 422-p8.1). `triangles`: each corner's height and distance from the axis. `open`: whether there is
+/// nothing past its start and past its end, as there is at a head or a blind hole's floor.
+fn cut(open: [bool; 2], triangles: impl Iterator<Item = [(f64, f64); 3]>, (start, end): (f64, f64), wall: f64, pitch: f64, near: f64) -> [f64; 2] {
     let (mut below, mut above) = (false, false);
     // Where the wall itself ends: before a chamfer, which the thread runs off through.
     let (mut first, mut last) = (end, start);
-    for (z, r) in points.filter(|p| (p.1 - wall).abs() <= near) {
-        below |= z < start - 0.25 * pitch;
-        above |= z > end + 0.25 * pitch;
-        if (r - wall).abs() <= 0.2 * near {
-            (first, last) = (first.min(z), last.max(z));
+    // A head's flat face can have corners as far from the axis: the wall runs along it.
+    for t in triangles.filter(|t| t.iter().all(|p| (p.1 - wall).abs() <= near)) {
+        let (lo, hi) = t.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+        if hi - lo <= 1e-6 {
+            continue;
+        }
+        below |= lo < start - 0.25 * pitch;
+        above |= hi > end + 0.25 * pitch;
+        if t.iter().all(|p| (p.1 - wall).abs() <= 0.2 * near) {
+            (first, last) = (first.min(lo), last.max(hi));
         }
     }
     match (below, above) {
         (false, true) => [first, end - STOPS * pitch],
         (true, false) => [last, start + STOPS * pitch],
+        (false, false) if open == [false, true] => [last, start],
         _ => [start, end],
     }
 }
@@ -1004,16 +1011,16 @@ mod tests {
     #[test]
     fn a_thread_is_cut_from_the_end_where_its_wall_stops() {
         // Read from 9.6 to 29.2 on a shank from 4 to 29.2; its groove stops half a mouth early.
-        let shank = || [(4.0, 3.0), (9.6, 3.0), (29.2, 3.0), (30.0, 2.4)].into_iter();
-        let [from, to] = cut(shank(), (9.6, 29.2), 3.0, 1.0, 0.05);
-        assert!((from - 29.2).abs() < 1e-9 && (to - 10.0375).abs() < 1e-9, "{from} {to}");
+        let strip = |lo: f64, hi: f64| [(lo, 3.0), (hi, 3.0), (lo, 3.0)];
+        let near = |a: [f64; 2], b: [f64; 2]| assert!((0..2).all(|k| (a[k] - b[k]).abs() < 1e-9), "{a:?} {b:?}");
+        near(cut([true; 2], [strip(4.0, 9.6), strip(9.6, 29.2)].into_iter(), (9.6, 29.2), 3.0, 1.0, 0.05), [29.2, 10.0375]);
         // The other way up, and a thread over the whole of its shaft.
-        let [from, to] = cut(shank().map(|(z, r)| (-z, r)), (-29.2, -9.6), 3.0, 1.0, 0.05);
-        assert!((from + 29.2).abs() < 1e-9 && (to + 10.0375).abs() < 1e-9, "{from} {to}");
-        assert_eq!(cut(shank(), (4.0, 29.2), 3.0, 1.0, 0.05), [4.0, 29.2]);
+        near(cut([true; 2], [strip(-9.6, -4.0), strip(-29.2, -9.6)].into_iter(), (-29.2, -9.6), 3.0, 1.0, 0.05), [-29.2, -10.0375]);
+        near(cut([true; 2], [strip(4.0, 29.2)].into_iter(), (4.0, 29.2), 3.0, 1.0, 0.05), [4.0, 29.2]);
+        // Up to a head, whose far face has corners as far from the axis: from the free end.
+        near(cut([false, true], [strip(4.0, 29.2), [(0.0, 3.0); 3]].into_iter(), (4.0, 29.2), 3.0, 1.0, 0.05), [29.2, 4.0]);
         // A chamfered end: the flanks run on through it, and the wall stops before it.
-        let tip = [(4.0, 3.0), (9.6, 3.0), (28.5, 3.0), (28.53, 2.97), (29.2, 2.3)].into_iter();
-        assert_eq!(cut(tip, (9.6, 29.2), 3.0, 1.0, 0.05)[0], 28.5);
+        near(cut([true; 2], [strip(4.0, 28.5), [(28.5, 3.0), (28.53, 2.97), (28.5, 3.0)]].into_iter(), (9.6, 29.2), 3.0, 1.0, 0.05), [28.5, 10.0375]);
     }
 
     #[test]
