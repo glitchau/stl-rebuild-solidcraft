@@ -16,8 +16,8 @@ faces). It never fills a gap with slices or stacked extrudes. When nothing is re
 no body, only the gaps.
 
 You drive it through SolidCraft's MCP server. Its entries are tools named `stl-rebuild.analyse`,
-`stl-rebuild.rebuild`, `stl-rebuild.rebuild-mesh`, `stl-rebuild.choose`, `stl-rebuild.build` and
-`stl-rebuild.help`. If they aren't listed, the plugin isn't installed or enabled: tell the user, and don't rebuild the
+`stl-rebuild.rebuild`, `stl-rebuild.rebuild-mesh`, `stl-rebuild.choose`, `stl-rebuild.build`,
+`stl-rebuild.check` and `stl-rebuild.help`. If they aren't listed, the plugin isn't installed or enabled: tell the user, and don't rebuild the
 part by hand instead.
 
 **The plugin proposes, you refine.** When its tree is complete, your job is to make it read better,
@@ -139,9 +139,10 @@ refine in SolidCraft, not through the Program.
      around an axis are one feature and a `pattern`.
   2. Undo the last run (`edit.undo`), then run `stl-rebuild.build` with that Program and the same
      `file`, `units` and `tolerance`.
-- **In SolidCraft**, for a feature a Program can't hold, or when the user has changed the design
-  since the rebuild: draw it with SolidCraft's own commands on the rebuilt body (`body` in the
-  reply), with a fully defined sketch and named parameters like the others.
+- **In SolidCraft**, for a feature a Program can't hold, when a few commands are simpler than an
+  edited Program, or when the user has changed the design since the rebuild: draw it with
+  SolidCraft's own commands on the rebuilt body (`body` in the reply), with a fully defined sketch
+  and named parameters like the others. Then run `stl-rebuild.check`.
 
 **5. Check that the gap is gone** and that there is no new one. If not, undo and look again.
 
@@ -149,16 +150,37 @@ refine in SolidCraft, not through the Program.
   `unfinished` means that `gaps` lists what this design still lacks. With `complete`, `verdict` can
   still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and SolidCraft
   found nothing off at the places in doubt. Report both.
-- **After adding a feature in SolidCraft,** run SolidCraft's `inspect.compare` with `a` the reply's
-  `body`, `b` its `reference` and `tolerance` the user's tolerance. `regions` lists the places that
-  still differ, each with its `bbox`: `only_in_a` is extra material, `only_in_b` is missing material.
+- **After adding a feature in SolidCraft,** run `stl-rebuild.check`. It needs no parameters: it finds
+  the part and its STL by itself, uses the rebuild's tolerance, and changes no feature and no size. Its
+  `design`, `gaps` and `verdict` mean what a rebuild's do, and `off_percent` says how much is still
+  off. It has no `program`, and its gaps never name a feature that was planned (`undone`, `feature`).
+  - It refuses with the field `body` or `mesh` when the part was renamed or split: give that field, as
+    `[{"type": "body", "name": ...}]`. For an STL over 1 MB of more than 16,384 triangles, pass the `folder` it is in.
+  - `moved_mm` in the reply means that the part was moved off its STL. Move it back before anything else.
+  - `off_percent` went up, or there is a gap that wasn't there: undo the check and your change.
+  - Once at the end, run it with `sizes: true`. `flex_test` then says whether the design rebuilds with
+    each named size 10% larger, yours first.
 
-**6. Clear the marks.** Each missing feature also has a note in the design, on the annotation plane
-"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it, and where there are too many, so do those with the same `alike`. A `build` that finds nothing to mark leaves none, and any other makes them anew.
-After adding a feature in SolidCraft, delete its note yourself (`note.list`, `note.delete`).
+**6. The marks.** Each missing feature also has a note in the design, on the annotation plane
+"Missing features" (12 at most, and one that counts the rest); gaps with the same `part_of` share it, and where there are too many, so do those with the same `alike`.
+A `build` makes them anew. A `check` takes away the notes of closed gaps, keeps the others and adds one for a new gap; each gap in its reply says its `note`. Don't delete them yourself.
+
+### Example: a mark on a round wall
+
+A cup has a triangle sunk 1 mm into its outside, with a floor that follows the wall. The rebuild makes the cup,
+and the triangle as a straight cut, `Cut 1`. One gap is left: "1 face(s) of the STL (cylinder) within 18 x 2.3 x 14 mm,
+on Cut 1; the model lacks material here, by up to 2.77 mm".
+
+1. The gap is a cylinder on a cut's floor, 19 mm from the axis, and the wall is at 20 mm. So the floor follows the
+   wall, 1 mm deep, and `Cut 1` is the wrong kind of feature. A Program has no feature for that.
+2. `timeline.delete {"features": ["Cut 1"]}` keeps its sketch, which has the right outline.
+3. `parameters.add {"name": "mark_depth", "expression": "1 mm"}`, then `solid.emboss {"sketch": "Cut 1 sketch",
+   "depth": "mark_depth", "mode": "deboss", "face": [0, -20, 3], "targets": ["marked-cup"], "name": "Mark"}`.
+4. `stl-rebuild.check {}` replies `design: complete`, no gaps, and the note is gone. Delete the parameter
+   `cut_1_depth`, which nothing uses now.
 
 An STL of several bodies has a reply for each in `trees`. `build` checks a Program against the
-whole STL, so finish those in SolidCraft.
+whole STL, so finish those in SolidCraft. `check` compares each with its own body of the STL.
 
 ## When two designs fit
 

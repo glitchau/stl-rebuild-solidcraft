@@ -1,0 +1,22 @@
+{
+  "entry": "check",
+  "description": "A part is compared with its own body of an STL that holds several",
+  "design": "designs/body-of-two.sc",
+  "params": {
+    "body": [
+      {
+        "type": "body",
+        "name": "small"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "body": "small",
+        "verdict": "within tolerance"
+      }
+    },
+    "tolerance": 0.05
+  }
+}
