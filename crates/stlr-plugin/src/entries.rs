@@ -22,7 +22,7 @@ Entries:\n\
 - build: builds the `program` given (JSON text, schema stl-rebuild.program/1: from analyse or a rebuild reply, perhaps edited) and checks it as rebuild does. Give `file` (or `mesh`) and `tolerance` as for rebuild. Or give the `reading` of a read reply in place of the Program, with the same `file` and `units`: its design is built as rebuild would, without searching again, and the design of the rebuild that was cut short is taken out first.\n\
 - help: this text.\n\
 \n\
-The STL is read from the folder approved for the plugin at install (Preferences > Plugins). Give its path inside that folder, for example `bracket.stl`. \
+The STL is read from the folder approved for the plugin at install (to approve another one, install the plugin again). Give its path inside that folder, for example `bracket.stl`. \
 For a file over 1 MB, also pick that folder, or one inside it, in the folder field: SolidCraft ends the run for any other, unless the same STL is open in the design already. The folder is needed because of a current limitation in SolidCraft: a plugin can't let you pick a single file, only read a folder you have allowed. This is being worked on. STL files have no unit: say which one the file is in (default mm).\n\
 \n\
 The Program: `parameters` (name, value, role), `features` in order (each with `id`, `name`, `kind` extrude (its `extent` can `twist`), revolve, sweep, coil, loft, hole, fillet, chamfer, pattern, mirror, shell or draft, \

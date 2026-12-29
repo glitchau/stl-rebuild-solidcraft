@@ -193,7 +193,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "The folder the STL is in, filled in with the last one. SolidCraft takes a filled-in folder only if it is the one approved for this plugin, or inside it (Preferences > Plugins shows and changes it); any other has to be picked here each time. An STL of up to 1 MB in the approved folder needs none"
+              "description": "The folder the STL is in, filled in with the last one. SolidCraft takes a filled-in folder only if it is the one approved for this plugin, or inside it (to approve another one, install the plugin again); any other has to be picked here each time. An STL of up to 1 MB in the approved folder needs none"
             },
             "units": {
               "type": "string",
@@ -324,7 +324,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. Preferences > Plugins shows and changes it"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. To approve another one, install the plugin again"
             },
             "ask": {
               "type": "boolean",
@@ -419,7 +419,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. Preferences > Plugins shows and changes it"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. To approve another one, install the plugin again"
             },
             "mesh": {
               "type": "array",
