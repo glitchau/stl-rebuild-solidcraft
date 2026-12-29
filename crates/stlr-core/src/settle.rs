@@ -38,6 +38,8 @@ struct Flat {
     normal: V3,
     /// The normal as fitted.
     fitted: V3,
+    /// Whether no other flat face runs on from it at a small angle.
+    alone: bool,
 }
 
 /// How far the points of `mesh` are off their surfaces, in mm: by the step of its numbers, or by
@@ -129,14 +131,16 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
     }
     let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
-    // A narrow triangle on an edge or beside a round can be read with the wrong one of its two faces:
-    // a point is also on the faces of the points round it that it is as good as on.
+    // A narrow triangle on an edge can be read with the wrong one of its two faces: a point is also on
+    // the faces of the points round it that it is as good as on, where they cross.
     let mut more: Vec<(usize, Surface)> = Vec::new();
     for t in &mesh.triangles {
         let t = t.map(|v| v as usize);
         for v in t.into_iter().filter(|v| !on[*v].is_empty()) {
+            let p = flat.vertices[v];
             let beside = t.iter().filter(|u| **u != v).flat_map(|u| &on[*u]);
-            more.extend(beside.filter(|s| !on[v].contains(s) && s.distance(flat.vertices[v]) <= error).map(|s| (v, s.clone())));
+            let also = beside.filter(|s| !on[v].contains(s) && s.distance(p) <= error && on[v].iter().all(|o| crossing(o, s, p)));
+            more.extend(also.map(|s| (v, s.clone())));
         }
     }
     for (v, s) in more {
@@ -190,6 +194,11 @@ impl Round {
         let (sum, n) = points.fold(([0.0; 3], 0.0), |(sum, n), p| (geom::add(sum, across(p, origin, axis)), n + 1.0));
         Some(Round { surface: surface.clone(), origin, axis, middle: geom::scale(sum, 1.0 / f64::max(n, 1.0)) })
     }
+}
+
+/// Whether two faces cross at `p`, and don't run into each other smoothly.
+fn crossing(a: &Surface, b: &Surface, p: V3) -> bool {
+    a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97)
 }
 
 /// How `p` lies from the line through `origin` along `axis`, square to it.
@@ -322,7 +331,7 @@ fn grow(mesh: &Mesh, near: &[[Option<u32>; 3]], taken: &mut [bool], first: usize
     }
     found.iter().for_each(|t| taken[*t as usize] = true);
     let area = found.iter().filter_map(|t| mesh.normal_area(*t as usize)).map(|n| n.1).sum();
-    Some(Flat { triangles: found, area, point, normal, fitted: normal })
+    Some(Flat { triangles: found, area, point, normal, fitted: normal, alone: true })
 }
 
 /// The flat faces of a mesh whose points are off by `error`, largest first, square to each other and
@@ -346,14 +355,20 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     // The facets of a round face are left to it.
     let cos = FACET_DEG.to_radians().cos();
     let mut flat = vec![true; out.len()];
+    let mut alone = vec![true; out.len()];
     for (t, others) in near.iter().enumerate() {
         for u in others.iter().flatten() {
             let (Some(a), Some(b)) = (out.get(of[t]), out.get(of[*u as usize])) else { continue };
             if of[t] != of[*u as usize] && geom::dot(a.normal, b.normal) > cos && b.area >= 0.5 * a.area {
                 flat[of[t]] = false;
             }
+            // A coarse round's facet lies at any angle and place, however near a typed one.
+            if of[t] != of[*u as usize] && geom::dot(a.normal, b.normal) > cos && b.area >= 0.2 * a.area {
+                alone[of[t]] = false;
+            }
         }
     }
+    out.iter_mut().zip(alone).for_each(|(f, alone)| f.alone = alone);
     let mut out: Vec<Flat> = out.into_iter().zip(flat).filter(|(_, flat)| *flat).map(|(f, _)| f).collect();
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
     let mut known: Vec<V3> = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -371,7 +386,7 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
                     n = geom::unit(geom::sub(n, geom::scale(*k, geom::dot(*k, n)))).unwrap_or(n);
                 }
             }
-            n = leaning(n, turn).unwrap_or(n);
+            n = leaning(n, turn).filter(|_| f.alone).unwrap_or(n);
             known.push(n);
         }
         f.normal = n;
@@ -386,7 +401,7 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
         let (lo, hi) = points.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
         if hi - lo <= 2.0 * BAND * error {
             let mean = geom::dot(f.point, n) + points.iter().map(level).sum::<f64>() / points.len() as f64;
-            let at = level_of(n, mean, error, &placed);
+            let at = level_of(n, mean, error, if f.alone { &placed } else { &[] });
             f.point = geom::add(f.point, geom::scale(n, at - geom::dot(f.point, n)));
             placed.push((n, at));
         } else {
