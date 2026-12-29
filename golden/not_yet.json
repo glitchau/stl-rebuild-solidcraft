@@ -2,7 +2,6 @@
  "_about": "Tier U (issue #446): golden parts that don't pass every gate yet. Each names the issue that will mend it. They run with the others but stay out of the gates. When one passes every gate, its entry is removed and it is in tier H.",
  "parts": {
   "raised-letters": {"issue": 435, "why": "each letter is a boss of its own and the O's middle a pocket: 5 features for the original's 2"},
-  "stepped-bin": {"issue": 541, "why": "a fillet loses its edges when the room's width, length, depth or corner radius changes, and there are 8 features for the original's 5"},
   "helical-gear": {"issue": 440, "why": "nine long dimensions: every tooth is drawn in one outline, where a straight gear is a disc, a tooth and a pattern"}
  }
 }

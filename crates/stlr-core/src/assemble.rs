@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 mod bores;
 mod coil;
+mod corners;
 mod follow;
 mod letters;
 mod lips;
@@ -4532,6 +4533,8 @@ impl Reading {
             }
         }
         letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
+        corners::drawn(t);
+        corners::rooms_follow(&mut t.program);
         lips::lips_follow(&mut t.program);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
