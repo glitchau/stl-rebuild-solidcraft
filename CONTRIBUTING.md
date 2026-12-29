@@ -34,6 +34,21 @@ A bug in SolidCraft itself goes to [SolidCraft's tracker](https://github.com/tan
 
 Write the title as `Area: what the plugin now does, in plain words`, such as `Tester: holes in a pattern are tested at every copy`. It becomes the commit on `master`. Write the description in plain English: one idea per sentence, active voice, and one word for one thing.
 
+## Adding a part the plugin has never met
+
+The goldens are the parts that the plugin was developed on, so that they pass says little about a new one. A part that is drawn first and tried second says much more. To add one:
+
+1. **Draw it in SolidCraft,** as a person would, and different from every golden (`golden/README.md` lists the tiers). Write it as commands in a file under `golden/definitions/`, with its design dimensions. Don't take it from a download site or from someone's private files: a golden needs its original design, and a licence that allows it.
+2. **Run it before you read the code** that would recognise it, and before you change anything: `python -I golden/check_parts.py <name>`, `python -I golden/freeze.py <name>`, then `python -I golden/run.py <name>`. Once you know what the code expects, you draw parts that suit it.
+3. **Write down the first result** in the issue or the pull request: what was built, what is missing, how far off it is, and the plugin's version. It stays there after the fault is mended.
+4. **Then sort it:**
+   - it passes every gate: it is in tier H;
+   - the plugin is wrong: open an issue, or find the open one, and list the part in `golden/not_yet.json` with its number (tier U). Mending it is a pull request of its own;
+   - SolidCraft is wrong: reproduce that without the plugin, and list the part in `golden/holds.json`.
+5. **Keep the part as it is.** Don't redraw it to make it pass. A frozen part never changes.
+
+`golden/README.md`, "Adding parts", has the commands in detail. The originals are a repository of their own, so its pull request merges first.
+
 ## Review and merging
 
 - A maintainer reviews each pull request: its description, its numbers and its diff.
@@ -49,7 +64,7 @@ A release gathers the pull requests merged since the last one. The maintainer as
 A release starts from an issue titled `Release 0.N.M`. Its pull request:
 1. is titled `Release 0.N.M`, says `Fixes #<the release issue>`, and lists the pull requests it releases;
 2. bumps `version` in `stl-rebuild/plugin.json` by the largest `Version:` line among them: `minor` over `patch` over `none`;
-3. runs `./build.sh`, every tier of goldens, the held parts and the user board on `master`'s head, and commits `golden/reports/`;
+3. runs `./build.sh`, every tier of goldens, the goldens as they arrive (moved, turned, rounded, damaged), the held parts and the user board on `master`'s head, and commits `golden/reports/`;
 4. updates STATUS.md from those numbers;
 5. brings the user guide (`docs/guide.md`, with its pictures) and the README up to date with what the release does, and says what changed in each;
 6. compares it with the release that the Workshop lists now: what is new, what got better and what got worse, both measured alike. The same comparison goes into the notes of the GitHub release, and there is no release without it.

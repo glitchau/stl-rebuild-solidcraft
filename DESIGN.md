@@ -353,6 +353,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 
 - **On hold** (decision 217). A part that a SolidCraft bug fails is listed in `golden/holds.json` with the issue. It is left out of the gates and the default run, and `python -I golden/run.py --held` runs it again on each SolidCraft release.
 - **The report** gives the gates for each tier, since tier D is far harder than A–C.
+- **As they arrive.** The goldens lie at the origin with exact points, and an STL from outside may not. `golden/run.py --arrives KIND` moves, turns, rounds or damages each STL first, and judges the rebuild by the same gates. Every release runs four kinds. A part that passes as it is and is lost as it arrives is a fault, and one that the last release didn't lose is a regression.
 
 **Baseline to beat** (the retired design, SolidCraft 0.57.0, tiers A–C):
 
