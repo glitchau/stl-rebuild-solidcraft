@@ -2396,6 +2396,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let mut cover = cover_of(&mut ctx, all, &chosen);
     made_together(&ctx, all, &chosen, &mut cover);
     let snap_tol = (0.2 * part.tol).min(0.01);
+    let alike = part.mesh.alike();
     let move_tol = 0.5 * part.tol;
 
     // Designer order: base, bosses (each after the feature that makes its face), cuts, holes.
@@ -2411,7 +2412,11 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     let mut order: Vec<usize> = chosen.clone();
     if let Some((&base, rest)) = chosen.split_first() {
         let mut rest = rest.to_vec();
-        rest.sort_by_key(|&i| rank(all[i].kind));
+        // A piece the shell has no wall of stands on the outside as a boss does, whichever way it is
+        // drawn: the eye on a float's end (decision 582-p1.1).
+        let outer: Vec<u32> = chosen.iter().filter_map(|&i| if let Shape::Shell(sh) = &all[i].shape { Some(&sh.outer) } else { None }).flatten().copied().collect();
+        let solid = |i: usize| all[i].kind == Kind::Prism && !outer.is_empty() && !all[i].faces.iter().copied().chain(all[i].walls.iter().map(|w| w.face)).any(|f| outer.contains(&f));
+        rest.sort_by_key(|&i| rank(if solid(i) { Kind::Boss } else { all[i].kind }));
         order = vec![base];
         // A boss goes after whatever explains the face it stands on.
         // A hole that goes on from a wider one's drill point goes after it: SolidCraft would clear
@@ -2501,7 +2506,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     || (!pgroups.iter().any(|(_, m)| m.contains(&j))
                         && !cut_rings.iter().any(|(_, m, _)| m.contains(&j))
                         && all[j].kind == all[i].kind
-                        && matches!(&all[j].shape, Shape::Prism(q) if alike_prisms(p, q)))
+                        && matches!(&all[j].shape, Shape::Prism(q) if alike_prisms(p, q, alike)))
             })
             .collect();
         if members.len() >= 2 {
@@ -2520,9 +2525,9 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let moved = members.iter().zip(&refs).all(|(&j, r)| {
             let Shape::Prism(q) = &all[j].shape else { return false };
             let d = geom::sub(*r, refs[0]);
-            same_loop(&shifted(&p0.outer, [geom::dot(d, p0.frame.x), geom::dot(d, p0.frame.y)]), &q.outer)
+            same_loop(&shifted(&p0.outer, [geom::dot(d, p0.frame.x), geom::dot(d, p0.frame.y)]), &q.outer, alike)
         });
-        let (seed, pattern) = pattern_of(&refs, p0.frame.normal, snap_tol, moved, &mut |name, v| {
+        let (seed, pattern) = pattern_of(&refs, p0.frame.normal, snap_tol, alike, moved, &mut |name, v| {
             spacing.push((name.to_string(), v));
             name.to_string()
         });
@@ -2542,7 +2547,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             };
             let ok = members.iter().all(|&j| {
                 let Shape::Prism(q) = &all[j].shape else { return false };
-                (0..*count).any(|step| turned(sp, axis, each * step as f64).is_some_and(|t| same_loop(&t, &q.outer)))
+                (0..*count).any(|step| turned(sp, axis, each * step as f64).is_some_and(|t| same_loop(&t, &q.outer, alike)))
             });
             if !ok {
                 continue;
@@ -2555,7 +2560,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     for &i in order.iter().skip(1) {
         let free = |j: usize| !patterns.iter().any(|(_, m, _)| m.contains(&j)) && !pairs.iter().any(|&(a, b)| a == j || b == j);
         let prisms: Vec<(usize, &crate::recognise::Prism)> = order.iter().skip(1).filter(|&&j| free(j) && all[j].kind == all[i].kind).filter_map(|&j| if let Shape::Prism(q) = &all[j].shape { Some((j, q)) } else { None }).collect();
-        if let Some((members, dir, step)) = row_behind(i, &prisms) {
+        if let Some((members, dir, step)) = row_behind(i, &prisms, alike) {
             let pattern = Pattern::Grid { dir1: dir.map(round6), count1: members.len() as u32, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
             patterns.push((i, members, pattern));
         }
@@ -2565,7 +2570,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let free: Vec<(usize, usize)> = pairs.iter().copied().filter(|x| !patterns.iter().any(|(_, m, _)| m.contains(&x.0))).collect();
         let prism = |j: usize| if let Shape::Prism(q) = &all[j].shape { Some(q.clone()) } else { None };
         if free.contains(&pair)
-            && let Some((others, dir, step)) = pairs_behind(pair, &free, &prism)
+            && let Some((others, dir, step)) = pairs_behind(pair, &free, &prism, alike)
         {
             let pattern = Pattern::Grid { dir1: dir.map(round6), count1: others.len() as u32 / 2 + 1, spacing1: Size::Number(snap(step, snap_tol)), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() };
             patterns.push((pair.0, std::iter::once(pair.0).chain(others).collect(), pattern));
@@ -2779,7 +2784,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     && geom::dot(a.dir, b.dir) > 1.0 - 1e-6
                     && geom::norm(geom::sub(a.origin, b.origin)) < 1e-6
                     && a.loops.len() == b.loops.len()
-                    && a.loops.iter().zip(&b.loops).all(|(x, y)| same_loop_within(x, y, (0.2 * part.tol).max(1e-3))))
+                    && a.loops.iter().zip(&b.loops).all(|(x, y)| same_loop(x, y, (0.2 * part.tol).max(1e-3))))
                     && !rev_patterns.iter().any(|(_, m, _)| m.contains(&j))
             })
             .collect();
@@ -2868,7 +2873,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
     }
     // Holes in no one pattern are a feature for each ring they make, and one for the rest.
     // The rings of one group (its place in `hole_groups`) are the same size, and share it.
-    let hole_groups: Vec<(usize, Vec<usize>)> = hole_groups.into_iter().enumerate().flat_map(|(k, grp)| by_ring(all, grp, snap_tol).into_iter().map(move |g| (k, g))).collect();
+    let hole_groups: Vec<(usize, Vec<usize>)> = hole_groups.into_iter().enumerate().flat_map(|(k, grp)| by_ring(all, grp, snap_tol, alike).into_iter().map(move |g| (k, g))).collect();
     let mut hole_sizes: HashMap<usize, HoleSizes> = HashMap::new();
     let groups = {
         // Where each candidate is made: a copy with the first of its pattern, pair or holes alike.
@@ -3094,7 +3099,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }
                 // Its axis typed, unless it is a turned base's or a pattern goes round with it (decision 9-p16h.1).
                 let own_axis = !order.first().is_some_and(|&b| matches!(all[b].shape, Shape::Revolve(_))) && !rev_patterns.iter().any(|(_, m, _)| m.contains(&i));
-                let rv = &if own_axis { turned::typed(rv, snap_tol) } else { rv.clone() };
+                let rv = &turned::on_its_axis(if own_axis { turned::typed(rv, snap_tol) } else { rv.clone() });
                 let first = prog.features.is_empty();
                 // A full revolve on another axis than the base's is a branch.
                 let off_base = order.first().and_then(|&b| axis_of(&all[b])).is_some_and(|b| geom::dot(b, rv.dir).abs() < BRANCH_COS);
@@ -3312,7 +3317,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                 }).clone();
                 let tip_angle = h0.tip_angle.map(|a| Size::Number(profile::snap_steps(a, 0.5, &[1.0])));
                 let points: Vec<V3> = holes.iter().map(|h| h.at.map(round6)).collect();
-                let (at, pattern) = pattern_of(&points, h0.into, snap_tol, true, &mut |name, v| if name == "angle" { add_param(&mut params, format!("{key}_{name}"), v, "pattern.angle", Unit::Deg) } else { add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm) });
+                let (at, pattern) = pattern_of(&points, h0.into, snap_tol, alike, true, &mut |name, v| if name == "angle" { add_param(&mut params, format!("{key}_{name}"), v, "pattern.angle", Unit::Deg) } else { add_param(&mut params, format!("{key}_{name}"), v, "pattern.spacing", Unit::Mm) });
                 // Several in no pattern are points in one sketch.
                 let at = if pattern.is_none() && at.len() > 1 { typed_points(at, h0.into, snap_tol) } else { at };
                 let mut faces: Vec<u32> = grp.iter().flat_map(|&j| all[j].faces.iter().copied()).collect();
@@ -3733,8 +3738,8 @@ fn same_taper(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool 
 
 /// Whether two prisms are copies of each other: the same kind of feature, levels, extent and
 /// profile up to a move or a turn (the same curves, the same sizes).
-fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> bool {
-    let close = |x: f64, y: f64| (x - y).abs() <= 1e-3;
+fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism, alike: f64) -> bool {
+    let close = |x: f64, y: f64| (x - y).abs() <= alike;
     geom::dot(a.frame.normal, b.frame.normal) > 1.0 - 1e-9
         && a.adds == b.adds
         && same_taper(a, b)
@@ -3749,8 +3754,8 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
         && b.islands.is_empty()
         && a.outer.segs.len() == b.outer.segs.len()
         // A tapered one's outline is where fitted walls cross its level: as far apart as an outline of
-        // that size with its edge moved that much.
-        && (a.outer.area() - b.outer.area()).abs() <= if a.taper == 0.0 { 1e-3 } else { 1e-3 * (2.0 * (std::f64::consts::PI * a.outer.area()).sqrt()).max(1.0) }
+        // that size with its edge moved that much. So is any outline of an STL that is off.
+        && (a.outer.area() - b.outer.area()).abs() <= if a.taper == 0.0 && alike <= 1e-3 { 1e-3 } else { alike * (2.0 * (std::f64::consts::PI * a.outer.area()).sqrt()).max(1.0) }
         && {
             // The same sizes: sorted lengths and radii.
             let sizes = |l: &Loop| {
@@ -3767,7 +3772,7 @@ fn alike_prisms(a: &crate::recognise::Prism, b: &crate::recognise::Prism) -> boo
 
 /// How far along its own direction prism `p` moves to be `q`, whichever end each was drawn from;
 /// `None` when it doesn't. A tapered or drafted one has two unlike ends.
-fn moved_along(p: &crate::recognise::Prism, q: &crate::recognise::Prism) -> Option<f64> {
+fn moved_along(p: &crate::recognise::Prism, q: &crate::recognise::Prism, alike: f64) -> Option<f64> {
     p.to?;
     let turned_round = geom::dot(p.frame.normal, q.frame.normal) < 0.0;
     if turned_round && (q.taper != 0.0 || q.draft.is_some()) {
@@ -3778,34 +3783,34 @@ fn moved_along(p: &crate::recognise::Prism, q: &crate::recognise::Prism) -> Opti
     q.sketch = p.sketch;
     q.to = q.to.map(|t| t - step);
     let same_axes = geom::norm(geom::sub(q.frame.x, p.frame.x)) < 1e-9 && geom::norm(geom::sub(q.frame.y, p.frame.y)) < 1e-9;
-    (same_axes && alike_prisms(p, &q) && same_loop(&p.outer, &q.outer)).then_some(step)
+    (same_axes && alike_prisms(p, &q, alike) && same_loop(&p.outer, &q.outer, alike)).then_some(step)
 }
 
 /// The row that the two prisms of one sketch, `a` and `b`, begin: the other pairs that are both of
 /// them moved evenly along their direction, such as the two hooks at a lid's other end (decision
 /// 541-p3.2). The other pairs' members, the way the row runs and its step.
-fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn(usize) -> Option<crate::recognise::Prism>) -> Option<(Vec<usize>, V3, f64)> {
+fn pairs_behind((a, b): (usize, usize), pairs: &[(usize, usize)], prism: &dyn Fn(usize) -> Option<crate::recognise::Prism>, alike: f64) -> Option<(Vec<usize>, V3, f64)> {
     let (p, q) = (prism(a)?, prism(b)?);
     let mut row: Vec<(f64, (usize, usize))> = pairs.iter().filter(|x| **x != (a, b)).filter_map(|&(c, d)| {
         let (r, s) = (prism(c)?, prism(d)?);
-        let both = |r, s| moved_along(&p, r).zip(moved_along(&q, s)).filter(|(x, y)| (x - y).abs() <= 1e-3).map(|x| x.0);
+        let both = |r, s| moved_along(&p, r, alike).zip(moved_along(&q, s, alike)).filter(|(x, y)| (x - y).abs() <= alike).map(|x| x.0);
         Some((both(&r, &s).or_else(|| both(&s, &r))?, (c, d)))
     }).collect();
     row.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
     let step = row.first()?.0;
-    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * (k + 1) as f64).abs() <= 1e-3);
+    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * (k + 1) as f64).abs() <= alike);
     (step.abs() > 1e-3 && even).then(|| (row.iter().flat_map(|r| [r.1.0, r.1.1]).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
 }
 
 /// The row prism `i` begins: three or more of `prisms` that are it moved evenly along its own
 /// direction, whichever end each was drawn from. Their places in order, the way the row runs and
 /// its step; `None` when `i` is not at an end of its row.
-fn row_behind(i: usize, prisms: &[(usize, &crate::recognise::Prism)]) -> Option<(Vec<usize>, V3, f64)> {
+fn row_behind(i: usize, prisms: &[(usize, &crate::recognise::Prism)], alike: f64) -> Option<(Vec<usize>, V3, f64)> {
     let p = prisms.iter().find(|(j, _)| *j == i)?.1;
-    let mut row: Vec<(f64, usize)> = prisms.iter().filter_map(|&(j, q)| Some((moved_along(p, q)?, j))).collect();
+    let mut row: Vec<(f64, usize)> = prisms.iter().filter_map(|&(j, q)| Some((moved_along(p, q, alike)?, j))).collect();
     row.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
     let step = row.get(1)?.0;
-    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * k as f64).abs() <= 1e-3);
+    let even = row.iter().enumerate().all(|(k, (at, _))| (at - step * k as f64).abs() <= alike);
     (row.len() >= 3 && step.abs() > 1e-3 && even).then(|| (row.iter().map(|r| r.1).collect(), geom::scale(p.frame.normal, step.signum()), step.abs()))
 }
 
@@ -3858,7 +3863,7 @@ fn turn_between(p: &crate::recognise::Prism, q: &crate::recognise::Prism, o: V3,
             })
             .collect(),
     };
-    same_loop_within(&turned, &q.outer, eps).then_some(angle)
+    same_loop(&turned, &q.outer, eps).then_some(angle)
 }
 
 /// Equal branches evenly round a full turn of one of `lines` (a point and a unit direction), tried
@@ -3987,7 +3992,7 @@ fn revolve_turn(a: &crate::recognise::revolve::RevolveShape, b: &crate::recognis
                 })
                 .collect(),
         };
-        same_loop_within(&turned, lb, eps)
+        same_loop(&turned, lb, eps)
     });
     same.then_some(angle)
 }
@@ -4042,13 +4047,8 @@ fn shifted(l: &Loop, d: [f64; 2]) -> Loop {
     }
 }
 
-/// Whether two loops have the same curves, in any order.
-fn same_loop(a: &Loop, b: &Loop) -> bool {
-    same_loop_within(a, b, 1e-3)
-}
-
-/// [`same_loop`], ends and centres within `eps`.
-fn same_loop_within(a: &Loop, b: &Loop, eps: f64) -> bool {
+/// Whether two loops have the same curves, in any order, their ends and centres within `eps`.
+fn same_loop(a: &Loop, b: &Loop, eps: f64) -> bool {
     let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() <= eps && (p[1] - q[1]).abs() <= eps;
     let same = |x: &Seg, y: &Seg| match (x, y) {
         (Seg::Line { a, b }, Seg::Line { a: c, b: d }) => (near(*a, *c) && near(*b, *d)) || (near(*a, *d) && near(*b, *c)),
@@ -4087,13 +4087,13 @@ fn on_circle(mut h: Hole, key: &str, params: &mut Vec<Parameter>) -> Hole {
 
 /// Holes at `points` drilled along `into` as one Hole feature: their seeds and a pattern when
 /// they make a row, a grid or a full circle, evenly spaced; else all the points.
-fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMut(&str, f64) -> String) -> (Vec<V3>, Option<Pattern>) {
+fn pattern_of(points: &[V3], into: V3, tol: f64, alike: f64, grid: bool, name: &mut dyn FnMut(&str, f64) -> String) -> (Vec<V3>, Option<Pattern>) {
     let n = points.len();
     // Two are drilled from one sketch: a pattern needs three (decision 189).
     if n < 3 {
         return (points.to_vec(), None);
     }
-    let eq = |a: f64, b: f64| (a - b).abs() <= 1e-3;
+    let eq = |a: f64, b: f64| (a - b).abs() <= alike;
     let frame = crate::recognise::Frame::along(into);
     let flat: Vec<[f64; 2]> = points.iter().map(|p| frame.to2(*p)).collect();
     // Distinct values along each sketch axis.
@@ -4129,7 +4129,7 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
         let mut angles: Vec<f64> = flat.iter().map(|q| (q[1] - c[1]).atan2(q[0] - c[0])).collect();
         angles.sort_by(f64::total_cmp);
         let step = std::f64::consts::TAU / n as f64;
-        let round = flat.iter().all(|q| eq(((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt(), r0)) && (0..n).all(|k| ((angles[(k + 1) % n] - angles[k]).rem_euclid(std::f64::consts::TAU) - step).abs() < 1e-4);
+        let round = flat.iter().all(|q| eq(((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt(), r0)) && (0..n).all(|k| ((angles[(k + 1) % n] - angles[k]).rem_euclid(std::f64::consts::TAU) - step).abs() < 0.1 * alike);
         if round && r0 > 1e-6 {
             let level = geom::dot(points[0], frame.normal);
             let origin = frame.to3(c, level).map(round6);
@@ -4150,7 +4150,7 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
             let steps: Vec<f64> = run.windows(2).map(|w| gaps[w[0]]).collect();
             let step = steps[0];
             let on = flat.iter().all(|q| eq(((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt(), r));
-            if on && r > 1e-6 && step > 1e-3 && steps.iter().all(|x| (x - step).abs() < 1e-4) {
+            if on && r > 1e-6 && step > 1e-3 && steps.iter().all(|x| (x - step).abs() < 0.1 * alike) {
                 let level = geom::dot(points[0], frame.normal);
                 let origin = frame.to3(c, level).map(round6);
                 let spread = profile::snap_steps((step * (n - 1) as f64).to_degrees(), 0.01, &[1.0, 0.5]);
@@ -4161,7 +4161,7 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
             }
         }
     }
-    if grid && let Some(l) = crate::lattice::lattice(&flat) {
+    if grid && let Some(l) = crate::lattice::lattice(&flat, 2.0 * alike) {
         return rows(&points[l.seed], &l, &frame, tol, name);
     }
     (points.to_vec(), None)
@@ -4195,16 +4195,16 @@ type HoleSizes = (String, Option<Size>, Option<program::Counterbore>, Option<pro
 
 /// A group of equal holes that makes no one pattern, as a group for each ring in it and one for
 /// the rest (issue #16); any other group as it is.
-fn by_ring(all: &[Candidate], grp: Vec<usize>, tol: f64) -> Vec<Vec<usize>> {
+fn by_ring(all: &[Candidate], grp: Vec<usize>, tol: f64, alike: f64) -> Vec<Vec<usize>> {
     let holes: Vec<(V3, V3)> = grp.iter().filter_map(|&i| if let Shape::Hole(h) = &all[i].shape { Some((h.at.map(round6), h.into)) } else { None }).collect();
     let points: Vec<V3> = holes.iter().map(|h| h.0).collect();
     let Some(&(_, into)) = holes.first() else { return vec![grp] };
-    if pattern_of(&points, into, tol, true, &mut |n, _| n.to_string()).1.is_some() {
+    if pattern_of(&points, into, tol, alike, true, &mut |n, _| n.to_string()).1.is_some() {
         return vec![grp];
     }
     let frame = crate::recognise::Frame::along(into);
     let flat: Vec<[f64; 2]> = points.iter().map(|p| frame.to2(*p)).collect();
-    let Some(split) = crate::rings::split(&flat, 1e-3) else { return vec![grp] };
+    let Some(split) = crate::rings::split(&flat, alike) else { return vec![grp] };
     split.rings.iter().chain(Some(&split.rest).filter(|r| !r.is_empty())).map(|g| g.iter().map(|&k| grp[k]).collect()).collect()
 }
 
@@ -5798,7 +5798,7 @@ mod tests {
             (p.adds, p.sketch, p.to) = (true, from, Some(from + 4.0));
             if back { flipped(&p) } else { p }
         };
-        let row = |ribs: &[crate::recognise::Prism], i: usize| row_behind(i, &ribs.iter().enumerate().collect::<Vec<_>>());
+        let row = |ribs: &[crate::recognise::Prism], i: usize| row_behind(i, &ribs.iter().enumerate().collect::<Vec<_>>(), 1e-3);
         // At 8, 48 and 28, the last drawn from its other end.
         let ribs = [rib(8.0, false), rib(48.0, false), rib(28.0, true)];
         let (members, dir, step) = row(&ribs, 0).expect("a row");
@@ -6591,7 +6591,7 @@ mod tests {
         // Five holes from 0° to 120° on a 40 mm radius, out of order.
         let pts: Vec<V3> = [60.0, 0.0, 120.0, 30.0, 90.0].iter().map(|d: &f64| [40.0 * d.to_radians().cos(), 40.0 * d.to_radians().sin(), 10.0]).collect();
         let mut named = Vec::new();
-        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, -1.0], 0.01, true, &mut |n, v| {
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, -1.0], 0.01, 1e-3, true, &mut |n, v| {
             named.push((n.to_string(), v));
             n.to_string()
         });
@@ -6610,10 +6610,10 @@ mod tests {
         // Six round the origin, listed from the one at 60 degrees; and three with none on an axis.
         let ring = |from: f64, step: f64, n: u32| -> Vec<V3> { (0..n).map(|k| (from + step * f64::from(k)).to_radians()).map(|a| [24.0 * a.cos(), 24.0 * a.sin(), 5.0]).collect() };
         let six = ring(60.0, 60.0, 6);
-        let (seed, pattern) = pattern_of(&six, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string());
+        let (seed, pattern) = pattern_of(&six, [0.0, 0.0, 1.0], 0.01, 1e-3, false, &mut |n, _| n.to_string());
         assert!(matches!(pattern, Some(Pattern::Circular { count: 6, .. })) && seed == [six[2]], "{seed:?}");
         let three = ring(20.0, 120.0, 3);
-        assert_eq!(pattern_of(&three, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).0, [three[0]]);
+        assert_eq!(pattern_of(&three, [0.0, 0.0, 1.0], 0.01, 1e-3, false, &mut |n, _| n.to_string()).0, [three[0]]);
     }
 
     #[test]
@@ -6647,7 +6647,7 @@ mod tests {
     fn staggered_holes_have_one_spacing() {
         let pts: Vec<V3> = (0..4).flat_map(|r| (0..5).map(move |i| [8.0 * f64::from(i) + 4.0 * f64::from(r % 2), f64::from(r) * 48f64.sqrt(), 3.0])).collect();
         let mut sizes = Vec::new();
-        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, v| {
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, 1e-3, true, &mut |n, v| {
             sizes.push(v);
             n.to_string()
         });
@@ -6655,13 +6655,13 @@ mod tests {
         assert_eq!((seed.len(), &sizes[..], spacing1), (1, &[8.0][..], spacing2));
         assert!((geom::dot(*dir1, *dir2).abs() - 0.5).abs() < 1e-5, "60 degrees: {dir1:?} {dir2:?}");
         // Not where the copies aren't the first one moved.
-        assert!(pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, false, &mut |n, _| n.to_string()).1.is_none());
+        assert!(pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, 1e-3, false, &mut |n, _| n.to_string()).1.is_none());
     }
 
     #[test]
     fn uneven_holes_on_an_arc_are_no_pattern() {
         let pts: Vec<V3> = [0.0, 30.0, 70.0].iter().map(|d: &f64| [40.0 * d.to_radians().cos(), 40.0 * d.to_radians().sin(), 0.0]).collect();
-        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, true, &mut |n, _| n.to_string());
+        let (seed, pattern) = pattern_of(&pts, [0.0, 0.0, 1.0], 0.01, 1e-3, true, &mut |n, _| n.to_string());
         assert!(pattern.is_none());
         assert_eq!(seed.len(), 3);
     }

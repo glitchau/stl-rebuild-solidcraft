@@ -38,8 +38,8 @@ pub struct ShellShape {
 }
 
 /// How an inner face sits against an outer one: `Some(t)`, the wall's thickness, when `b` is `a`
-/// moved in by `t` and facing the other way.
-fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
+/// moved in by `t` and facing the other way. What stands on `a` takes up `most` of it at most.
+fn offset(part: &Part, a: u32, b: u32, most: f64) -> Option<f64> {
     let tol = part.tol.max(1e-3);
     match (part.surface(a)?, part.surface(b)?) {
         (Surface::Plane { point: pa, .. }, Surface::Plane { point: pb, .. }) => {
@@ -52,7 +52,7 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
                 return None;
             }
             // `a` is on the outside: the whole part lies behind its plane, but for feet that stand on it.
-            if part.mesh.vertices.iter().any(|p| geom::dot(geom::sub(*p, *pa), na) > tol) && !only_feet(part, a) {
+            if part.mesh.vertices.iter().any(|p| geom::dot(geom::sub(*p, *pa), na) > tol) && !only_feet(part, a, most) {
                 return None;
             }
             // `b` lies over `a`: its vertices, seen along the normal, inside `a`'s box widened by `t`.
@@ -96,8 +96,8 @@ fn offset(part: &Part, a: u32, b: u32) -> Option<f64> {
 const FEET: f64 = 0.1;
 
 /// Whether only feet stand on the flat face `a` of the outside: they rise from inside its outline and
-/// take up little of it (decision 235-p21.1).
-fn only_feet(part: &Part, a: u32) -> bool {
+/// take up `most` of it at most, a little (decision 235-p21.1).
+fn only_feet(part: &Part, a: u32, most: f64) -> bool {
     let na = part.outward[a as usize];
     let frame = super::Frame::along(na);
     let Some(loops) = part.sharp.loops.get(a as usize) else { return false };
@@ -113,7 +113,7 @@ fn only_feet(part: &Part, a: u32) -> bool {
         let ps: Vec<[f64; 2]> = l.edges.iter().flat_map(|e| e.points.iter().map(|p| frame.to2(*p))).collect();
         taken += 0.5 * (0..ps.len()).map(|i| ps[i][0] * ps[(i + 1) % ps.len()][1] - ps[(i + 1) % ps.len()][0] * ps[i][1]).sum::<f64>().abs();
     }
-    taken > 0.0 && taken <= FEET * part.area(a)
+    taken > 0.0 && taken <= most * part.area(a)
 }
 
 /// Whether blend face `inner` is blend face `outer` offset in by `t`.
@@ -145,7 +145,19 @@ fn closed(part: &Part, inner: &[u32], blends: &[u32]) -> bool {
 }
 
 /// The shell, if the part is one.
+///
+/// Where the STL has a closed hollow, more than feet may stand on the outside: an eye on a float's
+/// end, a boss on a tank. The hollow shows by itself what the outside was without it (decision
+/// 582-p1.1).
 pub fn shell(part: &Part) -> Option<Candidate> {
+    with_feet(part, FEET).or_else(|| {
+        let hollow = part.mesh.bodies().iter().any(|b| b.hollows > 0);
+        with_feet(part, if hollow { f64::INFINITY } else { return None }).filter(|c| matches!(&c.shape, Shape::Shell(s) if s.rims.is_empty()))
+    })
+}
+
+/// The shell of a part whose outer flat faces carry feet that take up `most` of each at most.
+fn with_feet(part: &Part, most: f64) -> Option<Candidate> {
     let n = part.model.faces.len() as u32;
     let tol = part.tol.max(1e-3);
     let kept: Vec<u32> = (0..n).filter(|&f| part.sharp.kept(f)).collect();
@@ -154,7 +166,7 @@ pub fn shell(part: &Part) -> Option<Candidate> {
     for &a in &kept {
         for &b in &kept {
             if a != b
-                && let Some(t) = offset(part, a, b)
+                && let Some(t) = offset(part, a, b, most)
             {
                 pairs.push((a, b, t));
             }
@@ -322,6 +334,14 @@ mod tests {
             let mesh = crate::mesh::tests::cells([&[0.0, 2.0, 20.0, 30.0, 58.0, 60.0], &[0.0, 2.0, 15.0, 25.0, 38.0, 40.0], &[0.0, 2.0, 10.0, 18.0, 20.0]], &solid, &|p| p);
             assert_eq!(seen(&mesh).is_some_and(|(t, open, outer)| (t - 2.0).abs() < 1e-6 && open == 0 && outer == 6), shelled, "{post}");
         }
+        // An eye on the lid of the box, 48 by 10 of its 60 by 40: more than a foot, and still a shell.
+        let eye = |[i, j, k]: [usize; 3]| if k == 4 { (i == 2 || i == 3) && j == 2 } else { i == 0 || i == 4 || j == 0 || j == 4 || k == 0 || k == 3 };
+        let mesh = crate::mesh::tests::cells([&[0.0, 2.0, 10.0, 30.0, 58.0, 60.0], &[0.0, 2.0, 15.0, 25.0, 38.0, 40.0], &[0.0, 2.0, 10.0, 18.0, 20.0, 30.0]], &eye, &|p| p);
+        assert!(seen(&mesh).is_some_and(|(t, open, outer)| (t - 2.0).abs() < 1e-6 && open == 0 && outer == 6));
+        // It joins after the shell, which would hollow it too.
+        let (tree, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Box");
+        let ops: Vec<_> = tree.program.features.iter().map(|f| &f.op).collect();
+        assert!(off <= 1e-3 && matches!(ops[..], [crate::program::Op::Extrude { .. }, crate::program::Op::Shell(_), crate::program::Op::Extrude { .. }]), "{off} {ops:?}");
         // The tree is the block and the shell, with one wall thickness.
         let (tree, off, _) = crate::assemble::search::search_tree(&crate::recognise::tests::closed_tube(20.0, 50.0, 2.0), 0.05, u64::MAX, crate::assemble::search::WORK, "Tube");
         assert!(off <= 1e-3 && tree.gaps.is_empty() && matches!(tree.program.features.iter().map(|f| &f.op).collect::<Vec<_>>().as_slice(), [_, crate::program::Op::Shell(s)] if s.faces.is_empty()), "{off} {:?}", tree.program.features);
