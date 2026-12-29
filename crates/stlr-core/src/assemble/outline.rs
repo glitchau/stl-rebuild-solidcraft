@@ -9,6 +9,8 @@ use crate::program::{Constraint, DimensionKind, SketchAxis};
 pub const MOST: usize = 12;
 /// A length is round where it is this near to hundredths of a mm, and an angle to half degrees.
 const ROUND_MM: f64 = 1e-3;
+/// What a corner may be put on, half of what a width is typed to.
+const GRID: f64 = 0.005;
 pub const ROUND_DEG: f64 = 0.005;
 
 /// A size: its name's end, its kind, its curve, the other curve, the axis it runs along, its value.
@@ -53,6 +55,12 @@ pub fn is_round(v: f64) -> bool {
 /// level with each other. `up`: the sketch's y is the world's up. `None`: a curve is no line, a size
 /// would be no round number, or there would be too many.
 pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
+    sizes_with(lp, up, false).or_else(|| sizes_with(lp, up, true))
+}
+
+/// [`sizes`], where `mirror`: two slanted sides that mirror each other about one of the sketch's axes
+/// stay so, and need no size for how far they lean (a tapered arm's, decision 443-p5.3).
+fn sizes_with(lp: &Loop, up: bool, mirror: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     let n = lp.segs.len();
     let corners: Vec<P2> = lp.segs.iter().map(|s| if let Seg::Line { a, .. } = s { Some(*a) } else { None }).collect::<Option<_>>()?;
     let run = |i: usize, axis: usize| (corners[(i + 1) % n][axis] - corners[i][axis]).abs();
@@ -98,6 +106,17 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
             }
         }
     }
+    for axis in (0..2).filter(|_| mirror) {
+        // Side `j` drawn the other way round is side `i` on the axis's far side.
+        let twin = |i: usize, j: usize| [(i, (j + 1) % n), ((i + 1) % n, j)].iter().all(|&(p, q)| (corners[p][axis] + corners[q][axis]).abs() <= 1e-6 && (corners[p][1 - axis] - corners[q][1 - axis]).abs() <= 1e-6);
+        for i in (0..n).filter(|&i| runs[i].is_none()) {
+            if let Some(j) = (0..i).find(|&j| runs[j].is_none() && twin(i, j))
+                && tied[axis].tie(i, (i + 1) % n)
+            {
+                levels.push(Constraint::Symmetric { curves: [j, i], about: AXES[1 - axis] });
+            }
+        }
+    }
     // Then the slanted ones: by the angle where the other way is held and the run is no round number, else
     // by the run.
     loop {
@@ -126,6 +145,22 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
     (whole && out.len() <= MOST && out.iter().all(|s| s.kind == DimensionKind::Angle || is_round(s.value))).then_some((out, levels))
 }
 
+/// `lp`, an outline of four lines, with its corners on the grid of 0.005 mm where that gives it sizes (decision
+/// 443-p5.3). A tapered arm's wide end lies hidden in its hub, at no round width: 17.4889 mm, and the
+/// arm then had the length of its slanted side as its only size, 70.0217 mm. `None`: it has sizes as
+/// it is, or none either way.
+pub fn settled(lp: &Loop, up: bool) -> Option<Loop> {
+    // Four sides alone: a star's points would get widths nobody drew it by.
+    if lp.segs.len() != 4 || sizes(lp, up).is_some() {
+        return None;
+    }
+    let grid = |v: f64| (v / GRID).round() * GRID;
+    let onto = |p: &P2| [grid(p[0]), grid(p[1])];
+    let segs = lp.segs.iter().map(|s| if let Seg::Line { a, b } = s { Some(Seg::Line { a: onto(a), b: onto(b) }) } else { None }).collect::<Option<Vec<_>>>()?;
+    let lp = Loop { segs };
+    sizes(&lp, up).is_some().then_some(lp)
+}
+
 pub const AXES: [SketchAxis; 2] = [SketchAxis::XAxis, SketchAxis::YAxis];
 
 #[cfg(test)]
@@ -137,7 +172,11 @@ mod tests {
     }
 
     fn named(pts: &[P2]) -> Vec<(String, f64)> {
-        sizes(&outline(pts), true).unwrap().0.into_iter().map(|s| (s.name, s.value)).collect()
+        named_of(&outline(pts))
+    }
+
+    fn named_of(lp: &Loop) -> Vec<(String, f64)> {
+        sizes(lp, true).unwrap().0.into_iter().map(|s| (s.name, s.value)).collect()
     }
 
     #[test]
@@ -160,6 +199,15 @@ mod tests {
         assert!(own.iter().any(|s| s.kind == DimensionKind::Angle && s.value == 30.0 && s.along == Some(SketchAxis::XAxis)), "{own:?}");
         // The length, the walls' height, the ridge's place and the angle: no size twice.
         assert_eq!(own.len(), 4, "{own:?}");
+    }
+
+    #[test]
+    fn a_tapered_arm_has_both_its_widths_and_its_length() {
+        let arm = outline(&[[80.0, -7.0], [10.0, -8.744461], [10.0, 8.744461], [80.0, 7.0]]);
+        let own = named_of(&settled(&arm, false).unwrap());
+        assert_eq!(own.iter().map(|s| (s.1 * 1e6).round() / 1e6).collect::<Vec<_>>(), [17.49, 14.0, 70.0], "{own:?}");
+        // One that has sizes as it is stays as it is.
+        assert!(settled(&outline(&[[60.0, 0.0], [60.0, -10.0], [0.0, -30.0], [0.0, 0.0]]), true).is_none());
     }
 
     #[test]
