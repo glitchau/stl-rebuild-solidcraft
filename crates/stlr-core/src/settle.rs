@@ -29,6 +29,9 @@ const MEET: f64 = 2e-5;
 
 /// Two flat pieces that meet at less than this, in degrees, can be facets of one round face.
 const FACET_DEG: f64 = 35.0;
+/// Only an STL rounded more coarsely than this (mm) has its leaning faces and its rounds' edges put on
+/// typed places (issue #436 part 7): a finer one's are told well enough by their points.
+const COARSE: f64 = 2e-3;
 
 /// A flat piece of the mesh.
 struct Flat {
@@ -36,6 +39,10 @@ struct Flat {
     area: f64,
     point: V3,
     normal: V3,
+    /// The normal as fitted.
+    fitted: V3,
+    /// Whether no other flat face runs on from it at a small angle.
+    alone: bool,
 }
 
 /// How far the points of `mesh` are off their surfaces, in mm: by the step of its numbers, or by
@@ -126,6 +133,28 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
     }
+    let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
+    // A narrow triangle on an edge can be read with the wrong one of its two faces: a point is also on
+    // the faces of the points round it that it is as good as on, where it can be told apart.
+    let mut more: Vec<(usize, Surface)> = Vec::new();
+    for t in &mesh.triangles {
+        let t = t.map(|v| v as usize);
+        for v in t.into_iter().filter(|v| error > COARSE && !on[*v].is_empty()) {
+            let p = flat.vertices[v];
+            let beside = t.iter().filter(|u| **u != v).flat_map(|u| &on[*u]);
+            let also = beside.filter(|s| !on[v].contains(s) && s.distance(p) <= error && on[v].iter().all(|o| told_apart(o, s, p)));
+            more.extend(also.map(|s| (v, s.clone())));
+        }
+    }
+    for (v, s) in more {
+        if !on[v].contains(&s) {
+            on[v].push(s);
+        }
+    }
+    let mut from = flat.vertices.clone();
+    for (p, on) in from.iter_mut().zip(&mut on).filter(|(_, on)| error > COARSE && on.len() > 1) {
+        *p = own_side(*p, on, &rounds, error);
+    }
     // A sliver's points are mostly on the faces round it.
     for _ in 0..2 {
         let mut more: Vec<(usize, Surface)> = Vec::new();
@@ -145,9 +174,100 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| !f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
     }
-    let mut settled = moved(&flat, &on, error);
+    let mut settled = moved(&flat.moved(from), &on, error);
     settled.was_off = error;
     Some(settled)
+}
+
+/// A round face that flat ones can run into: a point of its axis, the axis's direction, and which way
+/// from it the face lies.
+struct Round {
+    surface: Surface,
+    origin: V3,
+    axis: V3,
+    middle: V3,
+}
+
+impl Round {
+    fn of(surface: &Surface, points: impl Iterator<Item = V3>) -> Option<Round> {
+        let (origin, axis) = match surface {
+            Surface::Cylinder { origin, axis, .. } => (*origin, *axis),
+            Surface::Cone { apex, axis, .. } => (*apex, *axis),
+            Surface::Torus { centre, axis, .. } => (*centre, *axis),
+            _ => return None,
+        };
+        let (sum, n) = points.fold(([0.0; 3], 0.0), |(sum, n), p| (geom::add(sum, across(p, origin, axis)), n + 1.0));
+        Some(Round { surface: surface.clone(), origin, axis, middle: geom::scale(sum, 1.0 / f64::max(n, 1.0)) })
+    }
+}
+
+/// Whether a point near `p` on both faces can be told to be on one, the other or both: they cross
+/// there, or a corner's fillet goes on as a straight one ([`own_side`]).
+fn told_apart(a: &Surface, b: &Surface, p: V3) -> bool {
+    let crossing = a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97);
+    crossing || matches!((a, b), (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. }))
+}
+
+/// How `p` lies from the line through `origin` along `axis`, square to it.
+fn across(p: V3, origin: V3, axis: V3) -> V3 {
+    let v = geom::sub(p, origin);
+    geom::sub(v, geom::scale(axis, geom::dot(v, axis)))
+}
+
+/// The point `p` near a round face and a flat one that runs into it smoothly is on the one whose side
+/// of the line they share it lies on (decision 436-p7.2). The first few points of the round are as
+/// near the flat face as the error, and which of the two is nearer says nothing. One on that line is
+/// put there: from one face to the other and back, it would hardly get nearer to it.
+fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
+    let near = 2.0 * BAND * error;
+    let mut other: Vec<Surface> = Vec::new();
+    let mut to = p;
+    for r in rounds.iter().filter(|r| on.contains(&r.surface)) {
+        // The fillet round a corner goes on from the straight ones at the corner's middle.
+        if matches!(r.surface, Surface::Torus { .. }) {
+            for s in on.iter() {
+                let Surface::Cylinder { axis, .. } = s else { continue };
+                let way = geom::dot(r.middle, *axis);
+                if geom::dot(*axis, r.axis).abs() > 1e-9 || way.abs() <= near {
+                    continue;
+                }
+                let far = geom::dot(geom::sub(p, r.origin), *axis);
+                let side = far * way.signum();
+                if side > near {
+                    other.push(s.clone());
+                } else if side < -near {
+                    other.push(r.surface.clone());
+                } else {
+                    to = geom::sub(p, geom::scale(*axis, far));
+                }
+            }
+            continue;
+        }
+        for s in on.iter() {
+            let Surface::Plane { normal, .. } = s else { continue };
+            let out = geom::sub(*normal, geom::scale(r.axis, geom::dot(*normal, r.axis)));
+            let Some(out) = geom::unit(out).filter(|_| geom::norm(out) > 1e-6) else { continue };
+            let from = across(p, r.origin, r.axis);
+            let far = geom::dot(from, out);
+            // The round's point straight out from its axis towards the flat face: on it, where they touch.
+            let foot = r.surface.project(geom::add(geom::sub(p, from), geom::scale(out, far)));
+            let along = geom::cross(r.axis, out);
+            let way = geom::dot(r.middle, along);
+            if s.distance(foot) > error || way.abs() <= near {
+                continue;
+            }
+            let side = geom::dot(from, along) * way.signum();
+            if side > near {
+                other.push(s.clone());
+            } else if side < -near {
+                other.push(r.surface.clone());
+            } else {
+                to = foot;
+            }
+        }
+    }
+    on.retain(|s| !other.contains(s));
+    to
 }
 
 /// Each point of `mesh` moved onto the surfaces it is `on`: where they meet, as near as can be.
@@ -218,7 +338,7 @@ fn grow(mesh: &Mesh, near: &[[Option<u32>; 3]], taken: &mut [bool], first: usize
     }
     found.iter().for_each(|t| taken[*t as usize] = true);
     let area = found.iter().filter_map(|t| mesh.normal_area(*t as usize)).map(|n| n.1).sum();
-    Some(Flat { triangles: found, area, point, normal })
+    Some(Flat { triangles: found, area, point, normal, fitted: normal, alone: true })
 }
 
 /// The flat faces of a mesh whose points are off by `error`, largest first, square to each other and
@@ -242,14 +362,20 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     // The facets of a round face are left to it.
     let cos = FACET_DEG.to_radians().cos();
     let mut flat = vec![true; out.len()];
+    let mut alone = vec![error > COARSE; out.len()];
     for (t, others) in near.iter().enumerate() {
         for u in others.iter().flatten() {
             let (Some(a), Some(b)) = (out.get(of[t]), out.get(of[*u as usize])) else { continue };
             if of[t] != of[*u as usize] && geom::dot(a.normal, b.normal) > cos && b.area >= 0.5 * a.area {
                 flat[of[t]] = false;
             }
+            // A coarse round's facet lies at any angle and place, however near a typed one.
+            if of[t] != of[*u as usize] && geom::dot(a.normal, b.normal) > cos && b.area >= 0.2 * a.area {
+                alone[of[t]] = false;
+            }
         }
     }
+    out.iter_mut().zip(alone).for_each(|(f, alone)| f.alone = alone);
     let mut out: Vec<Flat> = out.into_iter().zip(flat).filter(|(_, flat)| *flat).map(|(f, _)| f).collect();
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
     let mut known: Vec<V3> = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -267,24 +393,72 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
                     n = geom::unit(geom::sub(n, geom::scale(*k, geom::dot(*k, n)))).unwrap_or(n);
                 }
             }
+            n = leaning(n, turn).filter(|_| f.alone).unwrap_or(n);
             known.push(n);
         }
+        f.normal = n;
+    }
+    // Then where they are: those square to an axis first, which the leaning ones are drawn from.
+    out.sort_by_key(|f| !f.normal.iter().any(|v| v.abs() > 1.0 - 1e-9));
+    let mut placed: Vec<(V3, f64)> = Vec::new();
+    for f in &mut out {
+        let (points, n) = (points(mesh, &f.triangles), f.normal);
         // Still through its points.
         let level = |p: &V3| geom::dot(geom::sub(*p, f.point), n);
         let (lo, hi) = points.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
         if hi - lo <= 2.0 * BAND * error {
             let mean = geom::dot(f.point, n) + points.iter().map(level).sum::<f64>() / points.len() as f64;
-            (f.point, f.normal) = (geom::add(f.point, geom::scale(n, level_of(n, mean, error) - geom::dot(f.point, n))), n);
+            let at = level_of(n, mean, error, if f.alone { &placed } else { &[] });
+            f.point = geom::add(f.point, geom::scale(n, at - geom::dot(f.point, n)));
+            placed.push((n, at));
+        } else {
+            f.normal = f.fitted;
         }
     }
+    out.sort_by(|a, b| b.area.total_cmp(&a.area));
     out
+}
+
+/// `n` square to one axis and leaning from another by a whole or half angle in degrees, where it is
+/// that but for `turn`: a drafted wall or a chamfer (decision 436-p7.1).
+fn leaning(n: V3, turn: f64) -> Option<V3> {
+    let square = (0..3).find(|k| n[*k].abs() < 1e-9)?;
+    let (i, j) = ((square + 1) % 3, (square + 2) % 3);
+    let degrees = n[j].atan2(n[i]).to_degrees();
+    let typed = tidy::typed_angle(degrees, turn)?.to_radians();
+    let mut out = [0.0; 3];
+    (out[i], out[j]) = (typed.cos(), typed.sin());
+    Some(out)
 }
 
 /// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,
 /// or as steep to each axis it leans to (a chamfer), where it is round along the axes.
-fn level_of(n: V3, level: f64, error: f64) -> f64 {
+///
+/// A drafted wall is where its outline is a round number on one of the flat faces `placed` before it,
+/// or a wall's thickness from one (decision 436-p7.1).
+fn level_of(n: V3, level: f64, error: f64, placed: &[(V3, f64)]) -> f64 {
     let lean = n.iter().fold(0.0, |a: f64, v| a.max(v.abs()));
-    if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) { tidy::typed(level / lean, error) * lean } else { level }
+    if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) {
+        return tidy::typed(level / lean, error) * lean;
+    }
+    let mut best: Option<(f64, f64)> = None;
+    for (m, at) in placed {
+        let along = geom::dot(n, *m);
+        let found = if along.abs() > 1.0 - 1e-9 {
+            tidy::round(level - along * at, error).map(|(step, t)| (step, t + along * at))
+        } else if along.abs() > 1e-9 && m.iter().any(|v| v.abs() > 1.0 - 1e-9) {
+            let out = (1.0 - along * along).sqrt();
+            tidy::round((level - along * at) / out, error).map(|(step, t)| (step, t * out + along * at))
+        } else {
+            None
+        };
+        // The coarsest step, and of two as coarse the nearer.
+        let better = |f: &(f64, f64)| best.is_none_or(|b| f.0 > b.0 || f.0 == b.0 && (f.1 - level).abs() < (b.1 - level).abs());
+        if let Some(f) = found.filter(better) {
+            best = Some(f);
+        }
+    }
+    best.map_or(level, |b| b.1)
 }
 
 #[cfg(test)]
@@ -346,14 +520,43 @@ mod tests {
         // Two mm off a corner at (40, 20): x + z is 58, so its level along the normal isn't round.
         let half = 0.5_f64.sqrt();
         for off in [0.0, 0.003, -0.003] {
-            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005) - 58.0 * half).abs() < 1e-12);
+            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005, &[]) - 58.0 * half).abs() < 1e-12);
         }
         let n = geom::unit([1.0, 0.0, 3.0]).unwrap();
-        assert_eq!(level_of(n, 12.3457, 0.005), 12.3457);
+        assert_eq!(level_of(n, 12.3457, 0.005, &[]), 12.3457);
     }
 
     #[test]
     fn a_mesh_rougher_than_the_tolerance_allows_is_left_alone() {
         assert!(settled(&rough(&post(), |_, v| (v * 10.0).round() / 10.0), 0.05).is_none());
+    }
+
+    #[test]
+    fn a_drafted_wall_is_where_its_outline_is_a_round_number() {
+        let (sin, cos) = 2f64.to_radians().sin_cos();
+        // 30 out from the middle at the floor, and another one 2 inside it.
+        let n = [cos, 0.0, -sin];
+        let floor = ([0.0, 0.0, 1.0], 0.0);
+        let out = level_of(n, 30.0 * cos + 0.0012, 0.005, &[floor]);
+        assert!((out - 30.0 * cos).abs() < 1e-12);
+        assert!((level_of(n, out - 2.001, 0.005, &[floor, (n, out)]) - (out - 2.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_point_near_a_rounds_edge_is_on_its_own_side_of_it() {
+        // A corner of radius 5 about (0, 0), from the flat face at x = 5 to the one at y = 5.
+        let round = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 5.0 };
+        let flat = Surface::Plane { point: [5.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0] };
+        let end = Surface::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+        let rounds = [Round::of(&round, [[5.0, 0.0, 0.0], [0.0, 5.0, 0.0]].into_iter()).expect("a round")];
+        let on = |p: V3| {
+            let mut on = vec![round.clone(), flat.clone(), end.clone()];
+            let to = own_side(p, &mut on, &rounds, 0.005);
+            (on, to)
+        };
+        assert_eq!(on([4.99, 0.2, 0.0]).0, [round.clone(), end.clone()]);
+        assert_eq!(on([5.0, -0.2, 0.0]).0, [flat.clone(), end.clone()]);
+        let (both, to) = on([5.004, 0.003, 0.0]);
+        assert_eq!((both.len(), to), (3, [5.0, 0.0, 0.0]));
     }
 }
