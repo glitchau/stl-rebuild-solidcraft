@@ -145,12 +145,13 @@ fn sizes_with(lp: &Loop, up: bool, mirror: bool) -> Option<(Vec<Size>, Vec<Const
     (whole && out.len() <= MOST && out.iter().all(|s| s.kind == DimensionKind::Angle || is_round(s.value))).then_some((out, levels))
 }
 
-/// `lp`, an outline of lines, with its corners on the grid of 0.005 mm where that gives it sizes (decision
+/// `lp`, an outline of four lines, with its corners on the grid of 0.005 mm where that gives it sizes (decision
 /// 443-p5.3). A tapered arm's wide end lies hidden in its hub, at no round width: 17.4889 mm, and the
 /// arm then had the length of its slanted side as its only size, 70.0217 mm. `None`: it has sizes as
 /// it is, or none either way.
 pub fn settled(lp: &Loop, up: bool) -> Option<Loop> {
-    if sizes(lp, up).is_some() {
+    // Four sides alone: a star's points would get widths nobody drew it by.
+    if lp.segs.len() != 4 || sizes(lp, up).is_some() {
         return None;
     }
     let grid = |v: f64| (v / GRID).round() * GRID;
