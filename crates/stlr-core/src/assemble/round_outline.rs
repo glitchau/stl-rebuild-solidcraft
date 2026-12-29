@@ -351,9 +351,13 @@ pub fn sizes(lp: &Loop, up: bool) -> Option<(Vec<Size>, Vec<Constraint>)> {
             let e = next(i);
             take(&mut out, "angle", plain(DimensionKind::Angle, i, None, Some(along), whole), &[(2 * e, -d[1]), (2 * e + 1, d[0]), (2 * i, d[1]), (2 * i + 1, -d[0])]);
         }
+        // Where it meets an arc follows from both, so a number nearly round there is chance.
+        let met = of(&arcs, before(i)).or(of(&arcs, next(i))).is_some();
         for axis in 0..2 {
             let (size, row) = run(next(i), i, axis);
-            take(&mut out, base(axis), size, &row);
+            if !met || (size.value * 100.0 - (size.value * 100.0).round()).abs() <= 5e-3 {
+                take(&mut out, base(axis), size, &row);
+            }
         }
     }
     middles(&mut out, &mut take, true);
@@ -388,6 +392,14 @@ mod tests {
         let arm = Loop { segs: vec![line([-15.0, 0.0], [-x, y]), Seg::Arc { c: [0.0, -38.0], r: 9.0, a: [-x, y], b: [x, y], ccw: true }, line([x, y], [15.0, 0.0]), line([15.0, 0.0], [-15.0, 0.0])] };
         assert_eq!(named(&arm), list(&[("radius", 9.0), ("length", 30.0), ("center_height", 38.0)]));
         assert!(!seated(&arm));
+    }
+
+    #[test]
+    fn where_a_slant_meets_an_arc_is_no_size() {
+        // v-crank: an arm that narrows from 18 onto a boss of 16, 80 away, meets it 76.2992 along.
+        let (x, y) = (76.299_169, 7.092_521);
+        let arm = Loop { segs: vec![line([x, -y], [0.0, -9.0]), line([0.0, -9.0], [0.0, 9.0]), line([0.0, 9.0], [x, y]), Seg::Arc { c: [80.0, 0.0], r: 8.0, a: [x, y], b: [x, -y], ccw: false }] };
+        assert!(sizes(&arm, false).is_none());
     }
 
     #[test]
