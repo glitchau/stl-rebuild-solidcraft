@@ -40,6 +40,9 @@ const SIDES: f64 = 0.4;
 /// exactly a world axis: a mesh whose points are a little off has none.
 const PAIR: f64 = 0.01;
 
+/// Two walls that mirror each other have the same area, but for this share.
+const ALIKE: f64 = 0.02;
+
 /// A part is round about its box's middle where no point is further out than the box, by this share.
 const ROUND: f64 = 1e-4;
 
@@ -240,6 +243,9 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
     if AXES.iter().any(|w| three.iter().all(|a| geom::dot(*a, *w).abs() < 1.0 - 1e-9) && flat_ends(mesh, *w)) {
         return None;
     }
+    if mirrored(&found, &three) {
+        return None;
+    }
     // Each the way round that turns the part least.
     let mut out = (f64::NEG_INFINITY, AXES);
     for p in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
@@ -252,6 +258,23 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
         }
     }
     Some(out.1)
+}
+
+/// Whether the walls that `three` stands on are one of two that lean the same way to either side of
+/// a world axis, as a tapered arm's do: the part is then drawn about that axis (decision 443-p5.1).
+fn mirrored(found: &[(V3, f64)], three: &[V3; 3]) -> bool {
+    let area = |d: V3| found.iter().filter(|(n, _)| geom::dot(*n, d).abs() > 1.0 - 1e-9).map(|f| f.1).sum::<f64>();
+    let Some(up) = AXES.iter().position(|w| three.iter().any(|a| geom::dot(*a, *w).abs() > 1.0 - 1e-9)) else { return false };
+    // Of the two others, the one with the larger walls.
+    let Some(wall) = three.iter().filter(|a| a[up].abs() < SQUARE).max_by(|a, b| area(**a).total_cmp(&area(**b))) else { return false };
+    let mut other = *wall;
+    other[(up + 1) % 3] *= -1.0;
+    // A square on its corner is its own mirror image: its two walls are square to each other.
+    if three.iter().any(|a| geom::dot(*a, other).abs() > 1.0 - 1e-6) {
+        return false;
+    }
+    let (own, across) = (area(*wall), found.iter().filter(|(n, _)| geom::dot(*n, other).abs() > 1.0 - 1e-8).map(|f| f.1).sum::<f64>());
+    (own - across).abs() <= ALIKE * own
 }
 
 /// Whether the part ends in a flat face at both ends along `d`.
@@ -415,6 +438,27 @@ pub(crate) mod tests {
         // Its points are over two places only, and a circle goes through those.
         let rows: Vec<(f64, f64, f64)> = (0..12).map(|k| (30.0, 20.0, 5.0 * f64::from(k))).collect();
         assert!(main_axis(&crate::recognise::loft::tests::stacked(&rows), &AXES, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_tapered_arm_is_drawn_about_its_middle() {
+        // Its two long walls lean 1.4 degrees to either side of X, and nothing is square to X.
+        let arm = |to: &dyn Fn([f64; 2]) -> [f64; 2]| {
+            let ring: Vec<[f64; 2]> = [[-2.0, 0.0], [0.0, -9.0], [80.0, -7.0], [82.0, 0.0], [80.0, 7.0], [0.0, 9.0]].into_iter().map(to).collect();
+            let at = |i: usize, z: f64| [ring[i % 6][0], ring[i % 6][1], z];
+            let mut soup = crate::stl::Soup::default();
+            for i in 0..6 {
+                soup.triangles.extend([[at(i, 0.0), at(i + 1, 0.0), at(i + 1, 80.0)], [at(i, 0.0), at(i + 1, 80.0), at(i, 80.0)]]);
+                if (1..5).contains(&i) {
+                    soup.triangles.extend([[at(0, 0.0), at(i + 1, 0.0), at(i, 0.0)], [at(0, 80.0), at(i, 80.0), at(i + 1, 80.0)]]);
+                }
+            }
+            own_axes(&Mesh::weld(&soup, 1e-9))
+        };
+        assert_eq!(arm(&|p| p), None);
+        // Lying askew it is still turned straight.
+        let (s, c) = 25f64.to_radians().sin_cos();
+        assert!(arm(&|p| [c * p[0] - s * p[1], s * p[0] + c * p[1]]).is_some());
     }
 
     #[test]
