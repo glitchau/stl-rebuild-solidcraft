@@ -179,17 +179,17 @@
             "file": {
               "type": "string",
               "title": "STL file",
-              "description": "Its path inside the STL folder approved at install, such as bracket.stl. Nine parts in ten take under a minute and a half, a detailed one up to 5 minutes",
+              "description": "Its path inside the STL folder approved at install, such as bracket.stl. Preferences > Plugins shows and changes that folder. Nine parts in ten take under a minute and a half, a detailed one up to 5 minutes",
               "default": "",
               "x-solidcraft-section": "Takes 5 s to 5 minutes"
             },
             "folder": {
               "type": "string",
-              "title": "Folder (over 1 MB)",
+              "title": "Approved folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
             },
             "units": {
               "type": "string",
@@ -316,11 +316,11 @@
             },
             "folder": {
               "type": "string",
-              "title": "Folder (over 1 MB)",
+              "title": "Approved folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
             },
             "ask": {
               "type": "boolean",
@@ -380,7 +380,7 @@
             },
             "folder": {
               "type": "string",
-              "title": "Folder (over 1 MB)",
+              "title": "Approved folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
@@ -411,11 +411,11 @@
             },
             "folder": {
               "type": "string",
-              "title": "Folder (over 1 MB)",
+              "title": "Approved folder (over 1 MB)",
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB: the STL folder approved at install, or a folder inside it, so the file can be read in parts"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
             },
             "mesh": {
               "type": "array",
