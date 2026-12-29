@@ -1164,19 +1164,30 @@ fn position(params: &mut Params, sizes: &mut Sizes, h: &Hole, at: V3) -> Result<
     Ok(p)
 }
 
-/// Dimensions the sketch's `point`, one of a pair of holes, from the sketch's origin: half of `apart`
-/// from `middle`, the way `out` (decision 442-p8.1). A pair moves apart evenly.
-fn spread(sketch: &Sketch, point: &Value, middle: V3, out: V3, apart: &str) -> Result<(), String> {
-    let (m, e) = (sketch.at(middle), sketch.at(geom::add(middle, out)));
-    for (k, kind) in ["distance_x", "distance_y"].into_iter().enumerate() {
-        let way = e[k] - m[k];
-        // A pair in line with the sketch's other axis: auto-constrain gives that place.
-        if way.abs() < 1.0 - 1e-6 {
-            continue;
-        }
-        step("sketch.dimension", json!({"entities": ["origin", point], "type": kind, "value": from_origin(m[k], way, apart), "scale_sketch": false}))?;
+/// Draws a hole of a pair at `at` in the sketch: half of `apart` from `middle`, the way `out`, so the
+/// pair moves apart evenly (decision 442-p8.1). It is dimensioned from the sketch's origin, or, level
+/// with the origin, placed by an expression, as a distance of nothing has no side. It is not joined
+/// to a point it is drawn on (the origin, a round's middle on the face): it is to move.
+fn spread(sketch: &Sketch, at: V3, middle: V3, out: V3, apart: &str) -> Result<Value, String> {
+    let (p, m, e) = (sketch.at(at), sketch.at(middle), sketch.at(geom::add(middle, out)));
+    // In line with neither of the sketch's axes, the pair stays where it was read.
+    let along = (0..2).find(|k| (e[*k] - m[*k]).abs() > 1.0 - 1e-6);
+    let mut point = json!(p);
+    if let Some(k) = along.filter(|k| p[*k].abs() < 1e-6) {
+        point[k] = json!(on_axis(m[k], e[k] - m[k], apart));
     }
-    Ok(())
+    let made = step("sketch.point", json!({"point": point, "connect": false}))?;
+    if let (Some(k), [drawn]) = (along.filter(|k| p[*k].abs() >= 1e-6), &made["created"]["points"].as_array().cloned().unwrap_or_default()[..]) {
+        step("sketch.dimension", json!({"entities": ["origin", drawn], "type": if k == 0 { "distance_x" } else { "distance_y" }, "value": from_origin(m[k], e[k] - m[k], apart), "scale_sketch": false}))?;
+    }
+    Ok(made)
+}
+
+/// The coordinate that lies half of `apart` from `middle`, up or down as `way` says.
+fn on_axis(middle: f64, way: f64, apart: &str) -> String {
+    // Twelve places, as in [`moved`].
+    let m = (middle * 1e12).round() / 1e12;
+    format!("{m} {} ({apart}) / 2", if way > 0.0 { '+' } else { '-' })
 }
 
 /// How far from the origin a place is that lies half of `apart` from `middle`, up or down as `way` says.
@@ -1782,13 +1793,14 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
         for p in &h.at {
-            let made = step("sketch.point", json!({"point": sketch.at(*p)}))?;
-            let drawn = made["created"]["points"].as_array().cloned().unwrap_or_default();
-            if let (Some((apart @ Size::Expr(_), middle, out)), [point]) = (h.placed(*p), &drawn[..]) {
-                let by = sizes.get(params, apart)?;
-                spread(&sketch, point, middle, out, by.as_str().unwrap_or_default())?;
-            }
-            ids.extend(drawn);
+            let made = match h.placed(*p) {
+                Some((apart @ Size::Expr(_), middle, out)) => {
+                    let by = sizes.get(params, apart)?;
+                    spread(&sketch, *p, middle, out, by.as_str().unwrap_or_default())?
+                }
+                _ => step("sketch.point", json!({"point": sketch.at(*p)}))?,
+            };
+            ids.extend(made["created"]["points"].as_array().cloned().unwrap_or_default());
         }
         let (sketch_id, _, _) = sketch.finish_counted(params.1.tolerance, if params.1.one_program { Points::Free } else { Points::Still })?;
         cmd["sketch"] = sketch_id;
@@ -1851,6 +1863,9 @@ mod tests {
         assert_eq!(from_origin(-5.0, -1.0, "s"), "5 + (s) / 2");
         // The hole on the origin's side, at 5 less half the spacing: on either side of the origin.
         assert_eq!(from_origin(5.0, -1.0, "s"), "abs(5 - (s) / 2)");
+        // Level with the origin: a coordinate, with its sign.
+        assert_eq!(on_axis(40.0, -1.0, "s"), "40 - (s) / 2");
+        assert_eq!(on_axis(-40.0, 1.0, "s"), "-40 + (s) / 2");
     }
 
     #[test]

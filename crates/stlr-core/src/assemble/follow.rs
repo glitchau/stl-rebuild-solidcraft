@@ -794,18 +794,53 @@ pub(super) fn counts_named(program: &mut Program, solid: &dyn Fn(V3) -> bool) {
 }
 
 /// How far apart the two holes of a pair are is a size, where they are in line with one of the
-/// world's axes and that is a round number (decision 442-p8.1).
+/// world's axes and that is a round number (decision 442-p8.1). A hole in the middle of something
+/// round (a boss, a link's end) stays there: apart from it, it would leave its place.
 pub(super) fn pairs_named(program: &mut Program) {
     let Program { features, parameters, .. } = program;
+    let mut rounds: Vec<(V3, V3)> = Vec::new();
     for f in features {
+        let before = rounds.len();
+        rounds_of(&f.op, parameters, &mut rounds);
         let key = f.id.to_lowercase().replace(' ', "_").replace("holes_", "hole_");
         let Op::Hole(h) = &mut f.op else { continue };
         let (None, None, [a, b]) = (&h.pattern, &h.spacing, &h.at[..]) else { continue };
         let run = geom::sub(*b, *a);
         let apart = geom::norm(run);
-        if run.iter().filter(|r| r.abs() > 1e-6).count() == 1 && super::outline::is_round(apart) {
+        let held = |p: V3| {
+            rounds[..before].iter().any(|(o, n)| {
+                let off = geom::sub(p, *o);
+                h.direction.is_some_and(|d| geom::norm(geom::cross(d, *n)) < 1e-3) && geom::norm(geom::sub(off, geom::scale(*n, geom::dot(off, *n)))) < 1e-3
+            })
+        };
+        if run.iter().filter(|r| r.abs() > 1e-6).count() == 1 && super::outline::is_round(apart) && !held(*a) && !held(*b) {
             h.spacing = Some(Size::Expr(super::add_param(parameters, format!("{key}_spacing"), tidy(apart), "pattern.spacing", Unit::Mm)));
         }
+    }
+}
+
+/// The middles of what is round in a feature, each a point and the way its axis runs.
+fn rounds_of(op: &Op, parameters: &[Parameter], rounds: &mut Vec<(V3, V3)>) {
+    if let Op::Extrude { sketch, .. } = op {
+        let (x, y) = match &sketch.plane {
+            program::Plane::World { world, .. } => (world.axes().1, world.axes().2),
+            program::Plane::Frame { x_dir, y_dir, .. } | program::Plane::Moved { x_dir, y_dir, .. } => (*x_dir, *y_dir),
+        };
+        let Some(n) = geom::unit(geom::cross(x, y)) else { return };
+        let plane = super::numbered(parameters, &sketch.plane);
+        for c in sketch.loops.iter().flatten() {
+            if let Curve::Arc { center, .. } | Curve::Circle { center, .. } = c {
+                rounds.extend(world_of(&plane, *center).map(|p| (p, n)));
+            }
+        }
+    }
+    let (at, dir) = match op {
+        Op::Revolve { axis, .. } => (vec![axis.origin], Some(axis.dir)),
+        Op::Hole(h) => (h.at.clone(), h.direction),
+        _ => return,
+    };
+    if let Some(d) = dir.and_then(geom::unit) {
+        rounds.extend(at.into_iter().map(|p| (p, d)));
     }
 }
 
@@ -2480,6 +2515,15 @@ mod tests {
         // On a slant, and at no round number.
         assert_eq!(pair([36.0, 18.0, 10.0]), (None, vec![]));
         assert_eq!(pair([36.123_4, 15.0, 10.0]), (None, vec![]));
+        // One of them in the middle of the round disc.
+        let on_the_disc = Program::from_json(
+            r#"{"schema": "stl-rebuild.program/1", "body_name": "block", "parameters": [],
+            "features": [{"id": "Base", "kind": "extrude", "operation": "new", "extent": {"distance": 10, "direction": "positive"}, "sketch": {"plane": {"world": "XY", "offset": 0},
+            "loops": [[{"circle": {"center": [0, 0], "radius": 60}}]]}}, {"id": "Holes 2", "kind": "hole", "at": [[0, 0, 10], [40, 0, 10]], "direction": [0, 0, -1], "diameter": 8.5}]}"#,
+        );
+        let mut p = on_the_disc.unwrap();
+        pairs_named(&mut p);
+        assert!(p.parameters.is_empty());
     }
 
     #[test]
