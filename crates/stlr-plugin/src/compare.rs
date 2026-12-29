@@ -3,7 +3,8 @@
 //! STL's corners and a mesh of the part of at most 16,384 triangles.
 
 use serde_json::{Value, json};
-use stlr_core::geom::V3;
+use stlr_core::deviation::{self, Tree};
+use stlr_core::geom::{self, V3};
 use stlr_core::mesh::Mesh;
 
 use crate::features::step;
@@ -15,6 +16,10 @@ const FINEST: f64 = 0.001;
 const REGIONS: usize = 1000;
 /// The most regions listed in the reply, the largest first.
 const LISTED: usize = 50;
+/// A facet this near to a point, in mm, holds it.
+const TOUCH: f64 = 1e-3;
+/// The cosine between two facets of one flat: under a tenth of a degree apart.
+const LEVEL: f64 = 0.999_998_5;
 
 /// What SolidCraft says of `body` and the mesh `reference`, for the reply's `check.compare`. Nothing
 /// is judged by it yet (decision 431-p1.1): where it can't compare the two, it says why. `check` is
@@ -38,16 +43,35 @@ fn points(found: &Value) -> Vec<Option<V3>> {
     found["regions"].as_array().into_iter().flatten().map(|r| serde_json::from_value(r["at"].clone()).ok()).collect()
 }
 
-/// How far the STL's own facet at each point can lie off the round it stands for (decision 431-p2.1):
-/// what its bend to its neighbours allows, and never over `sag`, the most that the check found on
-/// facets whose corners are on the model. A flat facet, and a point that isn't known, have none.
+/// How far the STL's own facets at each point can lie off the round they stand for (decision
+/// 431-p2.1): what their bend to their neighbours allows, and never over `sag`, the most that the check
+/// found on facets whose corners are on the model. A flat facet, and a point not known, have none.
+/// A neighbour 30 to 60 degrees off is an edge or a very coarse round: such a facet has all of `sag`, as
+/// in the check. The two triangles of one flat strip each see the bend on one side only, so both are asked.
 fn facet_depths(mesh: &Mesh, at: &[Option<V3>], sag: f64) -> Vec<f64> {
     if at.is_empty() || sag <= 0.0 {
         return vec![0.0; at.len()];
     }
-    let bounds = sag_bounds(mesh, &mesh.neighbours());
-    let whole = stlr_core::deviation::Tree::new((0..mesh.triangles.len()).map(|t| mesh.corners(t).unwrap_or_default()).collect());
-    at.iter().map(|p| p.and_then(|p| whole.nearest_triangle(p)).and_then(|(_, _, t)| bounds.get(t)).map_or(0.0, |b| b.0.min(sag))).collect()
+    let beside = mesh.neighbours();
+    let bounds = sag_bounds(mesh, &beside);
+    let corners: Vec<[V3; 3]> = (0..mesh.triangles.len()).map(|t| mesh.corners(t).unwrap_or_default()).collect();
+    let boxes: Vec<(V3, V3)> = corners.iter().map(|c| {
+        let side = |pick: fn(f64, f64) -> f64| std::array::from_fn(|k| pick(pick(c[0][k], c[1][k]), c[2][k]));
+        (side(f64::min), side(f64::max))
+    }).collect();
+    let level = |t: usize, u: usize| mesh.normal_area(t).zip(mesh.normal_area(u)).is_some_and(|(a, b)| geom::dot(a.0, b.0) > LEVEL);
+    let whole = Tree::new(corners.clone());
+    let deepest = |p: V3| {
+        let (_, on, _) = whole.nearest_triangle(p)?;
+        let touches = |t: &usize| {
+            let (lo, hi) = boxes[*t];
+            let [a, b, c] = corners[*t];
+            (0..3).all(|k| on[k] >= lo[k] - TOUCH && on[k] <= hi[k] + TOUCH) && geom::norm(geom::sub(deviation::closest_on_triangle(on, a, b, c), on)) <= TOUCH
+        };
+        let strip = |t: usize| std::iter::once(t).chain(beside[t].iter().flatten().map(|u| *u as usize).filter(move |u| level(t, *u)));
+        (0..corners.len()).filter(touches).flat_map(strip).map(|t| bounds[t].1).reduce(f64::max)
+    };
+    at.iter().map(|p| p.and_then(deepest).unwrap_or(0.0).min(sag)).collect()
 }
 
 /// The part of SolidCraft's reply that is kept: the STL's side first, as in the check. A region counts
