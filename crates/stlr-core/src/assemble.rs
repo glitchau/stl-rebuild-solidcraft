@@ -16,6 +16,7 @@ mod bores;
 mod coil;
 mod follow;
 mod letters;
+mod lips;
 pub mod search;
 pub(crate) mod setback;
 mod ties;
@@ -4531,6 +4532,7 @@ impl Reading {
             }
         }
         letters::cut_last(&Part::new(&self.mesh, &self.model, &self.sharp, &self.blends, self.tol), t, &self.lettering);
+        lips::lips_follow(&mut t.program);
         follow::cuts_follow(&mut t.program);
         cut_from(&mut t.program);
         ends_follow(&mut t.program);

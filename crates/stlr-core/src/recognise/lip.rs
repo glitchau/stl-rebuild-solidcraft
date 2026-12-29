@@ -162,7 +162,7 @@ mod tests {
         let t = tree(&lid(&[30.0, 60.0]));
         assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "extrude", "extrude", "pattern"], "{:?}", t.program.parameters);
         let value = |name: &str| t.program.parameters.iter().find(|p| p.name == name).map(|p| p.value);
-        assert_eq!(["boss_1_length", "boss_1_width", "boss_1_wall", "boss_1_height"].map(value), [82.0, 52.0, 2.0, 3.0].map(Some));
+        assert_eq!(["boss_1_inset", "boss_1_wall", "boss_1_height"].map(value), [4.0, 2.0, 3.0].map(Some));
         assert_eq!(["boss_2_height", "boss_2_spacing"].map(value), [10.0, 30.0].map(Some), "{:?}", t.program.parameters);
         assert!(t.gaps.is_empty(), "{:?}", t.gaps);
     }

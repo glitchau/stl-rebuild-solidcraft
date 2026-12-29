@@ -1080,7 +1080,7 @@ fn round_end(loops: &[Vec<Curve>], k: usize, h: f64, by: &str) -> Option<Vec<Dim
 }
 
 /// A feature's size measured from a wall: `lug_1_depth`.
-fn key_of(f: &Feature, size: &str) -> String {
+pub(super) fn key_of(f: &Feature, size: &str) -> String {
     format!("{}_{size}", f.id.to_lowercase().replace(' ', "_"))
 }
 
@@ -1950,7 +1950,7 @@ fn facing(c: &Curve) -> Option<f64> {
 }
 
 /// Whether any size or dimension of `program` names the parameter.
-fn uses(program: &Program, name: &str) -> bool {
+pub(super) fn uses(program: &Program, name: &str) -> bool {
     let says = |e: &str| program::words(e).contains(&name);
     program.features.iter().any(|f| {
         let sketches: Vec<&program::Sketch> = match &f.op {
