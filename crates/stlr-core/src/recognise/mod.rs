@@ -547,6 +547,13 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(bore::stepped_bores(part));
     step("shell");
     out.extend(shell::shell(part));
+    if !out.iter().any(|c| c.kind == Kind::Shell)
+        && let Some(shell) = loft::hollow(part, &out)
+    {
+        // The hollow is no cut then.
+        out.retain(|c| !matches!(&c.shape, Shape::Loft(l) if !l.adds) || c.faces.iter().any(|f| !shell.faces.contains(f)));
+        out.push(shell);
+    }
     step("revolves");
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
