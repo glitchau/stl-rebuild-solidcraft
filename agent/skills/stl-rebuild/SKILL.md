@@ -31,7 +31,8 @@ better than it is.
 - Ask the user for the file, its units and the tolerance if they haven't said. Don't pick the
   tolerance yourself, and never raise it.
 - The file is a path inside the folder approved for the plugin at install. For a file over 1 MB,
-  pass that folder, or one inside it, as `folder` too: SolidCraft ends the run for any other.
+  pass that folder, or one inside it, as `folder` too: SolidCraft ends the run for any other,
+  unless the same STL is open in the design already.
 - When the STL is already open in SolidCraft (a mesh body in the design), use
   `stl-rebuild.rebuild-mesh`: just `tolerance`, and `mesh: [{"type": "body", "name": ...}]` when
   the design has more than one mesh. It takes meshes of up to 16,384 triangles.

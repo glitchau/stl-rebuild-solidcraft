@@ -19,6 +19,7 @@ use crate::builder::Outcome;
 use crate::entries;
 use crate::features;
 use crate::multi;
+use crate::same_mesh;
 use crate::turned;
 use crate::host;
 use crate::intent::{self, Intent, Route};
@@ -425,20 +426,23 @@ pub fn part_name(name: &str) -> &str {
 }
 
 /// The mesh body among `bodies` that is `mesh`, corner for corner, as an earlier run left it
-/// (decision 160-p4b.1). One of more triangles than a plugin can read is never taken for it.
+/// (decision 160-p4b.1). One of more triangles than a plugin can read is told by its measures and
+/// by rays (decision 518-p2.1).
 fn already_there(bodies: &[Value], mesh: &Mesh, params: &Value) -> Option<String> {
-    let size = geom::norm(geom::sub(mesh.stats().bbox_max, mesh.stats().bbox_min));
-    let near = |a: V3, b: V3| geom::norm(geom::sub(a, b)) <= 1e-6 * size.max(1.0);
+    let slack = same_mesh::slack(mesh);
+    let near = |a: V3, b: V3| geom::norm(geom::sub(a, b)) <= slack;
     let same = |b: &Mesh| b.triangles.len() == mesh.triangles.len() && (0..mesh.triangles.len()).all(|t| b.corners(t).zip(mesh.corners(t)).is_some_and(|(x, y)| (0..3).all(|k| near(x[k], y[k]))));
     let corner = |v: &Value| serde_json::from_value::<V3>(v.clone()).ok();
     bodies
         .iter()
         .filter(|b| b["face_types"].as_object().is_some_and(|t| t.len() == 1 && t.contains_key("mesh")))
-        .filter(|b| b["faces"].as_u64().is_some_and(|n| n <= entries::MAX_BODY_TRIANGLES))
         // In its place too: a body can be moved with its component.
         .filter(|b| corner(&b["bbox"]["min"]).zip(corner(&b["bbox"]["max"])).is_some_and(|(lo, hi)| near(lo, mesh.stats().bbox_min) && near(hi, mesh.stats().bbox_max)))
-        .filter_map(|b| b["name"].as_str())
-        .find(|name| {
+        .filter_map(|b| Some((b["name"].as_str()?, b)))
+        .find(|(name, measured)| {
+            if measured["faces"].as_u64().is_none_or(|n| n > entries::MAX_BODY_TRIANGLES) {
+                return same_mesh::is_same(measured, mesh);
+            }
             entries::load_body(name).is_ok_and(|mut b| {
                 // As the STL was when it was read.
                 stlr_core::mend::mend(&mut b, crate::mended::near(params));
@@ -446,7 +450,7 @@ fn already_there(bodies: &[Value], mesh: &Mesh, params: &Value) -> Option<String
                 same(&b)
             })
         })
-        .map(str::to_string)
+        .map(|(name, _)| name.to_string())
 }
 
 /// `name`, or with the first number that makes it one `taken` hasn't.

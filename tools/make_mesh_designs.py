@@ -43,6 +43,41 @@ def sphere(path, radius=20.0, rings=100, segments=100):
     return len(tris)
 
 
+def fine_block(path, mirrored=False):
+    """A 60 x 40 x 20 mm block without two opposite corners, in triangles of 1 mm: over 16,384 of them.
+    Its mirror image has the same box, volume, area and centre of mass, and is another part."""
+    def solid(x, y, z):
+        x = 59 - x if mirrored else x
+        inside = 0 <= x < 60 and 0 <= y < 40 and 0 <= z < 20
+        return inside and not (x < 15 and y < 10) and not (x >= 45 and y >= 30)
+    tris = []
+    for x in range(60):
+        for y in range(40):
+            for z in range(20):
+                for axis in range(3) if solid(x, y, z) else ():
+                    for side in (0, 1):
+                        beside = [x, y, z]
+                        beside[axis] += 2 * side - 1
+                        if solid(*beside):
+                            continue
+                        at = [x, y, z]
+                        at[axis] += side
+                        u, v = (axis + 1) % 3, (axis + 2) % 3
+                        corners = []
+                        for i, j in ((0, 0), (1, 0), (1, 1), (0, 1)) if side else ((0, 0), (0, 1), (1, 1), (1, 0)):
+                            c = list(at)
+                            c[u] += i
+                            c[v] += j
+                            corners.append(c)
+                        a, b, c, d = corners
+                        tris += [(a, b, c), (a, c, d)]
+    with open(path, 'wb') as f:
+        f.write(b'\0' * 80 + struct.pack('<I', len(tris)))
+        for t in tris:
+            f.write(struct.pack('<12fH', 0, 0, 0, *(k for p in t for k in p), 0))
+    return len(tris)
+
+
 def make(name, steps):
     with tempfile.TemporaryDirectory() as tmp:
         script = os.path.join(tmp, 'steps.json')
@@ -83,6 +118,13 @@ def main():
         big = os.path.join(tmp, 'fine-sphere.stl')
         print('fine-sphere.stl', sphere(big), 'triangles')
         make('mesh-too-fine.sc', [{"command": "file.insert_mesh", "params": {"path": big.replace('\\', '/')}}])
+    # An STL of over 16,384 triangles that is open in the design, and one that is its mirror image.
+    print('fine-block.stl', fine_block(os.path.join(STL, 'fine-block.stl')), 'triangles')
+    make('fine-block-opened.sc', [{"command": "doc.open", "params": {"path": stl('fine-block.stl')}}])
+    with tempfile.TemporaryDirectory() as tmp:
+        other = os.path.join(tmp, 'fine-block.stl')
+        fine_block(other, mirrored=True)
+        make('fine-block-mirrored.sc', [{"command": "doc.open", "params": {"path": other.replace('\\', '/')}}])
 
 
 if __name__ == '__main__':

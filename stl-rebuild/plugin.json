@@ -190,7 +190,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. Preferences > Plugins shows and changes it"
             },
             "units": {
               "type": "string",
@@ -321,7 +321,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. Preferences > Plugins shows and changes it"
             },
             "ask": {
               "type": "boolean",
@@ -416,7 +416,7 @@
               "format": "directory",
               "x-solidcraft-grant": "read",
               "default": "",
-              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other. Preferences > Plugins shows and changes it"
+              "description": "Only for files over 1 MB. It must be the STL folder approved at install, or one inside it: SolidCraft refuses any other, unless the same STL is open in this design. Preferences > Plugins shows and changes it"
             },
             "mesh": {
               "type": "array",
