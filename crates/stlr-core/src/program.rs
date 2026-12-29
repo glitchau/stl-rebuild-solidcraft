@@ -59,6 +59,8 @@ pub enum Unit {
     #[default]
     Mm,
     Deg,
+    /// How many there are of something: a whole number.
+    Count,
 }
 
 impl Unit {
@@ -71,6 +73,7 @@ impl Unit {
         match self {
             Unit::Mm => "mm",
             Unit::Deg => "deg",
+            Unit::Count => "",
         }
     }
 }
@@ -775,6 +778,9 @@ pub enum Pattern {
     Circular {
         axis: Axis,
         count: u32,
+        /// How many there are as a size, which goes before `count` (decision 442-p7.1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counted: Option<Size>,
         /// `None`: evenly over a full turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         angle: Option<Size>,
@@ -821,7 +827,7 @@ impl Pattern {
     fn sizes_mut(&mut self) -> Vec<&mut Size> {
         match self {
             Pattern::Grid { spacing1, spacing2, .. } => std::iter::once(spacing1).chain(spacing2.as_mut()).collect(),
-            Pattern::Circular { angle, .. } => angle.as_mut().into_iter().collect(),
+            Pattern::Circular { angle, counted, .. } => angle.as_mut().into_iter().chain(counted.as_mut()).collect(),
         }
     }
 
@@ -841,8 +847,8 @@ impl Pattern {
                     bad.push(format!("{at}: a grid skips places from 2 to its last"));
                 }
             }
-            Pattern::Circular { count, angle, axis } => {
-                sizes.extend(angle.as_ref());
+            Pattern::Circular { count, counted, angle, axis } => {
+                sizes.extend(angle.as_ref().into_iter().chain(counted));
                 if *count < 2 {
                     bad.push(format!("{at}: a circular pattern has at least 2 copies"));
                 }
@@ -1573,7 +1579,7 @@ mod tests {
                 extent: Extent { distance: Some(4.0.into()), direction: ExtentDirection::Symmetric, ..Default::default() },
                 operation: Operation::Cut,
             }),
-            feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })),
+            feat("lugs", Op::Pattern(Copies { features: vec!["lug".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None, counted: None } })),
             feat("boss", Op::Extrude {
                 sketch: Sketch { name: None, face: None, plane: frame.clone(), loops: vec![vec![Curve::Circle { center: [2.0, 3.0], radius: 1.5 }]], dimensions: vec![Dimension { name: "w".into(), kind: DimensionKind::Diameter, curve: 0, to: None, along: None }], constraints: Vec::new(), curves: Vec::new(), section: false, group: false, ellipse: None, free: Vec::new(), regions: Vec::new() },
                 extent: Extent { distance: Some("w / 4".into()), direction: ExtentDirection::Symmetric, ..Default::default() },
@@ -1609,7 +1615,7 @@ mod tests {
                 tip_angle: Some("118 deg".into()), circle: None,
                 plane: None,
                 face: Some([1.0, 1.0, 10.0]),
-                pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()) }),
+                pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()), counted: None }),
             })),
             feat("round", Op::Fillet(Fillet { corner: Some(Corner::G2), setbacks: vec![Setback { vertex: [0.0; 3], distance: "w / 5".into() }], ..Fillet::new(vec![EdgeRef::Point([0.0, 0.0, 1.0])], "w / 10".into()) })),
             feat("taper", Op::Fillet(Fillet { radius2: Some(1.0.into()), start: Some([0.0; 3]), tangent_chain: false, ..Fillet::new(vec![EdgeRef::Point([1.0, 0.0, 1.0])], 2.0.into()) })),

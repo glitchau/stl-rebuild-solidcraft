@@ -119,10 +119,17 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, PluginError> {
     Ok(all)
 }
 
-/// Every parameter of `set` 10% larger.
+/// `v`, the value of the size `name`, as the test changes it: 10% larger, and one more of what is
+/// counted (decision 442-p7.1).
+fn larger(name: &str, v: f64) -> f64 {
+    if unit_of(name).is_empty() { v + 1.0 } else { round_len(v * 1.1) }
+}
+
+/// Every parameter of `set` 10% larger, or one more.
 fn variant(parameters: &[(String, f64)], set: &[usize]) -> Value {
-    let changes: serde_json::Map<String, Value> = set.iter().map(|&i| &parameters[i]).map(|(name, v)| (name.clone(), json!(format!("{} {}", round_len(v * 1.1), unit_of(name))))).collect();
+    let changes: serde_json::Map<String, Value> = set.iter().map(|&i| &parameters[i]).map(|(name, v)| (name.clone(), json!(format!("{} {}", larger(name, *v), unit_of(name))))).collect();
     let name = match *set {
+        [i] if unit_of(&parameters[i].0).is_empty() && parameters[i].0.len() + 3 <= LABEL => format!("{} +1", parameters[i].0),
         [i] if parameters[i].0.len() + 5 <= LABEL => format!("{} +10%", parameters[i].0),
         _ => format!("{} sizes +10%, from size {}", set.len(), set.first().map_or(0, |i| i + 1)),
     };
@@ -264,6 +271,13 @@ mod tests {
         assert!(names.iter().all(|n| (1..=LABEL).contains(&n.len())), "{names:?}");
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len(), "{names:?}");
         assert_eq!(names[0], "boss_1_length +10%");
+    }
+
+    #[test]
+    fn a_count_gets_one_more() {
+        let p = vec![("hole_1_count".to_string(), 6.0), ("base_length".to_string(), 20.0)];
+        assert_eq!(variant(&p, &[0]), json!({"name": "hole_1_count +1", "set": {"hole_1_count": "7 "}}));
+        assert_eq!(variant(&p, &[0, 1])["set"], json!({"hole_1_count": "7 ", "base_length": "22 mm"}));
     }
 
     #[test]

@@ -1070,7 +1070,7 @@ pub fn build_holes(ctx: &Context, groups: &[recipe::HoleGroup], params: &mut Par
             }
             Pattern::Circular { seed, center, count } => {
                 let axis = Axis { origin: world(ctx, *center, g.level), dir: d };
-                (vec![world(ctx, *seed, g.level)], Some(program::Pattern::Circular { axis, count: *count as u32, angle: None }), None)
+                (vec![world(ctx, *seed, g.level)], Some(program::Pattern::Circular { axis, count: *count as u32, angle: None, counted: None }), None)
             }
             Pattern::Points if g.centers.len() == 1 => (vec![world(ctx, g.centers[0], g.level)], None, None),
             Pattern::Points => {
@@ -1187,11 +1187,18 @@ fn round3_2(p: P2) -> [f64; 2] {
 }
 
 /// A parameter's unit, from its name: angles are named `…angle`, a part's second `…angle_2` and so
-/// on, and kept in degrees; every other parameter is a length.
+/// on, and kept in degrees; how many there are of something is named `…count` and has no unit; every
+/// other parameter is a length.
 pub fn unit_of(name: &str) -> &'static str {
     let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let base = if base.len() < name.len() { base.strip_suffix('_').unwrap_or(name) } else { name };
-    if base.ends_with("angle") { "deg" } else { "mm" }
+    if base.ends_with("angle") {
+        "deg"
+    } else if base.ends_with("_count") {
+        ""
+    } else {
+        "mm"
+    }
 }
 
 #[cfg(test)]

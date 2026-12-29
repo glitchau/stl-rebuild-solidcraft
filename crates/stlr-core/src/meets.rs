@@ -57,7 +57,7 @@ fn beside(features: &[Feature], f: &Feature, g: &Feature) -> bool {
     walls.iter().any(|w| shared(*w))
         || features.iter().any(|p| {
             let Op::Pattern(c) = &p.op else { return false };
-            let Pattern::Circular { axis, count, angle: None } = &c.pattern else { return false };
+            let Pattern::Circular { axis, count, angle: None, .. } = &c.pattern else { return false };
             c.features.contains(&g.id)
                 && geom::dot(axis.dir, n).abs() > 1.0 - 1e-6
                 && (1..*count).any(|k| {
@@ -96,7 +96,7 @@ mod tests {
         // Beside the copy half a turn round the origin, only where a pattern makes it.
         let mut far = cut(&[[-11.0, -2.0], [-12.0, -2.0], [-12.0, -5.0], [-11.0, -5.0]]);
         far.id = "Groove".into();
-        let pattern = Copies { features: vec!["Slot".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 2, angle: None } };
+        let pattern = Copies { features: vec!["Slot".into()], pattern: Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 2, angle: None, counted: None } };
         let ring = Feature { id: "Slots".into(), op: Op::Pattern(pattern), ..slot.clone() };
         assert_eq!(both(&far), [false; 2]);
         let all = [slot.clone(), ring, far];

@@ -35,7 +35,7 @@ pub(super) fn track_features(t: &mut Tree, tracks: &[Track], tol: f64) {
         t.program.features.push(feature(&id, op));
         t.kinds.push((id.clone(), "coil"));
         if count > 1 {
-            let pattern = Pattern::Circular { axis, count: count as u32, angle: None };
+            let pattern = Pattern::Circular { axis, count: count as u32, angle: None, counted: None };
             let name = format!("{id} pattern");
             t.program.features.push(feature(&name, Op::Pattern(program::Copies { features: vec![id], pattern })));
             t.kinds.push((name, "pattern"));

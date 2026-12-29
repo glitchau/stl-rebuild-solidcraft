@@ -630,7 +630,7 @@ fn build_lug_set(
         let kind = if cut { "slot (partial revolve cut)" } else { "lug (partial revolve)" };
         features_out.push(json!({"feature": made.features[0], "kind": kind, "angle_deg": deg, "count": if even { equal.len() } else { 1 }, "at_deg": crate::rebuild::round_len(mid.to_degrees()), "profile": group.iter().map(describe_loop).collect::<Vec<_>>()}));
         if even {
-            let copies = program::Pattern::Circular { axis: axis.clone(), count: equal.len() as u32, angle: None };
+            let copies = program::Pattern::Circular { axis: axis.clone(), count: equal.len() as u32, angle: None, counted: None };
             let op = program::Op::Pattern(program::Copies { features: vec![params.1.made.last().map(|m| m.id.clone()).unwrap_or_default()], pattern: copies });
             if let Outcome::Made(pattern) = builder::run(params, body, program::Feature { name: None, ..features::feature(&format!("{name} pattern"), op) }, Vec::new())? {
                 features_out.push(json!({"feature": pattern.features[0], "kind": "circular pattern"}));

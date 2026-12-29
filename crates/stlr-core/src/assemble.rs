@@ -2384,7 +2384,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     // as far off the edges they should meet (decision 9-p14.1).
                     axis.origin = axis.origin.map(|v| snap(v, snap_tol));
                     let count = members.len() as u32;
-                    cut_rings.push((i, members, Pattern::Circular { axis, count, angle: None }));
+                    cut_rings.push((i, members, Pattern::Circular { axis, count, angle: None, counted: None }));
                 }
             }
         }
@@ -2432,7 +2432,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         let Some(pattern) = pattern else { continue };
         let Some(k) = refs.iter().position(|r| geom::norm(geom::sub(*r, seed[0])) < 1e-6) else { continue };
         // A turn copies by rotation: every member must be the seed turned.
-        if let Pattern::Circular { axis, count, angle } = &pattern {
+        if let Pattern::Circular { axis, count, angle, .. } = &pattern {
             let Shape::Prism(sp) = &all[members[k]].shape else { continue };
             // The turn between copies: a full turn shared out, or the spread over the gaps.
             let spread = angle.as_ref().and_then(|a| match a {
@@ -2481,7 +2481,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             let others: Vec<(usize, &crate::recognise::Prism)> = order.iter().filter(|&&j| j != i && free(j, &patterns)).filter_map(|&j| branch(j).map(|q| (j, q))).collect();
             if let Some((members, axis)) = branch_ring((i, p), &others, &lines, eps) {
                 let count = members.len() as u32;
-                patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
+                patterns.push((i, members, Pattern::Circular { axis, count, angle: None, counted: None }));
             }
         }
     }
@@ -2685,7 +2685,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         angles.sort_by(f64::total_cmp);
         let step = std::f64::consts::TAU / members.len() as f64;
         if angles.iter().enumerate().all(|(k, x)| (x - step * k as f64).abs() < 1e-3) {
-            rev_patterns.push((i, members.clone(), Pattern::Circular { axis: program::Axis { origin: a.origin.map(round6), dir: a.dir.map(round6) }, count: members.len() as u32, angle: None }));
+            rev_patterns.push((i, members.clone(), Pattern::Circular { axis: program::Axis { origin: a.origin.map(round6), dir: a.dir.map(round6) }, count: members.len() as u32, angle: None, counted: None }));
         }
     }
 
@@ -2708,7 +2708,7 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
             let turn = |j: usize, o: V3, d: V3| rev_branch(j).and_then(|b| revolve_turn(a, b, o, d, eps));
             if let Some((members, axis)) = ring_of(i, (!bores(a)).then_some(a.dir), &others, &lines, &turn) {
                 let count = members.len() as u32;
-                rev_patterns.push((i, members, Pattern::Circular { axis, count, angle: None }));
+                rev_patterns.push((i, members, Pattern::Circular { axis, count, angle: None, counted: None }));
             }
         }
     }
@@ -3331,7 +3331,7 @@ fn turn_about_earlier_axes(program: &mut Program, near: f64) {
             _ => {}
         }
         // The axes of a pattern's copies, or the feature's own.
-        if let Op::Pattern(program::Copies { features, pattern: Pattern::Circular { axis, count, angle: None } }) = &f.op {
+        if let Op::Pattern(program::Copies { features, pattern: Pattern::Circular { axis, count, angle: None, .. } }) = &f.op {
             let made: Vec<(V3, V3)> = axes.iter().filter(|(id, ..)| features.contains(id)).map(|(_, o, d)| (*o, *d)).collect();
             for k in 1..*count {
                 let turn = f64::from(k) * std::f64::consts::TAU / f64::from(*count);
@@ -3925,7 +3925,7 @@ fn named_pattern(p: Pattern, spacing: &[(String, f64)]) -> Pattern {
     };
     match p {
         Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => Pattern::Grid { dir1, count1, spacing1: value(&spacing1), dir2, count2, spacing2: spacing2.as_ref().map(value), centred, skip },
-        Pattern::Circular { axis, count, angle } => Pattern::Circular { axis, count, angle: angle.as_ref().map(value) },
+        Pattern::Circular { axis, count, counted, angle } => Pattern::Circular { axis, count, counted, angle: angle.as_ref().map(value) },
     }
 }
 
@@ -3994,7 +3994,7 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
             // The one that lies along a sketch axis, whichever the mesh lists first: its places are
             // round numbers, where another's are each rounded by themselves (decision 402-p1.1).
             let seed = flat.iter().position(|q| eq(q[0], c[0]) || eq(q[1], c[1])).unwrap_or(0);
-            return (vec![points[seed]], Some(Pattern::Circular { axis: program::Axis { origin, dir: into.map(round6) }, count: n as u32, angle: None }));
+            return (vec![points[seed]], Some(Pattern::Circular { axis: program::Axis { origin, dir: into.map(round6) }, count: n as u32, angle: None, counted: None }));
         }
         // Part of a circle: evenly spaced from the first to the last, which the pattern's angle
         // spans (decision 198).
@@ -4015,7 +4015,7 @@ fn pattern_of(points: &[V3], into: V3, tol: f64, grid: bool, name: &mut dyn FnMu
                 let angle = name("angle", spread);
                 let seed = points[order[run[0]].1];
                 // Counterclockwise in the frame: about its normal.
-                return (vec![seed], Some(Pattern::Circular { axis: program::Axis { origin, dir: frame.normal.map(round6) }, count: n as u32, angle: Some(Size::Expr(angle)) }));
+                return (vec![seed], Some(Pattern::Circular { axis: program::Axis { origin, dir: frame.normal.map(round6) }, count: n as u32, angle: Some(Size::Expr(angle)), counted: None }));
             }
         }
     }
@@ -4404,6 +4404,7 @@ impl Reading {
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
         follow::widths_named(&mut t.program);
+        follow::counts_named(&mut t.program, &|q| self.mesh.contains(q));
         follow::path_sizes(&mut t.program);
         follow::loft_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
@@ -5697,7 +5698,7 @@ mod tests {
     #[test]
     fn a_pattern_a_hair_off_the_bases_axis_turns_about_it() {
         let feat = |id: &str, op: Op| Feature { id: id.into(), name: None, after: Vec::new(), op, explains: None, confidence: 1.0 };
-        let ring = |x: f64| Pattern::Circular { axis: program::Axis { origin: [x, 0.0, 57.25], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None };
+        let ring = |x: f64| Pattern::Circular { axis: program::Axis { origin: [x, 0.0, 57.25], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None, counted: None };
         let turned = |base: Op, x: f64| {
             let mut p = tube_tree(false).program;
             p.features.truncate(1);
@@ -5734,7 +5735,7 @@ mod tests {
         p.features[0].op = circle(Plane::World { world: WorldPlane::XY, offset: Size::Number(0.0) });
         // A branch along X, and its copies a third of a turn on.
         p.features.push(feat("Branch", circle(Plane::Frame { origin: [0.0; 3], x_dir: [0.0, 1.0, 0.0], y_dir: [0.0, 0.0, 1.0] })));
-        p.features.push(feat("Branches", Op::Pattern(program::Copies { features: vec!["Branch".into()], pattern: Pattern::Circular { axis: program::Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None } })));
+        p.features.push(feat("Branches", Op::Pattern(program::Copies { features: vec!["Branch".into()], pattern: Pattern::Circular { axis: program::Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 3, angle: None, counted: None } })));
         let d = [-0.5, 0.75f64.sqrt(), 0.0];
         let lug = |z: f64| {
             let sketch = program::Sketch::new(Plane::Frame { origin: [0.0, 0.0, z], x_dir: [0.0, 0.0, 1.0], y_dir: d }, vec![vec![Curve::Line([[30.0, 40.0], [26.0, 40.0]]), Curve::Line([[26.0, 40.0], [30.0, 45.0]]), Curve::Line([[30.0, 45.0], [30.0, 40.0]])]]);
@@ -6440,7 +6441,7 @@ mod tests {
         });
         assert_eq!(seed.len(), 1);
         assert!((seed[0][0] - 40.0).abs() < 1e-9 && seed[0][1].abs() < 1e-9, "the seed is the first counterclockwise");
-        let Some(Pattern::Circular { count, angle: Some(Size::Expr(a)), axis }) = pattern else { panic!("a partial circular pattern") };
+        let Some(Pattern::Circular { count, angle: Some(Size::Expr(a)), axis, .. }) = pattern else { panic!("a partial circular pattern") };
         assert_eq!(count, 5);
         assert_eq!(a, "angle");
         assert_eq!(named, vec![("angle".to_string(), 120.0)]);
@@ -6470,7 +6471,7 @@ mod tests {
             counterbore: None,
             countersink: None,
             tip_angle: None,
-            pattern: Some(Pattern::Circular { axis: program::Axis { origin: [5.0, 0.0, 0.0], dir: [0.0, 0.0, -1.0] }, count: 6, angle: None }),
+            pattern: Some(Pattern::Circular { axis: program::Axis { origin: [5.0, 0.0, 0.0], dir: [0.0, 0.0, -1.0] }, count: 6, angle: None, counted: None }),
             circle: None,
             plane: None,
             face: None,

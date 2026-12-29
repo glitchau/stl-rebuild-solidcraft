@@ -26,7 +26,9 @@
           { "name": "base_height" },
           { "name": "hole_1_diameter" },
           { "name": "hole_1_circle_diameter" },
-          { "name": "hole_2_circle_diameter" }
+          { "name": "hole_1_count" },
+          { "name": "hole_2_circle_diameter" },
+          { "name": "hole_2_count" }
         ],
         "features": [
           {

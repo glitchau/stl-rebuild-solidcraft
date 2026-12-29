@@ -51,7 +51,7 @@ impl Turned<'_> {
 fn copies(features: &[Feature], id: &str, turn: &Turned) -> u32 {
     let of = |f: &Feature| match &f.op {
         Op::Pattern(c) if c.features.iter().any(|x| x == id) => match &c.pattern {
-            Pattern::Circular { axis, count, angle: None } if same_axis(axis.origin, axis.dir, turn.origin, turn.dir) => Some(*count),
+            Pattern::Circular { axis, count, angle: None, .. } if same_axis(axis.origin, axis.dir, turn.origin, turn.dir) => Some(*count),
             _ => None,
         },
         _ => None,
@@ -182,7 +182,7 @@ mod tests {
     fn grooved(h: [f64; 2], from: f64, to: f64) -> Program {
         let mut p = Program::new("Part");
         p.features.push(part_turn("Lug 1", Operation::Join, [10.0, 13.0], [0.0, 8.0], 0.0, 90.002));
-        let pattern = Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: Z }, count: 3, angle: None };
+        let pattern = Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: Z }, count: 3, angle: None, counted: None };
         p.features.push(Feature { op: Op::Pattern(Copies { features: vec!["Lug 1".into()], pattern }), ..part_turn("Lug 1 pattern", Operation::Join, [1.0; 2], [0.0; 2], 0.0, 1.0) });
         p.features.push(part_turn("Slot 1", Operation::Cut, [11.0, 13.0], h, from, to));
         p
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn a_groove_is_not_drawn_past_an_end_where_one_of_its_copies_meets_the_part() {
         let mut p = grooved([2.0, 6.0], 125.0, 210.0);
-        let pattern = Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: Z }, count: 3, angle: None };
+        let pattern = Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: Z }, count: 3, angle: None, counted: None };
         p.features.push(Feature { op: Op::Pattern(Copies { features: vec!["Slot 1".into()], pattern }), ..part_turn("Slot 1 pattern", Operation::Cut, [1.0; 2], [0.0; 2], 0.0, 1.0) });
         // Beside the next lug's end, at 330 degrees.
         let beside = |p: V3| (330.0..340.0).contains(&p[1].atan2(p[0]).to_degrees().rem_euclid(360.0));
