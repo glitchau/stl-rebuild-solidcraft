@@ -555,6 +555,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `lib.rs` | The component that SolidCraft calls |
 | `entries.rs` | The plugin's entries, their fields and limits |
 | `host.rs` | SolidCraft's interfaces as plain Rust |
+| `heap.rs` | How much memory the plugin's data takes, and when the reading must end for it |
 | `form.rs` | What a form fills in by itself |
 | `same_mesh.rs` | Whether a mesh body in the design is the STL just read |
 | `mended.rs` | The faults mended in a run's STL, for the reply |

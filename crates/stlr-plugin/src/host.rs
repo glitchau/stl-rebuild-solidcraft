@@ -47,6 +47,8 @@ struct Own {
     since: u64,
     /// Whether a stage was ended early.
     cut: bool,
+    /// Whether one was because of the memory ([`crate::heap`]).
+    full: bool,
     /// When the body being read began, and how many are still to read, it among them.
     body: (u64, u64),
     job: Job,
@@ -54,7 +56,7 @@ struct Own {
 
 impl Own {
     const fn new(now: u64) -> Own {
-        Own { spent: 0, since: now, cut: false, body: (0, 1), job: Job::Rebuild }
+        Own { spent: 0, since: now, cut: false, full: false, body: (0, 1), job: Job::Rebuild }
     }
     fn at(self, now: u64) -> u64 {
         self.spent + now.saturating_sub(self.since)
@@ -154,28 +156,37 @@ const HALF_WAY_S: f32 = 15.0;
 pub const BUILD: f32 = 0.5;
 
 fn late_at(stage: Stage, now: u64) -> bool {
+    let full = crate::heap::is_full();
     OWN.with(|o| {
         let own = o.get();
-        let late = over(stage, own.at(now), own.body, own.job == Job::Read);
-        o.set(Own { cut: own.cut || late, ..own });
+        let late = full || over(stage, own.at(now), own.body, own.job == Job::Read);
+        o.set(Own { cut: own.cut || late, full: own.full || full, ..own });
         late
     })
 }
 
-/// Whether a rebuild's reading ended early, so that a job of its own could find more.
+/// Whether a rebuild's reading ended early, so that a job of its own could find more: it has more
+/// time, but no more memory.
 pub fn wants_a_reading() -> bool {
     let own = OWN.with(std::cell::Cell::get);
-    own.cut && own.job == Job::Rebuild
+    own.cut && !own.full && own.job == Job::Rebuild
 }
+
+/// Why, when it was the memory.
+const MEMORY_SHORT: &str = "reading the STL was cut short: it took most of the memory this plugin asks SolidCraft for (512 MiB). This is the best design found by then, and its gaps say what is missing. The same part exported from CAD with a coarser tolerance has fewer triangles, and needs less";
 
 /// Why the design may be less than it could be, once a stage was ended early.
 pub fn cut_short() -> Option<String> {
+    let own = OWN.with(std::cell::Cell::get);
+    if own.full {
+        return Some(MEMORY_SHORT.to_string());
+    }
     let next = if wants_a_reading() {
         ". To read it for longer, run Read STL only (`read`), a job that only reads, and then `build` with the `reading` it gives: that takes this design out and builds the one it found"
     } else {
         ""
     };
-    OWN.with(std::cell::Cell::get).cut.then(|| {
+    own.cut.then(|| {
         format!("reading the STL was cut short: SolidCraft stops a plugin after {JOB_S} s of its own work, and this STL needs more than that on this computer. This is the best design found in time, and its gaps say what is missing{next}")
     })
 }
