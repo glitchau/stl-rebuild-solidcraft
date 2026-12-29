@@ -1131,6 +1131,11 @@ fn ellipse_sizes(lp: &Loop, key: &str, params: &mut Vec<Parameter>, snap_tol: f6
 /// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
 /// `up`: as there.
 fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, up: bool, params: &mut Vec<Parameter>, snap_tol: f64) {
+    let settled = if key == "base" && rectangle(lp).is_none() && lp.regular().is_none() { outline::settled(lp, up) } else { None };
+    if let (Some(on), Some(first)) = (&settled, sk.loops.first_mut()) {
+        *first = curves(on);
+    }
+    let lp = settled.as_ref().unwrap_or(lp);
     if let Some((w, h)) = rectangle(lp) {
         let (wn, hn) = (format!("{key}_length"), format!("{key}_width"));
         let wn = add_param(params, wn, profile::typed(w, snap_tol), "profile.length", Unit::Mm);
@@ -1861,6 +1866,22 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5
         };
         let set: Vec<bool> = (0..n).map(|p| rt(pts[p]).0 <= 1e-6 || same(&mut uf, p, axis)).collect();
+        // An arc's end on a flat is where the arc's middle puts it, at a round distance from the flat (a
+        // ball's room open at the top of its socket, decision 443-p5.4).
+        let middle = (0..n).filter(|&p| !set[p]).find_map(|p| {
+            [p, (p + n - 1) % n].into_iter().find_map(|i| {
+                let (Piece::Arc(c), Seg::Arc { c: centre, .. }) = (kinds[i], &segs[i]) else { return None };
+                let deep = (rt(pts[p]).1 - rt(*centre).1).abs();
+                (deep > 1e-6 && round(deep) && !same(&mut uf, n + p, c + 1)).then_some((p, i, c, deep))
+            })
+        });
+        if let Some((p, i, c, deep)) = middle {
+            tie(&mut uf, n + p, c + 1);
+            let name = named(&out, "center_offset");
+            out.push((name, DimensionKind::Middle, i, deep, false, (Some((p + n - 1) % n), Some(along_axis))));
+            settle(&mut uf, &mut pts, &mut out);
+            continue;
+        }
         let beside = (0..n).filter(|&p| !set[p]).find_map(|p| {
             let before = (p + n - 1) % n;
             [(p, next(p)), (before, before)].into_iter().find(|&(i, q)| {
