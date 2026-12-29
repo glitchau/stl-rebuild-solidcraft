@@ -231,4 +231,15 @@ mod tests {
         assert_eq!([3.0065, 9.50079, 36.9936, 12.7031].map(|v| (typed(v, 0.005) * 1e6).round() / 1e6), [3.0, 9.5, 37.0, 12.7]);
         assert!((typed(12.728, 0.005) - 12.73).abs() < 1e-9 && typed(12.728, 0.001) == 12.728);
     }
+
+    #[test]
+    fn a_low_corner_of_a_cone_has_its_middle_back() {
+        // A quarter of a 45 degree cone, 0.6 high, from a middle and a height 0.08 off.
+        let mut points: Vec<[f64; 3]> = Vec::new();
+        for z in [0.0, 0.6] {
+            points.extend((0..=20).map(|i| (4.5 * f64::from(i)).to_radians()).map(|a| [17.0 + (3.0 + z) * a.cos(), 17.0 + (3.0 + z) * a.sin(), z]));
+        }
+        let (c, top) = cone_fit(&points, [16.92, 16.92], -2.9, -1.0).expect("a cone");
+        assert!((c[0] - 17.0).abs() < 1e-6 && (c[1] - 17.0).abs() < 1e-6 && (top + 3.0).abs() < 1e-6, "{c:?} {top}");
+    }
 }

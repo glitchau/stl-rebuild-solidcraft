@@ -123,11 +123,6 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     let model = crate::faces::faces(&rough);
     let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
     let faces = tidy::tidy(&flat, &model, error);
-    if std::env::var("DBGS").is_ok() {
-        println!("error {error}");
-        for f in &model.faces { println!("rough {:.1} {} {:?}", f.area, f.triangles.len(), f.surface); }
-        for f in &faces { println!("tidy {} {} {:?}", f.ideal, f.triangles.len(), f.surface); }
-    }
     let near = |s: &Surface, v: usize| s.distance(flat.vertices[v]) <= tidy::LOOSE * error;
     let points_of = |f: &tidy::Tidy| f.triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
     for f in faces.iter().filter(|f| f.ideal) {
@@ -172,17 +167,7 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     for f in faces.iter().filter(|f| !f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| if on[v].is_empty() { on[v].push(f.surface.clone()) });
     }
-    fn kd(s: &Surface) -> String { format!("{s:?}").chars().take(5).collect() }
-    let done = moved(&flat.moved(from), &on, error);
-    if std::env::var("DBGS").is_ok() {
-        let ideal: Vec<_> = faces.iter().filter(|f| f.ideal).collect();
-        for (v, q) in done.vertices.iter().enumerate() {
-            let mut d: Vec<(f64, usize)> = ideal.iter().enumerate().map(|(i, f)| (f.surface.distance(*q), i)).collect();
-            d.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if d[0].0 > 1e-8 || d[1].0 > 1e-8 && d[1].0 < 4e-3 { println!("OFF {v} {q:.4?} on {} own {:?} | {:?}", on[v].len(), on[v].iter().map(|s| kd(s)).collect::<Vec<_>>(), d[..3].iter().map(|x| (format!("{:.1e}", x.0), kd(&ideal[x.1].surface))).collect::<Vec<_>>()); }
-        }
-    }
-    Some(done)
+    Some(moved(&flat.moved(from), &on, error))
 }
 
 /// A round face that flat ones can run into: a point of its axis, the axis's direction, and which way
@@ -445,7 +430,9 @@ fn level_of(n: V3, level: f64, error: f64, placed: &[(V3, f64)]) -> f64 {
         } else {
             None
         };
-        if let Some(f) = found.filter(|f| best.is_none_or(|b| f.0 > b.0)) {
+        // The coarsest step, and of two as coarse the nearer.
+        let better = |f: &(f64, f64)| best.is_none_or(|b| f.0 > b.0 || f.0 == b.0 && (f.1 - level).abs() < (b.1 - level).abs());
+        if let Some(f) = found.filter(better) {
             best = Some(f);
         }
     }
@@ -509,14 +496,43 @@ mod tests {
         // Two mm off a corner at (40, 20): x + z is 58, so its level along the normal isn't round.
         let half = 0.5_f64.sqrt();
         for off in [0.0, 0.003, -0.003] {
-            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005) - 58.0 * half).abs() < 1e-12);
+            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005, &[]) - 58.0 * half).abs() < 1e-12);
         }
         let n = geom::unit([1.0, 0.0, 3.0]).unwrap();
-        assert_eq!(level_of(n, 12.3457, 0.005), 12.3457);
+        assert_eq!(level_of(n, 12.3457, 0.005, &[]), 12.3457);
     }
 
     #[test]
     fn a_mesh_rougher_than_the_tolerance_allows_is_left_alone() {
         assert!(settled(&rough(&post(), |_, v| (v * 10.0).round() / 10.0), 0.05).is_none());
+    }
+
+    #[test]
+    fn a_drafted_wall_is_where_its_outline_is_a_round_number() {
+        let (sin, cos) = 2f64.to_radians().sin_cos();
+        // 30 out from the middle at the floor, and another one 2 inside it.
+        let n = [cos, 0.0, -sin];
+        let floor = ([0.0, 0.0, 1.0], 0.0);
+        let out = level_of(n, 30.0 * cos + 0.0012, 0.005, &[floor]);
+        assert!((out - 30.0 * cos).abs() < 1e-12);
+        assert!((level_of(n, out - 2.001, 0.005, &[floor, (n, out)]) - (out - 2.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_point_near_a_rounds_edge_is_on_its_own_side_of_it() {
+        // A corner of radius 5 about (0, 0), from the flat face at x = 5 to the one at y = 5.
+        let round = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 5.0 };
+        let flat = Surface::Plane { point: [5.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0] };
+        let end = Surface::Plane { point: [0.0; 3], normal: [0.0, 0.0, 1.0] };
+        let rounds = [Round::of(&round, [[5.0, 0.0, 0.0], [0.0, 5.0, 0.0]].into_iter()).expect("a round")];
+        let on = |p: V3| {
+            let mut on = vec![round.clone(), flat.clone(), end.clone()];
+            let to = own_side(p, &mut on, &rounds, 0.005);
+            (on, to)
+        };
+        assert_eq!(on([4.99, 0.2, 0.0]).0, [round.clone(), end.clone()]);
+        assert_eq!(on([5.0, -0.2, 0.0]).0, [flat.clone(), end.clone()]);
+        let (both, to) = on([5.004, 0.003, 0.0]);
+        assert_eq!((both.len(), to), (3, [5.0, 0.0, 0.0]));
     }
 }
