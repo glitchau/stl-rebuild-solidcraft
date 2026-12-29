@@ -17,6 +17,7 @@ The retired slice-based design's numbers on tiers A–C stay as the baseline to 
 | `definitions/` | The parts' definitions as SolidCraft command scripts: `parts.py` (parts 1–14) and `batch2.py` to `batch14.py`. `batch6.py` is tier B (blends, 61–80), `batch7.py` tier C (feature types, 81–96) and `batch8.py` tier D (a hydroponic system in the style of the user's HYDRO parts, 97–108: more complex parts of 6–16 features, decision 215). `batch9.py` is tier E (repeated features in several patterns, 109–110, issue #16), `batch10.py` tier F's lofts (111–112, issue #9) and `batch11.py` its sweeps (113–114). `batch12.py` is tier G (several bodies in one file, 115, issue #128). `batch13.py` is tier H (parts it had never met, 116–134, issue #446), and so is `batch14.py` (135–156: a part or more for each kind of shape added in issues #422, #425, #426 and #435 to #441). Only used to add new parts. |
 | `reports/` | `REPORT.md` and `results.json`, which the runner rewrites. Commit them only in a release PR. |
 | `run.py` | Runs the parts through the plugin and compares each rebuild with its original. |
+| `arrivals.py` | What may have happened to an STL on its way, for `run.py --arrives`. |
 | `freeze.py` | Adds newly defined parts to the frozen set. |
 | `check_parts.py` | Builds definitions and checks that each makes one closed body, before freezing. |
 | `out/<part>/` | Each run's files and the part's latest `result.json` (not committed). |
@@ -34,6 +35,7 @@ python -I golden/run.py --batch 10 --index 2     # the third portion of 10
 python -I golden/run.py --held                   # the parts on hold for SolidCraft fixes
 python -I golden/run.py --jobs 6                 # six parts at a time
 python -I golden/run.py --style strips --jobs 6  # every part, meshed as most CAD programs do
+python -I golden/run.py --arrives rounded --jobs 6  # every part, its STL changed on its way
 python -I golden/tester_check.py --jobs 6        # the tester against SolidCraft (T2)
 python -I golden/build_twice.py                  # six parts built twice in one design
 python -I golden/offline_score.py [--user]       # the designer's trees scored offline (T3)
@@ -43,6 +45,17 @@ python -I golden/faces_check.py --jobs 6         # the faces found, on three mes
 `--jobs N` runs N parts side by side, each in its own folder and SolidCraft process (`tools/user_runs.py` takes it too). The results are the same, but each part's time is noisier, so use one job when the timings matter.
 
 **Mesh styles.** `run.py` rebuilds each part from SolidCraft's own export, whose triangles are kept from being thin. Most other CAD programs write long thin ones, with points only at a wall's ends. `faces_check.py` reads each part from both kinds, and from a coarse one, and compares the faces found with the original's. `run.py --style strips` (or `coarse`) rebuilds whole parts from the other meshes, and lists those that match only on SolidCraft's own. Its results and report go to `out/<style>/`, so `reports/` stays about SolidCraft's own export.
+
+**As they arrive.** The goldens lie at the origin, square to the axes, with exact points. An STL from outside may not. `run.py --arrives KIND` changes each STL before the rebuild (`arrivals.py`) and judges the result by the same gates:
+
+| KIND | The STL is |
+|---|---|
+| `moved`, `away` | moved by odd numbers, or 4 m away |
+| `turned`, `tilted` | turned 30° about Z, or tilted by odd angles |
+| `rounded` | written with two decimals (0.01 mm) |
+| `missing` | without one of its triangles |
+
+A moved or turned part is compared with its original in the same place. G2 isn't measured there, and parts of several bodies are left out. The results go to `out/<KIND>/`. The next plain run, or `--report`, adds the section "As they arrive" to the report: one line for each kind, with the parts that pass every gate as they are and not as they arrive. Results of another build of the plugin don't count. `copies.py` compares designs from changed STLs without SolidCraft, which is faster, and `faults.py` tries more kinds of damage on a few parts.
 
 Each run takes its own copy of the plugin's zip, so you can rebuild the plugin while one is going. A run that starts after the rebuild uses the new zip. Each part's result is kept separately, and the report is put together from the latest result for every part.
 
