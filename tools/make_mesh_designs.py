@@ -114,6 +114,25 @@ def main():
         {"command": "solid.extrude", "params": {"sketch": "Pocket 1 sketch", "distance": 8, "direction": "negative", "operation": "cut",
                                                 "targets": ["block-pocket"], "name": "Pocket 1"}},
     ])
+    # A rebuild of double-chamfer.stl that somebody goes on with: one of its two chamfers is made by hand, the other
+    # is still missing. Then with both, the part renamed, and with both but moved off the STL.
+    rebuilt = [
+        {"command": "file.insert_mesh", "params": {"path": stl('double-chamfer.stl'), "name": "Reference: double-chamfer"}},
+        {"command": "body.rename", "params": {"body": "double-chamfer", "name": "double-chamfer (STL)"}},
+        {"command": "browser.visibility", "params": {"visible": False, "items": ["double-chamfer (STL)"]}},
+        {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 20, "corner": [0, 0, 0], "operation": "new",
+                                            "body_name": "double-chamfer", "name": "Base"}},
+        {"command": "solid.chamfer", "params": {"edges": [[20, 0, 20]], "distance": 5, "name": "Chamfer 1"}},
+    ]
+    second = {"command": "solid.chamfer", "params": {"edges": [[40, 15, 20]], "distance": 5, "name": "Chamfer 2"}}
+    make('chamfer-left.sc', rebuilt)
+    make('chamfers-made.sc', rebuilt + [second, {"command": "body.rename", "params": {"body": "double-chamfer", "name": "wedge"}}])
+    make('chamfers-moved.sc', rebuilt + [second, {"command": "solid.move", "params": {"bodies": ["double-chamfer"], "translate": [7, 0, 0]}}])
+    # One of the two bodies of an STL, rebuilt by hand.
+    make('body-of-two.sc', [
+        {"command": "file.insert_mesh", "params": {"path": stl('two-bodies.stl')}},
+        {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10, "corner": [40, 0, 0], "operation": "new", "body_name": "small"}},
+    ])
     with tempfile.TemporaryDirectory() as tmp:
         big = os.path.join(tmp, 'fine-sphere.stl')
         print('fine-sphere.stl', sphere(big), 'triangles')

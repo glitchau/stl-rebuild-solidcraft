@@ -1,0 +1,19 @@
+{
+  "entry": "check",
+  "description": "A part that was moved off its STL is told so",
+  "design": "designs/chamfers-moved.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "outside tolerance",
+        "notes": [
+          "`double-chamfer` is as large as the STL but lies [7.0, 0.0, 0.0] mm from it: it looks moved. Move it back, then check again",
+          "Unfinished: about 18% of the part's volume is missing, and the model has extra material the STL doesn't have, about 1% of the part's volume",
+          "the design does not fit the STL yet: 2 gap(s) left, as `gaps` lists them"
+        ]
+      }
+    },
+    "tolerance": 0.05
+  }
+}

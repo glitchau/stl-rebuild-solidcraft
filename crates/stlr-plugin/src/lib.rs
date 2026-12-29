@@ -22,6 +22,7 @@ mod mended;
 mod multi;
 mod reading;
 mod rebuild;
+mod recheck;
 mod round_sets;
 mod rounds;
 mod same_mesh;
@@ -49,7 +50,7 @@ impl Guest for Plugin {
         if !matches!(entry.as_str(), "help" | "analyse") {
             host::start_job(match entry.as_str() {
                 "read" => host::Job::Read,
-                "build" => host::Job::Build,
+                "build" | "check" => host::Job::Build,
                 _ => host::Job::Rebuild,
             });
         }
@@ -62,6 +63,7 @@ impl Guest for Plugin {
             "rebuild-mesh" => rebuild::rebuild_mesh(&params)?,
             "choose" => choices::choose(&params)?,
             "build" => rebuild::build(&params)?,
+            "check" => recheck::check(&params)?,
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };
         mended::tell(&mut reply);

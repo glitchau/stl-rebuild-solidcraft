@@ -488,6 +488,68 @@
         }
       },
       {
+        "name": "check",
+        "effect": "edit",
+        "job": true,
+        "slots": [
+          {
+            "kind": "menu",
+            "name": "Check against the STL"
+          }
+        ],
+        "input_schema": {
+          "type": "object",
+          "title": "Check against the STL",
+          "x-solidcraft-icon": "icons/check.svg",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "properties": {
+            "tolerance": {
+              "type": "number",
+              "title": "Tolerance",
+              "description": "The most the part's surface may be away from the STL's. Leave it empty for the last rebuild's",
+              "minimum": 0.0001,
+              "maximum": 10,
+              "unit": "mm",
+              "x-solidcraft-section": "After you changed the rebuilt design"
+            },
+            "body": {
+              "type": "array",
+              "title": "Part",
+              "description": "Only when it was renamed or split: the solid body to check",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              }
+            },
+            "mesh": {
+              "type": "array",
+              "title": "STL mesh",
+              "description": "Only when it is not the one the rebuild left in the design, hidden: the STL to compare with",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              }
+            },
+            "folder": {
+              "type": "string",
+              "title": "STL folder (over 1 MB)",
+              "format": "directory",
+              "x-solidcraft-grant": "read",
+              "default": "",
+              "description": "Only for an STL of more than 16,384 triangles, which is read from its file again: the folder it was rebuilt from"
+            }
+          },
+          "x-solidcraft-submit-label": "Check"
+        }
+      },
+      {
         "name": "analyse",
         "effect": "read",
         "input_schema": {
@@ -592,6 +654,7 @@
         "entries": [
           "rebuild-mesh",
           "rebuild",
+          "check",
           "-",
           "read",
           "analyse",
