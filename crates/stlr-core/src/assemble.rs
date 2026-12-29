@@ -4365,6 +4365,7 @@ impl Reading {
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
         follow::path_sizes(&mut t.program);
+        follow::loft_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
         if let Some(w) = &self.twist {
             coil::twist_features(t, w, &w.faces(&self.model));
@@ -5427,13 +5428,15 @@ mod tests {
         assert_eq!(l.operation, Operation::New);
         let level = |sk: &program::Sketch| match &sk.plane {
             Plane::World { world: WorldPlane::XY, offset: Size::Number(v) } => *v,
+            // The height is named.
+            Plane::World { world: WorldPlane::XY, offset: Size::Expr(e) } => tree.program.parameters.iter().find(|p| p.name == *e).map(|p| p.value).unwrap(),
             p => panic!("{p:?}"),
         };
         assert_eq!((level(&l.sections[0]), level(&l.sections[1])), (0.0, 25.0));
         assert!(l.sections.iter().all(|sk| sk.loops.len() == 1 && sk.loops[0].len() == 4));
         assert!(tree.gaps.is_empty() && tree.explained > 0.999, "{} explained", tree.explained);
-        // Each section's width and height are named.
-        assert_eq!(tree.program.parameters.len(), 4, "{:?}", tree.program.parameters);
+        // Each section's width and height are named, and the loft's height.
+        assert_eq!(tree.program.parameters.len(), 5, "{:?}", tree.program.parameters);
     }
 
     /// A tree of a revolved tube (radius 27.5 to 30, height 0 to 150, about Y on the XY plane),

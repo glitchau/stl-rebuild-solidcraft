@@ -35,6 +35,11 @@ const NEAR: f64 = 3.0;
 /// to say which way the part lies: a star has two such sides by chance.
 const SIDES: f64 = 0.4;
 
+/// And this share of the area of all that isn't square to the direction they stand on: a few facets where
+/// a loft's side is upright are square to each other by chance. Asked only where the first direction is
+/// exactly a world axis: a mesh whose points are a little off has none.
+const PAIR: f64 = 0.01;
+
 /// A part is round about its box's middle where no point is further out than the box, by this share.
 const ROUND: f64 = 1e-4;
 
@@ -43,6 +48,9 @@ const FLAT_DEG: f64 = 0.05;
 
 /// Two flat pieces that meet at less than this can be facets of one round face.
 const FACET_DEG: f64 = 35.0;
+
+/// Facets all within 2 degrees of one another (the cosine) are a flat wall's.
+const TURNS: f64 = 0.999_390_8;
 
 const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -164,6 +172,10 @@ fn main_axis(mesh: &Mesh, axes: &[V3; 3], share: f64) -> Option<(usize, V3)> {
                     }
                 }
             }
+            // The ends of a flat wall lie on a circle too, but its facets don't turn.
+            if piece.iter().filter_map(|t| side[*t]).all(|n| side[first].is_some_and(|f| geom::dot(n.0, f.0) > TURNS)) {
+                continue;
+            }
             let area: f64 = piece.iter().filter_map(|t| side[*t]).map(|n| n.1).sum();
             let mut points: Vec<u32> = piece.iter().flat_map(|t| mesh.triangles[*t]).collect();
             points.sort_unstable();
@@ -192,15 +204,18 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
     let found = directions(mesh);
     let area = |d: V3| found.iter().filter(|(n, _)| geom::dot(*n, d).abs() > 1.0 - 1e-9).map(|f| f.1).sum::<f64>();
     let of = |a: &[V3; 3]| a.iter().map(|d| area(*d)).sum::<f64>();
+    let own: Vec<(V3, f64)> = (0..mesh.triangles.len()).filter_map(|t| mesh.normal_area(t)).collect();
+    let sides = |a: V3| own.iter().filter(|(n, _)| geom::dot(*n, a).abs() < 0.999).map(|f| f.1).sum::<f64>();
     let mut best: Option<([V3; 3], f64)> = None;
     for (i, &(a, own)) in found.iter().enumerate() {
         // The second direction: square to the first, with the most area with the third that it makes.
         let mut any = false;
+        let exact = AXES.iter().any(|w| geom::dot(a, *w).abs() > 1.0 - 1e-12);
         for &(b, _) in found[i + 1..].iter().filter(|(b, _)| geom::dot(a, *b).abs() <= SQUARE) {
             let Some(c) = geom::unit(geom::cross(a, b)) else { continue };
             let three = [a, geom::cross(c, a), c];
             let pair = three[1..].iter().map(|d| found.iter().filter(|(n, _)| geom::dot(*n, *d).abs() > 1.0 - SQUARE * SQUARE).map(|f| f.1).sum::<f64>()).sum::<f64>();
-            if pair < SIDES * found.iter().filter(|(n, _)| geom::dot(*n, a).abs() < SQUARE).map(|f| f.1).sum::<f64>() {
+            if exact && pair < PAIR * sides(a) || pair < SIDES * found.iter().filter(|(n, _)| geom::dot(*n, a).abs() < SQUARE).map(|f| f.1).sum::<f64>() {
                 continue;
             }
             let total = own + pair;
@@ -220,6 +235,11 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
     if of(&AXES) >= WORLD * total {
         return None;
     }
+    // A part that stands flat between two ends square to a world axis is drawn along that, though its
+    // leaning walls are larger (decision 441-p2.1).
+    if AXES.iter().any(|w| three.iter().all(|a| geom::dot(*a, *w).abs() < 1.0 - 1e-9) && flat_ends(mesh, *w)) {
+        return None;
+    }
     // Each the way round that turns the part least.
     let mut out = (f64::NEG_INFINITY, AXES);
     for p in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
@@ -232,6 +252,25 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
         }
     }
     Some(out.1)
+}
+
+/// Whether the part ends in a flat face at both ends along `d`.
+fn flat_ends(mesh: &Mesh, d: V3) -> bool {
+    const LEAST: f64 = 1e-3;
+    let (lo, hi) = mesh.vertices.iter().map(|p| geom::dot(*p, d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+    let mut at = [0.0; 2];
+    for t in 0..mesh.triangles.len() {
+        if let (Some((n, area)), Some(c)) = (mesh.normal_area(t), mesh.corners(t))
+            && geom::dot(n, d).abs() > 1.0 - 1e-6
+        {
+            for (end, level) in at.iter_mut().zip([lo, hi]) {
+                if (geom::dot(c[0], d) - level).abs() <= 1e-4 * (hi - lo) {
+                    *end += area;
+                }
+            }
+        }
+    }
+    at.iter().all(|a| *a >= LEAST * mesh.stats().area)
 }
 
 /// The normal and area of each flat face. The facets of a round one are left out: a cylinder's lie
@@ -371,4 +410,24 @@ pub(crate) mod tests {
         assert!(at(13.37, 12.5).is_some() && at(4000.0, 2500.0).is_some());
     }
 
+    #[test]
+    fn a_flat_wall_of_many_points_is_no_cylinder() {
+        // Its points are over two places only, and a circle goes through those.
+        let rows: Vec<(f64, f64, f64)> = (0..12).map(|k| (30.0, 20.0, 5.0 * f64::from(k))).collect();
+        assert!(main_axis(&crate::recognise::loft::tests::stacked(&rows), &AXES, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_part_with_flat_ends_and_leaning_walls_keeps_the_worlds_axes() {
+        // Two walls lean the same way, and are larger than the ends.
+        let ring = |x: f64, z: f64| [[x - 5.0, -30.0, z], [x + 5.0, -30.0, z], [x + 5.0, 30.0, z], [x - 5.0, 30.0, z]];
+        let (low, high) = (ring(0.0, 0.0), ring(40.0, 60.0));
+        let mut soup = crate::stl::Soup::default();
+        soup.triangles.extend([[low[0], low[2], low[1]], [low[0], low[3], low[2]], [high[0], high[1], high[2]], [high[0], high[2], high[3]]]);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            soup.triangles.extend([[low[i], low[j], high[j]], [low[i], high[j], high[i]]]);
+        }
+        assert_eq!(own_axes(&Mesh::weld(&soup, 1e-9)), None);
+    }
 }
