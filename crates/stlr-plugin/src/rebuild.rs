@@ -324,10 +324,8 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
     if settled(&designer) || late {
         features::step("edit.restore_checkpoint", json!({"checkpoint": start, "forget": true})).map_err(PluginError::Unsupported)?;
         let mut reply = with_route(designer, "designer", d, None);
-        if let (Some(cut), Some(notes)) = (host::cut_short().filter(|_| late).map(Value::from), reply["notes"].as_array_mut())
-            && !notes.contains(&cut)
-        {
-            notes.push(cut);
+        if late {
+            say_cut(&mut reply, host::cut_short());
         }
         return Ok(reply);
     }
@@ -342,6 +340,11 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
             crate::designer::forget(&start)?;
             let mut reply = with_route(reply, "routes", d, Some(r));
             crate::entries::same_units(&mut reply, &designer);
+            // The designer tree's notes went with it. This one still holds where the design is off
+            // (decision 423-p6.1).
+            if reply["verdict"] != "within tolerance" {
+                say_cut(&mut reply, host::cut_short());
+            }
             name_places(&mut reply, params, source)?;
             Ok(reply)
         }
@@ -355,6 +358,16 @@ fn combined(params: &Value, intent: Intent, source: &Source) -> Result<Value, Pl
             }
             Ok(kept)
         }
+    }
+}
+
+/// Adds why the reading ended early (`cut`) to the reply's notes, once.
+fn say_cut(reply: &mut Value, cut: Option<String>) {
+    let Some(cut) = cut.map(Value::from) else { return };
+    match reply["notes"].as_array_mut() {
+        Some(notes) if notes.contains(&cut) => {}
+        Some(notes) => notes.push(cut),
+        None => reply["notes"] = json!([cut]),
     }
 }
 
@@ -2226,6 +2239,20 @@ fn mesh_reply(body: &str, chord: f64) -> Result<Vec<[V3; 3]>, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_cut_short_is_said_once_whichever_design_is_kept() {
+        let cut = || Some("cut short".to_string());
+        let mut routes = json!({"notes": ["an older method"]});
+        say_cut(&mut routes, None);
+        assert_eq!(routes["notes"], json!(["an older method"]));
+        say_cut(&mut routes, cut());
+        say_cut(&mut routes, cut());
+        assert_eq!(routes["notes"], json!(["an older method", "cut short"]));
+        let mut bare = json!({});
+        say_cut(&mut bare, cut());
+        assert_eq!(bare["notes"], json!(["cut short"]));
+    }
 
     #[test]
     fn a_rebuilt_face_away_from_the_stl_counts_by_its_area() {
