@@ -626,6 +626,44 @@ pub(super) fn levels_follow(program: &mut Program) {
     }
 }
 
+/// Two sides of a slot or a lug that are held as far to either side of the sketch's origin, by a
+/// number each, are half its width each (decision 442-p6.1): the slot of a bayonet is 16 wide, and
+/// not 8 and 8.
+pub(super) fn widths_named(program: &mut Program) {
+    let Program { features, parameters, .. } = program;
+    for f in features {
+        let key = key_of(f, "across");
+        let Op::Extrude { sketch, .. } = &mut f.op else { continue };
+        let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+        // Each side held by a number: which way it faces from the origin, and how far off it is.
+        let sides: Vec<(usize, [f64; 2], f64)> = sketch
+            .dimensions
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.kind == DimensionKind::Distance && d.to.is_none() && d.along.is_none())
+            .filter_map(|(k, d)| {
+                let (Curve::Line([a, b]), Ok(v)) = (curves.get(d.curve)?, d.name.trim().parse::<f64>()) else { return None };
+                let long = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                let n = [(b[1] - a[1]) / long, (a[0] - b[0]) / long];
+                let off = n[0] * a[0] + n[1] * a[1];
+                (v > SAME).then_some((k, n.map(|c| c * off.signum()), v))
+            })
+            .collect();
+        let mut widths: Vec<(f64, String)> = Vec::new();
+        for (at, (i, m, v)) in sides.iter().enumerate() {
+            let Some((j, ..)) = sides[..at].iter().find(|(_, n, w)| (v - w).abs() <= 1e-6 && (m[0] + n[0]).hypot(m[1] + n[1]) <= 1e-6) else { continue };
+            if !super::outline::is_round(2.0 * v) {
+                continue;
+            }
+            let name = widths.iter().find(|w| (w.0 - v).abs() <= 1e-6).map(|w| w.1.clone()).unwrap_or_else(|| super::add_param(parameters, key.clone(), tidy(2.0 * v), "profile.size", Unit::Mm));
+            for k in [*i, *j] {
+                sketch.dimensions[k].name = format!("{name} / 2");
+            }
+            widths.push((*v, name));
+        }
+    }
+}
+
 /// The corners that a plate's full round leaves to be cut away go with the plate's thickness
 /// (decision 131-p4l.2): the cut's arcs are half as thick as the plate, and touch its end where they
 /// did. Drawn by numbers, a thicker plate kept a ledge above its round end.
@@ -2149,6 +2187,27 @@ mod tests {
         // Past the tube's end, or nearer the axis than the wall.
         assert_eq!(window(30.0, 60.0, deep), ["30"]);
         assert_eq!(window(12.0, 20.0, deep), ["12"]);
+    }
+
+    #[test]
+    fn a_slot_held_by_halves_has_its_width() {
+        // A bayonet's slot: its sides 8 to either side of the axis, or 8 and 7.
+        let slot = |low: f64| {
+            let json = format!(
+                r#"{{"schema": "stl-rebuild.program/1", "body_name": "cap", "parameters": [],
+                "features": [{{"id": "Step 1", "kind": "extrude", "operation": "new", "extent": {{"distance": 10, "direction": "positive"}}, "sketch": {{"plane": {{"world": "XY", "offset": 0}},
+                "loops": [[{{"line": [[20, {low}], [28, {low}]]}}, {{"line": [[28, {low}], [28, 8]]}}, {{"line": [[28, 8], [20, 8]]}}, {{"line": [[20, 8], [20, {low}]]}}]],
+                "dimensions": [{{"name": "{}", "type": "distance", "curve": 0}}, {{"name": "8", "type": "distance", "curve": 2}}, {{"name": "28", "type": "distance", "curve": 1}}]}}}}]}}"#,
+                -low
+            );
+            let mut p = Program::from_json(&json).unwrap();
+            widths_named(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            let Op::Extrude { sketch, .. } = &p.features[0].op else { panic!() };
+            (sketch.dimensions.iter().map(|d| d.name.clone()).collect::<Vec<_>>(), p.parameters.iter().map(|q| (q.name.clone(), q.value)).collect::<Vec<_>>())
+        };
+        assert_eq!(slot(-8.0), (["step_1_across / 2", "step_1_across / 2", "28"].map(String::from).to_vec(), vec![("step_1_across".to_string(), 16.0)]));
+        assert_eq!(slot(-7.0), (["7", "8", "28"].map(String::from).to_vec(), vec![]));
     }
 
     #[test]

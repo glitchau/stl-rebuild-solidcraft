@@ -4403,6 +4403,7 @@ impl Reading {
         follow::threads_hold(&mut t.program);
         follow::levels_follow(&mut t.program);
         follow::round_ends_follow(&mut t.program);
+        follow::widths_named(&mut t.program);
         follow::path_sizes(&mut t.program);
         follow::loft_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
