@@ -3247,6 +3247,16 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
                     }
                     sk.dimensions.push(Dimension { name: n, kind: DimensionKind::Diameter, curve: j, to: None, along: None });
                 }
+                if let Some(outer) = sw.section.first() {
+                    sk.loops = sw.section.iter().map(curves).collect();
+                    name_sizes(&mut sk, outer, &key, (false, true), &mut params, snap_tol);
+                    // A half-round has its radius.
+                    let round = outer.segs.iter().enumerate().find_map(|(i, s)| if let Seg::Arc { r, .. } = s { Some((i, *r)) } else { None });
+                    if let (true, Some((curve, r))) = (sk.dimensions.is_empty(), round) {
+                        let name = add_param(&mut params, format!("{key}_radius"), snap(r, snap_tol), "profile.radius", Unit::Mm);
+                        sk.dimensions.push(Dimension { name, kind: DimensionKind::Radius, curve, to: None, along: None });
+                    }
+                }
                 // A groove's path is on the world plane of the face it is cut into, to follow it.
                 let (plane, curves) = Some(sw).filter(|s| s.cuts).and_then(|s| s.on_world_plane()).unwrap_or_else(|| (sw.path_plane(), sw.path.clone()));
                 let then = sw.then.iter().map(|f| program::SweepPath { plane: f.plane(), curves: f.path.clone(), dimensions: Vec::new() }).collect();
