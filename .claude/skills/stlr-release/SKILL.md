@@ -69,7 +69,30 @@ Update it from the run, and nothing else:
 
 If the maintainer keeps a status document elsewhere, update it from STATUS.md once the release merges.
 
-## 7. The pull request
+## 7. The comparison with the release before
+
+Every release that goes on the Workshop has one: people who have the plugin decide by it whether to update. Write it once, as a section `## Compared with 0.A.B`. 0.A.B is the release the Workshop lists now, which may not be the last version bump on `master`. It goes into:
+- the release pull request's description, under Validation;
+- the notes of the GitHub release, after "New in 0.N.M". The Workshop lists the plugin from that release.
+
+| | 0.A.B | 0.N.M |
+| --- | --- | --- |
+| Goldens that match, of how many | | |
+| Named sizes recovered (G5), over all and in the lowest tier | | |
+| Sizes that hold when changed (G7) | | |
+| The maintainer's STLs: complete, of how many | | |
+| The maintainer's STLs: time together | | |
+| Commands and limits it asks the user to approve | | |
+| SolidCraft it needs | | |
+
+Under the table, in plain words: what it can do now that it couldn't, **what got worse or slower**, and whether SolidCraft asks people to approve it again.
+
+- **Measure both alike.** The same parts, the same SolidCraft CLI and the same machine under the same load. Where the CLI, the goldens or a gate changed since 0.A.B, run 0.A.B's zip (from its GitHub release) again beside the new one: `STLR_ZIP=<zip> python -I tools/user_runs.py …` for the STLs. A number that can't be measured alike is left out, with the reason.
+- **Every number comes from a run of that zip.** Check which zip a run used before you copy its numbers.
+- **The maintainer's STLs stay private:** counts and shares only, no names or pictures in the notes.
+- **No comparison, no release.** Show it to the maintainer when you ask whether to create the GitHub release.
+
+## 8. The pull request
 
 Title `Release 0.N.M`. `tools/pr_check.py` accepts a version change only under that title. The description:
 
@@ -91,6 +114,7 @@ The release of the pull requests merged since <last release or commit>: <count>.
 - Held parts: which still fail, on which SolidCraft issue.
 - Offline score and tester check: the means, before → after.
 - User board: each STL's kept tree and off share, before → after, as summaries.
+- `### Compared with 0.A.B`: the table and the text of step 7.
 - Regressions found, with their PR and issue (step 5).
 
 ## Decisions
@@ -104,8 +128,8 @@ Changes a default: no
 
 Then `python -I tools/pr_check.py --body <file> --title "Release 0.N.M"` (with `--base <branch>` if stacked on a fix), push, open the PR, put its link on the issue's part line, and babysit it (`stlr-babysit-pr`). Never merge.
 
-## 8. After the merge
+## 9. After the merge
 
 - The maintainer merges with a squash, which closes the release issue.
 - Pull requests opened before the release need nothing: they never touched the version, the reports or STATUS.md.
-- Tagging `v0.N.M` and attaching `dist/stl-rebuild-0.N.M.zip` to a GitHub release is the maintainer's choice; don't do it unasked. SolidCraft's Workshop lists the plugin from that release and from `solidcraft-workshop.json` at the tag.
+- Tagging `v0.N.M` and attaching `dist/stl-rebuild-0.N.M.zip` to a GitHub release is the maintainer's choice; don't do it unasked. Its notes hold the comparison of step 7. SolidCraft's Workshop lists the plugin from that release and from `solidcraft-workshop.json` at the tag.
