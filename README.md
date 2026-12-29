@@ -76,7 +76,7 @@ By default, `build.sh` looks for the version it is tested on in a folder beside 
 
 | Path | What's there |
 |---|---|
-| `DESIGN.md` | The design, its rules and its milestones. Read it first. |
+| `DESIGN.md` | The design, its rules, and a map of the code. Read it first. |
 | `DECISIONS.md` | Design decisions 169–250, with the reason. Decisions 1–168 belong to the retired design: see the git tag `legacy-slice-design`. |
 | `decisions/` | Every later design decision, one file each, named by the issue and part that made it. |
 | `STATUS.md` | Where the work stands. |
@@ -94,6 +94,37 @@ By default, `build.sh` looks for the version it is tested on in a folder beside 
 | `.github/` | The issue and pull request templates, and the PR checks (`tools/pr_check.py`). |
 
 Clone with `--recurse-submodules` to get the golden originals too.
+
+## What it can and can't read
+
+Each kind of shape, with a golden part as the example. The goldens are in [stl-rebuild-goldens](https://github.com/glitchau/stl-rebuild-goldens), and [the last release's report](golden/reports/REPORT.md) says how each part came back that was a golden then.
+
+| Shape | What it becomes | Example | Not yet |
+|---|---|---|---|
+| Plates, blocks, bosses, ribs, pockets, slots, steps | Extrude, on any plane | `pillow-block` | |
+| Turned parts, grooves, lugs | Revolve, full or partial | `stepped-shaft` | |
+| Holes: simple, counterbored, countersunk, drilled | Hole | `hole-stacks` | |
+| Equal features in a row, a grid, a circle or staggered rows, also with places left out | Pattern | `honeycomb-panel` | |
+| Fillets and chamfers | Fillet, Chamfer | `block-three-blends` | Some that SolidCraft refuses ([#400](https://github.com/glitchau/stl-rebuild-solidcraft/issues/400)) |
+| Even walls, open or closed all round | Shell | `shelled-box`, `closed-float` | |
+| Drafted walls | Extrude with a taper | `moulded-case` | Drafted parts whose STL has two decimals ([#436](https://github.com/glitchau/stl-rebuild-solidcraft/issues/436)) |
+| Ellipses and free curves | Ellipse or spline in the sketch | `ellipse-plate`, `spline-plate` | A curved dome on a part that isn't turned ([#435](https://github.com/glitchau/stl-rebuild-solidcraft/issues/435)) |
+| Letters, raised or cut in | Extrude of their outlines, not text | `raised-letters` | |
+| Metric, inch and straight pipe threads, with up to three starts | Thread | `tapped-hole-m6`, `screw-unf` | Tapered and trapezoidal threads, and the angle at which a groove starts ([#422](https://github.com/glitchau/stl-rebuild-solidcraft/issues/422)) |
+| Springs, helical tracks | Coil | `spring`, `boss-track` | |
+| Gears and ratchets | One tooth and a pattern, or a twisted outline | `timing-gear`, `helical-gear` | Round sizes in a helical gear's outline ([#440](https://github.com/glitchau/stl-rebuild-solidcraft/issues/440)) |
+| Rods, tubes and grooves along a path | Sweep | `bent-tube`, `closed-groove` | A section that isn't round ([#439](https://github.com/glitchau/stl-rebuild-solidcraft/issues/439)) |
+| Transitions between two or more outlines | Loft | `lofted-neck`, `square-vase` | |
+| A sheet bent once | Extrude of its side | `sheet-tab` | One outline with arcs ([#541](https://github.com/glitchau/stl-rebuild-solidcraft/issues/541)) |
+
+What it can't read is named in the reply and marked in the design. Scans, sculpted shapes and assemblies are not what it is for.
+
+**What the STL must be like:**
+- **closed.** Small faults are mended: a missing, doubled or flipped triangle. An STL with a large opening is refused, and the message says where it is;
+- **in millimetres.** Pick another unit in the form if it isn't. When the size looks like another unit, the reply says so;
+- **one part,** or up to 10 separate bodies;
+- **at most 500,000 triangles;**
+- **exact.** With points rounded to 0.01 mm, more features go missing ([#434](https://github.com/glitchau/stl-rebuild-solidcraft/issues/434)). A part that lies tilted can lose some too ([#433](https://github.com/glitchau/stl-rebuild-solidcraft/issues/433)).
 
 ## Known limits
 

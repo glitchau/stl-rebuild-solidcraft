@@ -199,12 +199,20 @@ pub fn say_rest(mut reply: Value, params: &Value, source: &Source) -> Value {
         Source::Body(name) => entries::load_mesh(name, params).ok(),
         Source::Part(_) => None,
     };
-    if let Some(mesh) = mesh.filter(|_| !rebuild::over_budget()) {
-        let model = stlr_core::faces::faces_within(&mesh, crate::blend_build::FACE_WORK);
-        say(gaps, &mesh, &model, &Program::new(""), 0.0);
+    match mesh {
+        Some(mesh) => describe(gaps, &mesh),
+        None => gaps.iter_mut().for_each(unsaid),
+    }
+    reply
+}
+
+/// [`say`] for gaps that the check alone found, with no tree of features for them to sit on.
+pub fn describe(gaps: &mut [Value], mesh: &Mesh) {
+    if !gaps.is_empty() && !rebuild::over_budget() {
+        let model = stlr_core::faces::faces_within(mesh, crate::blend_build::FACE_WORK);
+        say(gaps, mesh, &model, &Program::new(""), 0.0);
     }
     gaps.iter_mut().for_each(unsaid);
-    reply
 }
 
 /// How many gaps there are, and of how many missing features when several are pieces of one.
@@ -703,7 +711,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         });
         entries::say_units(&mut reply, params, &read.reading.model, &stats);
         mark(&mut reply, source)?;
-        save(&reply, source, &file, tolerance, Value::Null)?;
+        save(&reply, source, &file, tolerance, &params["units"], Value::Null)?;
         keep(read, &mesh, tolerance, &settings.body_name);
         return Ok(reply);
     };
@@ -762,6 +770,10 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         c.remove("still");
         c.remove("listed");
     }
+    // The mesh in the design holds all of an STL's bodies, and SolidCraft compares two whole ones.
+    if found.len() == 1 && !matches!(source, Source::Part(_)) {
+        check["compare"] = crate::compare::compare(&body, &reference, tolerance);
+    }
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
         let idle = |g: &Value| g["why"].as_str().is_some_and(|w| w.ends_with(IDLE));
@@ -800,7 +812,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     if !gaps.is_empty() {
         notes.push(format!("{} left out of the solid, as the reply's gaps list them: the check counts them as off the STL", count(&gaps)));
     }
-    let flex = crate::flex::flex(&built.0)?;
+    let flex = crate::flex::flex(&crate::flex::named(&built.0), 0)?;
     if settings.keep_reference {
         host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
     }
@@ -829,7 +841,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         Some(before) if !reply["choices"].is_null() => choices::record(before, &choices::held()?, params, source, &reference, &settings.body_name),
         _ => Value::Null,
     };
-    save(&reply, source, &file, tolerance, asked)?;
+    save(&reply, source, &file, tolerance, &params["units"], asked)?;
     keep(read, &mesh, tolerance, &settings.body_name);
     Ok(reply)
 }
@@ -1083,12 +1095,12 @@ fn each_body(params: &Value, source: &Source, file: &str, settings: &Settings, m
         "trees": trees,
     });
     mark(&mut reply, source)?;
-    save(&reply, source, file, settings.tolerance, Value::Null)?;
+    save(&reply, source, file, settings.tolerance, &params["units"], Value::Null)?;
     Ok(reply)
 }
 
 /// Kept in the design, so the run can be read back and built again.
-fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value) -> Result<(), PluginError> {
+fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, units: &Value, asked: Value) -> Result<(), PluginError> {
     if matches!(source, Source::Part(_)) {
         return Ok(()); // Its run keeps every body's Program.
     }
@@ -1099,12 +1111,15 @@ fn save(reply: &Value, source: &Source, file: &str, tolerance: f64, asked: Value
         "tolerance_mm": tolerance,
         "verdict": reply["verdict"].clone(),
         "body": reply["body"].clone(),
+        "reference": reply["reference"].clone(),
+        "units": units,
     });
     if !asked.is_null() {
         saved["choices"] = reply["choices"].clone();
         saved["asked"] = asked;
     }
     if let Some(trees) = reply["trees"].as_array() {
+        saved["bodies"] = trees.iter().map(|t| t["body"].clone()).collect();
         saved["programs"] = trees.iter().map(|t| t["program"].clone()).collect();
     }
     crate::marks::keep("last_run", saved).map_err(PluginError::Unsupported)

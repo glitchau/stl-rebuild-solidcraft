@@ -1,15 +1,20 @@
 {
  "_about": "Golden parts on hold because SolidCraft itself fails them (decision 217): the plugin does not work around SolidCraft bugs. Each entry names the SolidCraft issue; the part stays out of the gates until a release fixes it (rerun with `python -I golden/run.py --held`), then its entry is removed.",
  "holds": {
-  "three-way-hub": {
-   "issue": "tangency-labs/solidcraft#39425",
-   "since": "2026-12-28",
-   "why": "SolidCraft refuses the 1 mm chamfer on one of its three branches' rims, because the branch's sketch plane is 3e-9 off square to its slanted axis. With an exact plane it builds. The mesh that 0.75.0 exports of the original brings the part there; 0.73.0 refuses it from that mesh too."
-  },
   "cable-chain-link": {
    "issue": "tangency-labs/solidcraft#43833",
    "since": "2026-12-29",
    "why": "The part is rebuilt exactly, but its width can't be changed: SolidCraft's Auto Constrain leaves out the tangent where a line meets an arc on the sketch's origin, and gives the arc a radius of its own instead."
+  },
+  "spring": {
+   "issue": "tangency-labs/solidcraft#43966",
+   "since": "2026-12-30",
+   "why": "The part is rebuilt exactly, but its coil's diameter can't be changed. Where a point on the sketch's x axis has its distance from the origin as a dimension, SolidCraft's Auto Constrain adds the same length again as a horizontal distance, reports no freedom left, and then refuses every other value. On the y axis it adds a horizontal distance of 0, which is right."
+  },
+  "offset-loft": {
+   "issue": "tangency-labs/solidcraft#43966",
+   "since": "2026-12-30",
+   "why": "As spring: how far the upper round lies to the side can't be changed."
   }
  }
 }

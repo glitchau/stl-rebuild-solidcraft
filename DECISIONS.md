@@ -1,6 +1,6 @@
 # Decisions log
 
-Every design decision, numbered, with what was chosen, the alternatives (*Else:*) and why. The design these decisions serve is [DESIGN.md](DESIGN.md).
+Every design decision, numbered, with what was chosen, the alternatives (*Else:*) and why. The design these decisions serve is [DESIGN.md](DESIGN.md). To find one by its subject, see [decisions/INDEX.md](decisions/INDEX.md).
 
 **This file holds decisions 169 to 250 and takes no new entries.** From issue #54 on, each decision is a file of its own in [decisions/](decisions/README.md), named by the issue and part that make it (decision 54-p2.1).
 

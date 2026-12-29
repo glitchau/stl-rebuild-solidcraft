@@ -1,0 +1,24 @@
+{
+  "entry": "rebuild",
+  "params": {
+    "file": "mm-sizes-in-inches.stl",
+    "ask": true
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "error": "interactive_required",
+    "message": "opening stl-rebuild.units requires the app form"
+  },
+  "description": "A run from the app's form asks about the unit: here, without the app, SolidCraft refuses the form it opens"
+}
