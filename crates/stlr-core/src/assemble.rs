@@ -25,6 +25,7 @@ mod places;
 mod reach;
 mod rims;
 mod round_outline;
+mod teeth;
 mod turned;
 
 use crate::blends::BlendKind;
@@ -4408,6 +4409,10 @@ impl Reading {
         follow::ball_ends_follow(&mut t.program);
         follow::sides_radial(&mut t.program);
         follow::sides_touch(&mut t.program);
+        // A twisted outline turns as a whole, and a knurl is cut into a plain one.
+        if self.twist.is_none() && self.knurl.is_none() {
+            teeth::teeth_repeat(t, self.tol);
+        }
         follow::counts_named(&mut t.program, &|q| self.mesh.contains(q));
         follow::pairs_named(&mut t.program);
         follow::path_sizes(&mut t.program);
