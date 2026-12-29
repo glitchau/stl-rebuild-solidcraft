@@ -1,0 +1,12 @@
+{
+  "entry": "units",
+  "description": "With no doubt about the unit there is nothing to change, and the design stays as it is",
+  "design": "designs/mesh-opened.sc",
+  "params": {
+    "units": "in"
+  },
+  "expect": {
+    "error": "unsupported",
+    "message": "had no doubt about its STL's unit"
+  }
+}

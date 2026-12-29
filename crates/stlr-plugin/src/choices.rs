@@ -75,7 +75,8 @@ pub fn take_out(made: &Value) -> Result<bool, PluginError> {
 /// the two apart, so the form says so itself: its `ask` field is on unless the person turns it
 /// off, and a script that leaves it out never asks (decision 8-p3.1).
 pub fn ask(reply: &Value, params: &Value) -> Result<(), PluginError> {
-    if params["ask"] != true || reply["choices"]["person_needed"] != true {
+    // The unit comes first: in another one the STL is another part (`other_unit`).
+    if params["ask"] != true || reply["choices"]["person_needed"] != true || !reply["units_hint"].is_null() {
         return Ok(());
     }
     let options = &reply["choices"]["options"];

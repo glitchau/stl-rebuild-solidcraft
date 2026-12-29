@@ -1,0 +1,19 @@
+{
+  "entry": "check",
+  "description": "With both chamfers made the design is complete, also with the part renamed",
+  "design": "designs/chamfers-made.sc",
+  "params": {
+    "tolerance": 0.05
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "body": "wedge",
+        "verdict": "within tolerance",
+        "design": "complete",
+        "gaps": []
+      }
+    },
+    "tolerance": 0.05
+  }
+}
