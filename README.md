@@ -22,11 +22,19 @@ Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glit
 | Entry | Where | What it does |
 |---|---|---|
 | Rebuild open STL | Model ribbon, STL Rebuild group, menu | Rebuilds the mesh body that's open or selected (File › Open, or File › Insert › Mesh…). |
-| Rebuild STL file | STL Rebuild group, menu | Rebuilds an STL from a folder you grant read access to. |
+| Rebuild STL file | STL Rebuild group, menu | Rebuilds an STL of any size. Open it first (File › Open): the form then fills in its name, and the folder of the last STL. For another folder, press Browse… |
 | Read STL only | STL Rebuild group, menu | For an STL that a slow computer can't rebuild in SolidCraft's ten minutes: only reads it, and then opens Build with what it found. Its form opens by itself after a rebuild that ran out of time. |
 | Analyse STL | STL Rebuild group, menu | Shows how it would build the part. Changes nothing. |
 | Build | STL Rebuild group | Builds what it is given: what Read STL only found, or a Program (for agents). |
 | STL Rebuild Help | STL Rebuild group, menu | The workflow, for people and agents. |
+
+### Why it asks for a folder
+
+**The plugin asks for a folder when you install it, and again in the Rebuild STL file form, because of a current limitation in SolidCraft. A plugin can't open a file picker for a single STL: SolidCraft only lets it read files in a folder you have allowed. This is being worked on, so that you can browse straight to the STL (SolidCraft #24816).**
+
+- **When you install it,** you approve one folder that the plugin may always read. Choose the one you keep your STLs in. Preferences > Plugins shows and changes it.
+- **In the form,** Browse… picks the folder the STL is in, not the STL itself. SolidCraft hands over a file of more than 1 MB only through that field. The form fills in the last folder you used.
+- **A folder you haven't approved** works for one run at a time, so pick it again each time. Open the STL first (File › Open), or SolidCraft refuses to put it in the design (SolidCraft #43666).
 
 Each run has a tolerance, 0.05 mm by default. The reply lists the features made, the volume difference and the largest deviation in both directions. Agents working through SolidCraft's MCP server should call `stl-rebuild.help` first.
 
@@ -87,7 +95,7 @@ Clone with `--recurse-submodules` to get the golden originals too.
 ## Known limits
 
 - A plugin can read at most 16,384 triangles of an open mesh body, so "Rebuild open STL" refuses larger meshes. Use "Rebuild STL file" for those, and leave the mesh in the design: the file may then be in any folder.
-- A plugin can read at most 1 MiB of a file it is handed, so "Rebuild STL file" needs the folder field for a larger STL. Pick the folder approved at install there, or one inside it: SolidCraft ends the run for any other, unless the same STL is open in the design already.
+- A plugin can read at most 1 MiB of a file it is handed, so "Rebuild STL file" needs the folder field for a larger STL. Pick the folder approved at install there, or one inside it: SolidCraft ends the run for any other, unless the same STL is open in the design already. See "Why it asks for a folder".
 - An STL that holds several separate bodies gets a feature tree for each of the 10 largest. How they fit together is not modelled.
 
 ## Licence

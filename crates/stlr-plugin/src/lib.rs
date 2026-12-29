@@ -13,6 +13,7 @@ mod edge_sets;
 mod entries;
 mod features;
 mod flex;
+mod form;
 mod group;
 mod host;
 mod intent;
@@ -28,9 +29,17 @@ mod tries;
 mod turned;
 
 use craft::plugin::types::PluginError;
+use exports::craft::plugin::dialog_provider::Guest as Dialog;
 use exports::craft::plugin::entry::Guest;
 
 struct Plugin;
+
+impl Dialog for Plugin {
+    fn update_fields(_entry: String, values: String) -> Result<String, PluginError> {
+        let values: serde_json::Value = serde_json::from_str(&values).map_err(|e| host::invalid("values", e))?;
+        Ok(form::fields(&values)?.to_string())
+    }
+}
 
 impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
@@ -44,6 +53,7 @@ impl Guest for Plugin {
                 _ => host::Job::Rebuild,
             });
         }
+        form::needs_folder(&params)?;
         let mut reply = match entry.as_str() {
             "help" => entries::help(),
             "analyse" => entries::analyse(&params)?,
@@ -55,6 +65,7 @@ impl Guest for Plugin {
             _ => return Err(host::invalid("entry", format!("no entry `{entry}`"))),
         };
         mended::tell(&mut reply);
+        form::remember(&params)?;
         Ok(reply.to_string())
     }
 }
