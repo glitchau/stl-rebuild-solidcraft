@@ -4575,7 +4575,8 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
     let threads = if t.program.features.is_empty() { &[] } else { threads };
     for (k, th) in threads.iter().enumerate() {
         let id = format!("Thread {}", k + 1);
-        let from = geom::add(th.origin, geom::scale(th.dir, th.start));
+        let [first, last] = th.cut;
+        let from = geom::add(th.origin, geom::scale(th.dir, first));
         let mid = geom::add(th.origin, geom::scale(th.dir, 0.5 * (th.start + th.end)));
         let (x, _) = geom::frame(th.dir);
         let groove = th.groove.map(|g| {
@@ -4596,8 +4597,8 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
             op: Op::Thread(program::Threaded {
                 face: geom::add(mid, geom::scale(x, 0.5 * th.plain())).map(round6),
                 from: from.map(round6),
-                dir: th.dir,
-                length: round6(th.end - th.start),
+                dir: geom::scale(th.dir, (last - first).signum()),
+                length: round6((last - first).abs()),
                 size: th.spec(),
                 diameter: th.diameter,
                 pitch: th.pitch,
