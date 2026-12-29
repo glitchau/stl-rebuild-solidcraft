@@ -1,11 +1,11 @@
 # STL Rebuild: design
 
-**This is the plugin's design and plan.**
+**This is the plugin's design.** The plan it was built by is finished (§8). What comes next is in the [open issues](https://github.com/glitchau/stl-rebuild-solidcraft/issues).
 - The slice-based design was retired on 2026-12-08 (decision 169). Its documents are in git history at the tag `legacy-slice-design`, and nothing in them is to be followed. Code comments that cite decisions 1–168 refer to the decision log at that tag.
 - On 2026-12-09 the design moved from reading the part once to **trial and error** (decisions 214–220). The plugin proposes the ways the part could have been made, tests them against the STL, and keeps the one that matches it and reads as designed.
 
 Related documents:
-- Decisions 169–250: [DECISIONS.md](DECISIONS.md); later ones, one file each: [decisions/](decisions/README.md).
+- Decisions 169–250: [DECISIONS.md](DECISIONS.md); later ones, one file each: [decisions/](decisions/README.md); all of them by subject: [decisions/INDEX.md](decisions/INDEX.md).
 - SolidCraft's platform facts and limits, and what the plugin does not work around: [docs/solidcraft-notes.md](docs/solidcraft-notes.md).
 - Progress: [STATUS.md](STATUS.md).
 
@@ -58,7 +58,7 @@ Sketches sit on sensible planes and faces, and the sizes a designer would change
 
 ## 3. Feature vocabulary
 
-Every command below exists in SolidCraft 0.59.0 (decision 177).
+The plugin builds each of these today (decision 177), on the SolidCraft version that `build.sh` names.
 
 | Feature | Command | Used for |
 |---|---|---|
@@ -67,9 +67,12 @@ Every command below exists in SolidCraft 0.59.0 (decision 177).
 | Hole: simple, counterbore, countersink, drill point | `solid.hole` | Holes and hole stacks on any axis |
 | Thread, modelled (decision 178) | `solid.thread`, or `solid.hole`'s thread | Threaded holes and shafts |
 | Linear, grid and circular (full or partial) patterns; mirror | `solid.pattern.*`, `solid.mirror` | Repeated and symmetric features |
-| Shell | `solid.shell` | Boxes, enclosures and branched tubes with an even wall |
+| Shell, with open faces or none | `solid.shell` | Boxes, enclosures, branched tubes and closed hollows with an even wall |
 | Draft | `solid.draft` | Walls leaning from a pull direction, where a tapered extrude can't make them |
-| Loft, sweep | `solid.loft`, `solid.sweep` | Transitions between two profiles; a profile along a path |
+| Loft, through two sections or more | `solid.loft` | Transitions between profiles |
+| Sweep, along an open or closed path, in one plane or several | `solid.sweep` | Bent rods and tubes; grooves along a path; twisted teeth |
+| Coil | `solid.coil` | Springs; helical tracks |
+| Ellipse and spline, in a sketch | `sketch.ellipse`, `sketch.spline.fit_tolerance` | Outlines and turned profiles that no arc draws |
 | Knurl: V grooves, one way or crossed (decision 9-p20.13) | `solid.sweep` with a twist | A grip round a nut or a knob |
 | Fillet: constant, variable, setback corners | `solid.fillet` | Edge rounds |
 | Chamfer: equal, two distances, angle | `solid.chamfer` | Edge chamfers |
@@ -100,7 +103,7 @@ STL → mesh → face model → blends → sharp model → proposals → search 
   - the corners where three or more faces meet;
   - each face's boundary loops (`BoundaryLoop`);
   - each edge's exact curve (`EdgeCurve`).
-- **Still to add** (T3, from the real STLs' failures): other exporters' meshes come in slivers and strips, where SolidCraft's own exports don't. So:
+- **Other exporters' meshes** come in slivers and strips, where SolidCraft's own exports don't. So:
   - a triangle joins a face only when its three corners lie on that face's surface;
   - the simplest surface that fits within tolerance wins (a cylinder over a cone whose apex is a kilometre away, or over a strip of tori);
   - tiny faces never break a loop;
@@ -137,7 +140,7 @@ Each proposal gives:
 - the faces it explains;
 - a confidence.
 
-**Recognisers.** The recognisers of M1a–M2 are the first source of proposals.
+**Recognisers.** Each reads one kind of shape, in a file of its own (§9). The main ones:
 
 *Extrusion features* are found for each candidate direction d (the normals of large planes, the axes of large cylinders):
 - Walls are faces that run along d. A plane or cone leaning from d by one small angle, up to 15°, is a tapered wall (decision 200).
@@ -229,7 +232,7 @@ Region fits are tested like any other proposal, and are never stacks.
 
   Every feature must explain its faces.
 - **End.** The search ends when a tree passes the test within tolerance, or when nothing improves it. What is left is a gap.
-- **Placement and names** (kept from M1a):
+- **Placement and names:**
   - The base sketch goes on a world plane through the origin when the part sits on one, otherwise on a plane offset along a world axis.
   - The part stays where the STL is.
   - Features are named by role (`Base`, `Boss 1`, `Pocket 2`, `Lug 1`, `Mount holes`), and parameters too (`base_length`, `boss_1_diameter`, `hole_1_spacing`). Values are snapped to the round numbers a designer types (`profile::snap`).
@@ -270,7 +273,7 @@ Each change is kept only if the test still passes:
 
 ### 4.10 Builder (`builder.rs`)
 
-- **Kinds it builds:** extrudes of every extent and taper, revolves full and partial about any axis, holes and their stacks, patterns of any feature, shell, draft, mirror, threads, lofts, fillets and chamfers. Sweeps come with T6.
+- **Kinds it builds:** extrudes of every extent and taper, revolves full and partial about any axis, holes and their stacks, patterns of any feature, shell, draft, mirror, threads, lofts, sweeps, coils, knurls, fillets and chamfers.
 - **Kept:**
   - features tried through `timeline.add`;
   - sketches on faces;
@@ -295,7 +298,9 @@ Each change is kept only if the test still passes:
 | `rebuild`, `rebuild-mesh` | The search and verification (§4). A usable tree is kept with its gaps (decision 160-p1.1). When there is none, the 0.8.0 routes run too, and the solid nearer the STL both ways is kept (decision 208). They also run beside an unfinished tree of at most five features, and win if they fit with no more. `choices` answers questions up front. `legacy_routes: true` runs the routes alone. |
 | `analyse` | Returns the face model, the proposals, the trees considered with their scores, the Program and the gaps. Changes nothing. |
 | `build` | Builds a Program (the proposed one, perhaps edited by an agent), checks it and reports its gaps. |
+| `check` | Compares a design somebody went on with by hand with its STL again, and lists the gaps that are left (decision 444-p1.1). Builds nothing: only the notes at the gaps change, as one undo step (decision 444-p2.1). |
 | `choose` | The follow-up form a run asks for when it has a question (§4.9). It shows the options, and Apply takes out the design built before and builds the chosen one, as one undo step. SolidCraft lists every entry in its Plugins menu, so there it says when there is nothing to choose. |
+| `units` | The follow-up form of a run whose STL looks to be in another unit than millimetres. It shows both sizes, and Apply takes out the design built before and builds it again in the unit chosen, as one undo step (decision 427-p3.1). |
 | `help` | The entries, the agent workflow and the choices. |
 
 **The reply:**
@@ -338,6 +343,8 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 | E | 109–110 | Repeated features that make several patterns, not one (issue #16): rings of equal holes in a disc and in a turned dish |
 | F | 111–114 | Lofts and sweeps (issue #9): a square-to-round neck on a flange, a rectangle-to-rectangle transition, a bent tube, a rod bent into a U handle |
 | G | 115 | Several bodies in one file (issue #128): a left and a right bracket |
+| H | from 116 | Everyday parts that the plugin had never met when they were first rebuilt, and a part or more for each kind of shape learned since (issue #446) |
+| U | in `golden/not_yet.json` | Parts of tier H that don't pass every gate yet, each with the issue that will mend it. The gates leave them out |
 
 | Gate | Measure | Target |
 |---|---|---|
@@ -353,6 +360,7 @@ The golden originals are SolidCraft designs whose trees are known. Each is expor
 
 - **On hold** (decision 217). A part that a SolidCraft bug fails is listed in `golden/holds.json` with the issue. It is left out of the gates and the default run, and `python -I golden/run.py --held` runs it again on each SolidCraft release.
 - **The report** gives the gates for each tier, since tier D is far harder than A–C.
+- **As they arrive.** The goldens lie at the origin with exact points, and an STL from outside may not. `golden/run.py --arrives KIND` moves, turns, rounds or damages each STL first, and judges the rebuild by the same gates. Every release runs four kinds. A part that passes as it is and is lost as it arrives is a fault, and one that the last release didn't lose is a regression.
 
 **Baseline to beat** (the retired design, SolidCraft 0.57.0, tiers A–C):
 
@@ -377,7 +385,7 @@ These apply to any part, golden or not:
 
 ### 7.3 The user's STLs (the user board)
 
-The user's STLs have no original tree. Each milestone reruns all of them (`tools/user_runs.py`) and reports, for each:
+The user's STLs have no original tree. Each release reruns all of them (`tools/user_runs.py`) and reports, for each:
 - which tree was kept;
 - how far off it is, both ways;
 - the share of its surface explained;
@@ -387,68 +395,196 @@ The user's STLs have no original tree. Each milestone reruns all of them (`tools
 
 Each is also looked at as a person would: does the tree read as a designed part? Goldens of every tier, and these STLs, keep fixes general: nothing is tuned to one part.
 
-## 8. Milestones (the plan)
+## 8. How it was built (history)
 
-The order of part kinds is the user's (decision 174): prismatic, turned, multi-axis, threads. From 9 Dec the work is the trial-and-error rework (decisions 219–220), in this order.
+The order of part kinds was the user's (decision 174): prismatic, turned, multi-axis, threads. On 9 December 2026 the work became the trial-and-error rework (decisions 219–220), T1 to T6. All of it is finished. Work now starts from an issue, and the order is in the roadmap (#449).
 
-**Done:**
-
-| | What | When |
+| | What | Finished |
 |---|---|---|
 | M0 | Design, decisions; old documents removed | 8 Dec |
-| M1a | Prismatic core: sharp model, extrusion and hole recognition, tree assembly; `build` takes a Program; tree gates in the golden runner | 8 Dec |
-| M1b | Shell, taper, partial-circle patterns, named key dimensions, symmetric bases | 8 Dec |
-| Combined | The designer tree, else the 0.8.0 routes, the nearer solid kept (0.11.0, decision 208) | 8 Dec |
-| M2, part 1 | Revolved bases, partial revolves (lugs, slots) with their patterns, rings merged by joins (0.12.0) | 9 Dec |
-| Tier D | Twelve complex hydroponic goldens; SolidCraft 0.59.0; goldens on hold for SolidCraft bugs (decisions 214–217) | 9 Dec |
+| M1a, M1b | Prismatic parts: the sharp model, extrusions, holes, tree assembly; shell, taper, patterns, named sizes | 8 Dec |
+| Combined | The designer tree, else the older routes, the nearer solid kept (decision 208) | 0.11.0, 8 Dec |
+| M2, part 1 | Revolved bases, partial revolves with their patterns | 0.12.0, 9 Dec |
+| T1 | Measuring both ways; face-kind agreement (G2) and questions (G8); the user board; no SolidCraft workarounds | 0.13.1, 10 Dec |
+| T2 | The tester: point tests for every feature kind | 0.14.0, 10 Dec |
+| T3 | Proposals: alternatives, the axis finder (old M3), region fits, other exporters' meshes | 0.32.0 |
+| T4 | The beam search, verification in SolidCraft, the clean-up | 0.31.0 |
+| T5 | Asking the person | 0.31.0 |
+| T6 | Vocabulary: the rest of M2, threads, lofts and sweeps | 0.33.0 |
 
-**Next:**
+Code comments and decisions still name these milestones.
 
-| | What | Done when |
-|---|---|---|
-| T1 | **Measure both ways; no workarounds.** The STL's points and winding numbers; choosing between the designer tree and the routes on both sides; G2 as face-kind agreement and G8 in the runner; the user board; decision 217's five workarounds removed, with their parts on hold | The net cup keeps its slots, the runner reports G2 and G8, the workarounds are gone, and the user board lists every STL |
-| T2 | **The tester.** Point tests for every Program feature kind, including taper, shell and patterns, with blend bands | On every golden whose rebuild matches, the tester agrees with SolidCraft's solid at 99.9% of the points outside blend bands |
-| T3 | **Proposals.** Alternatives for uncertain readings; the axis finder (branches, bends); region fits; the routes' turned readings as proposals; the face model on other exporters' meshes (§4.1) | Offline, a designed tree for every golden of tiers A–D is among the proposals, and the user's STLs lose their sliver faces |
-| T4 | **Search, verification and clean-up.** The beam search in place of the greedy cover; feature-by-feature verification with backtracking; the clean-up pass | Tiers A–C keep their results, tier D matches at least half, and the user's STLs keep designer trees more often than not |
-| T5 | **Asking the person.** Near-tie detection; `choices` in the reply and as a parameter; the `choose` form (`forms@0.1`); the agent skill and Assistant prompt | No question on any golden; the form works in the app; an agent's flow works over MCP |
-| T6 | **Vocabulary as proposers.** The rest of M2 (windows, stepped lugs, sloped spokes, cross holes, flats, named turned sizes); threads (old M4); lofts and sweeps (old M5) | HYDRO_4–6, Nut and Nut3, and tier D's elbow, bulkhead and gland nut keep designer trees |
-| — | **Retire the legacy routes** | When the search wins on the user board; the user's call |
-
-Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, and it lands as a series of small pull requests ([CONTRIBUTING.md](CONTRIBUTING.md)). The last of them ends the milestone with:
+**What ends an issue:**
 - unit tests;
 - `./build.sh` passing;
 - all tiers of goldens, and the held parts;
 - the user board;
-- a decision;
-- its numbers in the description; the next release PR updates STATUS.md and the shared status doc.
+- a decision for each choice made;
+- its numbers in the pull request's description. The next release updates STATUS.md.
 
 ## 9. Code map
 
-**Kept and extended:**
+Each source file, once. A file's own first lines say more. A pull request that adds a source file adds its line here, and one that takes a file out takes out its line: `tools/pr_check.py` checks it.
 
-| Crate | Modules |
+### `crates/stlr-core/src`: the analysis, without SolidCraft
+
+| Module | What it does |
 |---|---|
-| `stlr-core` | `stl`, `mesh` (with `contains`, the winding number), `geom`, `index`, `segment`, `fit3d`, `faces`, `blends`, `sharp`, `surface`, `deviation`, `residual`, `program`, `profile`, `fit`, `turn_faces`, `recognise/` (extrude, hole, revolve, shell, trace) |
-| `stlr-plugin` | `host`, `entries`, `builder`, `blend_build`, `designer`, the check in `rebuild` |
+| **The mesh** | |
+| `lib.rs` | The analysis half of the plugin. Nothing in it knows about SolidCraft |
+| `stl.rs` | Reads STL files, binary and ASCII |
+| `mesh.rs` | The welded triangle mesh and its edges |
+| `mend.rs` | Mends small faults: missing, doubled and flipped triangles (#432) |
+| `settle.rs` | An STL whose points are off their surfaces: how far, and what follows from it (#434) |
+| `settle/tidy.rs` | Faces found on a rough mesh, made square to each other |
+| `frame.rs` | The part's own directions and origin, wherever it lies (#433) |
+| `frame/place.rs` | Puts a design read in that frame where the STL is |
+| `units.rs` | The unit an STL was likely written in |
+| `index.rs` | A grid over points, to find those in a box |
+| `inside.rs` | Whether a point is inside a closed mesh |
+| `polygon.rs` | Cuts a flat area into triangles |
+| `geom.rs` | Vector helpers |
+| `time_up.rs` | Whether the run's time is up |
+| **Faces and blends (§4.1 to §4.3)** | |
+| `segment.rs` | Splits the mesh into flat faces and smooth patches |
+| `fit3d.rs` | Fits planes, cylinders, cones, spheres and tori to points |
+| `faces.rs` | The face model |
+| `faces/drafts.rs` | The corners of drafted walls |
+| `faces/rough.rs` | Edge rounds whose points are only near a circle |
+| `faces/rounds.rs` | Rounds whose ridge follows no circle or line |
+| `blends.rs` | Finds fillets and chamfers |
+| `blends/rolling.rs` | The rest of a fillet whose surface has no kind of its own |
+| `sharp.rs` | The sharp model: the faces with their blends taken out |
+| `axes.rs` | The axes and directions the part is built on |
+| `turn_faces.rs` | A turned part's half profile, from its faces |
+| `helix.rs` | Helical surfaces of any lead and section |
+| `thread.rs` | Threads, and their standard sizes |
+| `thread/trapezoid.rs` | Trapezoidal threads of lead screws |
+| `knurl.rs` | Knurls |
+| **Outlines** | |
+| `profile.rs` | Loops of lines, arcs and circles, and the round numbers a designer types |
+| `fit.rs` | Fits an outline's arcs to the STL's own points |
+| `ellipse.rs` | The ellipse that a run of arcs follows |
+| `free_curve.rs` | The run of arcs that is one spline |
+| `slice.rs` | Sections of the mesh |
+| `union.rs` | The union of sections |
+| `lattice.rs` | Alike features in rows, staggered or with gaps |
+| `rings.rs` | Equal holes in several rings |
+| **Recognisers (§4.4)** | |
+| `recognise/mod.rs` | What a proposal is, and the order of the recognisers |
+| `recognise/extrude.rs` | Extrusions along one direction |
+| `recognise/trace.rs` | Outlines from the walls that bound a cap |
+| `recognise/drawn.rs` | Outlines that follow a curve |
+| `recognise/revolve.rs` | Turned bases |
+| `recognise/spun.rs` | Turned parts whose profile follows a curve |
+| `recognise/hole.rs` | Holes and their stacks |
+| `recognise/rim.rs` | Through holes read from their rims |
+| `recognise/bore.rs` | Stepped bores that no drill makes |
+| `recognise/drilled.rs` | Pockets drilled first, such as a hexagon socket |
+| `recognise/room.rs` | Round rooms with a rough wall |
+| `recognise/shell.rs` | Shells |
+| `recognise/hollow.rs` | Turned tubes and cups with branches |
+| `recognise/loft.rs` | Lofts |
+| `recognise/between.rs` | A loft's sections between its ends |
+| `recognise/sweep.rs` | Sweeps |
+| `recognise/lettering.rs` | Letters |
+| `recognise/bent.rs` | A sheet bent round, as one outline |
+| `recognise/block.rs` | Blocks from their large flat walls |
+| `recognise/ring.rs` | A body from the ring of its outer walls |
+| `recognise/tower.rs` | Storeys one above the other |
+| `recognise/stepped.rs` | Steep tapers in steps |
+| `recognise/region.rs` | One feature fitted to faces that nothing else explains |
+| `recognise/beside.rs` | The triangles that a line along one direction can meet |
+| `recognise/arm.rs` | An arm that ends at a round hub |
+| `recognise/cove.rs` | A step rounded over its whole height |
+| `recognise/crest.rs` | A wall's round top that rises to a flat |
+| `recognise/flat.rs` | Flats across a turned body |
+| `recognise/foot.rs` | A boss's foot under a round |
+| `recognise/full_round.rs` | A plate's end rounded over its whole thickness |
+| `recognise/groove.rs` | Grooves that other cuts split |
+| `recognise/level.rs` | The flat between two round-topped walls |
+| `recognise/notch.rs` | Flared notches |
+| `recognise/obround.rs` | Round-ended slots |
+| `recognise/pin.rs` | Short pins and dimples with slanted sides |
+| `recognise/rail.rs` | Round bars between two walls |
+| `recognise/rib.rs` | Ribs against a round post |
+| `recognise/slanted.rs` | A turned body cut off at a slant |
+| `recognise/slit.rs` | Slits down a round collar |
+| `recognise/slope.rs` | Posts that a round-topped wall climbs to |
+| `recognise/slope_round.rs` | The rounds along such a slope |
+| `recognise/spoke.rs` | Round spokes, and the ring they carry |
+| `recognise/trough.rs` | Cavities as wide as their round bottom |
+| `recognise/turn_steps.rs` | Grooves and slots over part of a turn |
+| `recognise/undercut.rs` | Bosses on a round wall with a slanted underside |
+| `recognise/web.rs` | Thin plates between posts |
+| **The tree (§4.5, §4.6, §4.8)** | |
+| `program.rs` | The Program: the feature tree as data |
+| `kept.rs` | A reading kept for a later run |
+| `assemble.rs` | Puts the tree together: order, names and sizes |
+| `assemble/search.rs` | The beam search |
+| `assemble/ties.rs` | Near-ties, for the question to a person |
+| `assemble/places.rs` | Where in the tree rounds and chamfers stand |
+| `assemble/rims.rs` | Where a rounded edge is picked |
+| `assemble/setback.rs` | Setback corners |
+| `assemble/teeth.rs` | An outline that repeats round a circle: a disc and one tooth |
+| `assemble/turned.rs` | Pieces turned about an axis of their own |
+| `assemble/coil.rs` | Helical tracks as one feature |
+| `assemble/letters.rs` | All letters on a flat as one cut |
+| `assemble/outline.rs` | Sizes of an outline with slanted sides |
+| `assemble/round_outline.rs` | Sizes of an outline with arcs |
+| `assemble/follow.rs` | Sizes that follow the wall a feature stands on |
+| `assemble/bores.rs` | A bore that a later join fills is cut after it |
+| `assemble/open_ends.rs` | A groove drawn past the end it runs out through |
+| `assemble/reach.rs` | A join that touches at an edge, carried on into the part |
+| `meets.rs` | Whether two cuts share a wall |
+| **Testing the tree (§4.5, §4.11)** | |
+| `sample.rs` | The STL's test points, inside and outside |
+| `evaluate.rs` | The tester: whether a point is inside the solid a Program makes |
+| `skin.rs` | How a loft runs between its sections |
+| `surface.rs` | Exact surfaces of the rebuilt body's faces |
+| `deviation.rs` | How far two meshes are apart, both ways |
+| `residual.rs` | Where the STL is still off the rebuild |
+| `missing.rs` | What a gap says |
+| **Older routes (§10), and what they share** | |
+| `prism.rs` | A part as prisms along one direction; its slabs are the older routes' |
+| `revolve.rs` | A turned part's axis and profile, voted from sections |
+| `recipe.rs` | From sections to features |
+| `walls.rs` | Outlines put on the STL's walls |
 
-**New:**
-- in `stlr-core`:
-  - `sample` (T1): the tester's points and their inside or outside;
-  - `evaluate` (T2): point tests of features and trees, three-valued (in, out, unknown in the bands it can't place exactly);
-  - `axes`: the axis finder;
-  - `regions`: region fits;
-  - `search`: the beam search, in place of `assemble`'s greedy cover. `assemble`'s naming, sizing and ordering stay.
-- in `stlr-plugin`:
-  - `verify`: feature-by-feature trials and point checks;
-  - `choices`: the question, and the `choose` entry.
+### `crates/stlr-plugin/src`: the plugin
 
-**Legacy, opt-in, and not to be extended (§10):**
-- `prism`'s slabs;
-- `recipe`;
-- `features`' section reading;
-- `multi`, `rounds`, `union`, `walls`, `slice`, `revolve` and `turned`;
-- `intent`;
-- in `rebuild`: the route choice, the slab fallback and the sections route.
+| Module | What it does |
+|---|---|
+| **Entries** | |
+| `lib.rs` | The component that SolidCraft calls |
+| `entries.rs` | The plugin's entries, their fields and limits |
+| `host.rs` | SolidCraft's interfaces as plain Rust |
+| `form.rs` | What a form fills in by itself |
+| `same_mesh.rs` | Whether a mesh body in the design is the STL just read |
+| `mended.rs` | The faults mended in a run's STL, for the reply |
+| `reading.rs` | The `read` entry |
+| `choices.rs` | The question to a person, and the `choose` entry (§4.9) |
+| **Building and checking** | |
+| `designer.rs` | The designer pipeline, from the STL to the finished tree (§4) |
+| `builder.rs` | Makes a Program's features in SolidCraft (§4.10) |
+| `dimensions.rs` | A sketch's constraints and dimensions |
+| `group.rs` | A sketch whose outline keeps its shape |
+| `blend_build.rs` | Fillet and chamfer features |
+| `round_sets.rs` | One fillet's edges in the sets a designer would pick |
+| `edge_sets.rs` | The edges of a refused fillet or chamfer, in sets that can be made |
+| `tries.rs` | The order in which a round's edges are tried |
+| `flex.rs` | The flex test: every size 10% larger |
+| `rebuild.rs` | The `rebuild` entry, the check (§4.11), and the older routes' choice |
+| `amounts.rs` | How much is off at a gap, and which way |
+| `marks.rs` | The notes at missing features |
+| **Older routes (§10)** | |
+| `features.rs` | The older routes' feature tree |
+| `multi.rs` | Parts made from several sides |
+| `rounds.rs` | Rounded edges along the caps of such a part |
+| `turned.rs` | Turned parts, by sections |
+| `intent.rs` | The recipe: what a caller may change |
+
+`crates/probe-plugin` is a small plugin that reproduces SolidCraft behaviour for bug reports.
 
 ## 10. The legacy routes
 
@@ -458,10 +594,10 @@ Old M3, multi-axis parts, is the axis finder in T3. Each milestone is an issue, 
   - sides (outline trims and side additions);
   - sections (stacked section extrudes);
   - the slab fallback.
-- **Status:** they are the fallback when no usable tree was found (decisions 208 and 160-p1.1, the user's direction), until the search wins on the user board. Their designer-like readings become proposals in T3. `legacy_routes: true` runs them alone.
+- **Status:** they are the fallback when no usable tree was found (decisions 208 and 160-p1.1, the user's direction), until nothing needs them any more (#448). `legacy_routes: true` runs them alone.
 - **Rules:**
   - Don't extend them.
-  - Their SolidCraft workarounds go in T1 (decision 217).
+  - They hold no SolidCraft workarounds (decision 217).
   - A crash in them is fixed, since it ends the whole run. The reducer's section plane, which missed the part, is one.
   - Deleting them is the user's call.
 

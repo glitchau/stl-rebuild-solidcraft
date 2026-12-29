@@ -48,6 +48,8 @@ GOLDENS = os.environ.get("STLR_GOLDENS", os.path.join(HERE, "originals"))
 STRIPS = ["--curved-faces", "chord", "--flat-faces", "compact"]
 STYLES = {"standard": [], "strips": STRIPS, "coarse": [*STRIPS, "--chord", "0.1"]}
 STYLE = "standard"
+# What happened to each STL on its way (--arrives): a kind of golden/arrivals.py, or nothing.
+ARRIVES = None
 
 
 def load_parts():
@@ -80,6 +82,7 @@ def load_module(name, folder):
 
 face_kinds = load_module("face_kinds", HERE)  # G2's measure
 long_dims = load_module("long_dims", os.path.join(ROOT, "tools"))  # G9's measure
+arrivals = load_module("arrivals", HERE)  # what may have happened to an STL (--arrives)
 several = load_module("bodies", os.path.join(ROOT, "tools"))  # parts of several bodies
 rebuild = load_module("rebuild", os.path.join(ROOT, "tools"))  # installing the plugin, and what a run used
 
@@ -106,7 +109,7 @@ def load_not_yet():
 NOT_YET = load_not_yet()
 
 CLI = os.environ.get("SOLIDCRAFT_CLI", os.path.join(
-    ROOT, "..", "solidcraft-0.76.0", "cli", "solidcraft-cli-0.76.0-windows-x64", "solidcraft-cli.exe"))
+    ROOT, "..", "solidcraft-0.77.0", "cli", "solidcraft-cli-0.77.0-windows-x64", "solidcraft-cli.exe"))
 COMPARE = os.path.join(ROOT, "target", "release", "examples", "compare.exe")
 TOL = 0.05
 FINE = 0.01
@@ -175,8 +178,17 @@ def run_part(name, spec):
         f.write(data)
     cli("run", "--in", original, "--quiet", *STYLES[STYLE], "--out", stl)
     cli("run", "--in", original, "--quiet", "--chord", str(FINE), "--out", fine_a)
+    placed = False
+    if ARRIVES:
+        arrivals.damage(ARRIVES, stl)
+        # A part that arrives in another place is compared there.
+        placed = arrivals.place(ARRIVES, stl) and arrivals.place(ARRIVES, fine_a)
     originals = list(measure(original, os.path.join(out, "original-measure.json")).values())
+    if placed and len(originals) > 1:
+        raise RuntimeError("a part of several bodies is compared only where its original lies")
     orig = originals[0] if len(originals) == 1 else several.together(originals)
+    if placed:
+        orig = {**orig, "bbox": arrivals.box(fine_a)}
 
     start = time.time()
     done = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "rebuild.py"), stl, "--tolerance", str(TOL),
@@ -266,7 +278,8 @@ def run_part(name, spec):
         # Questions the run would ask a person (G8, decision 220).
         "questions": 1 if (reply.get("choices") or {}).get("person_needed") else 0,
     })
-    result["face_kinds"] = face_kinds_of(result)
+    # G2 matches faces by where they lie, and the moved part's original lies elsewhere.
+    result["face_kinds"] = None if placed else face_kinds_of(result)
     result["sketch_dims"] = sketch_dims_of(result)
     result["golden"] = "match" if dev <= TOL and abs(vol_pct) <= 0.1 else "differs"
     result["metrics"] = metrics(result)
@@ -642,13 +655,14 @@ def report(results):
     results = [r for r in results if r["part"] not in HOLDS]
     lines = ["# Golden parts: rebuilt against the original", "",
              f"{len(PARTS)} parts drawn in SolidCraft with named design dimensions (frozen in stl-rebuild-goldens), exported as STL at",
-             f"SolidCraft's standard quality{'' if STYLE == 'standard' else f' (mesh style {STYLE})'}, rebuilt by the plugin's file route at 0.05 mm, and compared with",
+             f"SolidCraft's standard quality{'' if STYLE == 'standard' else f' (mesh style {STYLE})'}{f' and then {arrivals.KINDS[ARRIVES][0]}' if ARRIVES else ''}, rebuilt by the plugin's file route at 0.05 mm, and compared with",
              f"the original solid. Deviation is measured both ways on fine exports (chord {FINE} mm), with",
              "stlr-core's own nearest-point search, apart from the plugin's check. **Match** means within",
              f"{TOL} mm everywhere and the volume within 0.1%. Made by `python -I golden/run.py`.", "",
              *gates_summary(results),
              *tiers_summary(results),
              *not_yet_section([r for r in results if r["part"] in NOT_YET]),
+             *([] if ARRIVES else arrivals.section(OUT, results, passes)),
              *holds_section(held),
              *summary(results),
              *unnamed_section(results),
@@ -717,7 +731,7 @@ def saved(name):
 
 
 def main():
-    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K] [--jobs N] [--style S]`
+    """`python -I golden/run.py [part ...] [--failing] [--batch N --index K] [--jobs N] [--style S] [--arrives KIND]`
 
     Each part's result is kept in golden/out/<part>/result.json, so parts can be run in small
     portions and only the ones with problems run again; the report is put together from every
@@ -730,9 +744,12 @@ def main():
     once (each in its own folder and SolidCraft process); the parts' times are then noisier, so
     leave it at 1 when the timings matter. --style strips or coarse rebuilds the parts from another
     mesh of them (STYLES); its results and report go to golden/out/<style>/, never golden/reports/.
+    --arrives KIND changes each STL before the rebuild, as it may have changed on its way (moved,
+    away, turned, tilted, rounded or missing: golden/arrivals.py). Its results go to
+    golden/out/<kind>/, and the next plain run or --report puts a line for each kind in the report.
     """
     # The report's lines have arrows and dashes; a console or a redirected log may not be UTF-8.
-    global OUT, REPORTS, STYLE
+    global OUT, REPORTS, STYLE, ARRIVES
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
     if "--style" in args:
@@ -744,6 +761,14 @@ def main():
         if STYLE != "standard":
             OUT = REPORTS = os.path.join(OUT, STYLE)
             os.makedirs(OUT, exist_ok=True)
+    if "--arrives" in args:
+        k = args.index("--arrives")
+        ARRIVES = args[k + 1] if k + 1 < len(args) else ""
+        del args[k:k + 2]
+        if ARRIVES not in arrivals.KINDS or STYLE != "standard":
+            sys.exit(f"--arrives takes one of {', '.join(arrivals.KINDS)}, and no --style")
+        OUT = REPORTS = os.path.join(OUT, ARRIVES)
+        os.makedirs(OUT, exist_ok=True)
     flag = lambda f: f in args and (args.remove(f) or True)
     value = lambda f: (int(args.pop(args.index(f) + 1)), args.remove(f))[0] if f in args else None
     failing = flag("--failing")
@@ -760,6 +785,8 @@ def main():
     elif not args:
         # Parts on hold wait for a SolidCraft release (decision 217): --held runs them.
         names = [n for n in names if n not in HOLDS]
+    if ARRIVES and arrivals.KINDS[ARRIVES][1]:
+        names = [n for n in names if PARTS[n].get("bodies", 1) == 1]
     if failing:
         names = [n for n in names if (saved(n) or {}).get("golden") != "match"]
     if batch:
@@ -826,10 +853,10 @@ def main():
     if unmet:
         ready = [r["part"] for r in unmet if passes(r)]
         print(f"tier U: {len(ready)} of {len(unmet)} pass every gate now{': ' + ', '.join(ready) if ready else ''} (golden/not_yet.json)")
-    if STYLE != "standard":
+    if STYLE != "standard" or ARRIVES:
         usual = {r["part"] for r in committed_results() if r.get("golden") == "match"}
         lost = [r["part"] for r in results if r.get("golden") != "match" and r["part"] in usual]
-        print(f"match in master's committed results (standard mesh) but not on {STYLE}: {', '.join(lost) or 'none'}")
+        print(f"match in master's committed results (standard mesh) but not {ARRIVES or f'on {STYLE}'}: {', '.join(lost) or 'none'}")
         return
     more = more_long_dims(results, committed_results())
     if more:

@@ -40,9 +40,17 @@ const FEW: usize = 6;
 /// The variants SolidCraft takes in one `inspect.parameter_variants` call.
 const VARIANTS: usize = 12;
 
-/// Tries every size as far as the time goes. The reply is SolidCraft's, one result for each size
+/// A size to try: its name, its value, and its unit (none for how many there are of something).
+pub type Size = (String, f64, &'static str);
+
+/// The sizes of a tree the plugin built, whose units its names say.
+pub fn named(parameters: &[(String, f64)]) -> Vec<Size> {
+    parameters.iter().map(|(n, v)| (n.clone(), *v, unit_of(n))).collect()
+}
+
+/// Tries every size as far as the time goes, the first `ahead` of them before the others. The reply is SolidCraft's, one result for each size
 /// that was tried alone; `together` names those that hold in a group, and `untried` the rest.
-pub fn flex(parameters: &[(String, f64)]) -> Result<Value, PluginError> {
+pub fn flex(parameters: &[Size], ahead: usize) -> Result<Value, PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
     }
@@ -56,7 +64,7 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, PluginError> {
     let mut results: Vec<(usize, Value)> = Vec::new();
     let mut together: Vec<usize> = Vec::new();
     let (mut spent, mut tried) = (0.0, 0);
-    let mut left: VecDeque<Vec<usize>> = by_worth(parameters).into_iter().map(|i| vec![i]).collect();
+    let mut left: VecDeque<Vec<usize>> = by_worth(parameters, ahead).into_iter().map(|i| vec![i]).collect();
     let mut grouped = false;
     // The sizes that broke something alone.
     let mut broke_alone = 0;
@@ -119,17 +127,17 @@ pub fn flex(parameters: &[(String, f64)]) -> Result<Value, PluginError> {
     Ok(all)
 }
 
-/// `v`, the value of the size `name`, as the test changes it: 10% larger, and one more of what is
+/// `v`, the value of a size, as the test changes it: 10% larger, and one more of what is
 /// counted (decision 442-p7.1).
-fn larger(name: &str, v: f64) -> f64 {
-    if unit_of(name).is_empty() { v + 1.0 } else { round_len(v * 1.1) }
+fn larger(v: f64, unit: &str) -> f64 {
+    if unit.is_empty() { v + 1.0 } else { round_len(v * 1.1) }
 }
 
 /// Every parameter of `set` 10% larger, or one more.
-fn variant(parameters: &[(String, f64)], set: &[usize]) -> Value {
-    let changes: serde_json::Map<String, Value> = set.iter().map(|&i| &parameters[i]).map(|(name, v)| (name.clone(), json!(format!("{} {}", larger(name, *v), unit_of(name))))).collect();
+fn variant(parameters: &[Size], set: &[usize]) -> Value {
+    let changes: serde_json::Map<String, Value> = set.iter().map(|&i| &parameters[i]).map(|(name, v, unit)| (name.clone(), json!(format!("{} {unit}", larger(*v, unit))))).collect();
     let name = match *set {
-        [i] if unit_of(&parameters[i].0).is_empty() && parameters[i].0.len() + 3 <= LABEL => format!("{} +1", parameters[i].0),
+        [i] if parameters[i].2.is_empty() && parameters[i].0.len() + 3 <= LABEL => format!("{} +1", parameters[i].0),
         [i] if parameters[i].0.len() + 5 <= LABEL => format!("{} +10%", parameters[i].0),
         _ => format!("{} sizes +10%, from size {}", set.len(), set.first().map_or(0, |i| i + 1)),
     };
@@ -137,8 +145,8 @@ fn variant(parameters: &[(String, f64)], set: &[usize]) -> Value {
 }
 
 /// The parameters in the order of what changing them is worth: the base, walls, diameters and
-/// spacings first; rounds, chamfers and depths last.
-fn by_worth(parameters: &[(String, f64)]) -> Vec<usize> {
+/// spacings first; rounds, chamfers and depths last. The first `ahead` go before all others.
+fn by_worth(parameters: &[Size], ahead: usize) -> Vec<usize> {
     let worth = |name: &str| {
         let has = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
         if has(&["fillet_", "chamfer_", "_depth"]) {
@@ -150,7 +158,7 @@ fn by_worth(parameters: &[(String, f64)]) -> Vec<usize> {
         }
     };
     let mut order: Vec<usize> = (0..parameters.len()).collect();
-    order.sort_by_key(|&i| worth(&parameters[i].0));
+    order.sort_by_key(|&i| (i >= ahead, worth(&parameters[i].0)));
     order
 }
 
@@ -162,7 +170,7 @@ fn alone(done: usize, left: usize, spent: f64, pace: f64) -> bool {
 
 /// `rest` in groups of [`GROUP`] at most. The sizes of one feature go into different groups: a change
 /// of one can make up for another's.
-fn groups(parameters: &[(String, f64)], rest: &[usize]) -> Vec<Vec<usize>> {
+fn groups(parameters: &[Size], rest: &[usize]) -> Vec<Vec<usize>> {
     // `boss_1_length_2` is Boss 1's.
     let feature = |i: usize| {
         let name = &parameters[i].0;
@@ -238,8 +246,8 @@ fn broken(changed: &Value, as_built: &Value) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn sizes(names: &[&str]) -> Vec<(String, f64)> {
-        names.iter().map(|n| (n.to_string(), 10.0)).collect()
+    fn sizes(names: &[&str]) -> Vec<Size> {
+        named(&names.iter().map(|n| (n.to_string(), 10.0)).collect::<Vec<_>>())
     }
 
     #[test]
@@ -275,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_count_gets_one_more() {
-        let p = vec![("hole_1_count".to_string(), 6.0), ("base_length".to_string(), 20.0)];
+        let p = named(&[("hole_1_count".to_string(), 6.0), ("base_length".to_string(), 20.0)]);
         assert_eq!(variant(&p, &[0]), json!({"name": "hole_1_count +1", "set": {"hole_1_count": "7 "}}));
         assert_eq!(variant(&p, &[0, 1])["set"], json!({"hole_1_count": "7 ", "base_length": "22 mm"}));
     }
@@ -283,7 +291,9 @@ mod tests {
     #[test]
     fn the_sizes_worth_most_come_first() {
         let p = sizes(&["fillet_1_radius", "boss_1_length", "pocket_1_depth", "hole_1_diameter", "base_height"]);
-        assert_eq!(by_worth(&p), [3, 4, 1, 0, 2]);
+        assert_eq!(by_worth(&p, 0), [3, 4, 1, 0, 2]);
+        // Those that somebody added by hand before all others.
+        assert_eq!(by_worth(&p, 2), [1, 0, 3, 4, 2]);
     }
 
     #[test]

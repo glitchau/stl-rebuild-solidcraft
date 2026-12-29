@@ -1,0 +1,24 @@
+{
+  "entry": "check",
+  "description": "One of the two missing chamfers was made by hand: the reply lists the other, and nothing else",
+  "design": "designs/chamfer-left.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "mode": "check",
+        "body": "double-chamfer",
+        "reference": "double-chamfer (STL)",
+        "verdict": "outside tolerance",
+        "design": "unfinished",
+        "gaps": [
+          {
+            "region": 0,
+            "off": "extra"
+          }
+        ]
+      }
+    },
+    "tolerance": 0.05
+  }
+}
