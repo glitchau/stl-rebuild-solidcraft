@@ -22,7 +22,7 @@ Download `stl-rebuild-<version>.zip` from the [releases](https://github.com/glit
 | Entry | Where | What it does |
 |---|---|---|
 | Rebuild open STL | Model ribbon, STL Rebuild group, menu | Rebuilds the mesh body that's open or selected (File › Open, or File › Insert › Mesh…). |
-| Rebuild STL file | STL Rebuild group, menu | Rebuilds an STL from a folder you grant read access to. |
+| Rebuild STL file | STL Rebuild group, menu | Rebuilds an STL of any size. Open it first (File › Open): the form then fills in its name, and the folder of the last STL. For another folder, press Browse… |
 | Read STL only | STL Rebuild group, menu | For an STL that a slow computer can't rebuild in SolidCraft's ten minutes: only reads it, and then opens Build with what it found. Its form opens by itself after a rebuild that ran out of time. |
 | Analyse STL | STL Rebuild group, menu | Shows how it would build the part. Changes nothing. |
 | Build | STL Rebuild group | Builds what it is given: what Read STL only found, or a Program (for agents). |

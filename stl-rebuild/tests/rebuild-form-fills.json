@@ -1,0 +1,33 @@
+{
+  "entry": "rebuild",
+  "description": "The form's fill-in: no file is named, and the STL that is open in the design is taken (issue #518 part 7)",
+  "design": "designs/fine-block-opened.sc",
+  "params": {
+    "ask": true,
+    "tolerance": 0.05
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "mode": "designer"
+      }
+    },
+    "tolerance": 0.05,
+    "model": {
+      "body_count": 2
+    }
+  }
+}
