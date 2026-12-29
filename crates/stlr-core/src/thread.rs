@@ -275,6 +275,10 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
     }
     // The profile: the mean radius per phase bin, and the vertices on it.
     let means = Bins::of(&polar, lead, right_hand).means();
+    // A thread's groove takes most of its pitch: a narrower one is a track wound round a shaft.
+    if Bins::of_starts(&polar, lead, right_hand, starts).widest_gap() > BINS / 2 {
+        return None;
+    }
     let near = tol.max(0.05 * lead);
     let on: Vec<&Polar> = polar.iter().filter(|p| means.get(bin(p, lead, right_hand)).is_some_and(|m| (p.r - m).abs() <= near)).collect();
     let mut radii: Vec<f64> = on.iter().map(|p| p.r).collect();
@@ -744,15 +748,15 @@ struct Bins {
 /// vertices a turn can fit a shorter one too, but ten times worse or more.
 fn starts(polar: &[Polar], lead: f64, right: bool, most: u32) -> u32 {
     let deep = depth(polar);
-    let left: Vec<(u32, f64, bool)> = (1..=most).filter(|&n| n == 1 || lead / f64::from(n) >= deep).map(|n| {
-        let bins = Bins::of_starts(polar, lead, right, n);
-        (n, bins.residual(), bins.one_groove())
-    }).collect();
-    let whole = left.first().map_or(1.0, |l| l.1);
-    // A trapezoid's narrow flanks can pass each other by at three grooves to a lead that has two: one
-    // pitch holds one groove.
-    let fits = |one: bool| left.iter().rev().find(move |l| l.1 <= 2.0 * whole + 1e-3 && (l.2 || !one)).map(|l| l.0);
-    fits(true).or(fits(false)).unwrap_or(1)
+    let whole = Bins::of_starts(polar, lead, right, 1);
+    let fits = |&n: &u32| lead / f64::from(n) >= deep && Bins::of_starts(polar, lead, right, n).residual() <= 2.0 * whole.residual() + 1e-3;
+    // Counted round one lead where that shows them. Narrow flanks can pass each other by at three grooves
+    // to a lead that has two, or one.
+    match whole.grooves() {
+        1 => 1,
+        n if n <= most && fits(&n) => n,
+        _ => (2..=most).rev().find(fits).unwrap_or(1),
+    }
 }
 
 /// How deep the grooves are: the spread of the radii, but for the highest and the lowest tenth.
@@ -796,12 +800,22 @@ impl Bins {
         std::array::from_fn(|k| self.sum[k] / self.n[k])
     }
 
-    /// Whether the radii rise and fall once round the bins.
-    fn one_groove(&self) -> bool {
+    /// The most empty bins side by side.
+    fn widest_gap(&self) -> usize {
+        let (mut run, mut most) = (0, 0);
+        for k in 0..2 * BINS {
+            run = if self.n[k % BINS] > 0.0 { 0 } else { run + 1 };
+            most = most.max(run);
+        }
+        most.min(BINS)
+    }
+
+    /// How many times the radii rise and fall round the bins.
+    fn grooves(&self) -> u32 {
         let means: Vec<f64> = self.means().into_iter().filter(|m| !m.is_nan()).collect();
         let (lo, hi) = means.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
-        let high: Vec<bool> = means.iter().map(|m| *m > 0.5 * (lo + hi)).collect();
-        (0..high.len()).filter(|&k| high[k] != high[(k + 1) % high.len()]).count() == 2
+        let high = |m: &f64| *m > 0.5 * (lo + hi);
+        means.iter().zip(means.iter().cycle().skip(1)).filter(|(a, b)| high(a) && !high(b)).count() as u32
     }
 
     /// The share of the radii's spread the bins leave unexplained.
