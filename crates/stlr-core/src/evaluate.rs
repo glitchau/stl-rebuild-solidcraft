@@ -1674,25 +1674,31 @@ fn polyline_distance(p: V3, line: &[V3]) -> f64 {
     }
 }
 
+/// How many copies there are along one way of a pattern: the size that says so, or the number.
+fn copies(count: u32, counted: Option<&Size>, size: &dyn Fn(&Size) -> Result<f64, String>) -> Result<u32, String> {
+    match counted.map(size).transpose()? {
+        None => Ok(count),
+        Some(n) if n.fract().abs() < 1e-9 && (1.0..=500.0).contains(&n) => Ok(n as u32),
+        Some(n) => Err(format!("a pattern can't have {n} copies")),
+    }
+}
+
 /// The transforms of a pattern's copies (the seed itself left out).
 fn pattern_maps(p: &Pattern, size: &dyn Fn(&Size) -> Result<f64, String>) -> Result<Vec<Map>, String> {
     Ok(match p {
-        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, centred, skip } => {
+        Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip } => {
+            let [count1, count2] = [copies(*count1, counted[0].as_ref(), size)?, copies(count2.unwrap_or(1), counted[1].as_ref(), size)?];
             let d1 = geom::unit(*dir1).ok_or("a pattern direction is zero")?;
             let s1 = size(spacing1)?;
             let (d2, n2, s2) = match (dir2, count2, spacing2) {
-                (Some(d), Some(n), Some(s)) => (geom::unit(*d).ok_or("a pattern direction is zero")?, *n, size(s)?),
+                (Some(d), n, Some(s)) => (geom::unit(*d).ok_or("a pattern direction is zero")?, n, size(s)?),
                 _ => ([0.0; 3], 1, 0.0),
             };
             let place = |[i, j]: [i32; 2]| Map::Shift(geom::add(geom::scale(d1, s1 * f64::from(i)), geom::scale(d2, s2 * f64::from(j))));
-            crate::lattice::places([*count1, n2], *centred).zip(1u32..).skip(1).filter(|(_, k)| !skip.contains(k)).map(|(at, _)| place(at)).collect()
+            crate::lattice::places([count1, n2], *centred).zip(1u32..).skip(1).filter(|(_, k)| !skip.contains(k)).map(|(at, _)| place(at)).collect()
         }
         Pattern::Circular { axis, count, counted, angle } => {
-            let count = &match counted.as_ref().map(size).transpose()? {
-                None => *count,
-                Some(n) if n.fract().abs() < 1e-9 && (1.0..=500.0).contains(&n) => n as u32,
-                Some(n) => return Err(format!("a pattern can't have {n} copies")),
-            };
+            let count = &copies(*count, counted.as_ref(), size)?;
             let d = geom::unit(axis.dir).ok_or("a pattern axis is zero")?;
             let total = angle.as_ref().map(size).transpose()?.unwrap_or(360.0);
             // A full turn shares it out; a part turn runs from the first copy to the last.
@@ -2081,7 +2087,7 @@ mod tests {
             counterbore: None,
             countersink: None,
             tip_angle: None, circle: None, spacing: None,
-            pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 15.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
+            pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 15.0.into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() }),
             plane: None,
             face: None,
         };
@@ -2096,7 +2102,7 @@ mod tests {
     #[test]
     fn a_grid_leaves_out_the_places_it_skips() {
         let size = |s: &Size| if let Size::Number(v) = s { Ok(*v) } else { Err(String::new()) };
-        let grid = |centred: bool, skip: Vec<u32>| Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 10.0.into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(5), spacing2: Some(7.0.into()), centred, skip };
+        let grid = |centred: bool, skip: Vec<u32>| Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 10.0.into(), dir2: Some([0.0, 1.0, 0.0]), count2: Some(5), spacing2: Some(7.0.into()), counted: [None, None], centred, skip };
         let at = |p: &Pattern| -> Vec<[f64; 2]> { pattern_maps(p, &size).unwrap().iter().map(|m| if let Map::Shift(v) = m { [v[0], v[1]] } else { panic!() }).collect() };
         // As SolidCraft 0.75.0 numbers them: up the second direction first, and from the middle by turns.
         assert_eq!(at(&grid(false, Vec::new()))[..2], [[0.0, 7.0], [0.0, 14.0]]);
@@ -2159,7 +2165,7 @@ mod tests {
         let on = |offset: f64, loops| Sketch::new(Plane::World { world: WorldPlane::XY, offset: offset.into() }, loops);
         let boss = Extent { distance: Some(4.0.into()), taper: Some((-10.0).into()), ..Default::default() };
         p.features.push(feat("Boss", Op::Extrude { sketch: on(5.0, vec![rect(6.0, 6.0)]), extent: boss, operation: Operation::Join }));
-        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 8.0.into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() } })));
+        p.features.push(feat("Bosses", Op::Pattern(Copies { features: vec!["Boss".into()], pattern: Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: 8.0.into(), dir2: None, count2: None, spacing2: None, counted: [None, None], centred: false, skip: Vec::new() } })));
         p.features.push(feat("Cut", Op::Extrude { sketch: on(-1.0, vec![vec![Curve::Circle { center: [8.0, 3.0], radius: 3.0 }]]), extent: Extent { distance: Some(8.0.into()), ..Default::default() }, operation: Operation::Cut }));
         let t = Tester::new(&p, 0.05).unwrap();
         let upto = t.steps.len();
