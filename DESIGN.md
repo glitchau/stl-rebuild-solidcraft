@@ -422,7 +422,7 @@ Code comments and decisions still name these milestones.
 
 ## 9. Code map
 
-Each source file, once. A file's own first lines say more.
+Each source file, once. A file's own first lines say more. A pull request that adds a source file adds its line here, and one that takes a file out takes out its line: `tools/pr_check.py` checks it.
 
 ### `crates/stlr-core/src`: the analysis, without SolidCraft
 
