@@ -6,6 +6,8 @@
 //! how much of the spread of the flank vertices' radii the phase explains: the true ones explain
 //! nearly all of it. ISO metric pitches are tried first, then a scan for any other.
 
+mod trapezoid;
+
 use crate::fit::circle_fit;
 use crate::geom::{self, V3};
 use crate::mesh::Mesh;
@@ -21,6 +23,8 @@ pub struct Thread {
     pub pitch: f64,
     /// How many grooves run side by side: each climbs this many pitches a turn.
     pub starts: u32,
+    /// Its flanks lean 15 degrees, as a lead screw's do, not 30.
+    pub trapezoidal: bool,
     /// Right hand: the helix climbs along `dir` turning anticlockwise seen from its tip.
     pub right_hand: bool,
     /// The material is outside the thread (a tapped hole), not inside (a screw).
@@ -149,10 +153,17 @@ pub fn along(mesh: &Mesh, d: V3, tol: f64) -> Vec<Thread> {
     // Flank triangles: a 60-degree thread's flanks lean 30 degrees off square to the axis, so
     // their normals lean 30 degrees off it (|n·d| = 0.87): not a cap (1), a wall (0) or a
     // 45-degree chamfer (0.71).
+    let v_shaped = flanked(mesh, (x, y, d), tol, false);
+    if v_shaped.is_empty() { flanked(mesh, (x, y, d), tol, true) } else { v_shaped }
+}
+
+/// The threads along `frame.2` with flanks of 30 degrees, or of a trapezoid's 15.
+fn flanked(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool) -> Vec<Thread> {
+    let leans = if trapezoidal { trapezoid::FLANK } else { 0.78..0.96 };
     let mut flank: Vec<u32> = Vec::new();
     for t in 0..mesh.triangles.len() {
         let Some((n, _)) = mesh.normal_area(t) else { continue };
-        if (0.78..0.96).contains(&geom::dot(n, d).abs()) {
+        if leans.contains(&geom::dot(n, d).abs()) {
             flank.push(t as u32);
         }
     }
@@ -162,14 +173,14 @@ pub fn along(mesh: &Mesh, d: V3, tol: f64) -> Vec<Thread> {
     let pieces = pieces(mesh, &flank);
     let mut used = vec![false; pieces.len()];
     let mut out = Vec::new();
-    while let Some(t) = read(mesh, (x, y, d), tol, &pieces, &mut used) {
+    while let Some(t) = read(mesh, (x, y, d), tol, trapezoidal, &pieces, &mut used) {
         out.push(t);
     }
     out
 }
 
 /// The best thread among the unused `pieces` about axes along `frame.2`, and the pieces it takes.
-fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec<u32>)], used: &mut [bool]) -> Option<Thread> {
+fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, pieces: &[(Vec<u32>, Vec<u32>)], used: &mut [bool]) -> Option<Thread> {
     let polar_of = |verts: &[u32], origin: V3| -> Vec<Polar> {
         verts
             .iter()
@@ -255,7 +266,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
     // Read as one groove, two side by side have twice the pitch, and a profile that repeats itself
     // half a pitch on (decision 422-p1.1).
     let lead = pitch;
-    let starts = starts(&polar, lead, right_hand);
+    let starts = starts(&polar, lead, right_hand, if trapezoidal { trapezoid::MAX_STARTS } else { MAX_STARTS });
     let pitch = lead / f64::from(starts);
     for &i in &taken {
         if let Some(u) = used.get_mut(i) {
@@ -264,6 +275,10 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
     }
     // The profile: the mean radius per phase bin, and the vertices on it.
     let means = Bins::of(&polar, lead, right_hand).means();
+    // A thread's groove takes most of its pitch: a narrower one is a track wound round a shaft.
+    if Bins::of_starts(&polar, lead, right_hand, starts).widest_gap() > BINS / 2 {
+        return None;
+    }
     let near = tol.max(0.05 * lead);
     let on: Vec<&Polar> = polar.iter().filter(|p| means.get(bin(p, lead, right_hand)).is_some_and(|m| (p.r - m).abs() <= near)).collect();
     let mut radii: Vec<f64> = on.iter().map(|p| p.r).collect();
@@ -276,7 +291,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
     }
     // Its extent: the flank vertices on the profile, which a chamfer at either end is not.
     let (start, end) = on.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(s, e), p| (s.min(p.z), e.max(p.z)));
-    let ends = ends_at(mesh.vertices.iter().map(|v| polar_at(*v, origin, (x, y, d))), (start, end), (0.5 * minor - near, 0.5 * major + near), pitch, tol);
+    let ends = ends_at(mesh.vertices.iter().map(|v| polar_at(*v, origin, (x, y, d))), (start, end), (0.5 * minor - near, 0.5 * major + near), if trapezoidal { 0.4 } else { 0.25 } * pitch, tol);
     let (start, end) = (ends.0.unwrap_or(start), ends.1.unwrap_or(end));
     // Internal when the flanks face the axis: the material is round them.
     let mut facing = 0.0;
@@ -288,7 +303,10 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         facing += a * geom::dot(n, radial).signum();
     }
     let internal = facing < 0.0;
-    let iso = designation(major, minor, pitch, starts);
+    let drawn = groove(&on, (pitch, lead, right_hand, internal), (major, minor), tol);
+    // A steep helix leans a trapezoid's flanks as far off square as a shallow one leans a V's.
+    let trapezoidal = drawn.map_or(trapezoidal, |g| 0.5 * (g.mouth_width - g.root_width) < trapezoid::STEEPEST * (g.mouth - g.root).abs());
+    let iso = if trapezoidal { trapezoid::designation(major, pitch, starts, internal) } else { designation(major, minor, pitch, starts) };
     let diameter = iso.as_ref().map_or(major, |i| i.0);
     let open = |from: f64, by: f64| {
         // Past an open end the wall the groove is cut into is gone.
@@ -300,15 +318,16 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         });
         walled.count() < 8
     };
-    let groove = groove(&on, (pitch, right_hand, internal), (major, minor), tol).filter(|g| {
+    let groove = drawn.filter(|g| {
         if starts > 1 {
             return false;
         }
         // Its flanks are off the size's by more than the tolerance: at the pitch diameter a
         // standard groove is half a pitch wide.
-        let at = 0.5 * (diameter - 0.75 * 0.866_025_403_784_438_6 * pitch);
+        let (down, square) = if trapezoidal { (0.5, 0.966) } else { (0.75 * 0.866_025_403_784_438_6, 0.866_025_403_784_438_6) };
+        let at = 0.5 * (diameter - down * pitch);
         let width = g.root_width + (g.mouth_width - g.root_width) * (at - g.root) / (g.mouth - g.root);
-        0.5 * (width - 0.5 * pitch).abs() * 0.866_025_403_784_438_6 > tol
+        0.5 * (width - 0.5 * pitch).abs() * square > tol
     });
     let groove = groove.map(|mut g| {
         let phase = g.first;
@@ -324,13 +343,14 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
         dir: d,
         pitch,
         starts,
+        trapezoidal,
         right_hand,
         internal,
         major,
         minor,
         start,
         end,
-        cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, pitch, near) },
+        cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, (pitch, if trapezoidal { 0.5 * trapezoid::MOUTH } else { STOPS }), near) },
         designation: iso.as_ref().map(|i| i.1.clone()),
         diameter,
         residual,
@@ -341,11 +361,11 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, pieces: &[(Vec<u32>, Vec
 
 /// The groove whose edges the flank vertices `on` lie on, its `first` the height of its middle at
 /// angle 0; `None` where they lie on no trapezoid (a rounded or a buttress thread).
-fn groove(on: &[&Polar], (pitch, right, internal): (f64, bool, bool), (major, minor): (f64, f64), tol: f64) -> Option<Groove> {
+fn groove(on: &[&Polar], (pitch, lead, right, internal): (f64, f64, bool, bool), (major, minor): (f64, f64), tol: f64) -> Option<Groove> {
     let (root, mouth) = if internal { (0.5 * major, 0.5 * minor) } else { (0.5 * minor, 0.5 * major) };
     let phase = |p: &Polar| {
-        let lead = pitch * p.theta / std::f64::consts::TAU;
-        if right { p.z - lead } else { p.z + lead }
+        let climb = lead * p.theta / std::f64::consts::TAU;
+        if right { p.z - climb } else { p.z + climb }
     };
     let near = |r: f64| on.iter().filter(move |p| (p.r - r).abs() <= 0.1 * (major - minor)).map(|p| phase(p)).collect::<Vec<f64>>();
     let (floor, lips) = (near(root), near(mouth));
@@ -380,15 +400,15 @@ fn groove(on: &[&Polar], (pitch, right, internal): (f64, bool, bool), (major, mi
 }
 
 /// Where a thread from `start` to `end` runs on to, before and after: the one level of the points
-/// a little past it, within its radii. Its crest is flat over a quarter of the pitch at most, and
+/// a little past it, within its radii. Its crest is flat over part of the pitch (`flat`: a quarter at most, or a trapezoid's third), and
 /// no flank shows where that flat runs into the floor of a hole or a shoulder: the thread read
 /// from its flanks stops that much short of the face it is cut down to.
-fn ends_at(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), (inner, outer): (f64, f64), pitch: f64, tol: f64) -> (Option<f64>, Option<f64>) {
+fn ends_at(points: impl Iterator<Item = (f64, f64)>, (start, end): (f64, f64), (inner, outer): (f64, f64), flat: f64, tol: f64) -> (Option<f64>, Option<f64>) {
     let (mut before, mut after) = ((f64::INFINITY, f64::NEG_INFINITY), (f64::INFINITY, f64::NEG_INFINITY));
     for (z, _) in points.filter(|p| p.1 > inner && p.1 < outer) {
-        if z < start - 1e-6 && z >= start - 0.25 * pitch {
+        if z < start - 1e-6 && z >= start - flat {
             before = (before.0.min(z), before.1.max(z));
-        } else if z > end + 1e-6 && z <= end + 0.25 * pitch {
+        } else if z > end + 1e-6 && z <= end + flat {
             after = (after.0.min(z), after.1.max(z));
         }
     }
@@ -404,7 +424,7 @@ const STOPS: f64 = 0.4375;
 /// (of radius `wall`) doesn't go on, to the middle of the groove where it stops within that wall
 /// (decision 422-p8.1). `triangles`: each corner's height and distance from the axis. `open`: whether there is
 /// nothing past its start and past its end, as there is at a head or a blind hole's floor.
-fn cut(open: [bool; 2], triangles: impl Iterator<Item = [(f64, f64); 3]>, (start, end): (f64, f64), wall: f64, pitch: f64, near: f64) -> [f64; 2] {
+fn cut(open: [bool; 2], triangles: impl Iterator<Item = [(f64, f64); 3]>, (start, end): (f64, f64), wall: f64, (pitch, stops): (f64, f64), near: f64) -> [f64; 2] {
     let (mut below, mut above) = (false, false);
     // Where the wall itself ends: before a chamfer, which the thread runs off through.
     let (mut first, mut last) = (end, start);
@@ -421,8 +441,8 @@ fn cut(open: [bool; 2], triangles: impl Iterator<Item = [(f64, f64); 3]>, (start
         }
     }
     match (below, above) {
-        (false, true) => [first, end - STOPS * pitch],
-        (true, false) => [last, start + STOPS * pitch],
+        (false, true) => [first, end - stops * pitch],
+        (true, false) => [last, start + stops * pitch],
         (false, false) if open == [false, true] => [last, start],
         _ => [start, end],
     }
@@ -454,7 +474,7 @@ fn helix(polar: &[Polar]) -> Option<(f64, bool, f64)> {
         }
     };
     let mut iso = None;
-    best(polar, &mut ISO.iter().flat_map(|(_, ps)| ps.iter().copied()), &mut iso);
+    best(polar, &mut ISO.iter().flat_map(|(_, ps)| ps.iter().copied()).chain(trapezoid::LEADS), &mut iso);
     // An inch pitch can lie within a hundredth or two of a metric one, which a short thread then
     // fits nearly as well: the inch one is taken where it leaves half as much or less.
     let mut tpi: Vec<f64> = inch_sizes().map(|s| s.1).collect();
@@ -528,6 +548,7 @@ impl Thread {
     /// No custom size has several starts. SolidCraft builds a metric one of any diameter.
     pub fn spec(&self) -> String {
         self.designation.clone().unwrap_or_else(|| match self.starts {
+            n if self.trapezoidal => format!("{}Tr{}x{}", if n == 1 { "Custom " } else { "" }, trim(self.diameter), trapezoid::turns(self.pitch, n)),
             1 => format!("Custom {}x{}x60", trim(self.diameter), trim(self.pitch)),
             n => format!("M{}x{}", trim(self.diameter), turns(self.pitch, n)),
         })
@@ -725,9 +746,17 @@ struct Bins {
 /// How many grooves side by side make the thread `polar`, which climbs `lead` a turn: the most whose
 /// pitch, no less than their depth, explains the radii as well as the lead does. A mesh with few
 /// vertices a turn can fit a shorter one too, but ten times worse or more.
-fn starts(polar: &[Polar], lead: f64, right: bool) -> u32 {
-    let (deep, whole) = (depth(polar), residual(polar, lead, right));
-    (2..=MAX_STARTS).rev().find(|&n| lead / f64::from(n) >= deep && Bins::of_starts(polar, lead, right, n).residual() <= 2.0 * whole + 1e-3).unwrap_or(1)
+fn starts(polar: &[Polar], lead: f64, right: bool, most: u32) -> u32 {
+    let deep = depth(polar);
+    let whole = Bins::of_starts(polar, lead, right, 1);
+    let fits = |&n: &u32| lead / f64::from(n) >= deep && Bins::of_starts(polar, lead, right, n).residual() <= 2.0 * whole.residual() + 1e-3;
+    // Counted round one lead where that shows them. Narrow flanks can pass each other by at three grooves
+    // to a lead that has two, or one.
+    match whole.grooves() {
+        1 => 1,
+        n if n <= most && fits(&n) => n,
+        _ => (2..=most).rev().find(fits).unwrap_or(1),
+    }
 }
 
 /// How deep the grooves are: the spread of the radii, but for the highest and the lowest tenth.
@@ -769,6 +798,24 @@ impl Bins {
     /// Each bin's mean radius (NaN where empty).
     fn means(&self) -> [f64; BINS] {
         std::array::from_fn(|k| self.sum[k] / self.n[k])
+    }
+
+    /// The most empty bins side by side.
+    fn widest_gap(&self) -> usize {
+        let (mut run, mut most) = (0, 0);
+        for k in 0..2 * BINS {
+            run = if self.n[k % BINS] > 0.0 { 0 } else { run + 1 };
+            most = most.max(run);
+        }
+        most.min(BINS)
+    }
+
+    /// How many times the radii rise and fall round the bins.
+    fn grooves(&self) -> u32 {
+        let means: Vec<f64> = self.means().into_iter().filter(|m| !m.is_nan()).collect();
+        let (lo, hi) = means.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
+        let high = |m: &f64| *m > 0.5 * (lo + hi);
+        means.iter().zip(means.iter().cycle().skip(1)).filter(|(a, b)| high(a) && !high(b)).count() as u32
     }
 
     /// The share of the radii's spread the bins leave unexplained.
@@ -923,9 +970,9 @@ mod tests {
             }).collect()
         };
         // Each as deep as a metric thread of its pitch is.
-        assert_eq!([1, 2, 3].map(|n| starts(&points(n, 0.613 * 1.5 / n as f64), 1.5, true)), [1, 2, 3]);
+        assert_eq!([1, 2, 3].map(|n| starts(&points(n, 0.613 * 1.5 / n as f64), 1.5, true, MAX_STARTS)), [1, 2, 3]);
         // Grooves deeper than a half of the lead can't be two.
-        assert_eq!(starts(&points(2, 0.8), 1.5, true), 1);
+        assert_eq!(starts(&points(2, 0.8), 1.5, true, MAX_STARTS), 1);
     }
 
     #[test]
@@ -947,13 +994,13 @@ mod tests {
             };
             let points: Vec<Polar> = (0..100).flat_map(|k| [at(root, -0.29, k), at(root, 0.29, k), at(mouth, -0.915, k), at(mouth, 0.915, k)]).collect();
             let on: Vec<&Polar> = points.iter().collect();
-            let g = groove(&on, (2.0, right, true), (14.0, 11.835), 0.05).expect("a groove");
+            let g = groove(&on, (2.0, 2.0, right, true), (14.0, 11.835), 0.05).expect("a groove");
             assert!((g.root_width - 0.58).abs() < 1e-6 && (g.mouth_width - 1.83).abs() < 1e-6, "{g:?}");
             assert_eq!((g.root, g.mouth), (7.0, 5.9175));
             assert!(((g.first - corner + 1.0).rem_euclid(2.0) - 1.0).abs() < 1e-6, "{g:?}");
             // One flank steeper than the other, as a buttress thread's, is no such groove.
             let skew: Vec<Polar> = points.iter().map(|p| if p.r < 6.0 { Polar { z: p.z + 0.1, ..*p } } else { *p }).collect();
-            assert_eq!(groove(&skew.iter().collect::<Vec<_>>(), (2.0, right, true), (14.0, 11.835), 0.05), None);
+            assert_eq!(groove(&skew.iter().collect::<Vec<_>>(), (2.0, 2.0, right, true), (14.0, 11.835), 0.05), None);
         }
     }
 
@@ -1002,7 +1049,7 @@ mod tests {
     fn a_thread_runs_on_to_the_one_level_a_little_past_it() {
         // Flanks from 0.2 to 15.3, pitch 3: the floor of the hole at 15.5, its rim on the crest,
         // and the hole's mouth at 0, wider than the thread.
-        let at = |points: &[(f64, f64)]| ends_at(points.iter().copied(), (0.2, 15.3), (13.2, 15.2), 3.0, 0.05);
+        let at = |points: &[(f64, f64)]| ends_at(points.iter().copied(), (0.2, 15.3), (13.2, 15.2), 0.75, 0.05);
         assert_eq!(at(&[(15.5, 13.4), (15.5, 13.4), (7.0, 14.0), (0.0, 16.0)]), (None, Some(15.5)));
         // Points at more than one level are no end, and one further on is another feature's.
         assert_eq!(at(&[(15.5, 13.4), (15.8, 13.4), (18.0, 14.0), (-1.0, 14.0)]), (None, None));
@@ -1013,14 +1060,14 @@ mod tests {
         // Read from 9.6 to 29.2 on a shank from 4 to 29.2; its groove stops half a mouth early.
         let strip = |lo: f64, hi: f64| [(lo, 3.0), (hi, 3.0), (lo, 3.0)];
         let near = |a: [f64; 2], b: [f64; 2]| assert!((0..2).all(|k| (a[k] - b[k]).abs() < 1e-9), "{a:?} {b:?}");
-        near(cut([true; 2], [strip(4.0, 9.6), strip(9.6, 29.2)].into_iter(), (9.6, 29.2), 3.0, 1.0, 0.05), [29.2, 10.0375]);
+        near(cut([true; 2], [strip(4.0, 9.6), strip(9.6, 29.2)].into_iter(), (9.6, 29.2), 3.0, (1.0, STOPS), 0.05), [29.2, 10.0375]);
         // The other way up, and a thread over the whole of its shaft.
-        near(cut([true; 2], [strip(-9.6, -4.0), strip(-29.2, -9.6)].into_iter(), (-29.2, -9.6), 3.0, 1.0, 0.05), [-29.2, -10.0375]);
-        near(cut([true; 2], [strip(4.0, 29.2)].into_iter(), (4.0, 29.2), 3.0, 1.0, 0.05), [4.0, 29.2]);
+        near(cut([true; 2], [strip(-9.6, -4.0), strip(-29.2, -9.6)].into_iter(), (-29.2, -9.6), 3.0, (1.0, STOPS), 0.05), [-29.2, -10.0375]);
+        near(cut([true; 2], [strip(4.0, 29.2)].into_iter(), (4.0, 29.2), 3.0, (1.0, STOPS), 0.05), [4.0, 29.2]);
         // Up to a head, whose far face has corners as far from the axis: from the free end.
-        near(cut([false, true], [strip(4.0, 29.2), [(0.0, 3.0); 3]].into_iter(), (4.0, 29.2), 3.0, 1.0, 0.05), [29.2, 4.0]);
+        near(cut([false, true], [strip(4.0, 29.2), [(0.0, 3.0); 3]].into_iter(), (4.0, 29.2), 3.0, (1.0, STOPS), 0.05), [29.2, 4.0]);
         // A chamfered end: the flanks run on through it, and the wall stops before it.
-        near(cut([true; 2], [strip(4.0, 28.5), [(28.5, 3.0), (28.53, 2.97), (28.5, 3.0)]].into_iter(), (9.6, 29.2), 3.0, 1.0, 0.05), [28.5, 10.0375]);
+        near(cut([true; 2], [strip(4.0, 28.5), [(28.5, 3.0), (28.53, 2.97), (28.5, 3.0)]].into_iter(), (9.6, 29.2), 3.0, (1.0, STOPS), 0.05), [28.5, 10.0375]);
     }
 
     #[test]
