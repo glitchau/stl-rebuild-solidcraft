@@ -9,6 +9,7 @@
 //! The JSON schema is `schemas/program-1.schema.json`; [`Program::check`] holds what a schema
 //! can't say (ids, references, closed loops, names in expressions).
 
+use crate::geom;
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: &str = "stl-rebuild.program/1";
@@ -709,6 +710,10 @@ pub struct Hole {
     pub tip_angle: Option<Size>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<Pattern>,
+    /// The diameter of the circle that a circular pattern's holes are on: it places the first
+    /// ([`Hole::on_circle`]; decision 442-p3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle: Option<Size>,
     /// The plane the holes start on, facing against `direction`: holes in no pattern are drilled
     /// from points sketched on it, and its x and y are the sideways directions looked along round
     /// each hole. Left out: a plane through the first point, square to the direction.
@@ -718,6 +723,17 @@ pub struct Hole {
     /// A point on the face the holes start on, to sketch their points on it when the body has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<P3>,
+}
+
+impl Hole {
+    /// Where `at`, a hole on the circle of a circular pattern, is seen from: the point of the
+    /// pattern's axis beside it, and the way out from there to the hole, one long.
+    pub fn on_circle(&self, at: P3) -> Option<(P3, P3)> {
+        let Some(Pattern::Circular { axis, .. }) = &self.pattern else { return None };
+        let dir = geom::unit(axis.dir)?;
+        let middle = geom::add(axis.origin, geom::scale(dir, geom::dot(geom::sub(at, axis.origin), dir)));
+        Some((middle, geom::unit(geom::sub(at, middle))?))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -887,6 +903,7 @@ impl Feature {
                     out.extend([&mut c.diameter, &mut c.depth]);
                 }
                 out.extend(h.tip_angle.as_mut());
+                out.extend(h.circle.as_mut());
                 out.extend(h.pattern.as_mut().map(Pattern::sizes_mut).unwrap_or_default());
                 out.extend(h.plane.as_mut().and_then(plane));
             }
@@ -1077,6 +1094,7 @@ impl Program {
                     sizes.push(&h.diameter);
                     sizes.extend(h.depth.as_ref());
                     sizes.extend(h.tip_angle.as_ref());
+                    sizes.extend(h.circle.as_ref());
                     if let Some(c) = &h.counterbore {
                         sizes.extend([&c.diameter, &c.depth]);
                     }
@@ -1588,7 +1606,7 @@ mod tests {
                 depth: Some(5.0.into()),
                 counterbore: Some(Counterbore { diameter: 6.0.into(), depth: 1.0.into() }),
                 countersink: None,
-                tip_angle: Some("118 deg".into()),
+                tip_angle: Some("118 deg".into()), circle: None,
                 plane: None,
                 face: Some([1.0, 1.0, 10.0]),
                 pattern: Some(Pattern::Circular { axis: Axis { origin: [0.0; 3], dir: [0.0, 0.0, 1.0] }, count: 5, angle: Some("120 deg".into()) }),
@@ -1731,7 +1749,7 @@ mod tests {
                 depth: Some(4.0.into()),
                 counterbore: None,
                 countersink: Some(Countersink { diameter: "2 * d".into(), angle: 90.0.into() }),
-                tip_angle: None,
+                tip_angle: None, circle: None,
                 pattern: Some(Pattern::Grid { dir1: [1.0, 0.0, 0.0], count1: 3, spacing1: "s".into(), dir2: None, count2: None, spacing2: None, centred: false, skip: Vec::new() }),
                 plane: None,
                 face: None,

@@ -1125,8 +1125,15 @@ fn moved(origin: V3, n: V3, by: &str) -> [Value; 3] {
 
 /// Where a hole starts: on a world plane a size moves, that coordinate is the size, so the hole goes
 /// with the face it is drilled in (decision 131-p3.1).
-fn position(params: &mut Params, sizes: &mut Sizes, plane: Option<&Plane>, at: V3) -> Result<Value, String> {
+/// The first of a pattern round a circle is placed by that circle's diameter (decision 442-p3.1).
+fn position(params: &mut Params, sizes: &mut Sizes, h: &Hole, at: V3) -> Result<Value, String> {
+    let plane = h.plane.as_ref();
     let mut p = json!(round3(at));
+    if let (Some(across @ Size::Expr(_)), Some((middle, out))) = (&h.circle, h.on_circle(at))
+        && let Some(d) = sizes.get(params, across)?.as_str()
+    {
+        p = json!(moved(middle, out, &format!("({d}) / 2")));
+    }
     if let Some(Plane::World { world, offset: offset @ Size::Expr(_) }) = plane {
         let n = world.axes().0;
         if let Some(i) = (0..3).find(|i| n[*i] != 0.0)
@@ -1714,7 +1721,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // face (the level can sit a hair off the face that was built: the user's perno stond and
         // Dyson mount).
         let at = if on_face { onto_surface(body, &[first], into, limit)?[0] } else { first };
-        cmd["position"] = position(params, sizes, h.plane.as_ref(), at)?;
+        cmd["position"] = position(params, sizes, h, at)?;
         if !on_face {
             cmd["direction"] = json!(into);
             cmd["measure_from"] = json!("position");
@@ -1781,7 +1788,7 @@ mod tests {
     use stlr_core::program::{Axis, WorldPlane};
 
     fn holes(at: V3, pattern: Pattern) -> Hole {
-        Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, pattern: Some(pattern), plane: None, face: None }
+        Hole { at: vec![at], direction: Some([0.0, 0.0, -1.0]), diameter: 3.0.into(), depth: None, counterbore: None, countersink: None, tip_angle: None, circle: None, pattern: Some(pattern), plane: None, face: None }
     }
 
     #[test]
