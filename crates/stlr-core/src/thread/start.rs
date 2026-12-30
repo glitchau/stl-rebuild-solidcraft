@@ -111,7 +111,7 @@ fn circle_turned(sketch: &Sketch, t: &Threaded, s: &ThreadStart, radius: f64, to
     let round = |d: &Dimension| matches!(d.kind, DimensionKind::Diameter | DimensionKind::Radius);
     // A middle that a size places stays where that size is measured from.
     let placed = geom::norm([center[0], center[1], 0.0]) > 1e-6 && !(sketch.dimensions.iter().all(round) && sketch.constraints.is_empty());
-    if (r - radius).abs() > 1e-3 || geom::norm(geom::cross(n, t.dir)) > 1e-6 || !on_axis(t, middle) || placed || !sketch.curves.is_empty() {
+    if (r - radius).abs() > 0.01 || geom::norm(geom::cross(n, t.dir)) > 1e-6 || !on_axis(t, middle) || placed || !sketch.curves.is_empty() {
         return None;
     }
     let out = out_at_lower(t, s, n);
@@ -145,14 +145,17 @@ fn hole_cut(h: &Hole, t: &Threaded, s: &ThreadStart, radius: f64, value: &dyn Fn
 }
 
 /// Turns what each thread of `p` is cut into, so that its groove starts where the STL's does; what
-/// SolidCraft starts right stays as it is. For a
-/// design placed in the world: the fixed start is on its axes.
-pub(crate) fn as_read(p: &mut Program, tol: f64) {
+/// SolidCraft starts right stays as it is. For
+/// a design placed in the world: the fixed start is on its axes.
+///
+/// The ids of the shanks that bolts drawn as one revolve were given.
+pub(crate) fn as_read(p: &mut Program, tol: f64) -> Vec<String> {
     let sizes: HashMap<String, f64> = p.parameters.iter().map(|q| (q.name.clone(), q.value)).collect();
     let value = |s: &Size| match s {
         Size::Number(v) => Some(*v),
         Size::Expr(e) => crate::evaluate::expression(e, &sizes.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok(),
     };
+    let mut shanks: Vec<(usize, usize, [Op; 2])> = Vec::new();
     let mut redrawn: Vec<(usize, usize, Op)> = Vec::new();
     for (k, f) in p.features.iter().enumerate() {
         let Op::Thread(t @ Threaded { groove: None, start: Some(s), .. }) = &f.op else { continue };
@@ -168,14 +171,40 @@ pub(crate) fn as_read(p: &mut Program, tol: f64) {
             Op::Hole(h) => hole_cut(h, t, s, radius, &value),
             _ => None,
         };
-        redrawn.extend(p.features[..k].iter().enumerate().find_map(|(i, f)| Some((i, k, made(f)?))));
+        if let Some((i, op)) = p.features[..k].iter().enumerate().find_map(|(i, f)| Some((i, made(f)?))) {
+            redrawn.push((i, k, op));
+            continue;
+        }
+        let bolt = |f: &Feature| {
+            let Op::Revolve { sketch, axis, angle: None, symmetric: false, operation: operation @ (Operation::New | Operation::Join) } = &f.op else { return None };
+            (geom::norm(geom::cross(geom::unit(axis.dir)?, t.dir)) < 1e-6 && on_axis(t, axis.origin)).then_some(())?;
+            let (origin, y, n) = plane_of(&sketch.plane, &value)?;
+            super::shank::split(sketch, axis, *operation, (origin, geom::cross(y, n), y), radius, |n| out_at_lower(t, s, n))
+        };
+        // One bolt has one shank: a second thread on it stays as it is.
+        let found = p.features[..k].iter().enumerate().find_map(|(i, f)| Some((i, k, bolt(f)?)));
+        shanks.extend(found.filter(|(i, ..)| !shanks.iter().any(|s| s.0 == *i)));
     }
-    for (i, k, op) in redrawn {
-        p.features[i].op = op;
+    for k in redrawn.iter().map(|r| r.1).chain(shanks.iter().map(|s| s.1)) {
         if let Op::Thread(Threaded { start: Some(s), .. }) = &mut p.features[k].op {
             s.on_face = true;
         }
     }
+    for (i, _, op) in redrawn {
+        p.features[i].op = op;
+    }
+    shanks.sort_by_key(|s| std::cmp::Reverse(s.0));
+    let mut ids = Vec::new();
+    for (i, _, [head, shank]) in shanks {
+        p.features[i].op = head;
+        let id = (1..).map(|n| if n == 1 { "Shank".to_string() } else { format!("Shank {n}") }).find(|id| !p.features.iter().any(|f| f.id == *id));
+        if let Some(id) = id {
+            let made = Feature { id: id.clone(), name: Some(id.clone()), after: Vec::new(), op: shank, explains: None, confidence: p.features[i].confidence };
+            p.features.insert(i + 1, made);
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -244,6 +273,60 @@ mod tests {
         assert_eq!(right.features, plate(0.0, drawn).features);
         assert!(*origin == [7.0, 3.0, 0.0] && (y_dir[0] + 0.5).abs() < 1e-9, "{:?}", sketch.plane);
         assert_eq!(sketch.loops, vec![vec![Curve::Circle { center: [0.0, 0.0], radius: 2.5 }]]);
+    }
+
+    /// A bolt as one revolve: a head of 14 by 5 mm and an M8 shank, 30 mm in all, down from the
+    /// origin or up, its thread starting `turn` degrees round from +Y at its lower end.
+    fn screw(turn: f64, up: bool) -> Program {
+        let k = if up { 1.0 } else { -1.0 };
+        let (sin, cos) = turn.to_radians().sin_cos();
+        // The y of a sketch on XZ is down.
+        let outline = [[0.0, 0.0], [7.0, 0.0], [7.0, -5.0 * k], [4.0, -5.0 * k], [4.0, -30.0 * k], [0.0, -30.0 * k]];
+        let lines: Vec<serde_json::Value> = (0..6).map(|i| serde_json::json!({"line": [outline[i], outline[(i + 1) % 6]]})).collect();
+        serde_json::from_value(serde_json::json!({
+            "schema": "stl-rebuild.program/1", "units": "mm", "body_name": "screw",
+            "parameters": [{"name": "base_diameter", "role": "profile.diameter", "value": 14.0}, {"name": "base_length", "role": "profile.length", "value": 30.0},
+                {"name": "base_length_2", "role": "profile.length", "value": 5.0}],
+            "features": [
+                {"id": "Base", "kind": "revolve", "operation": "new", "axis": {"origin": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]},
+                 "sketch": {"plane": {"world": "XZ", "offset": 0.0}, "loops": [lines], "dimensions": [
+                    {"curve": 1, "name": "base_diameter / 2", "type": "distance"}, {"curve": 5, "name": "base_length", "type": "length"},
+                    {"curve": 1, "name": "base_length_2", "type": "length"}, {"curve": 3, "name": "4", "type": "distance"}]}},
+                {"id": "Thread 1", "kind": "thread", "face": [4.0, 0.0, 17.5 * k], "from": [0.0, 0.0, 30.0 * k], "dir": [0.0, 0.0, -k], "length": 25.0,
+                 "size": "M8x1.25", "diameter": 8.0, "pitch": 1.25, "start": {"out": [-sin, cos, 0.0], "lead": 1.25, "clear": [0.0, 0.0]}},
+            ],
+        }))
+        .expect("a program")
+    }
+
+    #[test]
+    fn a_bolt_whose_thread_starts_elsewhere_is_a_head_and_a_shank() {
+        for up in [true, false] {
+            let mut p = screw(30.0, up);
+            assert_eq!(as_read(&mut p, 0.05), ["Shank"]);
+            assert_eq!(p.features.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["Base", "Shank", "Thread 1"]);
+            let sized = |i: usize| {
+                let Op::Extrude { sketch, extent, operation } = &p.features[i].op else { panic!("{:?}", p.features[i].op) };
+                (sketch, extent.distance.clone(), *operation)
+            };
+            let (head, tall, new) = sized(0);
+            assert_eq!((head.dimensions[0].name.as_str(), tall, new), ("base_diameter", Some(Size::Expr("base_length_2".into())), Operation::New));
+            let (shank, long, join) = sized(1);
+            assert_eq!((shank.dimensions[0].name.as_str(), long, join), ("8", Some(Size::Expr("base_length - base_length_2".into())), Operation::Join));
+            // It stands on the head, and its y is where the groove starts.
+            let Plane::Moved { origin, x_dir, y_dir, offset } = &shank.plane else { panic!("{:?}", shank.plane) };
+            assert_eq!((geom::norm(*origin), offset), (0.0, &Size::Expr("base_length_2".into())));
+            assert!((geom::cross(*x_dir, *y_dir)[2] - if up { 1.0 } else { -1.0 }).abs() < 1e-9);
+            assert!(geom::norm(geom::sub(*y_dir, [-0.5, 0.75f64.sqrt(), 0.0])) < 1e-6, "{y_dir:?}");
+            assert!(matches!(&p.features[2].op, Op::Thread(Threaded { start: Some(s), .. }) if s.on_face));
+        }
+    }
+
+    #[test]
+    fn a_bolt_that_solidcraft_starts_right_stays_one_revolve() {
+        let mut p = screw(0.0, true);
+        assert!(as_read(&mut p, 0.05).is_empty());
+        assert_eq!(p.features, screw(0.0, true).features);
     }
 
     #[test]
