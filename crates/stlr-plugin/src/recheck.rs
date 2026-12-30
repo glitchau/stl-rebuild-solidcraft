@@ -8,7 +8,7 @@ use stlr_core::mesh::{Body, Mesh};
 
 use crate::craft::plugin::types::PluginError;
 use crate::rebuild::{self, round3};
-use crate::{compare, designer, entries, features, flex, form, host, marks, same_mesh};
+use crate::{compare, designer, entries, features, flex, form, host, marks, others, same_mesh};
 
 /// A body of the design, as `document.inspect` measures it.
 struct Found<'a> {
@@ -48,7 +48,7 @@ pub fn check(params: &Value) -> Result<Value, PluginError> {
         trees.push(one(part.as_ref().unwrap_or(&mesh), name, &pair.reference, measured, tolerance, parts.len() == 1)?);
     }
     host::of_bodies(0, 1);
-    let sizes = if params["sizes"] == true { Some(try_sizes(&last)?) } else { None };
+    let sizes = if params["sizes"] == true { Some(try_sizes(&last, &pair.bodies)?) } else { None };
     host::progress(1.0, "Done");
     let mut notes = Vec::new();
     let others: Vec<&str> = all.iter().filter(|b| b.mesh.is_none() && !pair.bodies.iter().any(|n| n == b.name)).map(|b| b.name).collect();
@@ -158,10 +158,10 @@ fn reference(params: &Value, last: &Value, all: &[Found], name: &str, tolerance:
 }
 
 /// A rebuild's size test on the design as it is now, and what came of it in words.
-fn try_sizes(last: &Value) -> Result<(Value, String), PluginError> {
+fn try_sizes(last: &Value, bodies: &[String]) -> Result<(Value, String), PluginError> {
     let list = host::run("parameters.list", &json!({"filter": "user"}))?;
     let (sizes, by_hand) = sizes(&list, last);
-    let flex = flex::flex(&sizes, by_hand)?;
+    let flex = flex::flex(&sizes, by_hand, bodies)?;
     let broke: Vec<&str> = flex["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true).filter_map(|r| r["name"].as_str()).collect();
     let said = if sizes.is_empty() {
         "the design has no named sizes to try".to_string()
@@ -171,6 +171,10 @@ fn try_sizes(last: &Value) -> Result<(Value, String), PluginError> {
         format!("each of the {} sizes can be made 10% larger", sizes.len())
     } else {
         "no size that was tried breaks the design, and there was no time for some: `flex_test` names them".to_string()
+    };
+    let said = match others::note(&flex) {
+        Some(moves) => format!("{said}. But {moves}"),
+        None => said,
     };
     Ok((flex, said))
 }

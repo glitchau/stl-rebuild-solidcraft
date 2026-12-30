@@ -578,7 +578,7 @@
             "sizes": {
               "type": "boolean",
               "title": "Try the sizes too",
-              "description": "Makes each named size 10% larger in a copy of the design, those you added first, and says which break a feature. Takes up to a minute more",
+              "description": "Makes each named size 10% larger in a copy of the design, those you added first, and says which break a feature or move another face. Takes up to a minute more",
               "default": false
             },
             "body": {
