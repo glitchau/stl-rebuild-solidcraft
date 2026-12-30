@@ -1685,6 +1685,16 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         // From the axis or from across it, whichever is smaller; with the axis to measure from.
         if from_axis <= 45.0 { (from_axis, along_axis) } else { (90.0 - from_axis, across_axis) }
     };
+    // A slope's angle where a person would type it: a whole or half degree. Not where the slope only
+    // comes near one, and its run and its rise are both round: those are its sizes then. Golden
+    // hose-barb's barbs, 1.2 high and 5 long, are at 13.496 degrees (decision 596-p1.1).
+    let typed_angle = |pts: &[profile::P2], i: usize| -> Option<f64> {
+        let deg = slope(pts, i).0;
+        let whole = (deg * 2.0).round() / 2.0;
+        let ((ra, ta), (rb, tb)) = (rt(pts[i]), rt(pts[next(i)]));
+        let by_sides = (deg - whole).abs() > 1e-3 && round((ra - rb).abs()) && round((ta - tb).abs());
+        ((deg - whole).abs() <= 0.01 && whole >= 0.5 && !by_sides).then_some(whole)
+    };
     // The ends of arcs: a slope's angle never moves them.
     let arc_ends: Vec<usize> = arcs.iter().flat_map(|&i| [i, next(i)]).collect();
     // The points whose radius (`off` 0) or place (`off` n) is tied to point `p`'s, moved by `by`
@@ -1714,11 +1724,8 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             let (a, b) = (i, next(i));
             match *kind {
                 Piece::Slope => {
-                    let (deg, from) = slope(pts, i);
-                    let whole = (deg * 2.0).round() / 2.0;
-                    if (deg - whole).abs() > 0.01 || whole < 0.5 {
-                        continue;
-                    }
+                    let from = slope(pts, i).1;
+                    let Some(whole) = typed_angle(pts, i) else { continue };
                     let (r, t) = (same(uf, a, b), same(uf, n + a, n + b));
                     if r == t {
                         continue;
@@ -1795,8 +1802,7 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     let cone = |i: usize| {
         let at = |i: usize| {
             let (a, b) = (rt(pts[i]), rt(pts[next(i)]));
-            let deg = slope(&pts, i).0;
-            let is_round = kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5;
+            let is_round = kinds[i] == Piece::Slope && typed_angle(&pts, i).is_some();
             is_round.then_some(if a.1 < b.1 { (a, b) } else { (b, a) })
         };
         let Some(((ra, ta), (rb, tb))) = at(i) else { return false };
@@ -1888,11 +1894,7 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
             continue;
         }
         let run = |pts: &[profile::P2], i: usize| (rt(pts[i]).1 - rt(pts[(i + 1) % n]).1).abs();
-        let at_angle = |pts: &[profile::P2], i: usize| {
-            let deg = slope(pts, i).0;
-            let whole = (deg * 2.0).round() / 2.0;
-            (deg - whole).abs() <= 0.01 && whole >= 0.5
-        };
+        let at_angle = |pts: &[profile::P2], i: usize| typed_angle(pts, i).is_some();
         // A chamfer's end: a slope at a round angle joins it to a set radius less than a fifth away.
         // The slope's run then sets it, below: golden end-cap-drain's 62 mm chamfer top, 10% larger,
         // was past the 66 mm flange it is cut from.
@@ -1918,7 +1920,8 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         }) else {
             break;
         };
-        let name = named(&out, "length");
+        // Slopes that no angle gives and that run as far are alike: a row of barbs has one length.
+        let name = if at_angle(&pts, i) { named(&out, "length") } else { name_of(&out, "length", DimensionKind::Distance, run(&pts, i)) };
         // At 45° its step across the axis is as long. Measured there, a changed angle leaves both
         // radii, and what stands on them, in place (decision 131-p4h.1).
         let step = (across(&pts, i) - run(&pts, i)).abs() <= 1e-6 && tie(&mut uf, i, next(i));
@@ -1935,10 +1938,7 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     // A chamfer's end is held from the edge it is cut from instead, where that edge's radius is set:
     // held where it is, a tube 10% wider turned the slope between them round.
     loop {
-        let round_slope = |i: usize| {
-            let deg = slope(&pts, i).0;
-            kinds[i] == Piece::Slope && (deg - (deg * 2.0).round() / 2.0).abs() <= 0.01 && deg >= 0.5
-        };
+        let round_slope = |i: usize| kinds[i] == Piece::Slope && typed_angle(&pts, i).is_some();
         let set: Vec<bool> = (0..n).map(|p| rt(pts[p]).0 <= 1e-6 || same(&mut uf, p, axis)).collect();
         // An arc's end on a flat is where the arc's middle puts it, at a round distance from the flat (a
         // ball's room open at the top of its socket, decision 443-p5.4).
@@ -6170,6 +6170,22 @@ mod tests {
         assert!(sizes.iter().any(|s| s.2 == 6 && s.5.1 == Some(SketchAxis::XAxis) && (s.3 - 2.0).abs() < 1e-9), "{:?}", sized(&sizes));
         // Nothing is held: every point's radius is named or follows.
         assert!(sizes.iter().all(|s| s.0.parse::<f64>().is_err()), "{:?}", sized(&sizes));
+    }
+
+    #[test]
+    fn a_barb_near_a_round_angle_is_sized_by_its_length() {
+        // Golden hose-barb's tail: barbs 1.2 high and 5 long, at 13.496 degrees. Named 13.5, the
+        // angle placed the barbs, and a tail 10% thicker moved them 2.5 mm along it.
+        let tail = poly(&[[0.0, 0.0], [6.0, 0.0], [6.0, 2.0], [7.2, 2.0], [6.0, 7.0], [7.2, 7.0], [6.0, 12.0], [0.0, 12.0]]);
+        let (sizes, lp) = turned_profile(&tail, [0.0, 0.0], [0.0, 1.0], true).unwrap();
+        assert!(sizes.iter().all(|s| s.1 != DimensionKind::Angle), "{:?}", sized(&sizes));
+        // One name for both barbs' length, or the overall length gives the last one's.
+        assert!(sizes.iter().any(|s| s.2 == 3 && s.3 == 5.0 && s.5.1 == Some(SketchAxis::YAxis)), "{:?}", sized(&sizes));
+        // No point is moved.
+        assert_eq!(lp, tail);
+        // A 13.5 degree cone, whose run isn't round, keeps its angle.
+        let cone = poly(&[[0.0, 0.0], [6.0, 0.0], [6.0 + 5.0 * 13.5f64.to_radians().tan(), 5.0], [0.0, 5.0]]);
+        assert!(turned_sizes(&cone, [0.0, 0.0], [0.0, 1.0]).unwrap().iter().any(|s| s.1 == DimensionKind::Angle && s.3 == 13.5));
     }
 
     #[test]

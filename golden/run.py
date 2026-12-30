@@ -715,6 +715,9 @@ def report(results):
         if flex:
             lines.append(f"- Flex test: {len(flex.get('results', [])) - len(bad)}/{len(flex.get('results', []))} ok"
                          + (f" (failed: {', '.join(bad)})" if bad else ""))
+            moves = [f"{x['name']} ({', '.join(m['feature'] + ' ' + str(m['mm']) + ' mm' for m in x['moves'])})" for x in flex.get("results", []) if x.get("moves")]
+            if moves:
+                lines.append("- Sizes that move other faces too: " + "; ".join(moves))
         if r["notes"]:
             lines.append("- Notes: " + " / ".join(r["notes"]))
         lines.append("")

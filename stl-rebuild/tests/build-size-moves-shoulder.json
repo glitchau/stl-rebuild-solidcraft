@@ -1,0 +1,81 @@
+{
+  "entry": "build",
+  "description": "A diameter that also moves a shoulder, which only a slope places, says so; one that moves nothing else doesn't",
+  "params": {
+    "file": "barbed-tail.stl",
+    "tolerance": 0.05,
+    "program": "{\"body_name\": \"barbed-tail\", \"features\": [{\"axis\": {\"dir\": [0.0, 0.0, 1.0], \"origin\": [0.0, 0.0, 0.0]}, \"confidence\": 0.9, \"explains\": {\"area_mm2\": 1602.81, \"faces\": [0, 1, 2, 3, 4, 5, 6, 7, 8]}, \"id\": \"Base\", \"kind\": \"revolve\", \"name\": \"Base\", \"operation\": \"new\", \"sketch\": {\"dimensions\": [{\"curve\": 8, \"name\": \"base_diameter / 2\", \"type\": \"distance\"}, {\"curve\": 6, \"name\": \"base_diameter_2 / 2\", \"type\": \"distance\"}, {\"curve\": 0, \"name\": \"base_length\", \"type\": \"length\"}, {\"curve\": 6, \"name\": \"base_length_2\", \"type\": \"length\"}, {\"curve\": 8, \"name\": \"base_length_3\", \"type\": \"length\"}, {\"curve\": 5, \"name\": \"base_wall\", \"type\": \"length\"}, {\"along\": \"x_axis\", \"curve\": 2, \"name\": \"base_diameter_3 / 2\", \"type\": \"distance\"}, {\"curve\": 3, \"name\": \"base_wall_2\", \"type\": \"length\"}, {\"along\": \"y_axis\", \"curve\": 4, \"name\": \"base_angle\", \"type\": \"angle\"}, {\"along\": \"x_axis\", \"curve\": 1, \"name\": \"base_diameter_2 / 2\", \"type\": \"distance\"}], \"loops\": [[{\"line\": [[0.0, 0.0], [0.0, 18.0]]}, {\"line\": [[0.0, 18.0], [6.0, 18.0]]}, {\"line\": [[6.0, 18.0], [7.2, 12.998359724]]}, {\"line\": [[7.2, 12.998359724], [6.0, 12.998359724]]}, {\"line\": [[6.0, 12.998359724], [7.2, 8.0]]}, {\"line\": [[7.2, 8.0], [6.0, 8.0]]}, {\"line\": [[6.0, 8.0], [6.0, 6.0]]}, {\"line\": [[6.0, 6.0], [10.0, 6.0]]}, {\"line\": [[10.0, 6.0], [10.0, 0.0]]}, {\"line\": [[10.0, 0.0], [0.0, 0.0]]}]], \"name\": \"Base sketch\", \"plane\": {\"offset\": 0.0, \"world\": \"XZ\"}}}], \"parameters\": [{\"name\": \"base_diameter\", \"role\": \"profile.size\", \"value\": 20.0}, {\"name\": \"base_diameter_2\", \"role\": \"profile.size\", \"value\": 12.0}, {\"name\": \"base_length\", \"role\": \"profile.size\", \"value\": 18.0}, {\"name\": \"base_length_2\", \"role\": \"profile.size\", \"value\": 2.0}, {\"name\": \"base_length_3\", \"role\": \"profile.size\", \"value\": 6.0}, {\"name\": \"base_wall\", \"role\": \"profile.size\", \"value\": 1.2}, {\"name\": \"base_diameter_3\", \"role\": \"profile.size\", \"value\": 14.4}, {\"name\": \"base_wall_2\", \"role\": \"profile.size\", \"value\": 1.2}, {\"name\": \"base_angle\", \"role\": \"profile.angle\", \"unit\": \"deg\", \"value\": 13.5}], \"schema\": \"stl-rebuild.program/1\", \"units\": \"mm\"}"
+  },
+  "grants": {
+    "command_groups": [
+      "file"
+    ],
+    "folders": [
+      {
+        "name": "stl",
+        "read": true,
+        "from": "stl"
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "verdict": "within tolerance",
+        "design": "complete",
+        "flex_test": {
+          "results": [
+            {
+              "name": "base_diameter +10%",
+              "ok": true
+            },
+            {
+              "name": "base_diameter_2 +10%",
+              "ok": true,
+              "moves": [
+                {
+                  "feature": "Base",
+                  "mm": 2.5
+                }
+              ]
+            },
+            {
+              "name": "base_length +10%",
+              "ok": true
+            },
+            {
+              "name": "base_length_2 +10%",
+              "ok": true
+            },
+            {
+              "name": "base_length_3 +10%",
+              "ok": true
+            },
+            {
+              "name": "base_wall +10%",
+              "ok": true
+            },
+            {
+              "name": "base_diameter_3 +10%",
+              "ok": true,
+              "moves": [
+                {
+                  "feature": "Base",
+                  "mm": 3.0
+                }
+              ]
+            },
+            {
+              "name": "base_wall_2 +10%",
+              "ok": true
+            },
+            {
+              "name": "base_angle +10%",
+              "ok": true
+            }
+          ]
+        }
+      }
+    }
+  }
+}

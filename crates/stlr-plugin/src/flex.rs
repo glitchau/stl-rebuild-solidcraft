@@ -4,6 +4,8 @@
 //! - **Alone:** the sizes worth the most first, and all of them where that takes little time.
 //! - **In groups:** where it would take long, the rest are changed eight at a time, and a group that
 //!   fails is halved until the size that breaks something is alone (decision 430-p1.1).
+//!
+//! Then [`others`] says which diameters and radii also move faces that no size places.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -12,6 +14,7 @@ use serde_json::{Value, json};
 use crate::craft::plugin::types::PluginError;
 use crate::features::unit_of;
 use crate::host;
+use crate::others;
 use crate::rebuild::round_len;
 
 /// The time the rebuilds may take in all, in ms (decisions 83-p1.1 and 9-p17.18).
@@ -49,8 +52,9 @@ pub fn named(parameters: &[(String, f64)]) -> Vec<Size> {
 }
 
 /// Tries every size as far as the time goes, the first `ahead` of them before the others. The reply is SolidCraft's, one result for each size
-/// that was tried alone; `together` names those that hold in a group, and `untried` the rest.
-pub fn flex(parameters: &[Size], ahead: usize) -> Result<Value, PluginError> {
+/// that was tried alone; `together` names those that hold in a group, and `untried` the rest. A result's
+/// `moves` lists the features of `bodies` that a size moves besides its own.
+pub fn flex(parameters: &[Size], ahead: usize, bodies: &[String]) -> Result<Value, PluginError> {
     if parameters.is_empty() {
         return Ok(Value::Null);
     }
@@ -113,6 +117,18 @@ pub fn flex(parameters: &[Size], ahead: usize) -> Result<Value, PluginError> {
         }
     }
     results.sort_by_key(|r| r.0);
+    // Those that hold: whether they leave the others alone.
+    let held = results.iter().filter(|(i, r)| r["ok"].as_bool() == Some(true) && parameters[*i].2 == "mm");
+    let held: Vec<others::Change> = held.map(|(i, r)| others::Change { name: parameters[*i].0.clone(), value: larger(parameters[*i].1, "mm"), ms: r["ms"].as_f64().unwrap_or(0.0) }).collect();
+    let seen = others::look(&held, bodies)?;
+    for (name, list) in seen.moves {
+        if let Some((_, r)) = results.iter_mut().find(|(i, _)| parameters[*i].0 == name) {
+            r["moves"] = list;
+        }
+    }
+    if !seen.left.is_empty() {
+        all["moves_untried"] = json!(seen.left);
+    }
     all["results"] = results.into_iter().map(|r| r.1).collect();
     let names = |mut of: Vec<usize>| -> Vec<&str> {
         of.sort_unstable();
