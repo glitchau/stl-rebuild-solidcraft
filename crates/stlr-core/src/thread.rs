@@ -6,6 +6,7 @@
 //! how much of the spread of the flank vertices' radii the phase explains: the true ones explain
 //! nearly all of it. ISO metric pitches are tried first, then a scan for any other.
 
+pub(crate) mod start;
 pub(crate) mod tapered;
 mod trapezoid;
 
@@ -55,6 +56,12 @@ pub struct Thread {
     pub triangles: Vec<u32>,
     /// Its groove, where that is wider or narrower than its size's (decision 9-p20.1).
     pub groove: Option<Groove>,
+    /// The way out from the axis to its groove's middle at `cut`'s first height, where that shows.
+    pub out: Option<V3>,
+    /// How far SolidCraft keeps the groove's middle clear of what each end of `cut` stops at: a
+    /// shoulder or a blind hole's floor. 0 at an open end or within the wall. Measured on
+    /// SolidCraft 0.77.0: 0.433 of a pitch for a V, 0.457 for a Whitworth thread.
+    pub clear: [f64; 2],
 }
 
 /// A thread's groove as it was read, for one that SolidCraft's thread of its size doesn't fit: a
@@ -356,6 +363,21 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         g.out = geom::add(geom::scale(x, cos), geom::scale(y, sin));
         g
     });
+    let cut = if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, (pitch, if trapezoidal { 0.5 * trapezoid::MOUTH } else { STOPS }), near) };
+    let climb = |p: &Polar| if right_hand { lead * p.theta / std::f64::consts::TAU } else { -lead * p.theta / std::f64::consts::TAU };
+    let (root, mouth) = if internal { (0.5 * major, 0.5 * minor) } else { (0.5 * minor, 0.5 * major) };
+    let middle = start::middle(&on.iter().map(|p| (p.r, p.z - climb(p))).collect::<Vec<_>>(), pitch, (root, mouth), tol);
+    // SolidCraft's own, whichever side the material is on: not what the STL's groove leaves.
+    let clear = match &iso {
+        Some(i) if i.1.starts_with('G') || i.1.contains("BS") => 0.457,
+        _ if trapezoidal => middle.map_or(0.0, |m| m.1) / pitch,
+        _ => 0.433,
+    };
+    let out = middle.map(|(at, _)| {
+        let turn = std::f64::consts::TAU * (cut[0] - at) / lead;
+        let (sin, cos) = (if right_hand { turn } else { -turn }).sin_cos();
+        geom::add(geom::scale(x, cos), geom::scale(y, sin))
+    });
     Some(Thread {
         origin,
         dir: d,
@@ -368,7 +390,7 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         minor,
         start,
         end,
-        cut: if groove.is_some() { [start, end] } else { cut([open(start, -0.3 * pitch), open(end, 0.3 * pitch)], (0..mesh.triangles.len()).filter_map(|k| Some(mesh.corners(k)?.map(|v| polar_at(v, origin, (x, y, d))))), (start, end), 0.5 * if internal { minor } else { major }, (pitch, if trapezoidal { 0.5 * trapezoid::MOUTH } else { STOPS }), near) },
+        cut,
         designation: iso.as_ref().map(|i| i.1.clone()),
         clearance: if groove.is_some() { 0.0 } else { clearance },
         taper: None,
@@ -376,6 +398,11 @@ fn read(mesh: &Mesh, (x, y, d): (V3, V3, V3), tol: f64, trapezoidal: bool, piece
         residual,
         triangles: flank,
         groove,
+        out,
+        clear: cut.map(|h| {
+            let blocked = (h == start && !open(start, -0.3 * pitch)) || (h == end && !open(end, 0.3 * pitch));
+            if blocked { clear * pitch } else { 0.0 }
+        }),
     })
 }
 

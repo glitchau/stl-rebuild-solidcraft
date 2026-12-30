@@ -95,6 +95,7 @@ impl Frame {
                     point(&mut t.face);
                     point(&mut t.from);
                     dir(&mut t.dir);
+                    t.start.iter_mut().for_each(|s| dir(&mut s.out));
                     t.groove.iter_mut().for_each(|g| self.sketch(&mut g.sketch));
                 }
                 Op::Loft(l) => l.sections.iter_mut().for_each(|s| self.sketch(s)),

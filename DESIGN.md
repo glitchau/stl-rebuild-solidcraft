@@ -459,6 +459,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `turn_faces.rs` | A turned part's half profile, from its faces |
 | `helix.rs` | Helical surfaces of any lead and section |
 | `thread.rs` | Threads, and their standard sizes |
+| `thread/start.rs` | Which way a thread's groove points where it starts |
 | `thread/trapezoid.rs` | Trapezoidal threads of lead screws |
 | `thread/tapered.rs` | Tapered pipe threads, NPT and BSPT |
 | `knurl.rs` | Knurls |

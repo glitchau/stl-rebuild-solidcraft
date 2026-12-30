@@ -225,6 +225,26 @@ pub struct Threaded {
     /// The thread's groove, where its size's doesn't fit: cut as drawn, wound round the axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groove: Option<Groove>,
+    /// Which way its groove points at `from`, for what it is cut into to start it there (decision
+    /// 556-p10.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<ThreadStart>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadStart {
+    /// The way out from the axis to the groove's middle.
+    pub out: P3,
+    /// How far the groove climbs in a turn (mm).
+    pub lead: f64,
+    /// How far the groove's middle keeps clear of what the thread stops at, at `from` and at its
+    /// other end (mm).
+    pub clear: [f64; 2],
+    /// Whether it starts on the frame of the sketched circle it is cut into, not at SolidCraft's
+    /// fixed angle.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_face: bool,
 }
 
 /// A thread's groove (decision 9-p20.1): its section, wound round the thread's axis and up it, a
