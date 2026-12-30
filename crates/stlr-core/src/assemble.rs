@@ -4521,7 +4521,7 @@ impl Reading {
         if let Some(f) = &self.frame {
             f.tree(t);
         }
-        crate::thread::start::as_read(&mut t.program, self.tol);
+        t.kinds.extend(crate::thread::start::as_read(&mut t.program, self.tol).into_iter().map(|id| (id, "boss")));
     }
 
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends

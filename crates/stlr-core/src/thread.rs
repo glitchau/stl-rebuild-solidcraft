@@ -6,6 +6,7 @@
 //! how much of the spread of the flank vertices' radii the phase explains: the true ones explain
 //! nearly all of it. ISO metric pitches are tried first, then a scan for any other.
 
+mod shank;
 pub(crate) mod start;
 pub(crate) mod tapered;
 mod trapezoid;
