@@ -812,7 +812,8 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     if !gaps.is_empty() {
         notes.push(format!("{} left out of the solid, as the reply's gaps list them: the check counts them as off the STL", count(&gaps)));
     }
-    let flex = crate::flex::flex(&crate::flex::named(&built.0), 0)?;
+    let flex = crate::flex::flex(&crate::flex::named(&built.0), 0, std::slice::from_ref(&body))?;
+    notes.extend(crate::others::note(&flex));
     if settings.keep_reference {
         host::run("browser.visibility", &json!({"visible": false, "items": [reference]}))?;
     }

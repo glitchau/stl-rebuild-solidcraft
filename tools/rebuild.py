@@ -226,6 +226,9 @@ def main():
                 + f"{time.time() - start:.1f} s"
                 + (f"; fuel {usage['fuel_consumed']:.3g} of {usage['fuel_limit']:.3g}" if usage and "fuel_consumed" in usage else "")
             )
+            for r in flex.get("results", []):
+                if r.get("moves"):
+                    print(f"    {r['name']} also moves " + ", ".join(f"{m['feature']} by {m['mm']} mm" for m in r["moves"]))
             gaps = result.get("gaps") or []
             if gaps:
                 print(f"    {len(gaps)} gap(s), {sum(g.get('area_mm2', 0) for g in gaps):.1f} mm2: "

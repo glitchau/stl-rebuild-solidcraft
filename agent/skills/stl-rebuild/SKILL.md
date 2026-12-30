@@ -64,7 +64,10 @@ better than it is.
    - `verdict` and `check`: how far the solid is from the STL (gaps count as off);
    - `flex_test`: whether the tree rebuilds with each parameter 10% larger. `results` has those tried
      alone. On a large part, `together` names those that held when changed several at a time: likely
-     safe, but not proven one by one. `untried` names those there was no time for;
+     safe, but not proven one by one. `untried` names those there was no time for. A diameter or radius
+     that holds but also shifts faces no size places has `moves`: the `feature` and by how many `mm`
+     (a shoulder placed by a slope alone, say). Tell the user, or give that place a size of its own.
+     `moves_untried` names those not looked at for this;
    - `mended`: only when the STL had small faults: what was mended before it was read, and where
      holes were closed. Tell the user;
    - `choices`: `null`, or two designs that fit the STL equally well (see "When two designs fit");

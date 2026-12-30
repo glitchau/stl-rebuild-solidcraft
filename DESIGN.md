@@ -583,6 +583,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `edge_sets.rs` | The edges of a refused fillet or chamfer, in sets that can be made |
 | `tries.rs` | The order in which a round's edges are tried |
 | `flex.rs` | The flex test: every size 10% larger |
+| `others.rs` | The flex test's second half: which diameters and radii also move faces that no size places |
 | `rebuild.rs` | The `rebuild` entry, the check (§4.11), and the older routes' choice |
 | `amounts.rs` | How much is off at a gap, and which way |
 | `marks.rs` | The notes at missing features |
