@@ -663,6 +663,8 @@ impl Tester {
                     residual: 0.0,
                     triangles: Vec::new(),
                     groove: None,
+                    out: None,
+                    clear: [0.0; 2],
                 };
                 Step { tool: Tool::Thread(band), op: Operation::Intersect }
             }

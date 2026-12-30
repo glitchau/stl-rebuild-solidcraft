@@ -353,6 +353,10 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
             if let Some(series) = series(&t.size) {
                 def["series"] = json!(series);
             }
+            // A thread added to the timeline starts at the fixed angle unless it is told otherwise.
+            if t.start.is_some_and(|s| s.on_face) {
+                def["start_on_face"] = json!(true);
+            }
             if t.left {
                 def["hand"] = json!("left");
             }

@@ -96,7 +96,7 @@ pub(super) fn read(mesh: &Mesh, frame @ (x, y, d): (V3, V3, V3), tol: f64, strai
     let near = |l: f64| (l - read).abs() <= LENGTH * t.pitch;
     let typed = Some(length).filter(|l| near(*l)).or_else(|| [1.0, 0.5].into_iter().map(|s: f64| (read / s).round() * s).find(|l| near(*l)));
     let stop = if wall { free - way * typed.unwrap_or(read) } else { far };
-    Some(Thread { major, minor, cut: [free, stop], designation: Some(name), clearance: 0.0, diameter: plain, groove: None, taper: Some((k, 0.5 * t.major)), trapezoidal: false, ..t })
+    Some(Thread { major, minor, cut: [free, stop], designation: Some(name), clearance: 0.0, diameter: plain, groove: None, taper: Some((k, 0.5 * t.major)), trapezoidal: false, out: None, ..t })
 }
 
 /// The least and the largest diameter a tapered size's teeth or grooves reach, cut into a shaft or hole

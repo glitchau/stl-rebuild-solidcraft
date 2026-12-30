@@ -4521,6 +4521,7 @@ impl Reading {
         if let Some(f) = &self.frame {
             f.tree(t);
         }
+        crate::thread::start::as_read(&mut t.program, self.tol);
     }
 
     /// What follows once a tree's features are chosen: where its branches start, the cuts and ends
@@ -4720,6 +4721,7 @@ fn thread_features(t: &mut Tree, threads: &[crate::thread::Thread]) {
                 pitch: th.pitch,
                 left: !th.right_hand,
                 groove,
+                start: th.out.map(|out| program::ThreadStart { out: out.map(round6), lead: th.pitch * f64::from(th.starts), clear: th.clear.map(round6), on_face: false }),
             }),
             explains: None,
             confidence: 1.0,
