@@ -122,7 +122,9 @@ fn round_first(related: bool) -> Result<(), String> {
         let args = json!({"entities": size.between, "type": size.kind, "if_redundant": "driven", "scale_sketch": false});
         let made = step("sketch.dimension", args)?;
         if made["driven"].as_bool() == Some(true) {
-            step("sketch.delete", json!({"entities": made["created"]["dimensions"]}))?;
+            if let Some(ids) = made_ids(&made, "dimensions") {
+                step("sketch.delete", json!({"entities": ids}))?;
+            }
             continue;
         }
         dof = made["sketch"]["dof"].as_i64().unwrap_or(dof);
@@ -150,7 +152,14 @@ fn relate(kind: &str, between: Value) -> Result<Option<i64>, String> {
 
 /// The constraints a command made that only say what others fix already.
 fn unneeded(made: &Value) -> Option<Value> {
-    (made["redundant"].as_bool() == Some(true)).then(|| made["created"]["constraints"].clone())
+    made_ids(made, "constraints").filter(|_| made["redundant"].as_bool() == Some(true))
+}
+
+/// What a command made of a kind, by id. SolidCraft can answer that a size or a relation adds
+/// nothing without having made one, and then there is nothing to take out: it refuses a
+/// `sketch.delete` without ids, which would end the run.
+fn made_ids(made: &Value, kind: &str) -> Option<Value> {
+    made["created"][kind].as_array().filter(|ids| !ids.is_empty()).map(|ids| json!(ids))
 }
 
 /// How far a drawn point can be from its place: it is drawn to 1e-6 mm, and the solver moves it by
@@ -645,6 +654,14 @@ mod tests {
         assert_eq!(unneeded(&made(true)), Some(json!(["k5"])));
         assert_eq!(unneeded(&made(false)), None);
         assert_eq!(unneeded(&json!({"constraint": "k5", "created": {"constraints": ["k5"]}})), None);
+    }
+
+    #[test]
+    fn nothing_made_is_nothing_to_take_out() {
+        let made = json!({"driven": true, "redundant": true, "created": {"constraints": [], "dimensions": []}});
+        assert_eq!((unneeded(&made), made_ids(&made, "dimensions")), (None, None));
+        assert_eq!(made_ids(&json!({"driven": true}), "dimensions"), None);
+        assert_eq!(made_ids(&json!({"created": {"dimensions": ["d4"]}}), "dimensions"), Some(json!(["d4"])));
     }
 
     #[test]
