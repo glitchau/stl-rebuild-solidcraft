@@ -101,6 +101,17 @@ impl Curve {
         }
     }
 
+    /// Where a cone or a ball about the axis is at height `h`, if it reaches it off the axis.
+    fn foot(&self, h: f64) -> Option<P2> {
+        match *self {
+            Curve::Round { c, r } if c[0] == 0.0 => {
+                let wide = r * r - (h - c[1]) * (h - c[1]);
+                (wide > 0.0).then(|| [wide.sqrt(), h])
+            }
+            _ => self.at_height(h),
+        }
+    }
+
     /// Where the curve meets the axis nearest `near`, if it does.
     fn on_axis(&self, near: P2) -> Option<P2> {
         match *self {
@@ -448,6 +459,21 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     let mut minor: Vec<Piece> = Vec::new();
     for (g, t) in full.iter().enumerate().filter(|(_, t)| past(t.hi[1])) {
         let mut ids = on.get(g).cloned().unwrap_or_default();
+        // A ball's cap or a cone's point right on the root: its one corner is there, and is no corner
+        // beyond it (decision 606-p2.1).
+        if let Some(h) = root.filter(|h| beyond && ids.is_empty() && (t.lo[1] - h).abs() <= close && t.lo[0] <= close)
+            && let (Some(foot), Some(tip)) = (t.curve.foot(h), t.curve.on_axis(t.mid))
+        {
+            ids.extend([nodes.len(), nodes.len() + 1]);
+            nodes.extend([foot, tip]);
+        }
+        // A whole ball meets nothing: it runs from pole to pole.
+        if let Curve::Round { c, r } = t.curve
+            && root.is_none() && ids.is_empty() && c[0] == 0.0
+        {
+            ids.extend([nodes.len(), nodes.len() + 1]);
+            nodes.extend([[0.0, c[1] - r], [0.0, c[1] + r]]);
+        }
         if ids.len() % 2 == 1 {
             let near = ids.first().and_then(|i| nodes.get(*i)).copied().unwrap_or(t.mid);
             // A ball runs to the pole its own points are nearer: the corner of a half ball is as near

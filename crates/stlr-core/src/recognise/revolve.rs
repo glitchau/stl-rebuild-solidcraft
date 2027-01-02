@@ -46,13 +46,13 @@ pub struct RevolveShape {
 pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
     let tol = part.tol.max(1e-3);
     let mut out: Vec<(V3, V3, f64)> = Vec::new();
-    for (f, face) in part.model.faces.iter().enumerate() {
-        let (o, d) = match &face.surface {
-            Some(Surface::Cylinder { origin, axis, .. }) => (*origin, *axis),
-            Some(Surface::Cone { apex, axis, .. }) => (*apex, *axis),
-            Some(Surface::Torus { centre, axis, .. }) => (*centre, *axis),
-            _ => continue,
-        };
+    let own = part.model.faces.iter().enumerate().filter_map(|(f, face)| match &face.surface {
+        Some(Surface::Cylinder { origin, axis, .. }) => Some((f, *origin, *axis)),
+        Some(Surface::Cone { apex, axis, .. }) => Some((f, *apex, *axis)),
+        Some(Surface::Torus { centre, axis, .. }) => Some((f, *centre, *axis)),
+        _ => None,
+    });
+    for (f, o, d) in own.chain(ball_axes(part)) {
         // Snapped to a world axis when within a hair of one, either way round as one.
         let k = (0..3).max_by(|&a, &b| d[a].abs().total_cmp(&d[b].abs())).unwrap_or(2);
         let mut d = if d[k] < 0.0 { geom::scale(d, -1.0) } else { d };
@@ -71,6 +71,26 @@ pub(super) fn axes(part: &Part) -> Vec<(V3, V3, f64)> {
         }
     }
     out.sort_by(|a, b| b.2.total_cmp(&a.2));
+    out
+}
+
+/// The axes of the balls: through the centre, square to a flat that cuts the ball. A ball has none of
+/// its own, and a whole one that is all there is stands upright (decision 606-p2.1).
+fn ball_axes(part: &Part) -> Vec<(usize, V3, V3)> {
+    let mut out: Vec<(usize, V3, V3)> = Vec::new();
+    for (f, face) in part.model.faces.iter().enumerate() {
+        let Some(Surface::Sphere { centre, .. }) = &face.surface else { continue };
+        if part.model.faces.len() == 1 {
+            out.push((f, *centre, [0.0, 0.0, 1.0]));
+        }
+        let first = out.len();
+        for e in part.model.loops[f].iter().flat_map(|l| &l.edges).filter(|e| e.other != u32::MAX) {
+            let Some(Surface::Plane { normal, .. }) = part.surface(e.other) else { continue };
+            if !out[first..].iter().any(|(_, _, d)| geom::dot(*d, *normal).abs() > 1.0 - 1e-6) {
+                out.push((f, *centre, *normal));
+            }
+        }
+    }
     out
 }
 
@@ -385,7 +405,10 @@ fn standing_revolves(part: &Part, bases: &[(V3, V3)]) -> Vec<Candidate> {
             // The face it stands on is another's. A piece that carries on a tube stands on no face:
             // the ring is its own end, and it needs the tube.
             if !behind {
-                c.faces.retain(|&f| f != g);
+                // Nor is one below it, such as the other cap of a ball that comes out on two sides
+                // (decision 606-p2.1).
+                let beyond = |f: u32| part.verts[f as usize].iter().all(|p| geom::dot(geom::sub(*p, o), up) >= root - part.tol.max(1e-3));
+                c.faces.retain(|&f| f != g && beyond(f));
             } else if !c.faces.contains(&g) {
                 c.faces.push(g);
             }
@@ -601,8 +624,10 @@ fn revolve_shape(part: &Part, o: V3, d: V3, half: &[Loop], plain: bool) -> Optio
             profile::remove_chamfers_keeping(&no_rounds, &keep, 1e-3).0
         })
         .collect();
-    // A plain disc or tube is an extrude's.
-    if !plain && sharp.iter().all(|lp| lp.segs.len() <= 4) {
+    // A plain disc or tube is an extrude's, and so is a tapered plug. A cone to its point is not, nor is
+    // half a ball (decision 606-p2.1).
+    let extruded = |lp: &Loop| lp.circle().is_some() || lp.segs.len() == 4 && lp.segs.iter().all(|s| matches!(s, Seg::Line { .. }));
+    if !plain && sharp.iter().all(extruded) {
         return None;
     }
     // The faces it makes: those that turn all the way round and lie on the sharp profile (a
@@ -1214,6 +1239,49 @@ mod corner_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_pointed_cone_half_a_ball_and_a_bowl_are_one_revolve() {
+        let round = |r: f64, up: bool| (0..=30).map(move |k| if up { 30 - k } else { k }).map(|k| (3.0 * f64::from(k)).to_radians()).map(move |t| [if t.cos() < 1e-9 { 0.0 } else { r * t.cos() }, -r * t.sin()]);
+        let cone = vec![[0.0, 0.0], [35.0, 0.0], [0.0, 10.0]];
+        let half: Vec<[f64; 2]> = round(22.0, true).chain([[0.0, 0.0]]).collect();
+        let bowl: Vec<[f64; 2]> = round(22.0, true).chain(round(20.0, false)).collect();
+        let ball: Vec<[f64; 2]> = round(20.0, true).chain((1..=30).map(|k| (3.0 * f64::from(k)).to_radians()).map(|t| [if t.cos() < 1e-9 { 0.0 } else { 20.0 * t.cos() }, 20.0 * t.sin()])).collect();
+        for (rh, sides) in [(cone, 3), (half, 3), (bowl, 4), (ball, 2)] {
+            let (t, _, _) = crate::assemble::tree_and_candidates(&turned(&rh), 0.05, u64::MAX, "Part");
+            let [f] = t.program.features.as_slice() else { panic!("{:?}", t.program.features) };
+            let crate::program::Op::Revolve { sketch, .. } = &f.op else { panic!("{f:?}") };
+            assert_eq!(sketch.loops[0].len(), sides, "{sketch:?}");
+            assert!(t.explained > 0.999, "{}", t.explained);
+        }
+    }
+
+    #[test]
+    fn a_balls_cap_on_a_block_is_turned_onto_it() {
+        // A block 50 x 50 x 20 with the cap of a ball of radius 20, 15 wide at its foot.
+        let n = 96;
+        // How far the ball's centre lies under the block's top.
+        let under = (400f64 - 225.0).sqrt();
+        let ring = |k: usize, r: f64, z: f64, square: bool| {
+            let (s, c) = (std::f64::consts::TAU * (k % n) as f64 / n as f64).sin_cos();
+            let r = if square { 25.0 / s.abs().max(c.abs()) } else { r };
+            [r * c, r * s, z]
+        };
+        let foot = 15f64.atan2(under);
+        let mut rows: Vec<(f64, f64, bool)> = vec![(0.0, 0.0, false), (0.0, 0.0, true), (0.0, 20.0, true)];
+        rows.extend((0..=16).map(|k| foot * (1.0 - f64::from(k) / 16.0)).map(|t| (20.0 * t.sin(), 20.0 * t.cos() + 20.0 - under, false)));
+        let mut soup = Soup::default();
+        for w in rows.windows(2) {
+            for k in 0..n {
+                let (p, q, r, s) = (ring(k, w[0].0, w[0].1, w[0].2), ring(k + 1, w[0].0, w[0].1, w[0].2), ring(k + 1, w[1].0, w[1].1, w[1].2), ring(k, w[1].0, w[1].1, w[1].2));
+                soup.triangles.extend([[p, q, r], [p, r, s]].into_iter().filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]));
+            }
+        }
+        let (t, _, _) = crate::assemble::tree_and_candidates(&crate::mesh::Mesh::weld(&soup, 1e-9), 0.05, u64::MAX, "Part");
+        let [_, cap] = t.program.features.as_slice() else { panic!("{:?}", t.program.features) };
+        assert!(matches!(&cap.op, crate::program::Op::Revolve { operation: crate::program::Operation::Join, sketch, .. } if sketch.loops[0].len() == 3), "{cap:?}");
+        assert!(t.explained > 0.999, "{}", t.explained);
     }
 
     /// A block 40 x 40 x 20 with a bore 30 across, and three lugs 30 degrees wide in the bore, in
