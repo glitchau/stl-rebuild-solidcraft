@@ -249,16 +249,21 @@ fn far_end(part: &Part, w: u32, e: V3, s: f64, into: bool) -> f64 {
     if (s > 0.0) == into { lo } else { hi }
 }
 
-/// Where the round wall `w` of a prism ends along `e`, at its low end (`low`) or its high one: the
+/// Where the wall `w` of a prism ends along `e`, at its low end (`low`) or its high one: the
 /// flat cap that closes it there, where hardly any of the wall lies past that cap. A bar's side
 /// that meets a post as thick as the bar keeps a few points of the post's, a little past the bar's
-/// own end (golden arch-rack's rails, 0.18 mm).
+/// own end (golden arch-rack's rails, 0.18 mm). So does an arm's flat side that runs into a boss at a
+/// degree or two, whose wall is on its plane there but for the STL's error (decision 556-p21.1).
 fn capped_end(part: &Part, w: u32, e: V3, low: bool) -> Option<f64> {
-    let Some(crate::surface::Surface::Cylinder { radius, .. }) = part.surface(w) else { return None };
     let (lo, hi) = part.sharp_span(w, e);
+    let most = match part.surface(w)? {
+        crate::surface::Surface::Cylinder { radius, .. } => 0.1 * radius,
+        crate::surface::Surface::Plane { .. } => 0.1 * (hi - lo),
+        _ => return None,
+    };
     let (end, out) = if low { (lo, -1.0) } else { (hi, 1.0) };
     let past = |l: f64| if low { l - end } else { end - l };
-    let cap = part.sharp.neighbours(w).into_iter().filter(|(g, _)| part.cap_side(*g, e) == Some(out)).map(|(g, _)| part.level(g, e)).filter(|&l| past(l) > part.same_level() && past(l) < 0.1 * radius).min_by(|a, b| past(*b).total_cmp(&past(*a)))?;
+    let cap = part.sharp.neighbours(w).into_iter().filter(|(g, _)| part.cap_side(*g, e) == Some(out)).map(|(g, _)| part.level(g, e)).filter(|&l| past(l) > part.same_level() && past(l) < most).min_by(|a, b| past(*b).total_cmp(&past(*a)))?;
     let beyond: f64 = part.model.faces[w as usize]
         .triangles
         .iter()
@@ -1523,6 +1528,20 @@ pub(crate) mod walled_tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A plate's side with 0.3 x 0.5 mm of something else on its plane past the plate's top.
+    #[test]
+    fn a_flat_wall_ends_at_its_cap_where_hardly_any_of_it_lies_past() {
+        for (past, end) in [(0.3, Some(8.0)), (10.0, None)] {
+            let mesh = crate::mesh::tests::cells([&[0.0, 40.0, 40.0 + past], &[0.0, 10.0], &[0.0, 8.0, 8.5]], &|c| c[0] == 1 || c[2] == 0, &|p| p);
+            let model = crate::faces::faces(&mesh);
+            let blends = crate::blends::blends(&mesh, &model);
+            let sharp = crate::sharp::sharp(&model, &blends, 0.05);
+            let part = Part::new(&mesh, &model, &sharp, &blends, 0.05);
+            let side = (0..model.faces.len() as u32).find(|&f| part.outward[f as usize][1] > 0.99).expect("the side");
+            assert_eq!(capped_end(&part, side, [0.0, 0.0, 1.0], false).map(|l| (l * 1e6).round() / 1e6), end);
+        }
     }
 
     #[test]
