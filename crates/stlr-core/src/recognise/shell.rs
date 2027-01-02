@@ -1,7 +1,8 @@
 //! Shells (DESIGN.md §4.4): a body hollowed to one wall thickness, open at one or more faces.
 //!
 //! The sharp model's faces pair up across the wall: an outer plane and an inner one facing the
-//! other way, `t` further in; an outer cylinder and a coaxial inner one `t` smaller. The
+//! other way, `t` further in; an outer cylinder and a coaxial inner one `t` smaller (`t` larger
+//! under a dish). The
 //! thickness is the `t` most of the inner area pairs at. A face taken away by the shell is a rim:
 //! a plane whose inner loop runs only along inner walls, whose outer loop runs only along outer
 //! walls that are paired. The inner blends that are the outer blends offset by `t` are the shell's
@@ -61,7 +62,7 @@ fn offset(part: &Part, a: u32, b: u32, most: f64) -> Option<f64> {
             inside.then_some(t)
         }
         (Surface::Cylinder { origin: oa, axis: da, radius: ra }, Surface::Cylinder { origin: ob, axis: db, radius: rb }) => {
-            if geom::dot(*da, *db).abs() < 0.9999 || rb >= ra {
+            if geom::dot(*da, *db).abs() < 0.9999 {
                 return None;
             }
             let w = geom::sub(*ob, *oa);
@@ -71,7 +72,15 @@ fn offset(part: &Part, a: u32, b: u32, most: f64) -> Option<f64> {
             }
             // The outer convex (facing away from the axis), the inner concave (facing it): by the
             // facets, each where it is. Round a whole turn a face's mean normal is only noise.
-            (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb)
+            if rb < ra {
+                return (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb);
+            }
+            // Under a dish the wall's inside is the larger one. So is the outside of a tube to its bore,
+            // but that one doesn't end before the bore does (decision 617-p4.1).
+            let t = rb - ra;
+            let along = |f: u32| geom::bounds(part.verts[f as usize].iter().map(|p| [geom::dot(*p, *da), 0.0, 0.0]));
+            let ((alo, ahi), (blo, bhi)) = (along(a)?, along(b)?);
+            (t > 2.0 * tol && blo[0] > alo[0] + 0.5 * t && bhi[0] < ahi[0] - 0.5 * t && concave(part, a, *oa, *da) && !concave(part, b, *ob, *db)).then_some(t)
         }
         // The corners of a drafted box, or a drafted round wall: cones that lean alike about one axis,
         // the inner one moved along it (decision 436-p3.1).
@@ -144,6 +153,26 @@ fn closed(part: &Part, inner: &[u32], blends: &[u32]) -> bool {
     faces().all(|&f| part.model.loops.get(f as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).all(|e| own(e.other))))
 }
 
+/// The bodies among `found` whose walls all end at one round face of the `shell`'s inside, as bosses on
+/// it, drawn from their own flat end: a key cap's stem on its dished ceiling (decision 617-p4.4).
+pub fn stems(part: &Part, shell: &Candidate, found: &[Candidate]) -> Vec<Candidate> {
+    let round = |g: &u32| !matches!(part.surface(*g), Some(Surface::Plane { .. }));
+    found
+        .iter()
+        .filter_map(|c| {
+            let Shape::Prism(p) = &c.shape else { return None };
+            // Flat at one end only, and as deep as its deepest wall.
+            let side = part.cap_side(*c.faces.first()?, p.frame.normal)?;
+            if c.kind != Kind::Prism || !p.adds || c.walls.is_empty() || !c.short.is_empty() || c.faces.iter().any(|&f| part.cap_side(f, p.frame.normal) != Some(side)) {
+                return None;
+            }
+            let meets = |g: &u32| c.walls.iter().all(|w| part.sharp.neighbours(w.face).iter().any(|(o, k)| o == g && *k == EdgeKind::Concave));
+            let on = shell.faces.iter().copied().filter(round).find(meets)?;
+            Some(Candidate { kind: Kind::Boss, needs: vec![on], ..c.clone() })
+        })
+        .collect()
+}
+
 /// The shell, if the part is one.
 ///
 /// Where the STL has a closed hollow, more than feet may stand on the outside: an eye on a float's
@@ -172,6 +201,10 @@ fn with_feet(part: &Part, most: f64) -> Option<Candidate> {
             }
         }
     }
+    // A dish and the wall's inside behind it look like a bore and its outside too, the other way round.
+    let radius = |f: u32| if let Some(Surface::Cylinder { radius, .. }) = part.surface(f) { *radius } else { 0.0 };
+    let dishes: Vec<(u32, u32)> = pairs.iter().filter(|x| radius(x.1) > radius(x.0)).map(|x| (x.1, x.0)).collect();
+    pairs.retain(|x| !dishes.contains(&(x.0, x.1)));
     // The thickness most inner area pairs at.
     let mut best: Option<(f64, f64)> = None;
     for &(_, _, t) in &pairs {
@@ -299,6 +332,59 @@ mod tests {
             }
         }
         Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A square cap 18 wide at its foot whose walls lean in 0.294 for 1, with a dish of 30 across its
+    /// whole top, hollowed from below to a wall of 1.5.
+    fn cap() -> Mesh {
+        const N: usize = 30;
+        let lean: f64 = 0.294;
+        let wall = 1.5 * (1.0 + lean * lean).sqrt();
+        // The top at (i, j): where the dish of `r` is, in from walls that start at `half`.
+        let top = |half: f64, r: f64, i: usize, j: usize| -> V3 {
+            let (u, v) = (2.0 * i as f64 / N as f64 - 1.0, 2.0 * j as f64 / N as f64 - 1.0);
+            let mut h = 36.0 - r;
+            for _ in 0..40 {
+                h = 36.0 - (r * r - (u * (half - lean * h)).powi(2)).sqrt();
+            }
+            [u * (half - lean * h), v * (half - lean * h), h]
+        };
+        let mut soup = Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for (half, r, out) in [(9.0, 30.0, true), (9.0 - wall, 31.5, false)] {
+            let mut put = |a: V3, b: V3, c: V3, d: V3| if out { quad(a, b, c, d) } else { quad(d, c, b, a) };
+            let foot = |k: usize| half * (2.0 * k as f64 / N as f64 - 1.0);
+            for i in 0..N {
+                for j in 0..N {
+                    put(top(half, r, i, j), top(half, r, i + 1, j), top(half, r, i + 1, j + 1), top(half, r, i, j + 1));
+                }
+                let (p, q) = (foot(i), foot(i + 1));
+                put([p, -half, 0.0], [q, -half, 0.0], top(half, r, i + 1, 0), top(half, r, i, 0));
+                put([half, p, 0.0], [half, q, 0.0], top(half, r, N, i + 1), top(half, r, N, i));
+                put([q, half, 0.0], [p, half, 0.0], top(half, r, i, N), top(half, r, i + 1, N));
+                put([-half, q, 0.0], [-half, p, 0.0], top(half, r, 0, i), top(half, r, 0, i + 1));
+            }
+        }
+        // The rim, looking down.
+        for k in 0..N {
+            let at = |half: f64, k: usize| half * (2.0 * k as f64 / N as f64 - 1.0);
+            let (o, i) = (9.0, 9.0 - wall);
+            quad([at(o, k + 1), -o, 0.0], [at(o, k), -o, 0.0], [at(i, k), -i, 0.0], [at(i, k + 1), -i, 0.0]);
+            quad([o, at(o, k + 1), 0.0], [o, at(o, k), 0.0], [i, at(i, k), 0.0], [i, at(i, k + 1), 0.0]);
+            quad([at(o, k), o, 0.0], [at(o, k + 1), o, 0.0], [at(i, k + 1), i, 0.0], [at(i, k), i, 0.0]);
+            quad([-o, at(o, k), 0.0], [-o, at(o, k + 1), 0.0], [-i, at(i, k + 1), 0.0], [-i, at(i, k), 0.0]);
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// Its walls are no loft from one side of a wall to the other, its ceiling is the larger cylinder,
+    /// and the dish is cut before the hollow (issue #617).
+    #[test]
+    fn a_dished_cap_is_hollowed_after_its_dish() {
+        let mesh = cap();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Cap");
+        assert!(off < 0.01 && t.kinds.iter().map(|k| k.1).eq(["extrude", "cut", "shell"]), "{off} {:?}", t.kinds);
     }
 
     #[test]
