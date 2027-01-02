@@ -581,9 +581,11 @@ fn revolve_shape(part: &Part, o: V3, d: V3, half: &[Loop], plain: bool) -> Optio
         let h = geom::dot(w, d);
         [geom::norm(geom::sub(w, geom::scale(d, h))), h]
     };
+    // A round no Fillet is found for is one too (decision 556-p13.1).
+    let drawn = |f: u32| part.sharp.kept(f) || part.sharp.unsized_round.get(f as usize).copied().unwrap_or(false);
     let shaped: Vec<Vec<[f64; 2]>> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol)
         .into_iter()
-        .filter(|&f| part.sharp.kept(f) && matches!(part.surface(f), Some(Surface::Cone { .. } | Surface::Torus { .. } | Surface::Sphere { .. })))
+        .filter(|&f| drawn(f) && matches!(part.surface(f), Some(Surface::Cone { .. } | Surface::Torus { .. } | Surface::Sphere { .. })))
         .map(|f| part.verts[f as usize].iter().map(|p| rh0(*p)).collect())
         .collect();
     let is_shape = |corner: [f64; 2], size: f64| shaped.iter().any(|vs| vs.iter().all(|q| dist2(*q, corner).sqrt() <= 1.5 * size + 1e-3));
@@ -614,7 +616,7 @@ fn revolve_shape(part: &Part, o: V3, d: V3, half: &[Loop], plain: bool) -> Optio
         [geom::norm(geom::sub(w, geom::scale(d, h))), h]
     };
     let on_profile = |f: u32| part.verts[f as usize].iter().all(|p| sharp.iter().any(|lp| lp.segs.iter().any(|sg| seg_distance(sg, rh(*p)) <= 2.0 * tol)));
-    let faces: Vec<u32> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol).into_iter().filter(|&f| part.sharp.kept(f) && on_profile(f)).collect();
+    let faces: Vec<u32> = crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol).into_iter().filter(|&f| drawn(f) && on_profile(f)).collect();
     if std::env::var("STLR_DEBUG").is_ok() {
         for f in crate::turn_faces::full_turn_faces(part.mesh, part.model, o, d, part.tol) {
             if part.sharp.kept(f) && !on_profile(f) {

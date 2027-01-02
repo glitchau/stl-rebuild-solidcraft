@@ -727,6 +727,72 @@ pub fn merge_split_arcs(lp: &Loop, tol: f64) -> Loop {
     Loop { segs }
 }
 
+/// The loop with each of its arcs ending on its own circle (decision 556-p13.1). Corners come from the
+/// STL's points, which a file with two decimals leaves up to 0.007 mm off: SolidCraft puts an arc's
+/// end on its circle, and the next curve no longer touches it. Arcs of one circle in a row are one
+/// arc, and where an arc meets a line or an arc of another circle they end where the two cross, or,
+/// if they just miss, at the circle's nearest point. A loop whose arcs do end on their circles is
+/// left as it is.
+pub fn on_circles(lp: Loop) -> Loop {
+    const OFF: f64 = 1e-4;
+    let off = |s: &Seg, p: P2| if let Seg::Arc { c, r, .. } = s { (dist(*c, p) - r).abs() } else { 0.0 };
+    if lp.segs.len() < 3 || lp.segs.iter().all(|s| off(s, s.start()).max(off(s, s.end())) <= OFF) {
+        return lp;
+    }
+    let same = |s: &Seg, t: &Seg| matches!((s, t), (Seg::Arc { c, r, ccw, .. }, Seg::Arc { c: c2, r: r2, ccw: w2, .. }) if ccw == w2 && dist(*c, *c2) <= OFF && (r - r2).abs() <= OFF);
+    let mut segs = lp.segs;
+    let mut i = 0;
+    while segs.len() > 2 && i < segs.len() {
+        let j = (i + 1) % segs.len();
+        if !same(&segs[i], &segs[j]) {
+            i += 1;
+            continue;
+        }
+        let to = segs[j].end();
+        set_ends(&mut segs[i], None, Some(to));
+        segs.remove(j);
+        i = i.min(segs.len() - 1);
+    }
+    for i in 0..segs.len() {
+        let j = (i + 1) % segs.len();
+        let p = segs[i].end();
+        let miss = off(&segs[i], p).max(off(&segs[j], p));
+        if miss <= OFF {
+            continue;
+        }
+        let met = match (&segs[i], &segs[j]) {
+            (Seg::Arc { c, r, .. }, Seg::Line { a, b }) | (Seg::Line { a, b }, Seg::Arc { c, r, .. }) => unit(sub(*b, *a)).and_then(|d| {
+                let f = foot(*a, d, *c);
+                let h = dist(f, *c);
+                if h < *r {
+                    let along = mul(d, (r * r - h * h).sqrt());
+                    let (q, s) = (add(f, along), sub(f, along));
+                    Some(if dist(q, p) <= dist(s, p) { q } else { s })
+                } else {
+                    Some(add(*c, mul(unit(sub(f, *c))?, *r)))
+                }
+            }),
+            (Seg::Arc { c, r, .. }, Seg::Arc { c: c2, r: r2, .. }) => circles_cross(*c, *r, *c2, *r2, p),
+            _ => None,
+        };
+        // A curve that runs along the circle meets it some way off; no further than that.
+        let round = [&segs[i], &segs[j]].into_iter().filter_map(|s| if let Seg::Arc { r, .. } = s { Some(*r) } else { None }).fold(0.0, f64::max);
+        if let Some(q) = met.filter(|q| dist(*q, p) <= 2.0 * miss + 2.0 * (2.0 * round * miss).sqrt()) {
+            set_ends(&mut segs[i], None, Some(q));
+            set_ends(&mut segs[j], Some(q), None);
+        }
+    }
+    Loop { segs }
+}
+
+/// Moves a line's or an arc's start and end.
+fn set_ends(s: &mut Seg, from: Option<P2>, to: Option<P2>) {
+    if let Seg::Line { a, b } | Seg::Arc { a, b, .. } = s {
+        *a = from.unwrap_or(*a);
+        *b = to.unwrap_or(*b);
+    }
+}
+
 /// A rounded corner taken out of a loop: the sharp corner it rounds and its radius.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fillet {
@@ -1510,6 +1576,22 @@ mod tests {
         };
         let m = merge_split_arcs(&thirds, 0.01);
         assert!(m.segs.iter().all(|s| !matches!(s, Seg::Arc { a, b, .. } if dist(*a, *b) < 0.1)), "{m:?}");
+    }
+
+    #[test]
+    fn arcs_from_rounded_points_end_on_their_circle() {
+        // A bottle cap's edge round as an STL with two decimals has it: one circle in three arcs, and
+        // their corners 0.012 off it. The line above starts before the round does.
+        let arc = |a: P2, b: P2| Seg::Arc { c: [15.5, -16.5], r: 1.5, a, b, ccw: false };
+        let (p, q, s) = ([17.0, -16.58], [15.776, -17.974389], [15.692, -18.0]);
+        let corner = [0.0, -18.0];
+        let segs = vec![Seg::Line { a: corner, b: [0.0, 0.0] }, Seg::Line { a: [0.0, 0.0], b: [17.0, 0.0] }, Seg::Line { a: [17.0, 0.0], b: p }, arc(p, q), arc(q, s), arc(s, [15.49, -18.0]), Seg::Line { a: [15.49, -18.0], b: corner }];
+        let lp = on_circles(Loop { segs });
+        let [_, _, wall, Seg::Arc { a, b, .. }, floor] = lp.segs.as_slice() else { panic!("{lp:?}") };
+        assert!(dist(*a, [17.0, -16.5]) < 1e-6 && (dist(*b, [15.5, -16.5]) - 1.5).abs() < 1e-4, "{lp:?}");
+        assert!(wall.end() == *a && floor.start() == *b && floor.end() == corner, "{lp:?}");
+        // Exact ones stay as they are.
+        assert_eq!(on_circles(rounded_rect(0.0)), rounded_rect(0.0));
     }
 
     pub fn rounded_rect(noise: f64) -> Loop {
