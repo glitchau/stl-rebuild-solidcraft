@@ -1390,7 +1390,8 @@ pub(super) fn feet_follow(program: &mut Program) {
 /// - a sketch on a face whose outline 10% more on a diameter would take across what is drawn goes on
 ///   the plane at that end, or on its own plane where a size places that (decision 131-p4b.1).
 ///   A sketch that stays on its face has that plane too, for when the builder has to leave the face
-///   (decision 235-p7.1).
+///   (decision 235-p7.1);
+/// - what is turned into or onto such an end is level with it ([`level_with`]).
 pub(super) fn planes_follow(program: &mut Program) {
     let values: HashMap<String, f64> = program.parameters.iter().map(|p| (p.name.clone(), p.value)).collect();
     let value = |e: &str| crate::evaluate::expression(e, &values.iter().map(|(n, v)| (n.as_str(), *v)).collect()).ok();
@@ -1448,6 +1449,7 @@ pub(super) fn planes_follow(program: &mut Program) {
                     sw.path.plane = program::Plane::World { world, offset: Size::Expr(e.by.clone()) };
                 }
             }
+            Op::Revolve { sketch, axis, .. } => level_with(sketch, axis, &ends),
             Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
                 let Some(d) = h.direction else { walls.push(own); continue };
                 // Every seed of a pattern is on the one face.
@@ -1460,6 +1462,39 @@ pub(super) fn planes_follow(program: &mut Program) {
         }
         rims.extend(drawn);
         walls.push(own);
+    }
+}
+
+/// What is turned into or onto a flat end stays level with it (decision 131-p4o.1): the line across
+/// its axis that lies on the end is as far from the sketch's origin as the end's size says. A dish in
+/// a block's top, held by a number, became a hollow shut inside a higher block.
+fn level_with(sketch: &mut program::Sketch, axis: &Axis, ends: &[End]) {
+    let Some(along) = axial(sketch, axis) else { return };
+    let k = usize::from(along == program::SketchAxis::YAxis);
+    let places = |d: &Dimension| d.kind == DimensionKind::Distance && d.to.is_none() && d.along == Some(along);
+    if sketch.dimensions.iter().any(|d| places(d) && !program::words(&d.name).is_empty()) {
+        return;
+    }
+    let curves: Vec<&Curve> = sketch.loops.iter().flatten().collect();
+    let found = curves.iter().enumerate().find_map(|(i, c)| {
+        let Curve::Line([a, b]) = c else { return None };
+        let p = world_of(&sketch.plane, *b).filter(|_| (a[k] - b[k]).abs() <= SAME)?;
+        // The sketch's own number there is the end's: a plane through the world's origin.
+        let on = |e: &&End| geom::dot(e.normal, axis.dir).abs() > 1.0 - 1e-9 && e.v > SAME && (b[k].abs() - e.v).abs() <= SAME && e.at(e.normal, geom::dot(p, e.normal)) && e.holds(&sketch.plane, *a) && e.over(p);
+        ends.iter().rev().find(on).map(|e| (i, b[k], e.by.clone()))
+    });
+    let Some((curve, level, by)) = found else { return };
+    // Its other heights keep how far they are from the end.
+    let heights: Vec<f64> = curves.iter().map(|c| c.end()[k]).collect();
+    let mut held = false;
+    for d in sketch.dimensions.iter_mut().filter(|d| places(d)) {
+        let Some(h) = heights.get(d.curve).filter(|h| **h * level > 0.0) else { continue };
+        let off = h.abs() - level.abs();
+        d.name = if off.abs() <= SAME { by.clone() } else { format!("{by} {} {}", if off > 0.0 { "+" } else { "-" }, text(off.abs())) };
+        held = true;
+    }
+    if !held {
+        sketch.dimensions.push(Dimension { name: by, kind: DimensionKind::Distance, curve, to: None, along: Some(along) });
     }
 }
 
@@ -2044,6 +2079,33 @@ mod tests {
         // A run's own names reach the measures too.
         p.of_run(2);
         assert_eq!(p.check(), Ok(()));
+    }
+
+    #[test]
+    fn what_is_turned_into_a_blocks_top_stays_level_with_it() {
+        // A block 20 high with a pit turned into its top, and a round boss turned on beside it.
+        let json = |top: f64| format!(r#"{{"schema": "stl-rebuild.program/1", "body_name": "pit", "parameters": [{{"name": "h", "value": 20}}, {{"name": "deep", "value": 12}}], "features": [
+            {{"id": "Base", "kind": "extrude", "operation": "new", "extent": {{"direction": "positive", "distance": "h"}},
+              "sketch": {{"plane": {{"world": "XY", "offset": 0}}, "loops": [[{{"line": [[-25, -25], [60, -25]]}}, {{"line": [[60, -25], [60, 25]]}}, {{"line": [[60, 25], [-25, 25]]}}, {{"line": [[-25, 25], [-25, -25]]}}]]}}}},
+            {{"id": "Pit", "kind": "revolve", "operation": "cut", "axis": {{"origin": [0, 0, 20], "dir": [0, 0, 1]}},
+              "sketch": {{"plane": {{"world": "XZ", "offset": 0}}, "dimensions": [{{"name": "deep", "type": "length", "curve": 1}}],
+                "loops": [[{{"line": [[15, -{top}], [0, -8]]}}, {{"line": [[0, -8], [0, -{top}]]}}, {{"line": [[0, -{top}], [15, -{top}]]}}]]}}}},
+            {{"id": "Boss", "kind": "revolve", "operation": "join", "axis": {{"origin": [40, 0, 20], "dir": [0, 0, 1]}},
+              "sketch": {{"plane": {{"world": "XZ", "offset": 0}}, "dimensions": [{{"name": "{top}", "type": "distance", "curve": 0, "along": "y_axis"}}, {{"name": "26", "type": "distance", "curve": 1, "along": "y_axis"}}],
+                "loops": [[{{"line": [[40, -{top}], [50, -{top}]]}}, {{"line": [[50, -{top}], [40, -26]]}}, {{"line": [[40, -26], [40, -{top}]]}}]]}}}}]}}"#);
+        let dims = |top: f64| {
+            let mut p = Program::from_json(&json(top)).unwrap();
+            planes_follow(&mut p);
+            assert_eq!(p.check(), Ok(()));
+            [1, 2].map(|k| {
+                let Op::Revolve { sketch, .. } = &p.features[k].op else { panic!() };
+                sketch.dimensions.iter().map(|d| (d.curve, d.name.clone())).collect::<Vec<_>>()
+            })
+        };
+        let own = |want: &[(usize, &str)]| want.iter().map(|(i, n)| (*i, n.to_string())).collect::<Vec<_>>();
+        assert_eq!(dims(20.0), [own(&[(1, "deep"), (2, "h")]), own(&[(0, "h"), (1, "h + 6")])]);
+        // Level with nothing that a size places.
+        assert_eq!(dims(19.0), [own(&[(1, "deep")]), own(&[(0, "19"), (1, "26")])]);
     }
 
     #[test]

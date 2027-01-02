@@ -1613,6 +1613,19 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     for [i, j] in level_lines(lp, at, dir) {
         tie(&mut uf, n + i, n + j);
     }
+    // Arcs about the sketch's origin share that centre, and a line across the axis there is level with
+    // it: SolidCraft holds both on the origin (decision 131-p4o.2).
+    let centred: Vec<usize> = (0..arcs.len()).filter(|&k| matches!(segs[arcs[k]], Seg::Arc { c, .. } if c[0].hypot(c[1]) <= 1e-6)).collect();
+    if let Some(&first) = centred.first() {
+        let place = 2 * n + 2 * first + 1;
+        for &k in &centred {
+            tie(&mut uf, 2 * n + 2 * k + 1, place);
+        }
+        let level = rt([0.0; 2]).1;
+        for i in (0..n).filter(|&i| kinds[i] == Piece::Across && (rt(pts[i]).1 - level).abs() <= 1e-6) {
+            tie(&mut uf, n + i, place);
+        }
+    }
     let mut out: Vec<TurnedSize> = Vec::new();
     let named = |out: &[TurnedSize], base: &str| {
         let k = out.iter().filter(|s| s.0 == base || s.0.starts_with(&format!("{base}_"))).map(|s| s.0.clone()).collect::<std::collections::BTreeSet<_>>().len();
@@ -1675,6 +1688,18 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
     // Each arc's radius.
     for &i in &arcs {
         let Seg::Arc { r, .. } = segs[i] else { continue };
+        // A bowl's inside goes with its outside: the line that joins the two is its wall, as a bore's is.
+        let about_origin = |i: usize| centred.iter().any(|&k| arcs[k] == i);
+        let joining = [(next(i), next(next(i))), ((i + n - 1) % n, (i + 2 * n - 2) % n)];
+        let wall = joining.into_iter().find_map(|(l, j)| match segs[j] {
+            Seg::Arc { r: outer, .. } if j != i && about_origin(i) && about_origin(j) && matches!(segs[l], Seg::Line { .. }) => Some((l, outer - r)).filter(|w| w.1 > 1e-6 && w.1 < 0.2 * outer && round(w.1)),
+            _ => None,
+        });
+        if let Some((l, wall)) = wall {
+            let name = name_of(&out, "wall", DimensionKind::Length, wall);
+            out.push((name, DimensionKind::Length, l, wall, false, (None, None)));
+            continue;
+        }
         let name = name_of(&out, "radius", DimensionKind::Radius, r);
         out.push((name, DimensionKind::Radius, i, r, false, (None, None)));
     }
@@ -6070,6 +6095,21 @@ mod tests {
         // An arc centred off the axis (a round left drawn) leaves the profile as it was.
         knob.segs[4] = Seg::Arc { c: [5.0, 18.0], r: 10.0, a: [15.0, 18.0], b: [0.0, 24.771243], ccw: true };
         assert!(turned_sizes(&knob, [0.0, 0.0], [0.0, 1.0]).is_none());
+    }
+
+    #[test]
+    fn a_bowl_is_its_outside_and_its_wall() {
+        // Half a ball of 22 with half a ball of `inside` taken out, its rim level with the centre.
+        let bowl = |inside: f64| {
+            let mut p = poly(&[[0.0, 22.0], [22.0, 0.0], [inside, 0.0], [0.0, inside]]);
+            p.segs[0] = Seg::Arc { c: [0.0, 0.0], r: 22.0, a: [0.0, 22.0], b: [22.0, 0.0], ccw: false };
+            p.segs[2] = Seg::Arc { c: [0.0, 0.0], r: inside, a: [inside, 0.0], b: [0.0, inside], ccw: true };
+            turned_sizes(&p, [0.0, 0.0], [0.0, 1.0]).unwrap()
+        };
+        // Nothing else: both ends of both arcs follow.
+        assert_eq!(sized(&bowl(20.0)), vec![("radius", 0, 22.0, None), ("wall", 1, 2.0, None)]);
+        // A thick one's inside can grow.
+        assert_eq!(sized(&bowl(12.0)), vec![("radius", 0, 22.0, None), ("radius_2", 2, 12.0, None)]);
     }
 
     #[test]
