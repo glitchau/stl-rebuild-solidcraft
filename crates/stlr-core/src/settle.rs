@@ -186,6 +186,8 @@ struct Round {
     origin: V3,
     axis: V3,
     middle: V3,
+    /// A torus's points lie out from the middle of its tube on average: away from the axis, and along it.
+    lean: [f64; 2],
 }
 
 impl Round {
@@ -196,16 +198,45 @@ impl Round {
             Surface::Torus { centre, axis, .. } => (*centre, *axis),
             _ => return None,
         };
-        let (sum, n) = points.fold(([0.0; 3], 0.0), |(sum, n), p| (geom::add(sum, across(p, origin, axis)), n + 1.0));
-        Some(Round { surface: surface.clone(), origin, axis, middle: geom::scale(sum, 1.0 / f64::max(n, 1.0)) })
+        let major = if let Surface::Torus { major, .. } = surface { *major } else { 0.0 };
+        let (mut sum, mut lean, mut n) = ([0.0; 3], [0.0; 2], 0.0);
+        for p in points {
+            let out = across(p, origin, axis);
+            sum = geom::add(sum, out);
+            lean = [lean[0] + geom::norm(out) - major, lean[1] + geom::dot(geom::sub(p, origin), axis)];
+            n += 1.0;
+        }
+        let n = f64::max(n, 1.0);
+        Some(Round { surface: surface.clone(), origin, axis, middle: geom::scale(sum, 1.0 / n), lean: lean.map(|v| v / n) })
+    }
+
+    /// Where `s` touches this torus along a circle round its axis, a flat face across the axis or a
+    /// cylinder about it: how far `p` is from that circle towards the torus's own side, and the point
+    /// of the circle nearest to it.
+    fn touches(&self, s: &Surface, p: V3, error: f64) -> Option<(f64, V3)> {
+        let Surface::Torus { major, minor, .. } = self.surface else { return None };
+        let from = across(p, self.origin, self.axis);
+        let (out, far) = (geom::unit(from)?, geom::norm(from));
+        let high = geom::dot(geom::sub(p, self.origin), self.axis);
+        let at = |far: f64, high: f64| geom::add(self.origin, geom::add(geom::scale(out, far), geom::scale(self.axis, high)));
+        match s {
+            Surface::Plane { point, normal } if geom::dot(*normal, self.axis).abs() > 1.0 - 1e-9 => {
+                let level = geom::dot(geom::sub(*point, self.origin), self.axis);
+                ((level.abs() - minor).abs() <= error).then(|| ((far - major) * self.lean[0].signum(), at(major, level)))
+            }
+            Surface::Cylinder { origin, axis, radius } if geom::dot(*axis, self.axis).abs() > 1.0 - 1e-9 && geom::norm(across(*origin, self.origin, self.axis)) <= error => {
+                (((radius - major).abs() - minor).abs() <= error).then(|| (high * self.lean[1].signum(), at(*radius, 0.0)))
+            }
+            _ => None,
+        }
     }
 }
 
 /// Whether a point near `p` on both faces can be told to be on one, the other or both: they cross
-/// there, or a corner's fillet goes on as a straight one ([`own_side`]).
+/// there, or a corner's fillet goes on as a straight one or runs into a flat ([`own_side`]).
 fn told_apart(a: &Surface, b: &Surface, p: V3) -> bool {
     let crossing = a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97);
-    crossing || matches!((a, b), (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. }))
+    crossing || matches!((a, b), (Surface::Plane { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Plane { .. })) || matches!((a, b), (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. }))
 }
 
 /// How `p` lies from the line through `origin` along `axis`, square to it.
@@ -226,6 +257,16 @@ fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
         // The fillet round a corner goes on from the straight ones at the corner's middle.
         if matches!(r.surface, Surface::Torus { .. }) {
             for s in on.iter() {
+                if let Some((side, foot)) = r.touches(s, p, error) {
+                    if side > near {
+                        other.push(s.clone());
+                    } else if side < -near {
+                        other.push(r.surface.clone());
+                    } else {
+                        to = foot;
+                    }
+                    continue;
+                }
                 let Surface::Cylinder { axis, .. } = s else { continue };
                 let way = geom::dot(r.middle, *axis);
                 if geom::dot(*axis, r.axis).abs() > 1e-9 || way.abs() <= near {
@@ -558,5 +599,28 @@ mod tests {
         assert_eq!(on([5.0, -0.2, 0.0]).0, [flat.clone(), end.clone()]);
         let (both, to) = on([5.004, 0.003, 0.0]);
         assert_eq!((both.len(), to), (3, [5.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_point_near_a_turned_rounds_edge_is_on_its_own_side_of_it() {
+        // A puck of radius 20 rounded by 3: the round touches the top at 17 and the wall at 12.
+        let round = Surface::Torus { centre: [0.0, 0.0, 12.0], axis: [0.0, 0.0, 1.0], major: 17.0, minor: 3.0 };
+        let top = Surface::Plane { point: [0.0, 0.0, 15.0], normal: [0.0, 0.0, 1.0] };
+        let wall = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 0.0, 1.0], radius: 20.0 };
+        let middle = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
+        let rounds = [Round::of(&round, [[17.0 + middle, 0.0, 12.0 + middle], [-17.0 - middle, 0.0, 12.0 + middle]].into_iter()).expect("a round")];
+        let on = |p: V3, flat: &Surface| {
+            let mut on = vec![round.clone(), flat.clone()];
+            let to = own_side(p, &mut on, &rounds, 0.005);
+            (on, to)
+        };
+        assert_eq!(on([17.25, 0.0, 15.0], &top).0, std::slice::from_ref(&round));
+        assert_eq!(on([0.0, 16.8, 15.0], &top).0, std::slice::from_ref(&top));
+        assert_eq!(on([20.0, 0.0, 12.2], &wall).0, std::slice::from_ref(&round));
+        assert_eq!(on([20.0, 0.0, 11.8], &wall).0, std::slice::from_ref(&wall));
+        let (both, to) = on([17.004, 0.0, 15.0], &top);
+        assert_eq!(both.len(), 2);
+        assert!(geom::norm(geom::sub(to, [17.0, 0.0, 15.0])) < 1e-9, "{to:?}");
+        assert!(told_apart(&top, &round, [17.25, 0.0, 15.0]));
     }
 }

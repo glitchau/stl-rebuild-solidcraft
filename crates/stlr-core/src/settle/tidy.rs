@@ -116,7 +116,11 @@ impl Known {
                 let level = typed(geom::dot(*centre, d), self.error);
                 let on = self.axis(*centre, d);
                 let centre = geom::add(on, geom::scale(d, level - geom::dot(on, d)));
-                let minor = typed(*minor, self.error);
+                // A round that touches a flat face across its axis is as far from it as its radius, which a
+                // fit gets wrong: the flat took its first points (decision 556-p15.1).
+                let touched = self.planes.iter().filter(|(_, n)| geom::dot(*n, d).abs() > 1.0 - 1e-9).map(|(p, _)| geom::dot(geom::sub(*p, centre), d).abs());
+                let touched = touched.filter(|m| (m - minor).abs() <= LOOSE * self.error).min_by(|a, b| (a - minor).abs().total_cmp(&(b - minor).abs()));
+                let minor = typed(touched.unwrap_or(*minor), self.error);
                 // Round the corner from a fillet of the same radius, its middle is as far out as the
                 // fillet's.
                 let from = self.rounds.iter().filter(|(o, k, r)| *r == minor && geom::dot(*k, d).abs() < 1e-9 && (geom::dot(geom::sub(*o, centre), d)).abs() < 1e-9).map(|(o, k, _)| {
