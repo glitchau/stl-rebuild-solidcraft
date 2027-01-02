@@ -429,13 +429,12 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
         if let Some(k) = known.iter().find(|k| geom::norm(geom::cross(**k, n)) <= turn) {
             n = geom::scale(*k, geom::dot(*k, n).signum());
         } else {
-            for k in &known {
-                if geom::dot(*k, n).abs() <= turn {
-                    n = geom::unit(geom::sub(n, geom::scale(*k, geom::dot(*k, n)))).unwrap_or(n);
-                }
-            }
+            n = squared(n, &known, turn);
             n = leaning(n, turn).filter(|_| f.alone).unwrap_or(n);
-            known.push(n);
+            // A round's facet lies at any angle: no other face is square to it (decision 556-p16.2).
+            if f.alone || error <= COARSE {
+                known.push(n);
+            }
         }
         f.normal = n;
     }
@@ -458,6 +457,30 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     }
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
     out
+}
+
+/// `n` square to the first two of the `known` directions that it is square to but for `turn`. The
+/// second leaves it square to the first (decision 556-p16.2).
+fn squared(fitted: V3, known: &[V3], turn: f64) -> V3 {
+    let (mut n, mut first) = (fitted, None::<V3>);
+    for k in known.iter().filter(|k| geom::dot(**k, fitted).abs() <= turn) {
+        let Some(k) = first.map_or(Some(*k), |f| {
+            let beside = geom::sub(*k, geom::scale(f, geom::dot(*k, f)));
+            geom::unit(beside).filter(|_| geom::norm(beside) > 1e-6)
+        }) else {
+            continue;
+        };
+        let off = geom::dot(k, n);
+        if off.abs() > turn {
+            continue;
+        }
+        n = geom::unit(geom::sub(n, geom::scale(k, off))).unwrap_or(n);
+        if first.is_some() {
+            break;
+        }
+        first = Some(k);
+    }
+    n
 }
 
 /// `n` square to one axis and leaning from another by a whole or half angle in degrees, where it is
@@ -622,5 +645,14 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert!(geom::norm(geom::sub(to, [17.0, 0.0, 15.0])) < 1e-9, "{to:?}");
         assert!(told_apart(&top, &round, [17.25, 0.0, 15.0]));
+    }
+
+    #[test]
+    fn a_face_stays_square_to_its_first_direction() {
+        // A lug's end, square to Y but for the error, and nearly square to a leaning face too.
+        let (up, leaning) = ([0.0, 1.0, 0.0], geom::unit([0.96, 0.1, 0.26]).unwrap());
+        let n = geom::unit([-0.2588, 0.002, 0.9659]).unwrap();
+        let to = squared(n, &[up, leaning], 0.01);
+        assert!(to[1].abs() < 1e-12 && geom::dot(to, leaning).abs() < 1e-12, "{to:?}");
     }
 }

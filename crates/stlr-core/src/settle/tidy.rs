@@ -70,6 +70,7 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         let ideal = known.ideal(s, &points);
         // A few triangles can lie on nearly any cylinder: its radius says whether it is one.
         let ideal = ideal.filter(|s| f.triangles.len() >= FEW || !matches!(s, Surface::Cylinder { radius, .. } if (radius * 4.0).fract() != 0.0));
+        let ideal = ideal.or_else(|| known.about(s, &points));
         let (s, ideal) = (ideal.as_ref().unwrap_or(s).clone(), ideal.is_some() || matches!(s, Surface::Plane { .. }));
         if let Surface::Cylinder { origin, axis, radius } = s
             && ideal
@@ -146,6 +147,20 @@ impl Known {
         let across = |q: V3| geom::sub(q, geom::scale(d, geom::dot(q, d)));
         let near = self.axes.iter().find(|(q, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12 && geom::norm(geom::sub(across(*q), across(p))) <= 2.5 * self.error);
         near.map_or_else(|| across(p).map(|v| typed(v, self.error)), |(q, _)| across(*q))
+    }
+
+    /// The cylinder about an axis known already that a short arc's points lie on, at a radius on a
+    /// quarter of a millimetre. A short arc says little of its own middle (decision 556-p16.1).
+    fn about(&self, s: &Surface, points: &[V3]) -> Option<Surface> {
+        let Surface::Cylinder { axis, .. } = s else { return None };
+        let d = self.along(*axis, points)?;
+        self.axes.iter().filter(|(_, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12).find_map(|(origin, axis)| {
+            let far = |p: &V3| geom::norm(geom::cross(geom::sub(*p, *origin), *axis));
+            let middle = points.iter().map(far).sum::<f64>() / points.len() as f64;
+            let radius = (middle * 4.0).round() / 4.0;
+            let round = Surface::Cylinder { origin: *origin, axis: *axis, radius };
+            (radius > 0.0 && (middle - radius).abs() <= self.error && on(&round, points, self.error)).then_some(round)
+        })
     }
 
     fn cylinder(&self, d: V3, points: &[V3]) -> Option<Surface> {
@@ -245,5 +260,18 @@ mod tests {
         }
         let (c, top) = cone_fit(&points, [16.92, 16.92], -2.9, -1.0).expect("a cone");
         assert!((c[0] - 17.0).abs() < 1e-6 && (c[1] - 17.0).abs() < 1e-6 && (top + 3.0).abs() < 1e-6, "{c:?} {top}");
+    }
+
+    #[test]
+    fn a_short_arc_takes_an_axis_known_already() {
+        let up = [0.0, 1.0, 0.0];
+        let known = Known { directions: vec![up], axes: vec![([0.0; 3], up)], planes: Vec::new(), rounds: Vec::new(), error: 0.005 };
+        let arc = |r: f64| -> Vec<V3> {
+            (0..=10).flat_map(|i| [51.5, 55.5].map(|y| [r * (0.02 * f64::from(i)).cos(), y, r * (0.02 * f64::from(i)).sin()])).collect()
+        };
+        // As its own points have it: 2 mm beside the axis.
+        let fitted = Surface::Cylinder { origin: [2.0, 0.0, 0.3], axis: up, radius: 24.0 };
+        assert_eq!(known.about(&fitted, &arc(26.003)), Some(Surface::Cylinder { origin: [0.0; 3], axis: up, radius: 26.0 }));
+        assert_eq!(known.about(&fitted, &arc(26.1)), None);
     }
 }
