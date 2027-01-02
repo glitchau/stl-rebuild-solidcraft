@@ -103,7 +103,7 @@ fn wholly_within(part: &Part, frame: &Frame, f: u32, lp: &Loop, tol: f64) -> boo
 /// pushed out. Leaning walls' points are moved onto their traces at `at`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn runs(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64) -> Option<(Vec<Run>, Vec<u32>, f64)> {
-    runs_with(part, frame, l, keep, push, cap, at, (false, false))
+    runs_with(part, frame, l, keep, push, cap, at, (false, false, false))
 }
 
 /// The most a drafted side may lean (radians), where a Draft makes it (decision 6-p8b.1).
@@ -118,7 +118,7 @@ pub const WIDER: f64 = 0.65;
 /// may be steep, up to `STEEP`. With `across`, an end that is a full round has its outermost
 /// line in the outline: a plate's, never a cut's (decision 9-p18.1).
 #[allow(clippy::too_many_arguments)]
-fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, (ends, across): (bool, bool)) -> Option<(Vec<Run>, Vec<u32>, f64)> {
+fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) -> bool, push: &dyn Fn(EdgeKind) -> f64, cap: f64, at: f64, (ends, across, balls): (bool, bool, bool)) -> Option<(Vec<Run>, Vec<u32>, f64)> {
     let mut out = Vec::new();
     let mut walls = Vec::new();
     let mut lean: Option<f64> = None;
@@ -156,6 +156,16 @@ fn runs_with(part: &Part, frame: &Frame, l: &SharpLoop, keep: &dyn Fn(EdgeKind) 
             continue;
         }
         let met = ends && e.kind == EdgeKind::Concave;
+        // With `balls`, a ball it meets, as a scoop's handle does, ends it where the cap does (decision 617-p4.5).
+        if balls
+            && e.kind == EdgeKind::Concave
+            && let Some(crate::surface::Surface::Sphere { centre, radius }) = part.surface(e.other)
+        {
+            let trace = Trace::Circle { c: frame.to2(*centre), r: (radius * radius - (cap - frame.level(*centre)).powi(2)).max(0.0).sqrt() };
+            out.push(Run { trace, points: e.points.iter().map(|p| frame.to2(*p)).collect(), own: !e.restored, push: push(e.kind) });
+            walls.push(e.other);
+            continue;
+        }
         let a = if !ends || met { part.lean(e.other, frame.normal)? } else { part.lean_within(e.other, frame.normal, STEEP)? };
         match lean {
             _ if met => {}
@@ -489,7 +499,7 @@ fn crests(part: &Part, w: u32, e: V3, s: f64) -> Vec<(f64, f64)> {
 fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop, bridged: bool, tol: f64) -> Vec<Candidate> {
     let e = frame.normal;
     let reach_b = if bridged { part.size } else { reach(part) };
-    let bridge = |at: f64| runs_with(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at, (false, true)).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
+    let bridge = |at: f64| runs_with(part, frame, outer, &|k| k != EdgeKind::Concave, &|_| 0.0, h, at, (false, true, false)).and_then(|(rs, walls, lean)| trace_loop(&rs, tol, reach_b).map(|p| (p, walls, lean)));
     // Bridged, the profile still holds the cap: sides that lean apart towards a wall it stands on
     // meet on the far side of it (decision 9-p21.10).
     let bridged_at_cap = bridge(h);
@@ -501,7 +511,7 @@ fn prisms(part: &Part, frame: &Frame, c: u32, s: f64, h: f64, outer: &SharpLoop,
         if !bridged {
             return None;
         }
-        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, (steep, false))?;
+        let (rs, mut walls, lean) = runs_with(part, frame, outer, &|_| true, &|_| 0.0, h, at, (steep, false, true))?;
         let profile = trace_loop(&rs, tol, reach(part))?;
         let met: Vec<u32> = outer.edges.iter().filter(|x| x.kind == EdgeKind::Concave).map(|x| x.other).collect();
         walls.retain(|w| !met.contains(w));
