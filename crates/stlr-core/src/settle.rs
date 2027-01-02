@@ -196,6 +196,8 @@ impl Round {
             Surface::Cylinder { origin, axis, .. } => (*origin, *axis),
             Surface::Cone { apex, axis, .. } => (*apex, *axis),
             Surface::Torus { centre, axis, .. } => (*centre, *axis),
+            // A ball has no axis of its own: its middle is how its points lie from its centre.
+            Surface::Sphere { centre, .. } => (*centre, [0.0; 3]),
             _ => return None,
         };
         let major = if let Surface::Torus { major, .. } = surface { *major } else { 0.0 };
@@ -211,9 +213,15 @@ impl Round {
     }
 
     /// Where `s` touches this torus along a circle round its axis, a flat face across the axis or a
-    /// cylinder about it: how far `p` is from that circle towards the torus's own side, and the point
+    /// cylinder about it, or this ball where it ends a cylinder of its radius: how far `p` is from that circle towards the round's own side, and the point
     /// of the circle nearest to it.
     fn touches(&self, s: &Surface, p: V3, error: f64) -> Option<(f64, V3)> {
+        if let (Surface::Sphere { radius: ball, .. }, Surface::Cylinder { origin, axis, radius }) = (&self.surface, s) {
+            let v = geom::sub(p, self.origin);
+            let out = geom::unit(across(p, self.origin, *axis))?;
+            let ends = (ball - radius).abs() <= error && geom::norm(across(self.origin, *origin, *axis)) <= error;
+            return ends.then(|| (geom::dot(v, *axis) * geom::dot(self.middle, *axis).signum(), geom::add(self.origin, geom::scale(out, *radius))));
+        }
         let Surface::Torus { major, minor, .. } = self.surface else { return None };
         let from = across(p, self.origin, self.axis);
         let (out, far) = (geom::unit(from)?, geom::norm(from));
@@ -236,7 +244,10 @@ impl Round {
 /// there, or a corner's fillet goes on as a straight one or runs into a flat ([`own_side`]).
 fn told_apart(a: &Surface, b: &Surface, p: V3) -> bool {
     let crossing = a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97);
-    crossing || matches!((a, b), (Surface::Plane { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Plane { .. })) || matches!((a, b), (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. }))
+    let pair = |a: &Surface, b: &Surface| {
+        matches!((a, b), (Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Cylinder { .. }, Surface::Sphere { .. }))
+    };
+    crossing || pair(a, b) || pair(b, a)
 }
 
 /// How `p` lies from the line through `origin` along `axis`, square to it.
@@ -255,7 +266,7 @@ fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
     let mut to = p;
     for r in rounds.iter().filter(|r| on.contains(&r.surface)) {
         // The fillet round a corner goes on from the straight ones at the corner's middle.
-        if matches!(r.surface, Surface::Torus { .. }) {
+        if matches!(r.surface, Surface::Torus { .. } | Surface::Sphere { .. }) {
             for s in on.iter() {
                 if let Some((side, foot)) = r.touches(s, p, error) {
                     if side > near {
@@ -267,7 +278,7 @@ fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
                     }
                     continue;
                 }
-                let Surface::Cylinder { axis, .. } = s else { continue };
+                let (Surface::Cylinder { axis, .. }, Surface::Torus { .. }) = (s, &r.surface) else { continue };
                 let way = geom::dot(r.middle, *axis);
                 if geom::dot(*axis, r.axis).abs() > 1e-9 || way.abs() <= near {
                     continue;
@@ -654,5 +665,22 @@ mod tests {
         let n = geom::unit([-0.2588, 0.002, 0.9659]).unwrap();
         let to = squared(n, &[up, leaning], 0.01);
         assert!(to[1].abs() < 1e-12 && geom::dot(to, leaning).abs() < 1e-12, "{to:?}");
+    }
+
+    #[test]
+    fn a_point_near_a_balls_edge_is_on_its_own_side_of_it() {
+        // A pin of radius 5 that ends in half a ball from y = 45.
+        let ball = Surface::Sphere { centre: [0.0, 45.0, 0.0], radius: 5.0 };
+        let wall = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 1.0, 0.0], radius: 5.0 };
+        let rounds = [Round::of(&ball, [[3.0, 49.0, 0.0], [-3.0, 49.0, 0.0]].into_iter()).expect("a round")];
+        let on = |p: V3| {
+            let mut on = vec![ball.clone(), wall.clone()];
+            let to = own_side(p, &mut on, &rounds, 0.005);
+            (on, to)
+        };
+        assert_eq!(on([4.985, 45.39, 0.0]).0, std::slice::from_ref(&ball));
+        assert_eq!(on([0.0, 44.8, 5.0]).0, std::slice::from_ref(&wall));
+        assert_eq!(on([5.004, 45.01, 0.0]), (vec![ball.clone(), wall.clone()], [5.0, 45.0, 0.0]));
+        assert!(told_apart(&wall, &ball, [4.985, 45.39, 0.0]));
     }
 }
