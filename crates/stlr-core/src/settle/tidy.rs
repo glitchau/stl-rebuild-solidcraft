@@ -14,6 +14,10 @@ pub(super) const LOOSE: f64 = 4.0;
 /// A cone of less than this half angle (radians) may be a cylinder that was fitted so.
 const SLIGHT: f64 = 5e-3;
 
+/// A flat face that leans from an edge by less than this (radians) goes along it: one that has more
+/// stray points than it may keeps the direction of its own fit.
+const SQUARE: f64 = 5e-4;
+
 /// One point in this many of a face may be another face's.
 const STRAY: usize = 25;
 
@@ -38,6 +42,11 @@ pub(super) fn round(v: f64, error: f64) -> Option<(f64, f64)> {
 /// `degrees` as a designer types an angle, where it is that but for `turn` (radians).
 pub(super) fn typed_angle(degrees: f64, turn: f64) -> Option<f64> {
     [5.0, 1.0, 0.5].into_iter().map(|s| (degrees / s).round() * s).find(|t| (t - degrees).abs().to_radians() <= turn)
+}
+
+/// The part of `v` square to `d`.
+fn across(v: V3, d: V3) -> V3 {
+    geom::sub(v, geom::scale(d, geom::dot(v, d)))
 }
 
 /// Whether `points` are on `s` but for the error. A face found on a rough mesh has a few points of
@@ -110,13 +119,13 @@ impl Known {
         let fits = |t: &Surface| on(t, points, self.error);
         match s {
             Surface::Plane { .. } => None,
-            Surface::Cylinder { axis, .. } => self.along(*axis, points).and_then(|d| self.cylinder(d, points)),
+            Surface::Cylinder { origin, axis, radius } => self.along(*axis, points).or_else(|| self.edge(*origin, *axis, *radius, points)).and_then(|d| self.cylinder(d, points)),
             // A part of a cylinder fitted as a cone that hardly narrows: how far it leans and how it
             // narrows make up for each other, so its axis says less (decision 556-p24.1).
             Surface::Cone { axis, half_angle, .. } if *half_angle < SLIGHT && self.along(*axis, points).is_none() => self.leaning(*axis, points, 5.0).and_then(|d| self.cylinder(d, points)),
             Surface::Cone { apex, axis, half_angle } => self.along(*axis, points).and_then(|d| self.cylinder(d, points).filter(fits).or_else(|| self.cone(*apex, d, *half_angle, points))),
             Surface::Sphere { centre, radius } => Some(Surface::Sphere { centre: centre.map(|v| typed(v, self.error)), radius: typed(*radius, self.error) }),
-            Surface::Torus { centre, axis, major, minor } => self.along(*axis, points).map(|d| {
+            Surface::Torus { centre, axis, major, minor } => self.leaning(*axis, points, 5.0).and_then(|d| self.rolled(d, points)).or_else(|| self.along(*axis, points).map(|d| {
                 if let Some(c) = self.cylinder(d, points).filter(fits) {
                     return c;
                 }
@@ -136,7 +145,7 @@ impl Known {
                 });
                 let beside = from.filter(|m| (m - major).abs() <= LOOSE * self.error).min_by(|a, b| (a - major).abs().total_cmp(&(b - major).abs()));
                 Surface::Torus { centre, axis: d, major: beside.unwrap_or_else(|| typed(*major, self.error)), minor }
-            }),
+            })),
         }
         .filter(fits)
     }
@@ -146,18 +155,34 @@ impl Known {
         self.leaning(axis, points, 1.0)
     }
 
+    /// The direction of the edge that a fillet about `axis` rounds: where the two flat faces that it
+    /// touches meet. No face need point that way (decision 556-p25.1).
+    fn edge(&self, origin: V3, axis: V3, r: f64, points: &[V3]) -> Option<V3> {
+        let turn = self.turn(axis, points, 2.0);
+        let middle = geom::scale(points.iter().fold([0.0; 3], |a, p| geom::add(a, *p)), 1.0 / points.len() as f64);
+        let origin = geom::add(origin, geom::scale(axis, geom::dot(geom::sub(middle, origin), axis)));
+        let near = |(p, n): &&(V3, V3)| geom::dot(*n, axis).abs() <= turn && (geom::dot(geom::sub(origin, *p), *n).abs() - r).abs() <= LOOSE * self.error;
+        let touched: Vec<V3> = self.planes.iter().filter(near).map(|x| x.1).collect();
+        let meet = touched.iter().enumerate().flat_map(|(i, a)| touched[..i].iter().map(|b| geom::cross(*a, *b)));
+        meet.filter(|c| geom::norm(*c) > 0.4).filter_map(geom::unit).find(|d| geom::norm(geom::cross(*d, axis)) <= turn)
+    }
+
     /// [`Known::along`], where `axis` may lean `times` as far.
     fn leaning(&self, axis: V3, points: &[V3], times: f64) -> Option<V3> {
-        let (lo, hi) = points.iter().map(|p| geom::dot(*p, axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        let turn = (times * 4.0 * self.error / (hi - lo).max(1e-9)).min(0.2);
+        let turn = self.turn(axis, points, times);
         self.directions.iter().copied().find(|k| geom::norm(geom::cross(*k, axis)) <= turn)
+    }
+
+    /// How far the error can turn an axis that `points` go along, `times` over.
+    fn turn(&self, axis: V3, points: &[V3], times: f64) -> f64 {
+        let (lo, hi) = points.iter().map(|p| geom::dot(*p, axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        (times * 4.0 * self.error / (hi - lo).max(1e-9)).min(0.2)
     }
 
     /// A point on the axis along `d` through `p`: a known axis, or one at round numbers.
     fn axis(&self, p: V3, d: V3) -> V3 {
-        let across = |q: V3| geom::sub(q, geom::scale(d, geom::dot(q, d)));
-        let near = self.axes.iter().find(|(q, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12 && geom::norm(geom::sub(across(*q), across(p))) <= 2.5 * self.error);
-        near.map_or_else(|| across(p).map(|v| typed(v, self.error)), |(q, _)| across(*q))
+        let near = self.axes.iter().find(|(q, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12 && geom::norm(geom::sub(across(*q, d), across(p, d))) <= 2.5 * self.error);
+        near.map_or_else(|| across(p, d).map(|v| typed(v, self.error)), |(q, _)| across(*q, d))
     }
 
     /// The cylinder about an axis known already that a short arc's points lie on, at a radius on a
@@ -183,9 +208,31 @@ impl Known {
         let at = [geom::dot(origin, u), geom::dot(origin, v)];
         let mut far: Vec<f64> = flat.iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).collect();
         far.sort_by(f64::total_cmp);
-        let r = far[far.len() / 2];
-        let r = typed(self.touching(origin, d, r, points).unwrap_or(r), self.error);
-        Some(Surface::Cylinder { origin: self.between(origin, d, r).unwrap_or(origin), axis: d, radius: r })
+        let fitted = far[far.len() / 2];
+        let r = typed(self.touching(origin, d, fitted, points).unwrap_or(fitted), self.error);
+        let round = |r: f64| Surface::Cylinder { origin: self.between(origin, d, r).unwrap_or(origin), axis: d, radius: r };
+        // A short arc between two flats is as good at another size: then at that of a larger fillet, which
+        // came before it (decision 556-p25.2).
+        let sizes = self.rounds.iter().filter(|(_, k, _)| geom::dot(*k, d).abs() > 1.0 - 1e-9).map(|x| x.2);
+        // The flats are a little off too: with its middle where its own points have it, if need be.
+        let mut same = sizes.filter(|k| (k - fitted).abs() <= LOOSE * self.error).filter_map(|k| {
+            let middle = middle_at(origin, d, k, points);
+            Some([self.between(middle, d, k)?, middle].map(|origin| Surface::Cylinder { origin, axis: d, radius: k }))
+        });
+        Some(same.find_map(|s| s.into_iter().find(|s| on(s, points, self.error))).unwrap_or_else(|| round(r)))
+    }
+
+    /// The ring about `d` that `points` lie on where a fillet known already goes on round a corner: about
+    /// the corner's own axis, as far out as the fillet's (decision 556-p25.2).
+    fn rolled(&self, d: V3, points: &[V3]) -> Option<Surface> {
+        let corners = self.axes.iter().filter(|(_, k)| geom::dot(*k, d).abs() > 1.0 - 1e-9);
+        let fillets = || self.rounds.iter().filter(|(_, k, _)| geom::dot(*k, d).abs() < 1e-9);
+        corners.flat_map(|(at, _)| fillets().map(move |x| (at, x))).find_map(|(at, (o, k, r))| {
+            let centre = geom::add(*at, geom::scale(d, geom::dot(geom::sub(*o, *at), d)));
+            let major = geom::norm(across(geom::sub(centre, *o), *k));
+            let ring = Surface::Torus { centre, axis: d, major, minor: *r };
+            (major > 1e-6 && ring.distance(points[0]) <= 1.0 && on(&ring, points, self.error)).then_some(ring)
+        })
     }
 
     /// The radius near `r` of a fillet between two flat faces that suits `points` best. Its axis is as
@@ -217,7 +264,7 @@ impl Known {
     /// both. Beside a drafted wall that is no round number (decision 436-p7.1).
     fn between(&self, origin: V3, d: V3, r: f64) -> Option<V3> {
         let far = |(p, n): &(V3, V3)| geom::dot(geom::sub(origin, *p), *n);
-        let mut touched = self.planes.iter().filter(|x| geom::dot(x.1, d).abs() < 1e-9 && (far(x).abs() - r).abs() <= LOOSE * self.error);
+        let mut touched = self.planes.iter().filter(|x| geom::dot(x.1, d).abs() < SQUARE && (far(x).abs() - r).abs() <= LOOSE * self.error);
         let first = touched.next()?;
         let second = touched.find(|x| geom::dot(x.1, first.1).abs() < 0.9)?;
         // How far to go, square to `d`, to be `r` from each.
@@ -251,6 +298,33 @@ impl Known {
         let height = beside.unwrap_or_else(|| if (angle.tan() - 1.0).abs() < 1e-9 { typed(height, self.error) } else { height });
         height.is_finite().then(|| Surface::Cone { apex: geom::add(on, geom::scale(d, height)), axis: d, half_angle: angle })
     }
+}
+
+/// The point near `origin` whose axis along `d` is the closest to `r` from all `points`.
+fn middle_at(origin: V3, d: V3, r: f64, points: &[V3]) -> V3 {
+    let (u, v) = geom::frame(d);
+    let mut at = origin;
+    for _ in 0..20 {
+        let (mut m, mut b) = ([0.0; 3], [0.0; 2]);
+        for p in points {
+            let out = geom::sub(*p, at);
+            let (x, y) = (geom::dot(out, u), geom::dot(out, v));
+            let far = x.hypot(y).max(1e-9);
+            let (x, y) = (x / far, y / far);
+            m = [m[0] + x * x, m[1] + x * y, m[2] + y * y];
+            b = [b[0] + x * (far - r), b[1] + y * (far - r)];
+        }
+        let det = m[0] * m[2] - m[1] * m[1];
+        if det.abs() < 1e-9 {
+            return origin;
+        }
+        let step = [(b[0] * m[2] - b[1] * m[1]) / det, (b[1] * m[0] - b[0] * m[1]) / det];
+        at = geom::add(at, geom::add(geom::scale(u, step[0]), geom::scale(v, step[1])));
+        if step[0].hypot(step[1]) < 1e-9 {
+            break;
+        }
+    }
+    at
 }
 
 /// The middle and the apex's height of the cone about the third axis that suits `points` best, where
@@ -310,6 +384,54 @@ mod tests {
         let r = known.touching([3.014, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points).expect("a fillet");
         assert!((r - 3.0).abs() < 2e-3, "{r}");
         assert_eq!(known.touching([3.1, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points), None);
+    }
+
+    /// A 1 mm fillet along the top of a wall at 27 degrees, as golden star-plate-blends has them.
+    #[test]
+    fn a_fillet_along_a_slanted_wall_goes_where_the_two_flats_meet() {
+        let (sin, cos) = 27.0_f64.to_radians().sin_cos();
+        let (out, along) = ([sin, -cos, 0.0], [cos, sin, 0.0]);
+        let planes = vec![([0.0; 3], out), ([0.0; 3], [0.0, 0.0, 1.0])];
+        let known = Known { directions: vec![[0.0, 0.0, 1.0], out], axes: Vec::new(), planes, rounds: Vec::new(), error: 0.005 };
+        let at = |x: f64, a: f64| geom::add(geom::scale(along, x), geom::add(geom::scale(out, a.cos() - 1.0), [0.0, 0.0, a.sin() - 1.0]));
+        let points: Vec<V3> = (1..18).map(|a| (5.0 * f64::from(a)).to_radians()).flat_map(|a| [0.0, 10.0].map(|x| at(x, a).map(|v| (v * 100.0).round() / 100.0))).collect();
+        let origin = geom::add(geom::scale(out, -1.0), [0.0, 0.0, -1.0]);
+        let fitted = |lean: f64| Surface::Cylinder { origin, axis: geom::unit(geom::add(along, [0.0, 0.0, lean])).unwrap(), radius: 1.003 };
+        let Some(Surface::Cylinder { axis, radius, .. }) = known.ideal(&fitted(1e-3), &points) else { panic!("no cylinder") };
+        assert!(geom::norm(geom::cross(axis, along)) < 1e-9 && radius == 1.0, "{axis:?} {radius}");
+        assert_eq!(known.ideal(&fitted(0.05), &points), None);
+    }
+
+    /// The same fillet round the corner, where two such walls meet in a 2 mm round.
+    #[test]
+    fn a_fillet_goes_on_round_a_corner() {
+        let z = [0.0, 0.0, 1.0];
+        let corner = ([5.0, 3.0, 0.0], z);
+        let rounds = vec![(corner.0, z, 2.0), ([0.0, 4.0, 7.0], [1.0, 0.0, 0.0], 1.0)];
+        let known = Known { directions: vec![z], axes: vec![corner], planes: Vec::new(), rounds, error: 0.005 };
+        let ring = Surface::Torus { centre: [5.0, 3.0, 7.0], axis: z, major: 1.0, minor: 1.0 };
+        let turns = |n: i32| (0..n).map(|a| (15.0 * f64::from(a)).to_radians());
+        let point = |a: f64, b: f64| [5.0 + (1.0 + b.cos()) * a.cos(), 3.0 + (1.0 + b.cos()) * a.sin(), 7.0 + b.sin()].map(|v| (v * 100.0).round() / 100.0);
+        let points: Vec<V3> = turns(7).flat_map(|a| turns(7).map(move |b| point(a, b))).collect();
+        // As a small ring is fitted: leaning by a degree, and its middle beside the corner's.
+        let fitted = Surface::Torus { centre: [5.02, 3.01, 6.95], axis: geom::unit([0.02, 0.0, 1.0]).unwrap(), major: 0.97, minor: 1.02 };
+        assert_eq!(known.ideal(&fitted, &points), Some(ring));
+        assert_eq!(known.rolled(z, &points.iter().map(|p| [p[0], p[1], p[2] + 0.1]).collect::<Vec<_>>()), None);
+    }
+
+    /// Between two walls at 47 degrees an arc says little of its size: it has that of a larger one.
+    #[test]
+    fn a_short_round_between_two_flats_has_the_size_of_a_larger_one() {
+        // The walls are 0.003 mm beside where they touch a 2 mm round about the origin.
+        let wall = |degrees: f64| degrees.to_radians().sin_cos();
+        let planes = [13.0, 60.0].map(wall).map(|(sin, cos)| ([2.003 * cos, 2.003 * sin, 0.0], [cos, sin, 0.0])).to_vec();
+        let z = [0.0, 0.0, 1.0];
+        let mut known = Known { directions: vec![z], axes: Vec::new(), planes, rounds: vec![([20.0, 0.0, 0.0], z, 2.0)], error: 0.005 };
+        let points: Vec<V3> = (13..=60).map(|a| f64::from(a).to_radians()).flat_map(|a| [0.0, 8.0].map(|h| [2.0 * a.cos(), 2.0 * a.sin(), h].map(|v| (v * 100.0).round() / 100.0))).collect();
+        let radius = |known: &Known| if let Some(Surface::Cylinder { radius, .. }) = known.cylinder(z, &points) { radius } else { 0.0 };
+        assert_eq!(radius(&known), 2.0);
+        known.rounds.clear();
+        assert!((radius(&known) - 2.0).abs() > 1e-3);
     }
 
     /// A floor's 2 mm fillet, 30 long, as golden pocket-floor-and-rim has it at two decimals.
