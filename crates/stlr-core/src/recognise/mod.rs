@@ -47,6 +47,7 @@ pub mod spoke;
 mod spun;
 mod stepped;
 pub mod sweep;
+pub mod top;
 pub mod tower;
 pub mod trace;
 pub mod trough;
@@ -515,6 +516,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     out.extend(extrude::wall_cuts(part));
     step("flats");
     out.extend(flat::flats(part));
+    step("tops");
+    let tops = top::tops(part, &out);
+    out.extend(tops);
     step("troughs");
     let troughs = trough::troughs(part, &out);
     out.extend(troughs);

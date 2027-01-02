@@ -496,6 +496,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `recognise/lip.rs` | A lip round a lid as one ring, and what stands on it |
 | `recognise/block.rs` | Blocks from their large flat walls |
 | `recognise/ring.rs` | A body from the ring of its outer walls |
+| `recognise/top.rs` | A dish, crown or slant across a body's whole top |
 | `recognise/tower.rs` | Storeys one above the other |
 | `recognise/stepped.rs` | Steep tapers in steps |
 | `recognise/region.rs` | One feature fitted to faces that nothing else explains |
