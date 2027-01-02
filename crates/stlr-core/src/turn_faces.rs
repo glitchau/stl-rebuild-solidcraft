@@ -548,13 +548,15 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     for s in starts {
         let Some(&first) = at.get(s).and_then(|v| v.iter().find(|k| !used.get(**k).copied().unwrap_or(true))) else { continue };
         let mut segs = Vec::new();
+        let mut before = None;
         let (mut node, mut k) = (s, first);
         while let Some(p) = pieces.get(k) {
             if let Some(u) = used.get_mut(k) {
                 *u = true;
             }
             let (seg, to) = if p.a == node { (p.seg.clone(), p.b) } else { (p.seg.reversed(), p.a) };
-            segs.push(seg);
+            push_on(&mut segs, seg, before == Some(p.g));
+            before = Some(p.g);
             node = to;
             match at.get(node).and_then(|v| v.iter().find(|k| !used.get(**k).copied().unwrap_or(true))) {
                 Some(&n) => k = n,
@@ -586,6 +588,15 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
     }
     let alternatives = alternatives(mesh, model, origin, d, close, &full, &nodes, &pieces, &left);
     Ok((loops, alternatives))
+}
+
+/// `seg` after `segs`, as one line with the last of them where both are straight and `same`, of one
+/// face: a corner that no piece turns off at, as where slots end in a wall (decision 556-p27.1).
+fn push_on(segs: &mut Vec<Seg>, seg: Seg, same: bool) {
+    match (segs.last_mut(), &seg) {
+        (Some(Seg::Line { b: end, .. }), Seg::Line { b, .. }) if same => *end = *b,
+        _ => segs.push(seg),
+    }
 }
 
 /// From node `from` along `first`, on through nodes where exactly one other piece of `set`
@@ -798,6 +809,21 @@ fn segment(t: &Turn, a: P2, b: P2) -> Seg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Golden net-cup at two decimals: its slots end in the wall at 50, 0.0005 mm off the line.
+    #[test]
+    fn pieces_of_one_straight_wall_are_one_line() {
+        let (foot, slot, top) = ([21.9984, 0.0], [28.89795, 50.0], [30.0025, 58.0]);
+        let wall = || vec![Seg::Line { a: foot, b: slot }];
+        let mut one = wall();
+        push_on(&mut one, Seg::Line { a: slot, b: top }, true);
+        assert!(matches!(one[..], [Seg::Line { a, b }] if a == foot && b == top), "{one:?}");
+        // Another face's line, and an arc of the same face, go on as they are.
+        let mut two = wall();
+        push_on(&mut two, Seg::Line { a: slot, b: top }, false);
+        push_on(&mut two, Seg::Arc { c: [0.0, 58.0], r: top[0], a: top, b: [0.0, 88.0025], ccw: true }, true);
+        assert_eq!(two.len(), 3);
+    }
     use crate::stl::Soup;
 
     /// A tube (radii `r0` < `r1`, height `h`, `n` facets round) with flat annular ends, about Z;
