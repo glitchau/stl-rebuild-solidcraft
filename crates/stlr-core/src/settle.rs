@@ -238,6 +238,17 @@ impl Round {
             Surface::Cylinder { origin, axis, radius } if geom::dot(*axis, self.axis).abs() > 1.0 - 1e-9 && geom::norm(across(*origin, self.origin, self.axis)) <= error => {
                 (((radius - major).abs() - minor).abs() <= error).then(|| (high * self.lean[1].signum(), at(*radius, 0.0)))
             }
+            Surface::Cone { apex, axis, half_angle } if geom::dot(*axis, self.axis).abs() > 1.0 - 1e-9 && geom::norm(across(*apex, self.origin, self.axis)) <= error => {
+                // In a section: the wall's line at the height of the tube's middle, and which way it goes.
+                let tip = geom::dot(geom::sub(*apex, self.origin), self.axis);
+                let (sin, cos) = half_angle.sin_cos();
+                let wall = [-tip.signum() * sin, cos];
+                let off = (major - tip.abs() * half_angle.tan()) * cos;
+                let foot = [major - off * wall[1], off * wall[0]];
+                let lean = self.lean[0] * wall[0] + self.lean[1] * wall[1];
+                let side = (far - foot[0]) * wall[0] + (high - foot[1]) * wall[1];
+                ((off.abs() - minor).abs() <= error).then(|| (side * lean.signum(), at(foot[0], foot[1])))
+            }
             _ => None,
         }
     }
@@ -248,7 +259,7 @@ impl Round {
 fn told_apart(a: &Surface, b: &Surface, p: V3) -> bool {
     let crossing = a.normal(p).zip(b.normal(p)).is_some_and(|(n, m)| geom::dot(n, m).abs() < 0.97);
     let pair = |a: &Surface, b: &Surface| {
-        matches!((a, b), (Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Cylinder { .. }, Surface::Sphere { .. }))
+        matches!((a, b), (Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. }, Surface::Torus { .. }) | (Surface::Cylinder { .. }, Surface::Sphere { .. }))
     };
     crossing || pair(a, b) || pair(b, a)
 }
@@ -680,6 +691,30 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert!(geom::norm(geom::sub(to, [17.0, 0.0, 15.0])) < 1e-9, "{to:?}");
         assert!(told_apart(&top, &round, [17.25, 0.0, 15.0]));
+    }
+
+    #[test]
+    fn a_point_near_a_fillets_edge_on_a_cone_is_on_its_own_side_of_it() {
+        // A cup's wall, 22 mm out at its foot and 30 at 58 mm up, and the 1.5 mm fillet under its rim.
+        let angle = (8.0_f64 / 58.0).atan();
+        let (sin, cos) = angle.sin_cos();
+        let wall = Surface::Cone { apex: [0.0, -159.5, 0.0], axis: [0.0, 1.0, 0.0], half_angle: angle };
+        let major = 216.0 * angle.tan() + 1.5 / cos;
+        let round = Surface::Torus { centre: [0.0, 56.5, 0.0], axis: [0.0, 1.0, 0.0], major, minor: 1.5 };
+        let touch = [major - 1.5 * cos, 56.5 + 1.5 * sin];
+        let rounds = [Round::of(&round, [[major - 1.0, 57.6, 0.0], [1.0 - major, 57.6, 0.0]].into_iter()).expect("a round")];
+        // `up` mm along the wall from where they touch.
+        let on = |up: f64| {
+            let (mut on, p) = (vec![wall.clone(), round.clone()], [touch[0] + up * sin, touch[1] + up * cos, 0.0]);
+            let to = own_side(p, &mut on, &rounds, 0.005);
+            (on, to)
+        };
+        assert_eq!(on(0.3).0, std::slice::from_ref(&round));
+        assert_eq!(on(-0.3).0, std::slice::from_ref(&wall));
+        let (both, to) = on(0.004);
+        assert_eq!(both.len(), 2);
+        assert!(geom::norm(geom::sub(to, [touch[0], touch[1], 0.0])) < 1e-9, "{to:?}");
+        assert!(told_apart(&wall, &round, [touch[0], touch[1], 0.0]));
     }
 
     #[test]
