@@ -1,7 +1,8 @@
 //! Shells (DESIGN.md §4.4): a body hollowed to one wall thickness, open at one or more faces.
 //!
 //! The sharp model's faces pair up across the wall: an outer plane and an inner one facing the
-//! other way, `t` further in; an outer cylinder and a coaxial inner one `t` smaller. The
+//! other way, `t` further in; an outer cylinder and a coaxial inner one `t` smaller (`t` larger
+//! under a dish). The
 //! thickness is the `t` most of the inner area pairs at. A face taken away by the shell is a rim:
 //! a plane whose inner loop runs only along inner walls, whose outer loop runs only along outer
 //! walls that are paired. The inner blends that are the outer blends offset by `t` are the shell's
@@ -61,7 +62,7 @@ fn offset(part: &Part, a: u32, b: u32, most: f64) -> Option<f64> {
             inside.then_some(t)
         }
         (Surface::Cylinder { origin: oa, axis: da, radius: ra }, Surface::Cylinder { origin: ob, axis: db, radius: rb }) => {
-            if geom::dot(*da, *db).abs() < 0.9999 || rb >= ra {
+            if geom::dot(*da, *db).abs() < 0.9999 {
                 return None;
             }
             let w = geom::sub(*ob, *oa);
@@ -71,7 +72,15 @@ fn offset(part: &Part, a: u32, b: u32, most: f64) -> Option<f64> {
             }
             // The outer convex (facing away from the axis), the inner concave (facing it): by the
             // facets, each where it is. Round a whole turn a face's mean normal is only noise.
-            (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb)
+            if rb < ra {
+                return (!concave(part, a, *oa, *da) && concave(part, b, *ob, *db)).then_some(ra - rb);
+            }
+            // Under a dish the wall's inside is the larger one. So is the outside of a tube to its bore,
+            // but that one doesn't end before the bore does (decision 617-p4.1).
+            let t = rb - ra;
+            let along = |f: u32| geom::bounds(part.verts[f as usize].iter().map(|p| [geom::dot(*p, *da), 0.0, 0.0]));
+            let ((alo, ahi), (blo, bhi)) = (along(a)?, along(b)?);
+            (t > 2.0 * tol && blo[0] > alo[0] + 0.5 * t && bhi[0] < ahi[0] - 0.5 * t && concave(part, a, *oa, *da) && !concave(part, b, *ob, *db)).then_some(t)
         }
         // The corners of a drafted box, or a drafted round wall: cones that lean alike about one axis,
         // the inner one moved along it (decision 436-p3.1).
