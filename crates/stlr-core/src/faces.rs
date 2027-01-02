@@ -6,6 +6,7 @@
 pub mod rounds;
 mod drafts;
 mod rough;
+mod slopes;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -370,7 +371,10 @@ pub fn faces_within(mesh: &Mesh, budget: u64) -> FaceModel {
         }
         match one_surface(&ctx, &members) {
             Some(s) => push(&mut model, &ctx, Some(s), members),
-            None => grow_patch(&ctx, &members, &mut model, &spent),
+            None => match slopes::divided(&ctx, &members) {
+                Some(faces) => faces.into_iter().for_each(|(s, tris)| push(&mut model, &ctx, Some(s), tris)),
+                None => grow_patch(&ctx, &members, &mut model, &spent),
+            },
         }
     }
     if spent() {

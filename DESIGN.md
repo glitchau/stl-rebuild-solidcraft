@@ -452,6 +452,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `faces/drafts.rs` | The corners of drafted walls |
 | `faces/rough.rs` | Edge rounds whose points are only near a circle |
 | `faces/rounds.rs` | Rounds whose ridge follows no circle or line |
+| `faces/slopes.rs` | Gentle slopes beside a flat |
 | `blends.rs` | Finds fillets and chamfers |
 | `blends/rolling.rs` | The rest of a fillet whose surface has no kind of its own |
 | `sharp.rs` | The sharp model: the faces with their blends taken out |
