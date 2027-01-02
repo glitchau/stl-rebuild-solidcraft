@@ -72,6 +72,7 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
     let mut known = Known { directions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], axes: Vec::new(), planes: Vec::new(), rounds: Vec::new(), error };
     order.iter().filter_map(|f| if let Some(Surface::Plane { normal, .. }) = f.surface { Some(normal) } else { None }).for_each(|n| known.direction(n));
     let mut out: Vec<Tidy> = Vec::new();
+    let mut own: Vec<usize> = Vec::new();
     known.planes = order.iter().filter_map(|f| if let Some(Surface::Plane { point, normal }) = f.surface { Some((point, normal)) } else { None }).collect();
     for f in order {
         let (Some(s), points) = (&f.surface, points(mesh, &f.triangles)) else { continue };
@@ -96,9 +97,38 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         {
             known.axes.push((apex, axis));
         }
+        own.push(f.triangles.len());
         out.push(Tidy { surface: s, triangles: f.triangles.clone(), ideal });
     }
+    // All the pieces of a cone together say best how it narrows (decision 556-p29.2).
+    for (t, _) in out.iter_mut().zip(own).filter(|(t, own)| t.ideal && t.triangles.len() > *own) {
+        if let Surface::Cone { .. } = t.surface
+            && let Some(cone) = known.coned(&t.surface, &points(mesh, &t.triangles))
+        {
+            t.surface = cone;
+        }
+    }
+    // And a fillet that touches one is as far from it as its radius.
+    let cones: Vec<Surface> = out.iter().filter(|t| t.ideal && matches!(t.surface, Surface::Cone { .. })).map(|t| t.surface.clone()).collect();
+    for t in out.iter_mut().filter(|t| t.ideal) {
+        if let Some(ring) = cones.iter().find_map(|c| on_cone(&t.surface, c, error)) {
+            t.surface = ring;
+        }
+    }
     out
+}
+
+/// `ring`, a fillet about a cone's axis that touches the cone but for the error, moved out or in
+/// until it does (decision 556-p29.3).
+fn on_cone(ring: &Surface, cone: &Surface, error: f64) -> Option<Surface> {
+    let (Surface::Torus { centre, axis, major, minor }, Surface::Cone { apex, axis: along, half_angle }) = (ring, cone) else { return None };
+    let v = geom::sub(*centre, *apex);
+    if geom::dot(*axis, *along).abs() < 1.0 - 1e-9 || geom::norm(across(v, *axis)) > 1e-9 {
+        return None;
+    }
+    let wall = geom::norm(v) * half_angle.tan();
+    let out = [-1.0, 1.0].map(|k| wall + k * minor / half_angle.cos()).into_iter().min_by(|a, b| (a - major).abs().total_cmp(&(b - major).abs()))?;
+    ((out - major).abs() <= LOOSE * error).then_some(Surface::Torus { centre: *centre, axis: *axis, major: out, minor: *minor })
 }
 
 /// The directions and axes of the faces before.
@@ -499,5 +529,16 @@ mod tests {
         assert!(axis == up && apex[0].hypot(apex[2]) < 1e-9 && (apex[1] + 159.5).abs() < 0.5 && (half_angle.tan() - 8.0 / 58.0).abs() < 3e-4, "{apex:?} {half_angle}");
         // A wall that bulges by 0.1 mm is no cone.
         assert_eq!(known.coned(&fitted, &piece(0.1)), None);
+    }
+
+    #[test]
+    fn a_fillet_that_touches_a_cone_is_as_far_from_it_as_its_radius() {
+        let (up, angle) = ([0.0, 1.0, 0.0], (8.0_f64 / 58.0).atan());
+        let cone = Surface::Cone { apex: [0.0, -159.5, 0.0], axis: up, half_angle: angle };
+        let ring = |major: f64| Surface::Torus { centre: [0.0, 56.5, 0.0], axis: up, major, minor: 1.5 };
+        let Some(Surface::Torus { major, .. }) = on_cone(&ring(31.3), &cone, 0.005) else { panic!("no fillet") };
+        assert!((major - 31.3073).abs() < 1e-4, "{major}");
+        // One that is 0.05 mm further out doesn't touch it.
+        assert_eq!(on_cone(&ring(31.36), &cone, 0.005), None);
     }
 }
