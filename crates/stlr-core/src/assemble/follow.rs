@@ -1327,12 +1327,33 @@ fn between_feet(sketch: &program::Sketch, plane: &program::Plane, p: V3, q: V3) 
     }).map(|(l, sign)| if a.by == b.by { format!("{} {sign} {}", l.by, a.by) } else { format!("{} {sign} {} / 2 {sign} {} / 2", l.by, a.by, b.by) })
 }
 
+/// The sides of the feet that `p` and `q` stand on, as one pair about the sketch's axis between them;
+/// `None` where the feet aren't as far from the origin on either side.
+fn either_side(sketch: &program::Sketch, plane: &program::Plane, p: V3, q: V3) -> Option<Constraint> {
+    let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|c| world_of(plane, c));
+    let (o, x, y) = (o?, x?, y?);
+    let along = |p: V3| [x, y].map(|e| geom::dot(geom::sub(p, o), geom::sub(e, o)));
+    let (p, q) = (along(p), along(q));
+    let k = usize::from((p[0] - q[0]).abs() <= SAME);
+    if (p[k] + q[k]).abs() > SAME {
+        return None;
+    }
+    let foot = feet(sketch).into_iter().find(|f| f.k == k && (f.middle() - p[k]).abs() <= SAME)?;
+    // The side nearer the other foot.
+    let inner = if foot.ends[0].abs() < foot.ends[1].abs() { foot.ends[0] } else { foot.ends[1] };
+    let side = |v: f64| {
+        let mut curves = sketch.loops.iter().flatten();
+        curves.position(|c| matches!(c, Curve::Line([a, b]) if (a[k] - v).abs() <= SAME && (b[k] - v).abs() <= SAME))
+    };
+    Some(Constraint::Symmetric { curves: [side(inner)?, side(-inner)?], about: if k == 0 { program::SketchAxis::YAxis } else { program::SketchAxis::XAxis } })
+}
+
 /// Two of a kind on the middles of two feet of the first body, posts on a channel's two walls or the
 /// screw holes in a handle's feet, are as far apart as the feet are (decision 131-p4d.1): a longer
 /// body takes the second along, and no spacing of its own moves it off its foot.
 pub(super) fn feet_follow(program: &mut Program) {
     let Some((first, rest)) = program.features.split_first_mut() else { return };
-    let Op::Extrude { sketch, operation: Operation::New, .. } = &first.op else { return };
+    let Op::Extrude { sketch, operation: Operation::New, .. } = &mut first.op else { return };
     let base = super::numbered(&program.parameters, &sketch.plane);
     let values: HashMap<&str, f64> = program.parameters.iter().map(|p| (p.name.as_str(), p.value)).collect();
     let value = |s: &Size| match s {
@@ -1364,6 +1385,15 @@ pub(super) fn feet_follow(program: &mut Program) {
                 let Some(o) = world_of(&base, [0.0; 2]) else { continue };
                 at.sort_by(|p, q| geom::norm(geom::sub(*p, o)).total_cmp(&geom::norm(geom::sub(*q, o))));
                 let Some(by) = between_feet(sketch, &base, at[0], at[1]) else { continue };
+                // Feet on either side of the sketch's origin both move: the holes go with them from the
+                // middle between them (decision 556-p7.2).
+                if let Some(both) = either_side(sketch, &base, at[0], at[1]) {
+                    if !sketch.constraints.contains(&both) {
+                        sketch.constraints.push(both);
+                    }
+                    h.spacing = Some(Size::Expr(by));
+                    continue;
+                }
                 let u = geom::sub(at[1], at[0]);
                 h.at.truncate(1);
                 h.at[0] = at[0];
@@ -2780,6 +2810,11 @@ mod tests {
             assert_eq!(p.check(), Ok(()));
             let spacing = match &p.features.last().unwrap().op {
                 Op::Pattern(program::Copies { pattern: program::Pattern::Grid { spacing1, .. }, .. }) | Op::Hole(program::Hole { pattern: Some(program::Pattern::Grid { spacing1, .. }), .. }) => format!("{spacing1:?}"),
+                Op::Hole(program::Hole { spacing: Some(spacing), .. }) => {
+                    let Op::Extrude { sketch, .. } = &p.features[0].op else { panic!("a base") };
+                    assert_eq!(sketch.constraints, [Constraint::Symmetric { curves: [5, 7], about: program::SketchAxis::YAxis }]);
+                    format!("{spacing:?}")
+                }
                 _ => "none".to_string(),
             };
             (spacing, p.parameters.iter().any(|q| q.name == "s"))
@@ -2793,6 +2828,8 @@ mod tests {
         assert_eq!(channel(8.0, 6.0, &posts(-37.0)), (r#"Expr("s")"#.to_string(), true));
         let holes = |y: f64| format!(r#", {{"id": "Holes 1", "kind": "hole", "at": [[37, {y}, 10], [-37, {y}, 10]], "direction": [0, -1, 0], "diameter": 3}}"#);
         assert_eq!(channel(6.0, 6.0, &holes(20.0)).0, r#"Expr("l - a / 2 - b / 2")"#);
+        // Walls of two thicknesses are still on either side of the origin, but their middles aren't.
+        assert_eq!(channel(8.0, 6.0, &holes(20.0)).0, "none");
         assert_eq!(channel(6.0, 6.0, &holes(4.0)).0, "none");
         // Two in a row along the body, on one wall: no length of the sketch runs between them.
         let row = r#", {"id": "Holes 1", "kind": "hole", "at": [[37, 20, 10], [37, 20, 60]], "direction": [0, -1, 0], "diameter": 3}"#;
