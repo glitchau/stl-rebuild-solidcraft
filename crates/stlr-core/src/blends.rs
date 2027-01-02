@@ -144,10 +144,15 @@ fn steady(edge: &Touch, d: f64, a: &Surface, b: &Surface) -> bool {
     on >= 0.8 * edge.weights.iter().sum::<f64>()
 }
 
+/// How far the points where a round meets its supports may stray from that line, in face tolerances: a
+/// file's own last decimal moves them along the support, where the round hardly leaves it (up to
+/// 3.6, decision 556-p14.1).
+const STRAY: f64 = 4.0;
+
 /// Whether `t` runs along the round `surface`: a cylinder along lines parallel to its axis, a torus
 /// along circles about its axis. A fillet's supports meet it so. Other tangent neighbours meet it
 /// across its ends (a fillet run over it: golden round-top-plate's top round over its corner
-/// rounds), and are not supports. `eps` is the face model's own tolerance: an edge may stray by it.
+/// rounds), and are not supports. `eps` is the face model's own tolerance: an edge may stray by [`STRAY`] of it.
 fn lengthwise(surface: &Surface, t: &Touch, eps: f64) -> bool {
     let mut within = 1e-3;
     let flat: Vec<[f64; 2]> = match surface {
@@ -170,7 +175,7 @@ fn lengthwise(surface: &Surface, t: &Touch, eps: f64) -> bool {
             .collect(),
         _ => return !t.points.is_empty(),
     };
-    mostly_one_point(&flat, &t.weights, within.max(eps))
+    mostly_one_point(&flat, &t.weights, within.max(STRAY * eps))
 }
 
 /// Positive when the facets (each a point and its normal) face away from the round's centre (its
@@ -959,5 +964,19 @@ mod tests {
             let found = blends(&mesh, &crate::faces::faces(&mesh));
             assert_eq!(!found.blends.is_empty(), fillet, "{half}: {:?}", found.blends);
         }
+    }
+
+    /// A corner torus of a 2 mm round, its points at two decimals: it runs along the flat it rests on,
+    /// and across the straight round beside it.
+    #[test]
+    fn a_strayed_line_still_runs_along_its_support() {
+        let torus = Surface::Torus { centre: [74.0, 6.0, 2.0], axis: [0.0, 0.0, 1.0], major: 4.0, minor: 2.0 };
+        let touch = |points: Vec<V3>| Touch { length: 1.0, tangent: true, weights: vec![1.0; points.len()], points, ..Touch::default() };
+        let quarter = |i: usize| (std::f64::consts::FRAC_PI_2 * i as f64 / 12.0).sin_cos();
+        let at = |x: f64| (x * 100.0).round() / 100.0;
+        let along = touch((0..=12).map(|i| [at(74.0 + 4.0 * quarter(i).1), at(6.0 - 4.0 * quarter(i).0), 0.0]).collect());
+        let across = touch((0..=12).map(|i| [78.0 + 2.0 * quarter(i).0, 6.0, 2.0 - 2.0 * quarter(i).1]).collect());
+        assert!(lengthwise(&torus, &along, 0.001));
+        assert!(!lengthwise(&torus, &across, 0.001));
     }
 }
