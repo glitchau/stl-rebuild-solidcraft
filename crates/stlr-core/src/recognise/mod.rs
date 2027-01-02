@@ -14,6 +14,7 @@ pub mod cove;
 pub mod crest;
 pub mod drawn;
 pub mod drilled;
+mod dome;
 pub mod extrude;
 pub mod flat;
 pub mod foot;
@@ -560,6 +561,9 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     step("revolves");
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));
+    step("domes");
+    let domes = dome::domes(part, &out);
+    out.extend(domes);
     step("sweeps");
     out.extend(sweep::sweeps(part));
     out.extend(section::sections(part));

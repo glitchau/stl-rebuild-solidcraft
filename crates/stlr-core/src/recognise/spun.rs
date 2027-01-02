@@ -20,7 +20,7 @@ const PIECE_COVERS: f64 = 0.3;
 
 /// The half profile in (radius, height) about the axis through `o` along `d`, where the half plane
 /// towards `out` cuts the mesh.
-fn cut(part: &Part, o: V3, d: V3, out: V3) -> Option<Vec<Vec<P2>>> {
+pub(super) fn cut(part: &Part, o: V3, d: V3, out: V3) -> Option<Vec<Vec<P2>>> {
     let across = geom::cross(d, out);
     let rel = |p: V3| {
         let w = geom::sub(p, o);
@@ -85,15 +85,24 @@ fn corners(mut ps: Vec<P2>) -> Vec<P2> {
 /// The revolve about the axis through `o` along `d` of a profile that follows a curve.
 pub(super) fn spun(part: &Part, o: V3, d: V3) -> Option<Candidate> {
     let tol = part.tol.max(1e-3);
-    let (plane, x, y, ex) = sketch_plane(o, d);
-    // Off the sketch's plane, where a mesh tends to have its corners. Holes may be in the way there,
-    // so several cuts are tried.
+    let (loops, faces) = ways(o, d).filter_map(|w| profile(part, o, d, w, tol)).max_by(|a, b| a.2.total_cmp(&b.2)).map(|(l, f, _)| (l, f))?;
+    Some(Candidate { kind: Kind::Revolve, shape: Shape::Revolve(shape(&loops, o, d)), faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: super::drawn::CONFIDENCE })
+}
+
+/// The ways from the axis to cut in: off the sketch's plane, where a mesh tends to have its corners.
+/// Holes may be in the way there, so several cuts are tried.
+pub(super) fn ways(o: V3, d: V3) -> impl Iterator<Item = V3> {
+    let (_, _, _, ex) = sketch_plane(o, d);
     let ey = geom::cross(d, ex);
-    let towards = |k: u32| {
+    (0..5u32).map(move |k| {
         let (s, c) = (0.137 + f64::from(k) * std::f64::consts::TAU * 0.382).sin_cos();
         geom::add(geom::scale(ex, c), geom::scale(ey, s))
-    };
-    let (loops, faces) = (0..5).filter_map(|k| profile(part, o, d, towards(k), tol)).max_by(|a, b| a.2.total_cmp(&b.2)).map(|(l, f, _)| (l, f))?;
+    })
+}
+
+/// The whole turn of `loops`, in (radius, height) about the axis through `o` along `d`.
+pub(super) fn shape(loops: &[Loop], o: V3, d: V3) -> RevolveShape {
+    let (plane, x, y, ex) = sketch_plane(o, d);
     let world = matches!(plane, crate::program::Plane::World { .. });
     let frame = Frame { normal: geom::cross(x, y), x, y };
     let map = |q: P2| -> P2 {
@@ -102,8 +111,7 @@ pub(super) fn spun(part: &Part, o: V3, d: V3) -> Option<Candidate> {
     };
     let loops: Vec<Loop> = loops.iter().map(|lp| mapped(lp, &map)).collect();
     let up = geom::dot(y, d).abs() > 0.9;
-    let shape = Shape::Revolve(RevolveShape { plane, x, y, loops, origin: o, dir: d, up, angle: None, adds: true, radial: ex, branch: false, opening: None });
-    Some(Candidate { kind: Kind::Revolve, shape, faces, walls: Vec::new(), needs: Vec::new(), short: Vec::new(), confidence: super::drawn::CONFIDENCE })
+    RevolveShape { plane, x, y, loops, origin: o, dir: d, up, angle: None, adds: true, radial: ex, branch: false, opening: None }
 }
 
 /// Whether face `f` is a flat side beside the axis, such as a hexagon's: turned round it, only a
@@ -122,10 +130,22 @@ fn side(part: &Part, f: u32, o: V3, d: V3) -> bool {
 /// or the part doesn't turn about the axis.
 fn profile(part: &Part, o: V3, d: V3, out: V3, tol: f64) -> Option<(Vec<Loop>, Vec<u32>, f64)> {
     let loops: Vec<Loop> = cut(part, o, d, out)?.iter().map(|p| drawn(p, tol)).collect::<Option<_>>()?;
-    if !loops.iter().any(|lp| !crate::free_curve::longer(&crate::assemble::curves(lp), 0, 2).is_empty()) {
+    if !loops.iter().any(curved) {
         return None;
     }
     let segs: Vec<&Seg> = loops.iter().flat_map(|l| &l.segs).collect();
+    let (faces, area) = turned_faces(part, o, d, &segs, tol)?;
+    Some((loops, faces, area))
+}
+
+/// Whether the outline follows a curve: at least three of its arcs run smoothly on into each other.
+pub(super) fn curved(lp: &Loop) -> bool {
+    !crate::free_curve::longer(&crate::assemble::curves(lp), 0, 2).is_empty()
+}
+
+/// The faces on what `segs` sweep about the axis, and their area; `None` where the STL has too little
+/// of it.
+pub(super) fn turned_faces(part: &Part, o: V3, d: V3, segs: &[&Seg], tol: f64) -> Option<(Vec<u32>, f64)> {
     let rh = |p: V3| {
         let w = geom::sub(p, o);
         let h = geom::dot(w, d);
@@ -155,7 +175,7 @@ fn profile(part: &Part, o: V3, d: V3, out: V3, tol: f64) -> Option<(Vec<Loop>, V
         };
         l <= 4.0 * tol || a[0].max(b[0]) <= tol || faces.iter().filter(|&&f| on(f)).map(|&f| part.area(f)).sum::<f64>() >= PIECE_COVERS * crate::turn_faces::turned_area(s)
     };
-    (area >= COVERS * swept && segs.iter().all(|s| follows(s))).then_some((loops, faces, area))
+    (area >= COVERS * swept && segs.iter().all(|s| follows(s))).then_some((faces, area))
 }
 
 #[cfg(test)]
