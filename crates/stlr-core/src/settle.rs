@@ -33,6 +33,9 @@ const FACET_DEG: f64 = 35.0;
 /// typed places (issue #436 part 7): a finer one's are told well enough by their points.
 const COARSE: f64 = 2e-3;
 
+/// One in this many of a flat face's points may be off it on either side.
+const STRAYS: usize = 50;
+
 /// A flat piece of the mesh.
 struct Flat {
     triangles: Vec<u32>,
@@ -455,10 +458,8 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     for f in &mut out {
         let (points, n) = (points(mesh, &f.triangles), f.normal);
         // Still through its points.
-        let level = |p: &V3| geom::dot(geom::sub(*p, f.point), n);
-        let (lo, hi) = points.iter().map(level).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        if hi - lo <= 2.0 * BAND * error {
-            let mean = geom::dot(f.point, n) + points.iter().map(level).sum::<f64>() / points.len() as f64;
+        if let Some(middle) = level_through(points.iter().map(|p| geom::dot(geom::sub(*p, f.point), n)).collect(), error) {
+            let mean = geom::dot(f.point, n) + middle;
             let at = level_of(n, mean, error, if f.alone { &placed } else { &[] });
             f.point = geom::add(f.point, geom::scale(n, at - geom::dot(f.point, n)));
             placed.push((n, at));
@@ -504,6 +505,17 @@ fn leaning(n: V3, turn: f64) -> Option<V3> {
     let mut out = [0.0; 3];
     (out[i], out[j]) = (typed.cos(), typed.sin());
     Some(out)
+}
+
+/// The middle of a flat face's points at these `levels` across it, where one plane goes through them all
+/// but for the error. On a coarse STL a few may be a round's that runs into the face: they say nothing
+/// of it (decision 556-p23.1).
+fn level_through(mut levels: Vec<f64>, error: f64) -> Option<f64> {
+    levels.sort_by(f64::total_cmp);
+    let few = if error > COARSE { levels.len() / STRAYS } else { 0 };
+    let own = &levels[few..levels.len() - few];
+    let (lo, hi) = (own.first()?, own.last()?);
+    (hi - lo <= 2.0 * BAND * error).then(|| own.iter().sum::<f64>() / own.len() as f64)
 }
 
 /// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,
@@ -563,6 +575,18 @@ mod tests {
 
     fn rough(mesh: &Mesh, by: impl Fn(usize, f64) -> f64) -> Mesh {
         mesh.moved(mesh.vertices.iter().enumerate().map(|(i, p)| [0, 1, 2].map(|k| by(3 * i + k, p[k]))).collect())
+    }
+
+    #[test]
+    fn a_few_stray_points_dont_undo_a_flat_face() {
+        let mut levels: Vec<f64> = (0..100).map(|i| 0.004 * f64::from(i % 3 - 1)).collect();
+        levels[7] = 0.03;
+        let middle = level_through(levels.clone(), 0.005).expect("a flat face");
+        assert!(middle.abs() < 1e-3, "{middle}");
+        // A fine STL's points are all its own, and many that are off are another face's.
+        assert_eq!(level_through(levels.iter().map(|v| 0.1 * v).collect(), 0.0005), None);
+        levels[10..20].fill(0.03);
+        assert_eq!(level_through(levels, 0.005), None);
     }
 
     #[test]
