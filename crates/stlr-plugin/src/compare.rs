@@ -62,8 +62,11 @@ impl Agreed {
         let spacing = found["sampling"]["spacing_mm"].as_f64()?;
         let side = |r: &Value, k: &str| serde_json::from_value::<V3>(r["bbox"][k].clone()).ok();
         let boxes = found["regions"].as_array()?.iter().map(|r| side(r, "min").zip(side(r, "max"))).collect::<Option<Vec<_>>>()?;
+        // SolidCraft 0.77.0 gives a region a box that leaves out some of its faces. It compared two meshes;
+        // a version that samples the faces themselves says how many points it took.
+        let sound = found["sampling"]["points_a"].is_u64();
         // Without a region it must say so itself.
-        (whole && (!boxes.is_empty() || found["identical"] == true)).then_some(Agreed { boxes, reach: 2.0 * spacing })
+        (whole && if boxes.is_empty() { found["identical"] == true } else { sound }).then_some(Agreed { boxes, reach: 2.0 * spacing })
     }
 
     /// Whether the two surfaces agree all over the box round `points`, which are on or near one of
@@ -203,7 +206,7 @@ mod tests {
 
     #[test]
     fn the_surfaces_agree_away_from_every_region() {
-        let found = |regions: Value, more: u64, warnings: Value| Ok(json!({"identical": regions == json!([]), "regions": regions, "unlisted_regions": more, "warnings": warnings, "sampling": {"spacing_mm": 0.5}}));
+        let found = |regions: Value, more: u64, warnings: Value| Ok(json!({"identical": regions == json!([]), "regions": regions, "unlisted_regions": more, "warnings": warnings, "sampling": {"spacing_mm": 0.5, "points_a": 900}}));
         let region = json!([{"bbox": {"min": [0.0, 0.0, 0.0], "max": [2.0, 4.0, 6.0]}}]);
         let agreed = Agreed::of(&found(region.clone(), 0, json!([]))).unwrap();
         // The samples are 0.5 mm apart, so what is off can reach past the box.
@@ -213,6 +216,9 @@ mod tests {
         assert!(Agreed::of(&found(json!([]), 0, json!([]))).unwrap().at(&[[0.0; 3]], 1.0));
         // Not all of it was compared, or nothing says where a region is.
         assert!(Agreed::of(&found(region.clone(), 1, json!([]))).is_none() && Agreed::of(&found(region, 0, json!(["a face"]))).is_none());
+        // SolidCraft 0.77.0: its boxes are too small, but "no region" holds.
+        let older = |regions: Value| found(regions, 0, json!([])).map(|mut f| { f["sampling"] = json!({"spacing_mm": 0.5, "triangles_a": 12}); f });
+        assert!(Agreed::of(&older(json!([{"bbox": {"min": [0, 0, 0], "max": [1, 1, 1]}}]))).is_none() && Agreed::of(&older(json!([]))).is_some());
         assert!(Agreed::of(&found(json!([{"side": "only_in_a"}]), 0, json!([]))).is_none() && Agreed::of(&Err("no".to_string())).is_none());
     }
 
