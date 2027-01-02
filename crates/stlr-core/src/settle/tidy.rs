@@ -172,8 +172,34 @@ impl Known {
         let at = [geom::dot(origin, u), geom::dot(origin, v)];
         let mut far: Vec<f64> = flat.iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).collect();
         far.sort_by(f64::total_cmp);
-        let r = typed(far[far.len() / 2], self.error);
+        let r = far[far.len() / 2];
+        let r = typed(self.touching(origin, d, r, points).unwrap_or(r), self.error);
         Some(Surface::Cylinder { origin: self.between(origin, d, r).unwrap_or(origin), axis: d, radius: r })
+    }
+
+    /// The radius near `r` of a fillet between two flat faces that suits `points` best. Its axis is as
+    /// far from both, so that is all there is to find: with its middle free too, a quarter round's
+    /// radius is four times the error off (decision 556-p20.1).
+    fn touching(&self, origin: V3, d: V3, r: f64, points: &[V3]) -> Option<f64> {
+        let at = self.between(origin, d, r)?;
+        // How the axis goes as the radius grows.
+        let by = geom::scale(geom::sub(self.between(origin, d, r + 0.1 * self.error)?, at), 10.0 / self.error);
+        let mut best = r;
+        for _ in 0..5 {
+            let axis = geom::add(at, geom::scale(by, best - r));
+            let (mut up, mut down) = (0.0, 0.0);
+            for p in points {
+                let out = geom::sub(*p, axis);
+                let out = geom::sub(out, geom::scale(d, geom::dot(out, d)));
+                let far = geom::norm(out).max(1e-9);
+                let change = -geom::dot(out, by) / far - 1.0;
+                up += change * (far - best);
+                down += change * change;
+            }
+            best -= up / down.max(1e-12);
+        }
+        // No nearer a limit than the free fit errs: whether the points lie on it is looked at after.
+        ((best - r).abs() <= 2.0 * LOOSE * self.error).then_some(best)
     }
 
     /// The axis along `d` near `origin` of a fillet of radius `r` between two flat faces: as far from
@@ -260,6 +286,19 @@ mod tests {
         }
         let (c, top) = cone_fit(&points, [16.92, 16.92], -2.9, -1.0).expect("a cone");
         assert!((c[0] - 17.0).abs() < 1e-6 && (c[1] - 17.0).abs() < 1e-6 && (top + 3.0).abs() < 1e-6, "{c:?} {top}");
+    }
+
+    /// A 3 mm fillet between two flat faces at two decimals, without the points the flats took.
+    #[test]
+    fn a_fillet_between_two_flats_is_as_far_from_both() {
+        let planes = vec![([0.0; 3], [1.0, 0.0, 0.0]), ([0.0; 3], [0.0, 1.0, 0.0])];
+        let known = Known { directions: vec![[0.0, 0.0, 1.0]], axes: Vec::new(), planes, rounds: Vec::new(), error: 0.005 };
+        let two = |v: f64| (v * 100.0).round() / 100.0;
+        let points: Vec<V3> = (8..=82).map(|a| f64::from(a).to_radians()).flat_map(|a| [0.0, 9.0].map(|z| [two(3.0 - 3.0 * a.cos()), two(3.0 - 3.0 * a.sin()), z])).collect();
+        // As a fit with its middle free has it.
+        let r = known.touching([3.014, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points).expect("a fillet");
+        assert!((r - 3.0).abs() < 2e-3, "{r}");
+        assert_eq!(known.touching([3.1, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points), None);
     }
 
     #[test]
