@@ -85,7 +85,8 @@ fn users(mesh: &Mesh) -> HashMap<(u32, u32), u32> {
 }
 
 /// Takes away the copies of a triangle: all but one where the faces beside it need one, and all of
-/// them where the faces beside them close without it.
+/// them where the faces beside them close without it. So go the two back to back that rounding folds
+/// flat onto the faces beside them: their last side is one only they have (decision 556-p19.1).
 fn drop_copies(mesh: &mut Mesh) -> usize {
     let mut same: BTreeMap<[u32; 3], Vec<usize>> = BTreeMap::new();
     for (k, t) in mesh.triangles.iter().enumerate() {
@@ -104,6 +105,7 @@ fn drop_copies(mesh: &mut Mesh) -> usize {
         let keep = match others {
             [1, 1, 1] => 1,
             [2, 2, 2] => 0,
+            _ if all.len() == 2 && others.contains(&2) && others.iter().all(|o| [0, 2].contains(o)) => 0,
             _ => continue,
         };
         all[keep..].iter().for_each(|&k| gone[k] = true);
@@ -325,6 +327,18 @@ mod tests {
         let (fixed, done) = after(&m, |t| [3, 4, 50, 200].iter().for_each(|&k| t[k].swap(1, 2)));
         assert!(whole(&fixed));
         assert_eq!(done, Mended { turned: 4, ..Mended::default() });
+    }
+
+    /// Rounding folds a sliver's two sides onto each other (golden threaded-rod-m10 at two decimals).
+    #[test]
+    fn two_triangles_folded_flat_onto_their_neighbours_go() {
+        let m = block(8);
+        let [a, b, c] = m.triangles[40];
+        let beside = m.triangles.iter().find(|t| sides(**t).contains(&(b, a))).unwrap();
+        let d = *beside.iter().find(|v| ![a, b].contains(v)).unwrap();
+        let (fixed, done) = after(&m, |t| t.extend([[c, a, d], [d, a, c]]));
+        assert!(whole(&fixed), "{done:?}");
+        assert_eq!(done, Mended { copies: 2, ..Mended::default() });
     }
 
     #[test]
