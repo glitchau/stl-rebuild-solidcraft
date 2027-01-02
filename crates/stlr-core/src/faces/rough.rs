@@ -221,8 +221,18 @@ fn pieces(ctx: &Ctx, model: &FaceModel, round: &Round, f: u32, sides: [u32; 2]) 
     // lines one has to be there in the mesh, and at the other the round's points come near it.
     let angles = || points.iter().filter_map(|p| round.angle(*p));
     let ends = angles().fold(f64::INFINITY, f64::min) < NEAR && angles().fold(0.0, f64::max) > round.turn - NEAR;
-    let whole = round.radius * round.turn * (hi - lo);
-    (between.len() >= 3 && area >= 0.9 * whole && area <= 1.05 * whole && round.touch.iter().any(|l| reaches(*l)) && ends).then_some(Pieces { on, rest })
+    // Ends cut at a slant leave one side shorter than the other: it is as long as the two are on
+    // average (decision 617-p5.1).
+    let long = |side: &dyn Fn(f64) -> bool| {
+        let (lo, hi) = points.iter().filter(|p| round.angle(**p).is_some_and(side)).map(|p| geom::dot(*p, round.along)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| (lo.min(h), hi.max(h)));
+        (hi - lo).max(0.0)
+    };
+    let slanted = 0.5 * (long(&|t| t < NEAR) + long(&|t| t > round.turn - NEAR));
+    let filled = |length: f64| {
+        let whole = round.radius * round.turn * length;
+        area >= 0.9 * whole && area <= 1.05 * whole
+    };
+    (between.len() >= 3 && (filled(hi - lo) || filled(slanted)) && round.touch.iter().any(|l| reaches(*l)) && ends).then_some(Pieces { on, rest })
 }
 
 #[cfg(test)]
@@ -315,5 +325,35 @@ mod tests {
     fn two_flats_in_place_of_a_round_stay_flat() {
         let mesh = block(&[(45.0, 0.0)], &[(45.0, 0.0)], 17.0);
         assert_eq!(faces(&mesh).counts(), vec![("plane", 8)]);
+    }
+
+    /// A block 18 square with corners of 3 whose walls lean in 0.294 for 1, and whose corners keep their
+    /// radius, cut off at a slant at the top. In every corner the round moves at a slant too.
+    #[test]
+    fn a_leaning_corner_under_a_slanted_top_is_one_round() {
+        const N: usize = 6;
+        let mut rings: [Vec<V3>; 2] = [Vec::new(), Vec::new()];
+        for (k, [sx, sy]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
+            for i in 0..=N {
+                let (sin, cos) = (std::f64::consts::FRAC_PI_2 * (k as f64 + i as f64 / N as f64)).sin_cos();
+                let (x, y) = (6.0 * sx + 3.0 * cos, 6.0 * sy + 3.0 * sin);
+                // Up along the lean to the plane z = 7 - x / 6.
+                let z = (7.0 - x / 6.0) / (1.0 - 0.294 * sx / 6.0);
+                rings[0].push([x, y, 0.0]);
+                rings[1].push([x - 0.294 * sx * z, y - 0.294 * sy * z, z]);
+            }
+        }
+        let mut soup = Soup::default();
+        let n = rings[0].len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            soup.triangles.extend([[[0.0, 0.0, 0.0], rings[0][j], rings[0][i]], [[0.0, 0.0, 7.0], rings[1][i], rings[1][j]]]);
+            soup.triangles.extend([[rings[0][i], rings[0][j], rings[1][j]], [rings[0][i], rings[1][j], rings[1][i]]]);
+        }
+        let mesh = Mesh::weld(&soup, 1e-9);
+        let m = faces(&mesh);
+        assert_eq!(m.counts(), vec![("cylinder", 4), ("plane", 6)]);
+        let b = blends(&mesh, &m);
+        assert!(b.blends.len() == 4 && b.blends.iter().all(|b| matches!(b.kind, BlendKind::Fillet { r } if (r - 3.127).abs() < 1e-2)), "{:?}", b.blends);
     }
 }
