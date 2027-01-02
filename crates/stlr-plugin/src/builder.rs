@@ -316,9 +316,9 @@ pub fn run_on(params: &mut Params, targets: &[String], feature: Feature, declare
                     }
                 }
                 Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip } => {
-                    let mut args = json!({"features": copied, "dir1": round3(*dir1), "count1": copies(params, &mut sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?, "name": name});
+                    let mut args = json!({"features": copied, "dir1": exact(*dir1), "count1": copies(params, &mut sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?, "name": name});
                     if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
-                        args["dir2"] = json!(round3(*d2));
+                        args["dir2"] = json!(exact(*d2));
                         args["count2"] = json!(copies(params, &mut sizes, *c2, counted[1].as_ref())?);
                         args["spacing2"] = sizes.get(params, s2)?;
                     }
@@ -1140,7 +1140,7 @@ fn moved(origin: V3, n: V3, by: &str) -> [Value; 3] {
     std::array::from_fn(|i| {
         // Twelve places: a part a metre out is still right to a millionth of a mm.
         let c = (n[i] * 1e12).round() / 1e12;
-        let from = round3(origin)[i];
+        let from = exact(origin)[i];
         match (c == 0.0, from == 0.0) {
             (true, _) => json!(from),
             (false, true) => json!(format!("({by}) * ({c})")),
@@ -1214,8 +1214,16 @@ fn from_origin(middle: f64, way: f64, apart: &str) -> String {
 fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
     match plane {
         Plane::World { world, .. } if origin == [0.0; 3] => json!(world),
-        _ => json!({"origin": round3(origin), "x_dir": x, "y_dir": y}),
+        _ => json!({"origin": exact(origin), "x_dir": x, "y_dir": y}),
     }
+}
+
+/// A plane's origin as it is, but for the last digits of a sum: one rounded to a millionth, as picks
+/// are, moves a turned part's drawing off its sketch's origin by as much, and SolidCraft then
+/// dimensions a distance of 0.0000001 mm where the two should be one point (decision 556-p3.1).
+fn exact(origin: V3) -> V3 {
+    let short = round3(origin);
+    std::array::from_fn(|i| if (origin[i] - short[i]).abs() <= 1e-10 { short[i] } else { origin[i] })
 }
 
 /// Whether the body has a face at `p` (a point of the plane `x`, `y`): `p` and points a little
@@ -1795,7 +1803,7 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     } else {
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
         let (origin, px, py) = plane.unwrap_or((first, x, y));
-        let on_plane = h.plane.as_ref().map_or_else(|| json!({"origin": round3(origin), "x_dir": px, "y_dir": py}), |p| plane_value(p, origin, px, py));
+        let on_plane = h.plane.as_ref().map_or_else(|| json!({"origin": exact(origin), "x_dir": px, "y_dir": py}), |p| plane_value(p, origin, px, py));
         let on = h.face.and_then(|p| face_there(body, p, px, py)).unwrap_or(on_plane);
         let sketch = Sketch::open(on, &points_sketch(f))?;
         let mut ids = Vec::new();
@@ -1826,12 +1834,12 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
     let mut features = vec![made["name"].clone()];
     match &h.pattern {
         Some(Pattern::Grid { dir1, count1, spacing1, dir2, count2, spacing2, counted, centred, skip }) => {
-            let mut args = json!({"features": [made["name"]], "dir1": round3(*dir1), "count1": copies(params, sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?});
+            let mut args = json!({"features": [made["name"]], "dir1": exact(*dir1), "count1": copies(params, sizes, *count1, counted[0].as_ref())?, "spacing1": sizes.get(params, spacing1)?});
             if params.1.one_program {
                 args["name"] = json!(format!("{label} pattern"));
             }
             if let (Some(d2), Some(c2), Some(s2)) = (dir2, count2, spacing2) {
-                args["dir2"] = json!(round3(*d2));
+                args["dir2"] = json!(exact(*d2));
                 args["count2"] = json!(copies(params, sizes, *c2, counted[1].as_ref())?);
                 args["spacing2"] = sizes.get(params, s2)?;
             }
@@ -2028,6 +2036,15 @@ mod tests {
         let up = Plane::World { world: WorldPlane::XY, offset: 2.5.into() };
         let (o, x, y) = frame(&params, &sizes, &up).expect("frame");
         assert_eq!(plane_value(&up, o, x, y), json!({"origin": [0.0, 0.0, 2.5], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}));
+    }
+
+    #[test]
+    fn a_turned_planes_origin_is_not_rounded() {
+        // A point at the origin of a part turned by 30 degrees: it is drawn at 0, not 0.0000001 off.
+        let origin = [-8.441250754071728, 17.32050807568877, -34.50000000000001];
+        let turned = Plane::Frame { origin, x_dir: [0.8660254037844387, 0.5, 0.0], y_dir: [0.0, 0.0, 1.0] };
+        let made = plane_value(&turned, origin, [0.8660254037844387, 0.5, 0.0], [0.0, 0.0, 1.0]);
+        assert_eq!(made["origin"], json!([origin[0], origin[1], -34.5]));
     }
 
     #[test]
