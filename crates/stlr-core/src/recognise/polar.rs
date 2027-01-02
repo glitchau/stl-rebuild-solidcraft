@@ -55,7 +55,7 @@ mod tests {
     /// A star of six points about `middle`, each corner up to `off` from its place.
     fn star(middle: P2, off: f64) -> Loop {
         let corner = |i: usize| {
-            let (r, a) = (if i % 2 == 0 { 40.0 } else { 22.0 }, (30.0 * i as f64).to_radians());
+            let (r, a) = (if i.is_multiple_of(2) { 40.0 } else { 22.0 }, (30.0 * i as f64).to_radians());
             let shift = off * [1.0, -0.6, 0.3, -1.0][i % 4];
             [middle[0] + r * a.cos() + shift, middle[1] + r * a.sin() - 0.5 * shift]
         };
