@@ -130,7 +130,11 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     rough.off = BAND * error;
     let model = crate::faces::faces(&rough);
     let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
-    let faces = tidy::tidy(&flat, &model, error);
+    let mut faces = tidy::tidy(&flat, &model, error);
+    if error > COARSE {
+        let planes: Vec<Surface> = faces.iter().filter(|f| matches!(f.surface, Surface::Plane { .. })).map(|f| f.surface.clone()).collect();
+        faces.iter_mut().filter(|f| f.ideal).for_each(|f| f.leave_strays(&flat, &planes, error));
+    }
     let near = |s: &Surface, v: usize| s.distance(flat.vertices[v]) <= tidy::LOOSE * error;
     let points_in = |ts: &[u32]| ts.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
     let points_of = |f: &tidy::Tidy| points_in(&f.triangles);

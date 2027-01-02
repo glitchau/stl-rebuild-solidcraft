@@ -21,6 +21,10 @@ const SQUARE: f64 = 5e-4;
 /// One point in this many of a face may be another face's.
 const STRAY: usize = 25;
 
+/// An arc ends at a height that this many of its points share, with at most one in so many beyond it.
+const SHARED: usize = 5;
+const FEW_BEYOND: usize = 8;
+
 /// A cylinder of fewer triangles than this has to have a radius on a quarter of a millimetre.
 const FEW: usize = 40;
 
@@ -65,6 +69,39 @@ pub(super) struct Tidy {
     /// Square to the others or about a known axis. A few triangles can lie on many surfaces, so one
     /// that isn't says little.
     pub ideal: bool,
+}
+
+impl Tidy {
+    /// Takes away the few triangles of a cylinder's arcs that reach past an arc's end, along a flat face
+    /// that runs into it. Many points of an arc are at the height where it really ends (decision
+    /// 556-p32.1).
+    pub fn leave_strays(&mut self, mesh: &Mesh, planes: &[Surface], error: f64) {
+        let Surface::Cylinder { origin, axis, .. } = self.surface else { return };
+        let high = |v: u32| geom::dot(geom::sub(mesh.vertices[v as usize], origin), axis);
+        // The flat faces along the axis, which alone can run into it.
+        let beside: Vec<&Surface> = planes.iter().filter(|s| matches!(s, Surface::Plane { normal, .. } if geom::dot(*normal, axis).abs() < SQUARE)).collect();
+        let flat = |t: &[u32; 3]| beside.iter().any(|s| t.iter().all(|v| s.distance(mesh.vertices[*v as usize]) <= 2.0 * error));
+        let (mut kept, mut parts, mut from) = (Vec::new(), Vec::new(), 0);
+        for n in &self.parts {
+            let part = &self.triangles[from..from + n];
+            from += n;
+            let mut ids: Vec<u32> = part.iter().flat_map(|t| mesh.triangles[*t as usize]).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let mut at: Vec<f64> = ids.into_iter().map(high).collect();
+            at.sort_by(f64::total_cmp);
+            // The outermost height that enough points share, with few beyond it.
+            let end = |at: &[f64]| at.iter().take(at.len() / FEW_BEYOND + 1).copied().find(|h| at.iter().filter(|o| (**o - h).abs() <= 2.0 * error).count() >= SHARED);
+            let down: Vec<f64> = at.iter().rev().map(|h| -h).collect();
+            let (lo, hi) = (end(&at).unwrap_or(f64::NEG_INFINITY), end(&down).map_or(f64::INFINITY, |h| -h));
+            let inside = |t: &[u32; 3]| t.iter().all(|v| (lo - 2.0 * error..=hi + 2.0 * error).contains(&high(*v)));
+            let own = part.iter().copied().filter(|t| inside(&mesh.triangles[*t as usize]) || !flat(&mesh.triangles[*t as usize]));
+            let before = kept.len();
+            kept.extend(own);
+            parts.push(kept.len() - before);
+        }
+        (self.triangles, self.parts) = (kept, parts);
+    }
 }
 
 /// `model`'s faces, the largest first. A sliver that lies on a larger face's surface is part of it.
@@ -614,5 +651,24 @@ mod tests {
         // At round numbers along both axes it is there, and at no round distance it is not turned.
         assert_eq!(round_about([6.0, 8.0, 0.0], up, 0.005), None);
         assert_eq!(round_about([8.0, 13.79, 0.0], up, 0.005), None);
+    }
+    #[test]
+    fn a_sliver_past_an_arcs_end_is_not_the_arcs() {
+        // A wall of radius 20 from y = 0 to 10, and the flat it runs into at x = 20, which goes on up.
+        let ring = |y: f64| (0..=10).map(move |i| (0.03 * f64::from(i)).sin_cos()).map(move |(s, c)| [20.0 * c, y, 20.0 * s]);
+        let mut vertices: Vec<V3> = ring(0.0).chain(ring(10.0)).collect();
+        vertices.extend([[20.0, 12.0, 0.0], [20.0, 12.0, 0.1], [20.0, 10.0, 0.05]]);
+        let mut triangles: Vec<[u32; 3]> = (0..10).flat_map(|i| [[i, i + 1, i + 12], [i, i + 12, i + 11]]).collect();
+        triangles.push([22, 23, 24]);
+        let triangles = triangles.into_iter().map(|t: [u32; 3]| t.map(|v| vertices[v as usize])).collect();
+        let mesh = Mesh::weld(&crate::stl::Soup { triangles, ascii: false }, 1e-9);
+        let wall = || Tidy { surface: Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 1.0, 0.0], radius: 20.0 }, triangles: (0..21).collect(), parts: vec![21], ideal: true };
+        let flat = Surface::Plane { point: [20.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0] };
+        let (mut with, mut without) = (wall(), wall());
+        with.leave_strays(&mesh, &[flat], 0.005);
+        assert_eq!((with.triangles.len(), with.parts), (20, vec![20]));
+        // Where no flat face runs into it, it is the arc's.
+        without.leave_strays(&mesh, &[], 0.005);
+        assert_eq!(without.triangles.len(), 21);
     }
 }
