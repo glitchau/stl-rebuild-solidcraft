@@ -212,7 +212,9 @@ fn outline(curve: &Curve, (s0, s1): (f64, f64), high: f64, at: &dyn Fn(f64, f64)
             if b - a <= 1e-6 {
                 return None;
             }
-            let (p, q, mid) = (at(a, curve.at(a)), at(b, curve.at(b)), at(side, curve.at(side)));
+            // Which way the round turns, by its point halfway: its lowest or highest can be an end.
+            let half = 0.5 * (a + b);
+            let (p, q, mid) = (at(a, curve.at(a)), at(b, curve.at(b)), at(half, curve.at(half)));
             let high = high.max(curve.at(a)).max(curve.at(b)) + 1.0;
             let turn = (mid[0] - p[0]) * (q[1] - mid[1]) - (mid[1] - p[1]) * (q[0] - mid[0]);
             let arc = Seg::Arc { c: at(side, up), r, a: p, b: q, ccw: turn > 0.0 };
@@ -293,6 +295,21 @@ mod tests {
             }
         }
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// What is over the round from its middle out, as a ball's dish or crown is turned: the long way
+    /// round has the same ends, and SolidCraft refuses it (it crosses the axis).
+    #[test]
+    fn a_round_that_starts_at_its_middle_runs_the_short_way() {
+        for dish in [true, false] {
+            let curve = Curve::Round { side: 0.0, up: if dish { 38.0 } else { -20.0 }, r: 30.0, dish };
+            for turned in [1.0, -1.0] {
+                let segs = outline(&curve, (0.0, 14.0), 13.0, &|s, h| [s, turned * h]).unwrap();
+                let top = segs.iter().map(|g| turned * g.start()[1]).fold(f64::NEG_INFINITY, f64::max);
+                let over: f64 = (0..1400).map(|k| 0.01 * (top - curve.at(0.01 * f64::from(k) + 0.005))).sum();
+                assert!((Loop { segs }.area() - over).abs() < 0.01, "{dish} {turned}");
+            }
+        }
     }
 
     #[test]
