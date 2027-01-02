@@ -1018,13 +1018,35 @@ fn segs_of(c: &Value) -> Option<Vec<Seg>> {
     }
 }
 
+/// The stretch of the curve `c` that bounds a region: a `piece` of an inspected profile, which says
+/// where it starts and ends and which way it runs along the curve. `None` for a curve that is
+/// neither a line, an arc nor a circle.
+fn stretch(c: &Value, piece: &Value) -> Option<Seg> {
+    let p2 = |v: &Value| -> Option<[f64; 2]> { Some([v[0].as_f64()?, v[1].as_f64()?]) };
+    let (a, b) = (p2(&piece["start"])?, p2(&piece["end"])?);
+    let along = piece["params"][1].as_f64()? - piece["params"][0].as_f64()?;
+    match c["type"].as_str()? {
+        "line" => Some(Seg::Line { a, b }),
+        "circle" if along.abs() > 1.0 - 1e-9 => Some(Seg::Circle { c: p2(&c["center_at"])?, r: c["radius"].as_f64()? }),
+        "arc" | "circle" => Some(Seg::Arc { c: p2(&c["center_at"])?, r: c["radius"].as_f64()?, a, b, ccw: along > 0.0 }),
+        _ => None,
+    }
+}
+
 /// An inspected sketch's regions: each profile's outer curves (as SolidCraft names them), its
-/// outer loop and its holes. A profile whose curves don't chain into loops is left out.
+/// outer loop and its holes. A loop is made of the stretches of its curves that bound the region:
+/// where a curve crosses another, the rest of it bounds a different one. A profile whose curves
+/// don't chain into loops is left out.
 pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
     let by_id: Vec<(&str, Vec<Seg>)> = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter_map(|c| Some((c["id"].as_str()?, segs_of(c)?))).collect();
     let chained = |ids: &Value| -> Option<Loop> {
         let segs: Vec<Seg> = ids.as_array()?.iter().filter_map(|id| by_id.iter().find(|(k, _)| Some(*k) == id.as_str()).map(|(_, s)| s.clone())).flatten().collect();
         profile::chain(segs, 1e-6)?.into_iter().next()
+    };
+    let curves = inspected["curves"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let pieced = |pieces: &Value| -> Option<Loop> {
+        let segs: Option<Vec<Seg>> = pieces.as_array()?.iter().map(|q| stretch(curves.iter().find(|c| c["id"] == q["curve"])?, q)).collect();
+        profile::chain(segs?, 1e-6)?.into_iter().next()
     };
     inspected["profiles"]
         .as_array()
@@ -1032,8 +1054,9 @@ pub fn regions(inspected: &Value) -> Vec<(Value, Loop, Vec<Loop>)> {
         .unwrap_or(&[])
         .iter()
         .filter_map(|p| {
-            let outer = chained(&p["curves"])?;
-            let holes = p["holes"].as_array().map(|hs| hs.iter().filter_map(chained).collect()).unwrap_or_default();
+            let outer = pieced(&p["outer_pieces"]).or_else(|| chained(&p["curves"]))?;
+            let hole = |(i, h): (usize, &Value)| pieced(&p["hole_pieces"][i]).or_else(|| chained(h));
+            let holes = p["holes"].as_array().map(|hs| hs.iter().enumerate().filter_map(hole).collect()).unwrap_or_default();
             Some((p["curves"].clone(), outer, holes))
         })
         .collect()
@@ -1984,6 +2007,30 @@ mod tests {
         let sizes = Sizes { declared: Vec::new(), added: Vec::new(), measured: Vec::new() };
         let drawn = ellipse_loop(&Params::new("Part", 0.05), &sizes, &e).expect("numbers");
         assert!(!is_a_piece(oval, &[drawn], [12.0, 7.0]));
+    }
+
+    /// A circle drawn across the edge of a 10 x 4 mm face: the face without the half disc, that
+    /// half, and the half beyond the edge. Each is as large as SolidCraft says (the user's 18 DP,
+    /// whose last letter hangs over its face: the whole face was cut in place of the letters).
+    #[test]
+    fn a_region_ends_where_its_curves_cross() {
+        let line = |id: &str, a: [f64; 2], b: [f64; 2]| json!({"id": id, "type": "line", "start_at": a, "end_at": b});
+        let piece = |id: &str, a: [f64; 2], b: [f64; 2], t: [f64; 2]| json!({"curve": id, "start": a, "end": b, "params": t});
+        let inspected = json!({
+            "curves": [line("l1", [0.0, 0.0], [10.0, 0.0]), line("l2", [10.0, 0.0], [10.0, 4.0]), line("l3", [10.0, 4.0], [0.0, 4.0]), line("l4", [0.0, 4.0], [0.0, 0.0]),
+                {"id": "c1", "type": "circle", "center_at": [10.0, 2.0], "radius": 1.0}],
+            "profiles": [
+                {"curves": ["l1", "l2", "c1", "l3", "l4"], "holes": [], "outer_pieces": [
+                    piece("l1", [0.0, 0.0], [10.0, 0.0], [0.0, 1.0]), piece("l2", [10.0, 0.0], [10.0, 1.0], [0.0, 0.25]), piece("c1", [10.0, 1.0], [10.0, 3.0], [0.75, 0.25]),
+                    piece("l2", [10.0, 3.0], [10.0, 4.0], [0.75, 1.0]), piece("l3", [10.0, 4.0], [0.0, 4.0], [0.0, 1.0]), piece("l4", [0.0, 4.0], [0.0, 0.0], [0.0, 1.0])]},
+                {"curves": ["l2", "c1"], "holes": [], "outer_pieces": [piece("l2", [10.0, 3.0], [10.0, 1.0], [0.75, 0.25]), piece("c1", [10.0, 1.0], [10.0, 3.0], [0.75, 0.25])]},
+                {"curves": ["l2", "c1"], "holes": [], "outer_pieces": [piece("l2", [10.0, 3.0], [10.0, 1.0], [0.75, 0.25]), piece("c1", [10.0, 1.0], [10.0, 3.0], [-0.25, 0.25])]},
+            ]});
+        let found = regions(&inspected);
+        let half = std::f64::consts::FRAC_PI_2;
+        let areas: Vec<f64> = found.iter().map(|r| r.1.area()).collect();
+        assert!(areas.len() == 3 && areas.iter().zip([40.0 - half, half, half]).all(|(a, b)| (a - b).abs() < 1e-9), "{areas:?}");
+        assert!(!found[0].1.contains([9.5, 2.0]) && found[1].1.contains([9.5, 2.0]) && found[2].1.contains([10.5, 2.0]));
     }
 
     #[test]
