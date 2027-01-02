@@ -1691,10 +1691,11 @@ fn sloped_sizes(lp: &Loop, at: [f64; 2], dir: [f64; 2]) -> Option<(Vec<TurnedSiz
         // A bowl's inside goes with its outside: the line that joins the two is its wall, as a bore's is.
         let about_origin = |i: usize| centred.iter().any(|&k| arcs[k] == i);
         let joining = [(next(i), next(next(i))), ((i + n - 1) % n, (i + 2 * n - 2) % n)];
-        let wall = joining.into_iter().find_map(|(l, j)| match segs[j] {
+        // The rim, where there is one: the other line can lie on the axis.
+        let wall = joining.into_iter().filter_map(|(l, j)| match segs[j] {
             Seg::Arc { r: outer, .. } if j != i && about_origin(i) && about_origin(j) && matches!(segs[l], Seg::Line { .. }) => Some((l, outer - r)).filter(|w| w.1 > 1e-6 && w.1 < 0.2 * outer && round(w.1)),
             _ => None,
-        });
+        }).max_by(|a, b| rt(pts[a.0]).0.total_cmp(&rt(pts[b.0]).0));
         if let Some((l, wall)) = wall {
             let name = name_of(&out, "wall", DimensionKind::Length, wall);
             out.push((name, DimensionKind::Length, l, wall, false, (None, None)));
