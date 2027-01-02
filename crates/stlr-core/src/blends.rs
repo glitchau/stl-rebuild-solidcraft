@@ -668,6 +668,12 @@ fn setbacks(blends: &[Blend], scraps: &HashSet<u32>, eps: f64) -> Vec<Setback> {
             if distance <= 1.2 * x.1 * ball_ends(&along) {
                 continue;
             }
+            // The edges of a tapered block lead to a point far past its top: no corner of it, and what
+            // is there, such as a dish, no patch (decision 617-p2.2).
+            let longest = at.iter().map(|l| geom::norm(geom::sub(*blends[l.0].sharp_edge.last().unwrap_or(&v), blends[l.0].sharp_edge[0]))).fold(0.0, f64::max);
+            if distance > 2.0 * longest {
+                continue;
+            }
             out.push(Setback { vertex: v, distance, blends: at.iter().map(|x| x.0).collect() });
         }
     }
@@ -939,6 +945,8 @@ mod tests {
         let set_back = |b: &[Blend]| setbacks(b, &HashSet::new(), 1e-6);
         assert!(set_back(&rounds(1.24)).is_empty());
         assert_eq!(set_back(&rounds(2.0)).len(), 1);
+        // 7 from the point that 2 mm of round lead to: a tapered block's edges, and no corner.
+        assert!(set_back(&rounds(7.0)).is_empty());
         // No one ball touches the faces of a corner whose edges aren't even.
         assert_eq!(ball_ends(&[edge(1.0, 1.0), edge(-1.0, 0.2), edge(-0.3, 1.5), edge(1.0, -1.0)]), 1.0);
     }

@@ -32,11 +32,21 @@ impl Curve {
     }
 }
 
-/// The cuts across the whole top of the part, along each of `dirs`, either way.
-pub fn tops(part: &Part, dirs: &[V3]) -> Vec<Candidate> {
+/// The cuts across the whole top of the part, along each direction that a body among `found` stands
+/// up in, either way. Along any other, the side of a tapered body is a slanted top too.
+pub fn tops(part: &Part, found: &[Candidate]) -> Vec<Candidate> {
+    let mut dirs: Vec<V3> = Vec::new();
+    for c in found {
+        if let Shape::Prism(p) = &c.shape
+            && p.adds
+            && !dirs.iter().any(|d| geom::dot(*d, p.frame.normal).abs() >= super::CAP_COS)
+        {
+            dirs.push(p.frame.normal);
+        }
+    }
     let mut out = Vec::new();
     for d in dirs {
-        for up in [*d, geom::scale(*d, -1.0)] {
+        for up in [d, geom::scale(d, -1.0)] {
             out.extend((0..part.model.faces.len() as u32).filter_map(|f| top(part, f, up)));
         }
     }
