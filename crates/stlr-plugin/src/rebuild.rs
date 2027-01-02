@@ -16,6 +16,7 @@ use stlr_core::revolve;
 
 use crate::craft::plugin::types::PluginError;
 use crate::builder::Outcome;
+use crate::compare::Agreed;
 use crate::entries;
 use crate::features;
 use crate::multi;
@@ -216,7 +217,7 @@ fn places_off(reply: &Value, params: &Value, source: &Source) -> Result<(Vec<Val
     let (Some(body), Some(tolerance)) = (reply["body"].as_str(), reply["check"]["tolerance_mm"].as_f64()) else {
         return Err("there is no solid to compare".to_string());
     };
-    let check = check_faces(&mesh, body, tolerance, &[]).map_err(said)?;
+    let check = check_faces(&mesh, body, tolerance, &[], None).map_err(said)?;
     let places = check["places"].as_array().cloned().unwrap_or_default();
     let gaps = crate::designer::place_gaps(&places, 0).map_err(said)?;
     Ok((gaps.into_iter().map(|g| g.0).collect(), check["small_places"].as_u64().unwrap_or(0)))
@@ -1037,7 +1038,7 @@ fn rebuild_with(params: &Value, settings: Settings, intent: &Intent, source: &So
                 check(&mesh, &built.body, settings.tolerance)?
             }
         };
-        check["compare"] = crate::compare::compare(&mesh, &built.body, &reference, settings.tolerance, &check);
+        check["compare"] = crate::compare::compare(&mesh, &crate::compare::ask(&built.body, &reference, settings.tolerance), settings.tolerance, &check);
         built.notes.extend(still_off(&check));
         let flex = if flex { crate::flex::flex(&crate::flex::named(&built.parameters), 0, &[])? } else { Value::Null };
         if settings.keep_reference {
@@ -1654,22 +1655,23 @@ pub fn stl_tree(mesh: &Mesh) -> std::rc::Rc<Tree> {
 ///   largest distance from a facet's middle to the rebuilt surface, among facets whose corners
 ///   all lie within tolerance of it).
 pub fn check(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Listed::Nothing)
+    check_with(mesh, body, tolerance, true, Listed::Nothing, None)
 }
 
 /// [`check`], whose reply also has `places`, everywhere the two solids part beyond tolerance, for a
 /// design that may have what the gaps lacked. `faces` are those of the STL with a gap so far, each
 /// by its triangles. The check's `still` says which of them the model really lacks, by more than
 /// half their area: a gap has those already (decision 160-p1.2). What is off in the others is a
-/// place like any.
-pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]]) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Listed::Faces(faces, 0.5))
+/// place like any. What is in doubt where SolidCraft found that the two surfaces `agreed` fits, and
+/// SolidCraft isn't asked about it again (decision 431-p4.1).
+pub fn check_faces(mesh: &Mesh, body: &str, tolerance: f64, faces: &[&[u32]], agreed: Option<&Agreed>) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Listed::Faces(faces, 0.5), agreed)
 }
 
 /// As [`check_faces`], for whole gaps, each by the triangles of all its faces: `still` says which
 /// have anything off, `listed` how much ([`crate::amounts::put`]), and what is off in those is in no place.
-pub fn check_gaps(mesh: &Mesh, body: &str, tolerance: f64, gaps: &[&[u32]]) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, true, Listed::Faces(gaps, 0.0))
+pub fn check_gaps(mesh: &Mesh, body: &str, tolerance: f64, gaps: &[&[u32]], agreed: Option<&Agreed>) -> Result<Value, PluginError> {
+    check_with(mesh, body, tolerance, true, Listed::Faces(gaps, 0.0), agreed)
 }
 
 /// What a check knows of the gaps there are already.
@@ -1686,7 +1688,7 @@ enum Listed<'a> {
 /// mean) and the residual regions. Most of a check's work on a big STL; a run of the
 /// several-sides route makes many trials (golden arch-rack ran out of fuel; decision 128).
 pub fn check_quick(mesh: &Mesh, body: &str, tolerance: f64) -> Result<Value, PluginError> {
-    check_with(mesh, body, tolerance, false, Listed::Nothing)
+    check_with(mesh, body, tolerance, false, Listed::Nothing, None)
 }
 
 /// Facets meeting at less than this bend are one smooth surface (a curved face's facets); more is
@@ -1696,7 +1698,7 @@ const SMOOTH_DEG: f64 = 30.0;
 /// The most faces whose surfaces the check lists (see [`check_with`]).
 const MAX_FACES_LISTED: u64 = 1500;
 
-fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Listed) -> Result<Value, PluginError> {
+fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Listed, agreed: Option<&Agreed>) -> Result<Value, PluginError> {
     let measured = host::run("inspect.measure", &json!({"bodies": [body]}))?;
     let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
     let stl_volume = mesh.stats().volume.abs();
@@ -1834,6 +1836,10 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
             // as far again: what is off by less than three is asked of SolidCraft.
             let sure = |t: usize| limits[t] + 3.0 * chord;
             let sides = |t: usize, p: V3| either_side(mesh, &beside, t, p, limits[t]);
+            // In doubt, and yet right: the two surfaces agree all over this triangle. Not where a corner
+            // of the STL is off by the model's exact faces: SolidCraft's samples can miss one corner.
+            let fine = |tri: &[V3; 3], by: f64| agreed.is_some_and(|a| a.at(tri, by));
+            let corner_off = |t: usize| mesh.triangles[t].iter().any(|v| measured[*v as usize].is_some_and(|(d, exact)| exact && d > tolerance));
             // How far each triangle of the STL is off, where it is off at all. The measure allows for
             // the chord of the model's whole mesh: one that fits only by that, and not by the mesh's
             // own error there, is asked about too (decisions 160-p4s.1 and 160-p4t.1).
@@ -1843,10 +1849,14 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 let corners = mesh.triangles[t].map(|v| distances[v as usize].unwrap_or(0.0));
                 let mid = exact(middle(&facet(t))).unwrap_or(0.0);
                 let fits = corners.iter().filter(|d| **d > limits[t]).count() < 2 && corners.iter().all(|d| *d <= sure(t)) && mid <= limits[t];
+                let most = corners.iter().fold(mid, |m, d| m.max(*d));
+                if most <= sure(t) && !corner_off(t) && fine(&facet(t), limits[t]) {
+                    return None;
+                }
                 if fits && here(t).is_some_and(|d| d > limits[t]) {
                     lenient.extend(mesh.normal_area(t).map(|(_, area)| (area, t)));
                 }
-                (!fits).then(|| corners.iter().fold(mid, |m, d| m.max(*d)))
+                (!fits).then_some(most)
             }).collect();
             for t in most_area(lenient, ASKED) {
                 // As far as was measured, without the allowance: the gap's text gives this number.
@@ -1900,6 +1910,9 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
                 let mid = surface::onto(middle(tri), &surfaces, chord);
                 let Some((d, q, t)) = stl.nearest_triangle(mid).filter(|n| n.0 > limits[n.2]) else { continue };
                 if d <= sure(t) {
+                    if !corner_off(t) && fine(tri, limits[t]) {
+                        continue;
+                    }
                     doubts.on_model(off.len(), mid);
                     doubts.stand_off(off.len(), sides(t, q));
                 }

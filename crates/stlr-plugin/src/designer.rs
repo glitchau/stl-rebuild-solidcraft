@@ -717,6 +717,9 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
     };
 
     host::progress(CHECK, "Checking the rebuild against the STL");
+    // The mesh in the design holds all of an STL's bodies, and SolidCraft compares two whole ones.
+    let compared = (found.len() == 1 && !matches!(source, Source::Part(_))).then(|| crate::compare::ask(&body, &reference, tolerance));
+    let agreed = compared.as_ref().and_then(crate::compare::Agreed::of);
     let mut check = if is_given {
         // Only what this design still lacks is a gap, whoever built it (decision 160-p4b.1): the
         // reading's own gaps are looked at again, and so are the features SolidCraft refused.
@@ -726,7 +729,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         faces.sort_unstable();
         faces.dedup();
         let triangles: Vec<&[u32]> = faces.iter().map(|&f| &model.faces[f as usize].triangles[..]).collect();
-        let check = rebuild::check_faces(&mesh, &body, tolerance, &triangles)?;
+        let check = rebuild::check_faces(&mesh, &body, tolerance, &triangles, agreed.as_ref())?;
         let lacks = |f: &u32| faces.binary_search(f).is_ok_and(|i| check["still"][i] == true);
         gaps.clear();
         log.leftovers.clear();
@@ -755,7 +758,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         // faces: what is left of a region has no name of its own (decision 160-p4h.2).
         let triangles = |g: &Value| -> Vec<u32> { g["faces"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|f| model.faces.get(f as usize)).flat_map(|f| f.triangles.iter().copied()).collect() };
         let regions: Vec<Vec<u32>> = gaps.iter().map(triangles).collect();
-        let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        let check = rebuild::check_gaps(&mesh, &body, tolerance, &regions.iter().map(Vec::as_slice).collect::<Vec<_>>(), agreed.as_ref())?;
         for (k, gap) in gaps.iter_mut().enumerate() {
             crate::amounts::put(gap, [&check["listed"][k]]);
         }
@@ -770,9 +773,8 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         c.remove("still");
         c.remove("listed");
     }
-    // The mesh in the design holds all of an STL's bodies, and SolidCraft compares two whole ones.
-    if found.len() == 1 && !matches!(source, Source::Part(_)) {
-        check["compare"] = crate::compare::compare(&mesh, &body, &reference, tolerance, &check);
+    if let Some(compared) = &compared {
+        check["compare"] = crate::compare::compare(&mesh, compared, tolerance, &check);
     }
     // Within the tolerance, the faces of a cut that removed nothing are there: other features made them.
     if check["verdict"].as_str() == Some("within tolerance") {
