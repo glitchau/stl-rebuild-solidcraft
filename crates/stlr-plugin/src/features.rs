@@ -342,7 +342,35 @@ pub struct Sketch {
 
 impl Sketch {
     pub fn open(plane: Value, name: &str) -> Result<Sketch, String> {
-        let created = step("sketch.create", json!({"plane": plane, "name": name}))?;
+        Sketch::create(json!({"plane": plane, "name": name}), name)
+    }
+
+    /// A sketch on a `face`, which keeps to it, with its origin at `origin` and its x along `x`, where
+    /// the face lies square to them. SolidCraft's own is under the world's origin and along the
+    /// world's axes: the sketch of a part that was moved or turned would be measured from nowhere
+    /// (decision 556-p7.1).
+    pub fn open_on(face: &Value, name: &str, origin: V3, x: V3) -> Result<Sketch, String> {
+        let own = Sketch::open(face.clone(), name)?;
+        let Some(attachment) = own.attachment(origin, x) else { return Ok(own) };
+        step("sketch.cancel", json!({}))?;
+        Sketch::create(json!({"plane": face, "attachment": attachment, "name": name}), name)
+    }
+
+    /// What moves and turns this sketch in its plane, so that its origin is level with `origin` and its
+    /// x is `x`. `None` where they are already, or where `x` isn't in the plane.
+    fn attachment(&self, origin: V3, x: V3) -> Option<Value> {
+        let way = [geom::dot(x, self.x), geom::dot(x, self.y)];
+        let from = geom::sub(origin, self.origin);
+        let by = [geom::dot(from, self.x), geom::dot(from, self.y)];
+        let there = by.iter().all(|v| v.abs() < 1e-9) && way[1].abs() < 1e-12 && way[0] > 0.0;
+        if there || (way[0].hypot(way[1]) - 1.0).abs() > 1e-9 {
+            return None;
+        }
+        Some(json!({"offset": [by[0], by[1], 0.0], "rotation": [0.0, 0.0, way[1].atan2(way[0]).to_degrees()]}))
+    }
+
+    fn create(params: Value, name: &str) -> Result<Sketch, String> {
+        let created = step("sketch.create", params)?;
         let inspected = step("sketch.inspect", json!({}))?;
         let v3 = |v: &Value| -> Option<V3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
         let pl = &inspected["plane"];
@@ -1217,7 +1245,21 @@ pub fn unit_of(name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{param_name, tilted, unit_of};
+    use super::{param_name, tilted, unit_of, Sketch};
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_sketch_on_a_turned_parts_face_lies_as_the_part_does() {
+        // As SolidCraft makes it on a face 13.33 up: under the world's origin, along the world's axes.
+        let own = Sketch { id: Value::Null, origin: [0.0, 0.0, 13.33], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0] };
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let to = own.attachment([13.37, -7.91, 3.33], [c, s, 0.0]).expect("turned and moved");
+        assert_eq!(to["offset"], json!([13.37, -7.91, 0.0]));
+        assert!(to["rotation"][2].as_f64().is_some_and(|d| (d - 30.0).abs() < 1e-9), "{to}");
+        // Nothing to do where it lies so, whatever the level, nor for an x that leaves the face.
+        assert_eq!(own.attachment([0.0; 3], [1.0, 0.0, 0.0]), None);
+        assert_eq!(own.attachment([1.0, 2.0, 0.0], [c, 0.0, s]), None);
+    }
 
     #[test]
     fn a_second_angle_is_an_angle_too() {
