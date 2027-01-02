@@ -1224,6 +1224,27 @@ fn plane_value(plane: &Plane, origin: V3, x: V3, y: V3) -> Value {
 /// body's faces: an earlier design in the same place has a face at the point too (decision
 /// 160-p4c.1).
 fn face_there(body: &str, p: V3, x: V3, y: V3) -> Option<Value> {
+    face_at(body, p, x, y).or_else(|| {
+        // A rounded STL has the place a hair beside the face as it is drawn: where a ray along the
+        // plane's normal meets it (decision 556-p26.1).
+        let n = geom::unit(geom::cross(x, y))?;
+        [n, geom::scale(n, -1.0)].into_iter().find_map(|out| {
+            let ray = json!({"origin": geom::add(p, geom::scale(out, 0.01)), "dir": geom::scale(out, -1.0)});
+            let reply = step("view.pick", json!({"rays": [ray], "bodies": [body]})).ok()?;
+            face_at(body, beside(body, p, out, &reply["hits"][0])?, x, y)
+        })
+    })
+}
+
+/// The point that a ray from 0.01 mm outside `p`, down `out`, met `body` at, where that is hardly
+/// beside `p`.
+fn beside(body: &str, p: V3, out: V3, hit: &Value) -> Option<V3> {
+    let past = hit["depth"].as_f64()? - 0.01;
+    (past.abs() < 0.005 && hit["body"] == body).then(|| geom::sub(p, geom::scale(out, past)))
+}
+
+/// [`face_there`], where `p` is on the face itself.
+fn face_at(body: &str, p: V3, x: V3, y: V3) -> Option<Value> {
     let e = 0.05;
     let around = [p, geom::add(p, geom::scale(x, e)), geom::add(p, geom::scale(x, -e)), geom::add(p, geom::scale(y, e)), geom::add(p, geom::scale(y, -e))];
     let there = classified(body, &around).ok().filter(|on| on.iter().all(|c| c["class"] == "on"))?;
@@ -1899,6 +1920,17 @@ mod tests {
         assert_eq!(face_pick("Link 2", p, &hit("Link", 0.01)), None);
         assert_eq!(face_pick("Link 2", p, &hit("Link 2", 4.0)), None);
         assert_eq!(face_pick("Link 2", p, &Value::Null), None);
+    }
+
+    #[test]
+    fn a_face_a_hair_beside_the_place_is_met() {
+        let (p, out) = ([16.607, 33.7, 34.4644], [0.0, 0.0, 1.0]);
+        let hit = |depth: f64| json!({"body": "Wedge", "face": 3, "depth": depth});
+        let met = beside("Wedge", p, out, &hit(0.01007)).expect("the face");
+        assert!((met[2] - 34.46433).abs() < 1e-9 && met[0] == p[0], "{met:?}");
+        assert_eq!(beside("Wedge", p, out, &hit(0.02)), None);
+        assert_eq!(beside("Other", p, out, &hit(0.01)), None);
+        assert_eq!(beside("Wedge", p, out, &Value::Null), None);
     }
 
     #[test]
