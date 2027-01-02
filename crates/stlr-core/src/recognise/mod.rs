@@ -518,7 +518,7 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     step("flats");
     out.extend(flat::flats(part));
     step("tops");
-    let tops = top::tops(part, &out);
+    let tops = top::tops(part, &mut out);
     out.extend(tops);
     step("troughs");
     let troughs = trough::troughs(part, &out);

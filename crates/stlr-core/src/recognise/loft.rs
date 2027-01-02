@@ -114,6 +114,12 @@ pub fn along(part: &Part, d: V3) -> Vec<Candidate> {
         if faces.iter().all(|&f| part.is_wall(f, d)) {
             continue;
         }
+        // Straight walls and one piece of a ball: a block with a ball's dish or crown over its whole top
+        // ([`super::top`], decision 617-p3.1).
+        let balls = faces.iter().filter(|&&f| matches!(part.surface(f), Some(Surface::Sphere { .. }))).count();
+        if balls == 1 && faces.iter().filter(|&&f| part.is_wall(f, d)).count() + 1 == faces.len() {
+            continue;
+        }
         let theirs = faces.iter().any(|&f| across(f)) || faces.iter().all(|&f| part.lean(f, d).is_some()) || faces.iter().all(|&f| matches!(part.surface(f), Some(Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. })));
         // The ring's open ends: edges of its triangles used once, chained the way they run.
         let mut next: BTreeMap<u32, u32> = BTreeMap::new();

@@ -1,14 +1,16 @@
 //! A cut across a body's whole top (issue #617, part 2): a key's dish, a peg's saddle, a tapered
 //! foot cut at a slant. The face runs out over the body's walls all the way round, so no cap shows
 //! the outline there, and no side view draws a body whose other walls lean or turn. The body goes up
-//! to its highest point, and what is over the face is a cut drawn from the side.
+//! to its highest point, and what is over the face is a cut drawn from the side. A ball's dish or
+//! crown there is a turned cut (part 3).
 
 use crate::faces::EdgeKind;
 use crate::geom::{self, V3};
 use crate::profile::{Loop, P2, Seg};
 use crate::surface::Surface;
 
-use super::{Candidate, Frame, Kind, Part, Prism, Shape};
+use super::revolve::RevolveShape;
+use super::{Candidate, Frame, Kind, Part, Prism, Shape, spun};
 
 /// The flattest and the steepest slant of a flat top (degrees): less is a square end, more a side.
 const SLANT: std::ops::RangeInclusive<f64> = 1.0..=75.0;
@@ -33,10 +35,11 @@ impl Curve {
 }
 
 /// The cuts across the whole top of the part, along each direction that a body among `found` stands
-/// up in, either way. Along any other, the side of a tapered body is a slanted top too.
-pub fn tops(part: &Part, found: &[Candidate]) -> Vec<Candidate> {
+/// up in, either way. Along any other, the side of a tapered body is a slanted top too. Under a ball's
+/// crown, highest where no wall reaches, those bodies go up to the part's highest point.
+pub fn tops(part: &Part, found: &mut [Candidate]) -> Vec<Candidate> {
     let mut dirs: Vec<V3> = Vec::new();
-    for c in found {
+    for c in found.iter() {
         if let Shape::Prism(p) = &c.shape
             && p.adds
             && !dirs.iter().any(|d| geom::dot(*d, p.frame.normal).abs() >= super::CAP_COS)
@@ -47,10 +50,32 @@ pub fn tops(part: &Part, found: &[Candidate]) -> Vec<Candidate> {
     let mut out = Vec::new();
     for d in dirs {
         for up in [d, geom::scale(d, -1.0)] {
-            out.extend((0..part.model.faces.len() as u32).filter_map(|f| top(part, f, up)));
+            for f in 0..part.model.faces.len() as u32 {
+                let round = ball(part, f, up);
+                if round.is_some() {
+                    found.iter_mut().for_each(|c| raised(part, c, up));
+                }
+                out.extend(top(part, f, up).or(round));
+            }
         }
     }
     out
+}
+
+/// The body `c` up to the part's highest point, where it runs along `up` and ends under that.
+fn raised(part: &Part, c: &mut Candidate, up: V3) {
+    let Shape::Prism(p) = &mut c.shape else { return };
+    let way = geom::dot(p.frame.normal, up);
+    let high = way.signum() * part.extent(up).1;
+    let Some(to) = p.to.as_mut().filter(|_| p.adds && p.draft.is_none() && way.abs() >= super::CAP_COS) else { return };
+    // Its end, or where its sketch is: a tapered one stays drawn where it is.
+    if (*to - p.sketch) * way > 0.0 {
+        if (high - *to) * way > 0.0 {
+            *to = high;
+        }
+    } else if p.taper == 0.0 && (high - p.sketch) * way > 0.0 {
+        p.sketch = high;
+    }
 }
 
 /// Face `f` as the whole top of the part towards `up`.
@@ -86,21 +111,7 @@ fn top(part: &Part, f: u32, up: V3) -> Option<Candidate> {
             let (a, b) = (geom::dot(out, side), geom::dot(out, up));
             Curve::Slant { level: geom::dot(*point, out) / b, rise: -a / b }
         }
-        Surface::Cylinder { origin, radius, .. } => {
-            // A dish has its axis over it, a crown under it, all the way across.
-            let (mut over, mut under) = (false, false);
-            for &t in &part.model.faces[f as usize].triangles {
-                let (Some((nrm, _)), Some(c)) = (part.mesh.normal_area(t as usize), part.mesh.corners(t as usize)) else { continue };
-                if geom::dot(nrm, up) <= 0.0 {
-                    return None;
-                }
-                if geom::dot(geom::sub(c[0], *origin), up) > 0.0 { under = true } else { over = true }
-            }
-            if over == under {
-                return None;
-            }
-            Curve::Round { side: geom::dot(*origin, side), up: geom::dot(*origin, up), r: *radius, dish: over }
-        }
+        Surface::Cylinder { origin, radius, .. } => Curve::Round { side: snap(part, geom::dot(*origin, side)), up: snap(part, geom::dot(*origin, up)), r: snap(part, *radius), dish: dished(part, f, *origin, up)? },
         _ => return None,
     };
     // Nothing of the part is over it.
@@ -125,6 +136,65 @@ fn top(part: &Part, f: u32, up: V3) -> Option<Candidate> {
         short: Vec::new(),
         confidence: 0.9,
     })
+}
+
+/// Face `f`, part of a ball, as the whole top of the part towards `up`: what is over it, turned about
+/// the line through the ball's middle.
+fn ball(part: &Part, f: u32, up: V3) -> Option<Candidate> {
+    let Surface::Sphere { centre, radius } = part.surface(f).filter(|_| part.sharp.kept(f))? else { return None };
+    let loops = part.sharp.loops.get(f as usize)?;
+    if loops.iter().flat_map(|l| &l.edges).any(|x| x.kind != EdgeKind::Convex) {
+        return None;
+    }
+    // A dish in the middle of a flat has its own reading, and a round body's ball end is its profile's.
+    let own = |g: u32| part.cap_side(g, up).is_some() || matches!(part.surface(g), Some(Surface::Cylinder { axis, .. } | Surface::Cone { axis, .. }) if geom::dot(*axis, up).abs() >= super::CAP_COS);
+    if loops.iter().find(|l| l.outer)?.edges.iter().all(|x| own(x.other)) {
+        return None;
+    }
+    let curve = Curve::Round { side: 0.0, up: snap(part, geom::dot(*centre, up)), r: snap(part, *radius), dish: dished(part, f, *centre, up)? };
+    let o = geom::sub(*centre, geom::scale(up, geom::dot(*centre, up))).map(|v| snap(part, v));
+    let tol = part.tol.max(1e-3);
+    let far = |v: &V3| off(*v, o, up);
+    if part.mesh.vertices.iter().any(|v| geom::dot(*v, up) > curve.at(far(v)) + 2.0 * tol) {
+        return None;
+    }
+    let reach = part.mesh.vertices.iter().map(far).fold(0.0, f64::max);
+    let past = super::flat::past(reach);
+    let segs = outline(&curve, (0.0, reach + past), part.extent(up).1 + past, &|s, h| [s, h])?;
+    Some(Candidate {
+        kind: Kind::Pocket,
+        shape: Shape::Revolve(RevolveShape { adds: false, branch: false, ..spun::shape(&[Loop { segs }], o, up) }),
+        faces: vec![f],
+        walls: Vec::new(),
+        needs: Vec::new(),
+        short: Vec::new(),
+        confidence: 0.9,
+    })
+}
+
+/// A size read from a mesh's points, without their rounding.
+fn snap(part: &Part, v: f64) -> f64 {
+    crate::profile::snap(v, 0.2 * part.tol)
+}
+
+/// How far `p` is from the line through `o` along `d`.
+fn off(p: V3, o: V3, d: V3) -> f64 {
+    let w = geom::sub(p, o);
+    geom::norm(geom::sub(w, geom::scale(d, geom::dot(w, d))))
+}
+
+/// Whether the round face `f` has its middle over it, as a dish has, or under it, a crown. `None` where
+/// it has both, or looks away from `up` anywhere.
+fn dished(part: &Part, f: u32, middle: V3, up: V3) -> Option<bool> {
+    let (mut over, mut under) = (false, false);
+    for &t in &part.model.faces[f as usize].triangles {
+        let (Some((nrm, _)), Some(c)) = (part.mesh.normal_area(t as usize), part.mesh.corners(t as usize)) else { continue };
+        if geom::dot(nrm, up) <= 0.0 {
+            return None;
+        }
+        if geom::dot(geom::sub(c[0], middle), up) > 0.0 { under = true } else { over = true }
+    }
+    (over != under).then_some(over)
 }
 
 /// What is over the curve from `s0` to `s1`, up to `high`; `None` where the curve passes that.
@@ -201,6 +271,36 @@ mod tests {
         soup.triangles.extend([[foot[3], foot[0], front[0]], [foot[3], front[0], back[0]]]);
         soup.triangles.extend([[foot[0], foot[2], foot[1]], [foot[0], foot[3], foot[2]]]);
         crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A square block 18 wide, its top a ball of 30 about `middle` on its axis.
+    fn balled(middle: f64, dish: bool) -> crate::mesh::Mesh {
+        const N: usize = 24;
+        let at = |i: usize, j: usize| -> V3 {
+            let (x, y) = (18.0 * i as f64 / N as f64 - 9.0, 18.0 * j as f64 / N as f64 - 9.0);
+            let h = (900.0 - x * x - y * y).sqrt();
+            [x, y, if dish { middle - h } else { middle + h }]
+        };
+        let foot = |p: V3| [p[0], p[1], 0.0];
+        let mut soup = crate::stl::Soup::default();
+        for i in 0..N {
+            for j in 0..N {
+                let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                soup.triangles.extend([[a, b, c], [a, c, d], [foot(a), foot(c), foot(b)], [foot(a), foot(d), foot(c)]]);
+            }
+            for (p, q) in [(at(i, 0), at(i + 1, 0)), (at(N, i), at(N, i + 1)), (at(i + 1, N), at(i, N)), (at(0, i + 1), at(0, i))] {
+                soup.triangles.extend([[foot(p), foot(q), q], [foot(p), q, p]]);
+            }
+        }
+        crate::mesh::Mesh::weld(&soup, 1e-9)
+    }
+
+    #[test]
+    fn a_balls_dish_or_crown_over_a_block_is_a_turned_cut() {
+        for (name, mesh) in [("dish", balled(38.0, true)), ("crown", balled(-20.0, false))] {
+            let (off, kinds) = read(&mesh);
+            assert!(off < 0.01 && kinds.len() == 2 && kinds[0] == "extrude", "{name}: {off} {kinds:?}");
+        }
     }
 
     fn read(mesh: &crate::mesh::Mesh) -> (f64, Vec<&'static str>) {
