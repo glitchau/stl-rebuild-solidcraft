@@ -10,7 +10,7 @@ use stlr_core::index::Grid;
 use stlr_core::mesh::Mesh;
 use stlr_core::prism::{self, Prism};
 use stlr_core::residual;
-use stlr_core::sample::{self, Held};
+use stlr_core::sample;
 use stlr_core::program;
 use stlr_core::revolve;
 
@@ -21,6 +21,7 @@ use crate::entries;
 use crate::features;
 use crate::multi;
 use crate::same_mesh;
+use crate::sides::{self, Model};
 use crate::turned;
 use crate::host;
 use crate::intent::{self, Intent, Route};
@@ -1717,11 +1718,11 @@ fn check_with(mesh: &Mesh, body: &str, tolerance: f64, full: bool, listed: Liste
         let faces = host::run("model.faces", &json!({"body": body}))?;
         surface::distinct(&surfaces(&faces))
     };
-    // Before the trees below: its own holds the whole STL, and is gone again (decision 423-p4.1).
-    let both_ways = if full { both_ways(mesh, body, tolerance, stl_volume)? } else { Value::Null };
     let stats = mesh.stats();
     let size = geom::norm(geom::sub(stats.bbox_max, stats.bbox_min));
     let (rebuilt_tris, chord) = rebuilt_mesh(body, tolerance, size)?;
+    // Before the trees below: its own holds the whole STL, and is gone again (decision 423-p4.1).
+    let both_ways = if full { both_ways(mesh, &Model { body, mesh: &rebuilt_tris, chord, volume }, tolerance, stl_volume, agreed)? } else { Value::Null };
     let rebuilt_tris = surface::split_on(&rebuilt_tris, &surfaces, size / 40.0, 200_000);
     // The STL's triangles are asked of the mesh one by one, and the model's of their tree: a copy
     // of a big STL is 8 MB (decision 423-p4.1).
@@ -2149,13 +2150,11 @@ const BOTH_WAYS_FACETS: usize = 1500;
 const BOTH_WAYS_VOLUME: usize = 8000;
 const BOTH_WAYS_BUDGET: f64 = 1.5e8;
 
-/// The STL's test points (`stlr_core::sample`) classified against the body's exact faces: the
+/// The STL's test points (`stlr_core::sample`), each on its side of the model ([`sides`]): the
 /// comparison both ways that the vertex check misses (an uncut slot, a missing boss; decision 216).
-fn both_ways(mesh: &Mesh, body: &str, tolerance: f64, stl_volume: f64) -> Result<Value, PluginError> {
+fn both_ways(mesh: &Mesh, model: &Model, tolerance: f64, stl_volume: f64, agreed: Option<&Agreed>) -> Result<Value, PluginError> {
     let points = sample::points(mesh, tolerance, BOTH_WAYS_FACETS, BOTH_WAYS_VOLUME, BOTH_WAYS_BUDGET);
-    let at: Vec<V3> = points.iter().map(|p| p.p).collect();
-    let classes = features::classify(body, &at).map_err(PluginError::Unsupported)?;
-    let held: Vec<Option<Held>> = classes.iter().map(|c| features::held(c)).collect();
+    let held = sides::held(&points, model, tolerance, agreed)?;
     let c = sample::compare(&points, &held, stl_volume);
     Ok(json!({
         "points": points.len(),
