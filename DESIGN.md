@@ -477,6 +477,7 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `recognise/mod.rs` | What a proposal is, and the order of the recognisers |
 | `recognise/extrude.rs` | Extrusions along one direction |
 | `recognise/trace.rs` | Outlines from the walls that bound a cap |
+| `recognise/polar.rs` | Corners of a rounded STL put back onto the circles they lie on |
 | `recognise/drawn.rs` | Outlines that follow a curve |
 | `recognise/revolve.rs` | Turned bases |
 | `recognise/spun.rs` | Turned parts whose profile follows a curve |

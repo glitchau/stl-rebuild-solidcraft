@@ -29,6 +29,7 @@ pub mod loft;
 pub mod notch;
 pub mod obround;
 pub mod pin;
+mod polar;
 pub mod rail;
 pub mod region;
 pub mod revolve;
@@ -616,6 +617,14 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     step("undercuts");
     let slots = undercut::undercuts(part, &mut out);
     out.extend(slots);
+    for c in &mut out {
+        let Shape::Prism(p) = &mut c.shape else { continue };
+        for lp in std::iter::once(&mut p.outer).chain(&mut p.islands) {
+            if let Some(settled) = polar::settled(lp, part.mesh.was_off) {
+                *lp = settled;
+            }
+        }
+    }
     out
 }
 
