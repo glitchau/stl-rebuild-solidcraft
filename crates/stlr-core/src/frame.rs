@@ -19,11 +19,12 @@ const SQUARE: f64 = 1e-4;
 /// three have. So a part that a designer drew square to the axes is never turned.
 const WORLD: f64 = 0.95;
 
-/// The share of the surface that the cylinders about a part's main axis have at least.
-const MAIN: f64 = 0.15;
+/// The share of the surface that the cylinders about a part's main axis have at least, with those
+/// about one that crosses it.
+const MAIN: f64 = 0.07;
 
-/// The same where the part isn't turned, and the origin would else be wherever the STL has it.
-const SOME: f64 = 0.04;
+/// The crossing axis has this share of the main one's area at least.
+const CROSSING: f64 = 0.5;
 
 /// A place on a whole number of these, in mm, is one a designer chose.
 const PLACE: f64 = 0.1;
@@ -43,6 +44,9 @@ const PAIR: f64 = 0.01;
 /// Two walls that mirror each other have the same area, but for this share.
 const ALIKE: f64 = 0.02;
 
+/// How near to parallel a tapered arm's two walls are at least: about 25 degrees.
+const TAPER: f64 = 0.906;
+
 /// A part is round about its box's middle where no point is further out than the box, by this share.
 const ROUND: f64 = 1e-4;
 
@@ -51,6 +55,10 @@ const FLAT_DEG: f64 = 0.05;
 
 /// Two flat pieces that meet at less than this can be facets of one round face.
 const FACET_DEG: f64 = 35.0;
+
+/// The facets of a cylinder's side lean along its axis by less than this (the cosine): a mesh whose
+/// points lie all over the side has triangles between three heights.
+const LEANS: f64 = 0.02;
 
 /// Facets all within 2 degrees of one another (the cosine) are a flat wall's.
 const TURNS: f64 = 0.999_390_8;
@@ -84,20 +92,33 @@ impl Frame {
             let r = 0.5 * size[i].max(size[j]);
             (size[i] - size[j]).abs() <= 2.0 * ROUND * r && mesh.vertices.iter().all(|p| (geom::dot(*p, axes[i]) - middle[i]).hypot(geom::dot(*p, axes[j]) - middle[j]) <= r * (1.0 + ROUND))
         });
-        let about = round.map(|k| (k, middle)).or_else(|| main_axis(mesh, &axes, if turned { MAIN } else { SOME }));
-        let from = match about {
-            Some((k, at)) => [0, 1, 2].map(|i| match (i == k, turned) {
-                (false, _) => at[i],
-                (true, true) => span[i].0,
-                (true, false) => 0.0,
-            }),
-            None if turned => [middle[0], middle[1], span[2].0],
-            None => return None,
+        // The middle of the box is off by what the facets leave out, the axis of a wall isn't.
+        let about = match (round, main_axis(mesh, &axes, MAIN)) {
+            (Some(k), Some(main)) if main.k == k && (0..3).all(|i| i == k || (main.at[i] - middle[i]).abs() <= 1e-3 * size[i]) => Some(main),
+            (Some(k), _) => Some(MainAxis { k, at: middle, crossed: false }),
+            (None, found) => found,
         };
-        // The axis is where a designer put it already, but for the STL's own digits.
         let whole = size.iter().fold(0.0, |a: f64, b| a.max(*b));
         let chosen = |v: f64| v.abs() <= NEAR * whole && (v / PLACE - (v / PLACE).round()).abs() <= 1e-3;
-        if !turned && from.iter().all(|v| v.abs() <= ROUND * whole || chosen(*v)) {
+        let level = |v: f64| v.abs() <= ROUND * whole || chosen(v);
+        // Along a direction the part is where a designer put it when one of its ends or its middle is on
+        // a round number. A part with two directions that have none of them was put down by a program.
+        let put = [0, 1, 2].map(|i| [span[i].0, middle[i], span[i].1].into_iter().any(level));
+        let keeps = |i: usize| !turned && (put[i] || put.iter().filter(|p| **p).count() == 2);
+        let from = match about {
+            // The axis is where a designer put it already, but for the STL's own digits.
+            Some(MainAxis { k, at, crossed }) => {
+                let level = !turned && (0..3).all(|i| i == k && !crossed || level(at[i]));
+                [0, 1, 2].map(|i| match i == k && !crossed {
+                    true if keeps(i) => 0.0,
+                    true => span[i].0,
+                    false if level => 0.0,
+                    false => at[i],
+                })
+            }
+            None => [0, 1, 2].map(|i| if keeps(i) { 0.0 } else if i == 2 { span[i].0 } else { middle[i] }),
+        };
+        if !turned && from == [0.0; 3] {
             return None;
         }
         let from = from.map(|v| (v * 1e5).round() / 1e5);
@@ -147,9 +168,18 @@ fn centre(points: &[[f64; 2]], largest: f64) -> Option<[f64; 2]> {
     None
 }
 
-/// The axis along one of `axes` that the most cylinder is about, by the axis' number and a point on
-/// it, where that is `share` of the surface or more.
-fn main_axis(mesh: &Mesh, axes: &[V3; 3], share: f64) -> Option<(usize, V3)> {
+/// The axis that the most cylinder is about.
+struct MainAxis {
+    /// The direction it runs along.
+    k: usize,
+    /// A point on it: where another one crosses it, if one does.
+    at: V3,
+    crossed: bool,
+}
+
+/// The axis along one of `axes` that the most cylinder is about, where that is `share` of the surface
+/// or more. An elbow's or a tee's two axes cross at the point a designer starts from.
+fn main_axis(mesh: &Mesh, axes: &[V3; 3], share: f64) -> Option<MainAxis> {
     let own: Vec<Option<(V3, f64)>> = (0..mesh.triangles.len()).map(|t| mesh.normal_area(t)).collect();
     let near = mesh.neighbours();
     let total: f64 = own.iter().flatten().map(|n| n.1).sum();
@@ -158,7 +188,7 @@ fn main_axis(mesh: &Mesh, axes: &[V3; 3], share: f64) -> Option<(usize, V3)> {
     let mut found: Vec<(usize, V3, f64)> = Vec::new();
     for (k, axis) in axes.iter().enumerate() {
         let (x, y) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
-        let side: Vec<Option<(V3, f64)>> = own.iter().map(|n| n.filter(|n| geom::dot(n.0, *axis).abs() < 1e-3)).collect();
+        let side: Vec<Option<(V3, f64)>> = own.iter().map(|n| n.filter(|n| geom::dot(n.0, *axis).abs() < LEANS)).collect();
         let mut seen = vec![false; own.len()];
         for first in 0..own.len() {
             if seen[first] || side[first].is_none() {
@@ -198,7 +228,14 @@ fn main_axis(mesh: &Mesh, axes: &[V3; 3], share: f64) -> Option<(usize, V3)> {
             }
         }
     }
-    found.into_iter().max_by(|a, b| a.2.total_cmp(&b.2)).filter(|f| f.2 >= share * total).map(|f| (f.0, f.1))
+    // The first of equals, whichever way round the triangles come.
+    found.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let &(k, mut at, area) = found.first()?;
+    let other = found.iter().filter(|f| f.0 != k && f.2 >= CROSSING * area).find(|f| (f.1[3 - k - f.0] - at[3 - k - f.0]).abs() < 1e-2);
+    if let Some(f) = other {
+        at[k] = f.1[k];
+    }
+    (area + other.map_or(0.0, |f| f.2) >= share * total).then_some(MainAxis { k, at, crossed: other.is_some() })
 }
 
 /// The three square directions with the most area square to them, each named by the world's axis it
@@ -246,6 +283,7 @@ fn own_axes(mesh: &Mesh) -> Option<[V3; 3]> {
     if mirrored(&found, &three) {
         return None;
     }
+    let three = between(&found, three);
     // Each the way round that turns the part least.
     let mut out = (f64::NEG_INFINITY, AXES);
     for p in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
@@ -275,6 +313,29 @@ fn mirrored(found: &[(V3, f64)], three: &[V3; 3]) -> bool {
     }
     let (own, across) = (area(*wall), found.iter().filter(|(n, _)| geom::dot(*n, other).abs() > 1.0 - 1e-8).map(|f| f.1).sum::<f64>());
     (own - across).abs() <= ALIKE * own
+}
+
+/// `three`, turned to lie midway between the wall they stand on and one as large that leans the
+/// other way, as a tapered arm's two walls do, where nothing is square to that wall: a part drawn
+/// about its middle and then turned (decision 556-p7.4).
+fn between(found: &[(V3, f64)], three: [V3; 3]) -> [V3; 3] {
+    let area = |d: V3| found.iter().filter(|(n, _)| geom::dot(*n, d).abs() > 1.0 - 1e-8).map(|f| f.1).sum::<f64>();
+    for (up, wall, side) in [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)].map(|(i, j, k)| (three[i], three[j], three[k])) {
+        let own = area(wall);
+        if own <= 0.0 || area(up) <= 0.0 || area(side) > ALIKE * own {
+            continue;
+        }
+        let other = found.iter().map(|f| f.0).find(|n| {
+            let lean = geom::dot(*n, wall).abs();
+            geom::dot(*n, up).abs() < SQUARE && lean > TAPER && lean < 1.0 - 1e-6 && (own - area(*n)).abs() <= ALIKE * own
+        });
+        let Some(other) = other else { continue };
+        let other = geom::scale(other, geom::dot(other, wall).signum());
+        if let Some(middle) = geom::unit(geom::add(wall, other)) {
+            return [up, middle, geom::cross(up, middle)];
+        }
+    }
+    three
 }
 
 /// Whether the part ends in a flat face at both ends along `d`.
@@ -374,7 +435,17 @@ pub(crate) mod tests {
     fn a_part_square_to_the_axes_keeps_the_worlds_frame() {
         assert_eq!(Frame::of(&step()), None);
         let moved = Frame { origin: [13.37, -7.91, 3.33], axes: AXES };
-        assert_eq!(Frame::of(&placed(&step(), &moved)), None);
+        // Put down where no designer would: its directions are the world's, its origin is its own, the
+        // middle of its footprint.
+        let there = placed(&step(), &moved);
+        let frame = Frame::of(&there).expect("off the origin");
+        assert!(frame.axes == AXES && geom::norm(geom::sub(frame.origin, [38.37, 4.09, 3.33])) < 1e-4, "{frame:?}");
+        // On a round number in X, that direction keeps the world's zero. Off in one direction only, all
+        // of them do.
+        let at = |origin: V3| Frame::of(&placed(&step(), &Frame { origin, axes: AXES }));
+        let level = at([12.5, -7.91, 3.33]).expect("off in two directions");
+        assert!(geom::norm(geom::sub(level.origin, [0.0, 4.09, 3.33])) < 1e-4, "{level:?}");
+        assert_eq!(at([12.5, -7.91, 0.0]), None);
     }
 
     #[test]
@@ -402,7 +473,7 @@ pub(crate) mod tests {
         assert!(rod.stats().closed());
         assert_eq!(Frame::of(&rod), None);
         let frame = Frame::of(&placed(&rod, &Frame { origin: [13.37, -7.91, 3.33], axes: AXES })).expect("its axis is off the origin");
-        assert!(frame.axes == AXES && geom::norm(geom::sub(frame.origin, [13.37, -7.91, 0.0])) < 1e-4, "{frame:?}");
+        assert!(frame.axes == AXES && geom::norm(geom::sub(frame.origin, [13.37, -7.91, 3.33])) < 1e-4, "{frame:?}");
         let frame = Frame::of(&placed(&rod, &askew(30.0))).expect("askew");
         assert!(geom::dot(frame.axes[2], askew(30.0).axes[2]) > 1.0 - 1e-12 && geom::norm(geom::sub(frame.origin, askew(30.0).origin)) < 1e-4, "{frame:?}");
     }
@@ -458,7 +529,8 @@ pub(crate) mod tests {
         assert_eq!(arm(&|p| p), None);
         // Lying askew it is still turned straight.
         let (s, c) = 25f64.to_radians().sin_cos();
-        assert!(arm(&|p| [c * p[0] - s * p[1], s * p[0] + c * p[1]]).is_some());
+        let axes = arm(&|p| [c * p[0] - s * p[1], s * p[0] + c * p[1]]).unwrap();
+        assert!(geom::dot(axes[0], [c, s, 0.0]) > 1.0 - 1e-9, "{axes:?}");
     }
 
     #[test]

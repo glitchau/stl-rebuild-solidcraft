@@ -620,11 +620,12 @@ fn draw(params: &mut Params, sizes: &mut Sizes, sk: &program::Sketch, feature: &
     // The plane's points in the world, added as the prism's frame adds them (the same numbers).
     let place = |q: [f64; 2]| geom::add(origin, geom::add(geom::scale(x, q[0]), geom::scale(y, q[1])));
     let name = sk.name.clone().unwrap_or_else(|| format!("{feature} sketch"));
-    let at = match on {
-        Some(face) => face,
-        None => following(params, sizes, &sk.plane, plane_value(&sk.plane, origin, x, y))?,
+    let sketch = match on {
+        // In the axes of a part that was moved or turned.
+        Some(face) if !matches!(sk.plane, Plane::World { .. }) => Sketch::open_on(&face, &name, origin, x)?,
+        Some(face) => Sketch::open(face, &name)?,
+        None => Sketch::open(following(params, sizes, &sk.plane, plane_value(&sk.plane, origin, x, y))?, &name)?,
     };
-    let sketch = Sketch::open(at, &name)?;
     let same_way = geom::dot(sketch.normal(), geom::cross(x, y)) >= 0.0;
     let before = if sk.group { crate::group::curves()? } else { Vec::new() };
     if let Some(e) = &sk.ellipse {
@@ -1804,8 +1805,17 @@ fn hole(params: &mut Params, body: &str, f: &Feature, h: &Hole, sizes: &mut Size
         // Holes in no pattern: one sketch of points on the face, one Hole feature.
         let (origin, px, py) = plane.unwrap_or((first, x, y));
         let on_plane = h.plane.as_ref().map_or_else(|| json!({"origin": exact(origin), "x_dir": px, "y_dir": py}), |p| plane_value(p, origin, px, py));
-        let on = h.face.and_then(|p| face_there(body, p, px, py)).unwrap_or(on_plane);
-        let sketch = Sketch::open(on, &points_sketch(f))?;
+        // In the axes of a part that was moved or turned: its plane's, or those of a pair that lies on a
+        // slant to the world's.
+        let own = match (&h.plane, h.placed(h.at[0])) {
+            (Some(Plane::Moved { .. } | Plane::Frame { .. }), _) => Some((origin, px)),
+            (None, Some((_, middle, out))) if out.iter().all(|c| c.abs() < 1.0 - 1e-6) => Some((middle, out)),
+            _ => None,
+        };
+        let sketch = match (h.face.and_then(|p| face_there(body, p, px, py)), own) {
+            (Some(face), Some((origin, x))) => Sketch::open_on(&face, &points_sketch(f), origin, x)?,
+            (on, _) => Sketch::open(on.unwrap_or(on_plane), &points_sketch(f))?,
+        };
         let mut ids = Vec::new();
         for p in &h.at {
             let made = match h.placed(*p) {
