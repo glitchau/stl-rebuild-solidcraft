@@ -132,11 +132,22 @@ pub fn settled(mesh: &Mesh, tol: f64) -> Option<Mesh> {
     let mut on: Vec<Vec<Surface>> = vec![Vec::new(); mesh.vertices.len()];
     let faces = tidy::tidy(&flat, &model, error);
     let near = |s: &Surface, v: usize| s.distance(flat.vertices[v]) <= tidy::LOOSE * error;
-    let points_of = |f: &tidy::Tidy| f.triangles.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
+    let points_in = |ts: &[u32]| ts.iter().flat_map(|t| mesh.triangles[*t as usize]).map(|v| v as usize).collect::<HashSet<usize>>();
+    let points_of = |f: &tidy::Tidy| points_in(&f.triangles);
     for f in faces.iter().filter(|f| f.ideal) {
         points_of(f).into_iter().filter(|v| near(&f.surface, *v)).for_each(|v| on[v].push(f.surface.clone()));
     }
-    let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).filter_map(|f| Round::of(&f.surface, points_of(f).into_iter().map(|v| flat.vertices[v]))).collect();
+    let rounds: Vec<Round> = faces.iter().filter(|f| f.ideal).flat_map(|f| {
+        // Each arc of a wall by itself, as they lie on different sides of its axis (decision 556-p31.3).
+        // A few triangles may be a scrap of the face beside it.
+        let least = f.parts.iter().max().map_or(0, |n| n / 4);
+        let ends = f.parts.iter().scan(0, |at, n| {
+            *at += n;
+            Some((*at - n, *at))
+        });
+        let arcs: Vec<(usize, usize)> = ends.filter(|(a, b)| b - a >= least).collect();
+        arcs.into_iter().filter_map(|(a, b)| Round::of(&f.surface, points_in(&f.triangles[a..b]).into_iter().map(|v| flat.vertices[v]))).collect::<Vec<_>>()
+    }).collect();
     // A narrow triangle on an edge can be read with the wrong one of its two faces: a point is also on
     // the faces of the points round it that it is as good as on, where it can be told apart.
     let mut more: Vec<(usize, Surface)> = Vec::new();
@@ -278,7 +289,10 @@ fn own_side(p: V3, on: &mut Vec<Surface>, rounds: &[Round], error: f64) -> V3 {
     let near = 2.0 * BAND * error;
     let mut other: Vec<Surface> = Vec::new();
     let mut to = p;
-    for r in rounds.iter().filter(|r| on.contains(&r.surface)) {
+    // Of a wall in several arcs, the one nearest the point.
+    let nearer = |r: &Round| geom::norm(geom::sub(geom::add(r.origin, r.middle), p));
+    let nearest = |r: &&Round| rounds.iter().all(|o| o.surface != r.surface || nearer(o) >= nearer(r));
+    for r in rounds.iter().filter(|r| on.contains(&r.surface)).filter(nearest) {
         // The fillet round a corner goes on from the straight ones at the corner's middle.
         if matches!(r.surface, Surface::Torus { .. } | Surface::Sphere { .. }) {
             for s in on.iter() {
@@ -466,12 +480,14 @@ fn flats(mesh: &Mesh, error: f64) -> Vec<Flat> {
     // Then where they are: those square to an axis first, which the leaning ones are drawn from.
     out.sort_by_key(|f| !f.normal.iter().any(|v| v.abs() > 1.0 - 1e-9));
     let mut placed: Vec<(V3, f64)> = Vec::new();
-    for f in &mut out {
-        let (points, n) = (points(mesh, &f.triangles), f.normal);
-        // Still through its points.
-        if let Some(middle) = level_through(points.iter().map(|p| geom::dot(geom::sub(*p, f.point), n)).collect(), error) {
-            let mean = geom::dot(f.point, n) + middle;
-            let at = level_of(n, mean, error, if f.alone { &placed } else { &[] });
+    // Still through their points.
+    let middle = |f: &Flat| level_through(points(mesh, &f.triangles).iter().map(|p| geom::dot(geom::sub(*p, f.point), f.normal)).collect(), error).map(|m| geom::dot(f.point, f.normal) + m);
+    let means: Vec<Option<f64>> = out.iter().map(middle).collect();
+    let walls: Vec<(V3, f64)> = out.iter().zip(&means).filter(|(f, _)| f.alone).filter_map(|(f, m)| Some((f.normal, (*m)?))).collect();
+    for (f, mean) in out.iter_mut().zip(means) {
+        let n = f.normal;
+        if let Some(mean) = mean {
+            let at = level_of(n, mean, error, if f.alone { &placed } else { &[] }, if f.alone { turned(n, mean, error, &walls) } else { None });
             f.point = geom::add(f.point, geom::scale(n, at - geom::dot(f.point, n)));
             placed.push((n, at));
         } else {
@@ -529,17 +545,32 @@ fn level_through(mut levels: Vec<f64>, error: f64) -> Option<f64> {
     (hi - lo <= 2.0 * BAND * error).then(|| own.iter().sum::<f64>() / own.len() as f64)
 }
 
+/// The level of a wall across `n` that is one of three or more turned about an axis through the origin,
+/// all as far from it: a round distance, with its step (decision 556-p31.1).
+fn turned(n: V3, level: f64, error: f64, walls: &[(V3, f64)]) -> Option<(f64, f64)> {
+    let up = (0..3).find(|k| n[*k].abs() < 1e-9)?;
+    let alike: Vec<&(V3, f64)> = walls.iter().filter(|(m, at)| m[up].abs() < 1e-9 && (at.abs() - level.abs()).abs() <= 2.0 * error).collect();
+    let mut ways: Vec<V3> = Vec::new();
+    for (m, _) in &alike {
+        if ways.iter().all(|w| geom::norm(geom::cross(*w, *m)) > 1e-3) {
+            ways.push(*m);
+        }
+    }
+    let far = alike.iter().map(|(_, at)| at.abs()).sum::<f64>() / alike.len() as f64;
+    (ways.len() >= 3).then(|| tidy::round(far, error)).flatten().map(|(step, at)| (step, at * level.signum()))
+}
+
 /// The level of a plane across `n`, a round number where a drawing would have one: square to an axis,
 /// or as steep to each axis it leans to (a chamfer), where it is round along the axes.
 ///
 /// A drafted wall is where its outline is a round number on one of the flat faces `placed` before it,
 /// or a wall's thickness from one (decision 436-p7.1).
-fn level_of(n: V3, level: f64, error: f64, placed: &[(V3, f64)]) -> f64 {
+fn level_of(n: V3, level: f64, error: f64, placed: &[(V3, f64)], turned: Option<(f64, f64)>) -> f64 {
     let lean = n.iter().fold(0.0, |a: f64, v| a.max(v.abs()));
     if n.iter().all(|v| v.abs() < 1e-9 || (v.abs() - lean).abs() < 1e-9) {
         return tidy::typed(level / lean, error) * lean;
     }
-    let mut best: Option<(f64, f64)> = None;
+    let mut best = turned;
     for (m, at) in placed {
         let along = geom::dot(n, *m);
         let found = if along.abs() > 1.0 - 1e-9 {
@@ -630,10 +661,10 @@ mod tests {
         // Two mm off a corner at (40, 20): x + z is 58, so its level along the normal isn't round.
         let half = 0.5_f64.sqrt();
         for off in [0.0, 0.003, -0.003] {
-            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005, &[]) - 58.0 * half).abs() < 1e-12);
+            assert!((level_of([half, 0.0, half], 58.0 * half + off, 0.005, &[], None) - 58.0 * half).abs() < 1e-12);
         }
         let n = geom::unit([1.0, 0.0, 3.0]).unwrap();
-        assert_eq!(level_of(n, 12.3457, 0.005, &[]), 12.3457);
+        assert_eq!(level_of(n, 12.3457, 0.005, &[], None), 12.3457);
     }
 
     #[test]
@@ -647,9 +678,24 @@ mod tests {
         // 30 out from the middle at the floor, and another one 2 inside it.
         let n = [cos, 0.0, -sin];
         let floor = ([0.0, 0.0, 1.0], 0.0);
-        let out = level_of(n, 30.0 * cos + 0.0012, 0.005, &[floor]);
+        let out = level_of(n, 30.0 * cos + 0.0012, 0.005, &[floor], None);
         assert!((out - 30.0 * cos).abs() < 1e-12);
-        assert!((level_of(n, out - 2.001, 0.005, &[floor, (n, out)]) - (out - 2.0)).abs() < 1e-12);
+        assert!((level_of(n, out - 2.001, 0.005, &[floor, (n, out)], None) - (out - 2.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn walls_turned_about_an_axis_are_a_round_distance_from_it_together() {
+        let wall = |degrees: f64, at: f64| ([degrees.to_radians().cos(), degrees.to_radians().sin(), 0.0], at);
+        // Six sides of three slots 16 mm wide, each a little off.
+        let slots = [wall(20.0, 8.004), wall(200.0, 7.997), wall(140.0, -8.003), wall(320.0, 8.006), wall(260.0, 7.999), wall(80.0, 7.998)];
+        for (n, at) in slots {
+            assert_eq!(turned(n, at, 0.005, &slots), Some((1.0, 8.0 * at.signum())));
+        }
+        // One wall by itself can be near a round number by chance, and so can two.
+        assert_eq!(turned(slots[0].0, 8.0, 0.005, &slots[..2]), None);
+        // Three as far as each other, but at no round number.
+        let odd = [wall(20.0, 8.039), wall(140.0, 8.037), wall(260.0, 8.038)];
+        assert_eq!(turned(odd[0].0, odd[0].1, 0.005, &odd), None);
     }
 
     #[test]
@@ -715,6 +761,22 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert!(geom::norm(geom::sub(to, [touch[0], touch[1], 0.0])) < 1e-9, "{to:?}");
         assert!(told_apart(&wall, &round, [touch[0], touch[1], 0.0]));
+    }
+
+    #[test]
+    fn of_a_wall_in_two_arcs_the_nearer_one_tells_the_side() {
+        // Two lugs across from each other on one wall of radius 25.8, each from a flat's middle to +z.
+        let wall = Surface::Cylinder { origin: [0.0; 3], axis: [0.0, 1.0, 0.0], radius: 25.8 };
+        let flat = Surface::Plane { point: [25.8, 0.0, 0.0], normal: [1.0, 0.0, 0.0] };
+        let arc = |x: f64| Round::of(&wall, (0..=10).map(move |i| (0.02 * f64::from(i)).sin_cos()).map(|(s, c)| [x * 25.8 * c, 0.0, x * 25.8 * s])).expect("a round");
+        let rounds = [arc(-1.0), arc(1.0)];
+        let on = |z: f64| {
+            let mut on = vec![flat.clone(), wall.clone()];
+            own_side([25.799, 0.0, z], &mut on, &rounds, 0.005);
+            on
+        };
+        assert_eq!(on(0.5), std::slice::from_ref(&wall));
+        assert_eq!(on(-0.5), std::slice::from_ref(&flat));
     }
 
     #[test]

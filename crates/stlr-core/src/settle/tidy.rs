@@ -60,6 +60,8 @@ fn on(s: &Surface, points: &[V3], error: f64) -> bool {
 pub(super) struct Tidy {
     pub surface: Surface,
     pub triangles: Vec<u32>,
+    /// How many of them each face found has: a wall can be in several arcs.
+    pub parts: Vec<usize>,
     /// Square to the others or about a known axis. A few triangles can lie on many surfaces, so one
     /// that isn't says little.
     pub ideal: bool,
@@ -72,18 +74,21 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
     let mut known = Known { directions: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], axes: Vec::new(), planes: Vec::new(), rounds: Vec::new(), error };
     order.iter().filter_map(|f| if let Some(Surface::Plane { normal, .. }) = f.surface { Some(normal) } else { None }).for_each(|n| known.direction(n));
     let mut out: Vec<Tidy> = Vec::new();
-    let mut own: Vec<usize> = Vec::new();
     known.planes = order.iter().filter_map(|f| if let Some(Surface::Plane { point, normal }) = f.surface { Some((point, normal)) } else { None }).collect();
     for f in order {
         let (Some(s), points) = (&f.surface, points(mesh, &f.triangles)) else { continue };
         if let Some(t) = out.iter_mut().find(|t| t.ideal && on(&t.surface, &points, error)) {
             t.triangles.extend(&f.triangles);
+            t.parts.push(f.triangles.len());
             continue;
         }
         let ideal = known.ideal(s, &points);
+        // Beside an axis known already, it is rather about that one (decision 556-p31.4).
+        let beside = |s: &Surface| matches!(s, Surface::Cylinder { origin, axis, .. } if known.axes.iter().all(|(o, k)| geom::norm(geom::cross(*k, *axis)) > 1e-9 || geom::norm(geom::cross(geom::sub(*o, *origin), *axis)) > 1e-9));
+        let ideal = if ideal.as_ref().is_some_and(beside) { known.about(s, &points, 10.0).or(ideal) } else { ideal };
         // A few triangles can lie on nearly any cylinder: its radius says whether it is one.
         let ideal = ideal.filter(|s| f.triangles.len() >= FEW || !matches!(s, Surface::Cylinder { radius, .. } if (radius * 4.0).fract() != 0.0));
-        let ideal = ideal.or_else(|| known.about(s, &points)).or_else(|| known.coned(s, &points));
+        let ideal = ideal.or_else(|| known.about(s, &points, 4.0)).or_else(|| known.coned(s, &points));
         let (s, ideal) = (ideal.as_ref().unwrap_or(s).clone(), ideal.is_some() || matches!(s, Surface::Plane { .. }));
         if let Surface::Cylinder { origin, axis, radius } = s
             && ideal
@@ -97,18 +102,16 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         {
             known.axes.push((apex, axis));
         }
-        own.push(f.triangles.len());
-        out.push(Tidy { surface: s, triangles: f.triangles.clone(), ideal });
+        out.push(Tidy { surface: s, triangles: f.triangles.clone(), parts: vec![f.triangles.len()], ideal });
     }
     // A face that nothing was fitted to, as a few of its triangles are another's.
     for f in model.faces.iter().filter(|f| f.surface.is_none() && f.triangles.len() >= FEW) {
         if let Some(ring) = known.ring(&points(mesh, &f.triangles)) {
-            own.push(f.triangles.len());
-            out.push(Tidy { surface: ring, triangles: f.triangles.clone(), ideal: true });
+            out.push(Tidy { surface: ring, triangles: f.triangles.clone(), parts: vec![f.triangles.len()], ideal: true });
         }
     }
     // All the pieces of a cone together say best how it narrows (decision 556-p29.2).
-    for (t, _) in out.iter_mut().zip(own).filter(|(t, own)| t.ideal && t.triangles.len() > *own) {
+    for t in out.iter_mut().filter(|t| t.ideal && t.parts.len() > 1) {
         if let Surface::Cone { .. } = t.surface
             && let Some(cone) = known.coned(&t.surface, &points(mesh, &t.triangles))
         {
@@ -224,18 +227,18 @@ impl Known {
     /// A point on the axis along `d` through `p`: a known axis, or one at round numbers.
     fn axis(&self, p: V3, d: V3) -> V3 {
         let near = self.axes.iter().find(|(q, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12 && geom::norm(geom::sub(across(*q, d), across(p, d))) <= 2.5 * self.error);
-        near.map_or_else(|| across(p, d).map(|v| typed(v, self.error)), |(q, _)| across(*q, d))
+        near.map_or_else(|| round_about(p, d, self.error).unwrap_or_else(|| across(p, d).map(|v| typed(v, self.error))), |(q, _)| across(*q, d))
     }
 
-    /// The cylinder about an axis known already that a short arc's points lie on, at a radius on a
-    /// quarter of a millimetre. A short arc says little of its own middle (decision 556-p16.1).
-    fn about(&self, s: &Surface, points: &[V3]) -> Option<Surface> {
+    /// The cylinder about an axis known already that a short arc's points lie on, at a radius that is
+    /// a whole number of `steps` to the millimetre. A short arc says little of its own middle (decision 556-p16.1).
+    fn about(&self, s: &Surface, points: &[V3], steps: f64) -> Option<Surface> {
         let Surface::Cylinder { axis, .. } = s else { return None };
         let d = self.along(*axis, points)?;
         self.axes.iter().filter(|(_, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12).find_map(|(origin, axis)| {
             let far = |p: &V3| geom::norm(geom::cross(geom::sub(*p, *origin), *axis));
             let middle = points.iter().map(far).sum::<f64>() / points.len() as f64;
-            let radius = (middle * 4.0).round() / 4.0;
+            let radius = (middle * steps).round() / steps;
             let round = Surface::Cylinder { origin: *origin, axis: *axis, radius };
             (radius > 0.0 && (middle - radius).abs() <= self.error && on(&round, points, self.error)).then_some(round)
         })
@@ -378,6 +381,22 @@ impl Known {
         let height = beside.unwrap_or_else(|| if (angle.tan() - 1.0).abs() < 1e-9 { typed(height, self.error) } else { height });
         height.is_finite().then(|| Surface::Cone { apex: geom::add(on, geom::scale(d, height)), axis: d, half_angle: angle })
     }
+}
+
+/// The axis along `d` through `p`, where it is one of several turned about the origin: a round distance
+/// from it at a round angle, and not at round numbers along the axes, which move it off its circle
+/// (decision 556-p31.2).
+fn round_about(p: V3, d: V3, error: f64) -> Option<V3> {
+    let up = (0..3).find(|k| d[*k].abs() > 1.0 - 1e-9)?;
+    let (i, j) = ((up + 1) % 3, (up + 2) % 3);
+    if [p[i], p[j]].iter().all(|v| round(*v, error).is_some()) {
+        return None;
+    }
+    let (_, far) = round(p[i].hypot(p[j]), error).filter(|(_, far)| *far > 0.0)?;
+    let angle = typed_angle(p[j].atan2(p[i]).to_degrees(), error / far)?.to_radians();
+    let mut at = [0.0; 3];
+    (at[i], at[j]) = (far * angle.cos(), far * angle.sin());
+    Some(at)
 }
 
 /// The point near `origin` whose axis along `d` is the closest to `r` from all `points`.
@@ -537,8 +556,8 @@ mod tests {
         };
         // As its own points have it: 2 mm beside the axis.
         let fitted = Surface::Cylinder { origin: [2.0, 0.0, 0.3], axis: up, radius: 24.0 };
-        assert_eq!(known.about(&fitted, &arc(26.003)), Some(Surface::Cylinder { origin: [0.0; 3], axis: up, radius: 26.0 }));
-        assert_eq!(known.about(&fitted, &arc(26.1)), None);
+        assert_eq!(known.about(&fitted, &arc(26.003), 4.0), Some(Surface::Cylinder { origin: [0.0; 3], axis: up, radius: 26.0 }));
+        assert_eq!(known.about(&fitted, &arc(26.1), 4.0), None);
     }
 
     #[test]
@@ -584,5 +603,16 @@ mod tests {
         // A wall is no ring.
         let wall: Vec<V3> = (0..60).flat_map(|i| (0..=8).map(move |k| turned(22.0 + f64::from(k), 7.25 * f64::from(k), f64::from(6 * i).to_radians()))).collect();
         assert_eq!(known.ring(&wall), None);
+    }
+
+    #[test]
+    fn a_centre_turned_about_the_origin_stays_on_its_circle() {
+        let up = [0.0, 0.0, 1.0];
+        // 60 degrees round from (16, 0), to 0.01 mm.
+        let at = round_about([8.0, 13.858, 3.0], up, 0.005).unwrap();
+        assert!((at[0] - 8.0).abs() < 1e-9 && (at[1] - 192.0_f64.sqrt()).abs() < 1e-9 && at[2] == 0.0, "{at:?}");
+        // At round numbers along both axes it is there, and at no round distance it is not turned.
+        assert_eq!(round_about([6.0, 8.0, 0.0], up, 0.005), None);
+        assert_eq!(round_about([8.0, 13.79, 0.0], up, 0.005), None);
     }
 }
