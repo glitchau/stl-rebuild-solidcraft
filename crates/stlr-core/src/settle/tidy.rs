@@ -100,6 +100,13 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         own.push(f.triangles.len());
         out.push(Tidy { surface: s, triangles: f.triangles.clone(), ideal });
     }
+    // A face that nothing was fitted to, as a few of its triangles are another's.
+    for f in model.faces.iter().filter(|f| f.surface.is_none() && f.triangles.len() >= FEW) {
+        if let Some(ring) = known.ring(&points(mesh, &f.triangles)) {
+            own.push(f.triangles.len());
+            out.push(Tidy { surface: ring, triangles: f.triangles.clone(), ideal: true });
+        }
+    }
     // All the pieces of a cone together say best how it narrows (decision 556-p29.2).
     for (t, _) in out.iter_mut().zip(own).filter(|(t, own)| t.ideal && t.triangles.len() > *own) {
         if let Surface::Cone { .. } = t.surface
@@ -247,6 +254,28 @@ impl Known {
             let apex = geom::add(*origin, geom::scale(*axis, h - r / slope));
             let cone = (slope.is_finite() && slope.abs() > 1e-3).then(|| self.cone(apex, *axis, slope.abs().atan(), points)).flatten()?;
             on(&cone, points, self.error).then_some(cone)
+        })
+    }
+
+    /// The fillet that goes round an axis known already which `points` lie on, but for a few
+    /// (decision 556-p30.1).
+    fn ring(&self, points: &[V3]) -> Option<Surface> {
+        self.axes.iter().find_map(|(origin, axis)| {
+            // In a section through the axis, its points are on an arc.
+            let at: Vec<[f64; 2]> = points.iter().map(|p| geom::sub(*p, *origin)).map(|v| [geom::norm(geom::cross(v, *axis)), geom::dot(v, *axis)]).collect();
+            let off = |(c, r): &([f64; 2], f64), p: &[f64; 2]| ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs();
+            let mut arc = crate::fit::circle_fit(&at)?;
+            for _ in 0..3 {
+                // Again without the points that are furthest off.
+                let mut far: Vec<f64> = at.iter().map(|p| off(&arc, p)).collect();
+                far.sort_by(f64::total_cmp);
+                let most = far[(far.len() - 1) * (STRAY - 1) / STRAY].max(self.error);
+                let near: Vec<[f64; 2]> = at.iter().filter(|p| off(&arc, p) <= most).copied().collect();
+                arc = crate::fit::circle_fit(&near)?;
+            }
+            let ([major, level], minor) = arc;
+            let ring = Surface::Torus { centre: geom::add(*origin, geom::scale(*axis, level)), axis: *axis, major, minor };
+            (minor < major).then(|| self.ideal(&ring, points)).flatten().filter(|s| matches!(s, Surface::Torus { .. }))
         })
     }
 
@@ -540,5 +569,20 @@ mod tests {
         assert!((major - 31.3073).abs() < 1e-4, "{major}");
         // One that is 0.05 mm further out doesn't touch it.
         assert_eq!(on_cone(&ring(31.36), &cone, 0.005), None);
+    }
+    #[test]
+    fn a_face_with_a_few_stray_points_is_a_ring_about_a_known_axis() {
+        let up = [0.0, 1.0, 0.0];
+        let known = Known { directions: vec![up], axes: vec![([0.0, 7.0, 0.0], up)], planes: Vec::new(), rounds: Vec::new(), error: 0.005 };
+        let two = |v: f64| (v * 100.0).round() / 100.0;
+        let turned = |far: f64, high: f64, a: f64| [two(far * a.cos()), two(high), two(far * a.sin())];
+        let arc = (0..60).flat_map(|i| (0..=8).map(move |k| (f64::from(6 * i).to_radians(), f64::from(10 * k).to_radians())));
+        let mut points: Vec<V3> = arc.map(|(a, b)| turned(31.3 - 1.5 * b.cos(), 56.5 + 1.5 * b.sin(), a)).collect();
+        // Points of the wall under it.
+        points.extend((0..12).map(|i| turned(29.5, 54.0, f64::from(i) * 0.05)));
+        assert_eq!(known.ring(&points), Some(Surface::Torus { centre: [0.0, 56.5, 0.0], axis: up, major: 31.3, minor: 1.5 }));
+        // A wall is no ring.
+        let wall: Vec<V3> = (0..60).flat_map(|i| (0..=8).map(move |k| turned(22.0 + f64::from(k), 7.25 * f64::from(k), f64::from(6 * i).to_radians()))).collect();
+        assert_eq!(known.ring(&wall), None);
     }
 }
