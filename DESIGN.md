@@ -286,6 +286,7 @@ Each change is kept only if the test still passes:
 
 - **The check:** exact distances both ways, the residual regions, and the area beyond tolerance.
 - **Both ways** (decisions 216 and 221): the check also classifies the STL's test points (`sample`: points standing off each side of its surface, and through its volume by winding number) against the solid with `inspect.classify_points`. It reports `both_ways`: the STL's area whose points the solid holds on the wrong side, missing and extra, and the volume.
+- **SolidCraft's own comparison** (`compare.rs`, `inspect.compare`, issue #431) runs first. In doubt, a place is asked about only in and near its regions (decision 431-p4.1), and the test points' sides come from the model's mesh and from it where they can (decision 431-p5.1). A design that the check's mesh made look off is "within tolerance" where SolidCraft found nothing off at any place in doubt and no region counts (decision 431-p3.1). One body of several, and the routes, are checked without it.
 - **Choosing between results** (the designer tree and the routes, when the tree isn't usable) takes the larger of the STL's area beyond tolerance and that share, so an uncut slot counts.
 - **Gaps:** the faces no feature explains, and every other place where the solid and the STL part, on either of them, each with its area and place, which way it is off and which feature may be wrong (decision 160-p1.2). They are listed in the reply and in the Program's `leftovers`.
 - **Marks** (`marks.rs`, decision 160-p3.1): each missing feature is also a SolidCraft note in the design, at its largest gap, on the annotation plane "Missing features". It says the gap's `text` (decision 160-p2b.1). Another run replaces its own notes and leaves the user's.
@@ -569,6 +570,8 @@ Each source file, once. A file's own first lines say more. A pull request that a
 | `host.rs` | SolidCraft's interfaces as plain Rust |
 | `heap.rs` | How much memory the plugin's data takes, and when the reading must end for it |
 | `form.rs` | What a form fills in by itself |
+| `compare.rs` | SolidCraft's own comparison with the STL, and what it settles |
+| `sides.rs` | On which side of the model each test point of the check lies |
 | `same_mesh.rs` | Whether a mesh body in the design is the STL just read |
 | `mended.rs` | The faults mended in a run's STL, for the reply |
 | `reading.rs` | The `read` entry |
