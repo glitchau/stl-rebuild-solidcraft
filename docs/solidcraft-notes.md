@@ -1,6 +1,6 @@
 # SolidCraft: what a command plugin can and can't do
 
-Facts about SolidCraft that shape how STL Rebuild builds features, as of **SolidCraft 0.77.0** (2026-12-30), the version that `build.sh` names. A line marked *(tried)* was tried on 0.77.0 with a script of its own. The other lines are in use by the plugin on 0.77.0, or give the version they were seen on. The state of each issue is its state on 2026-12-30. Go through this file when the version changes, and take out what no longer holds.
+Facts about SolidCraft that shape how STL Rebuild builds features, as of **SolidCraft 0.80.0** (2027-01-02), the version that `build.sh` names. A line marked *(tried)* was tried on 0.77.0 with a script of its own. The other lines are in use by the plugin on 0.80.0, or give the version they were seen on. The state of each issue is its state on 2027-01-02. Go through this file when the version changes, and take out what no longer holds.
 
 ## The plugin runtime
 
@@ -77,30 +77,23 @@ No new workaround is added.
 
 ## What SolidCraft refuses, or gets wrong without a message
 
-From the release notes of 0.70.0 to 0.77.0 and the issues still open. The check finds the wrong ones, and the reply names them as gaps.
+From the release notes of 0.70.0 to 0.80.0 and the issues still open. The check finds the wrong ones, and the reply names them as gaps.
 
 - **Fillets:**
   - refused: a round that would swallow a hole or a boss, or that runs into the round of the opposite edge. The message says where. `fit: "reduce"` makes the largest that fits;
   - refused: one at the foot of a rounded step, larger than the flat part of the wall, with a hole, slot, rib or pin in the way (0.76.0). SolidCraft's advice is to make the hole or slot after it;
-  - refused: the three edges at a recess's corner when the radius equals the recess's depth. They build at 0.001 mm less (#42385, open);
   - wrong: at the foot of a round boss exactly as wide as the flat between two rounded edges, the round is 4 to 13% off (0.75.0);
-  - wrong: at the foot of a rib close beside a slot, pocket or groove, a radius larger than the strip between them can leave a ridge along the slot (#42356, open);
+  - told: a warning says when the next size change could move a fillet or chamfer to another edge (0.80.0);
   - a copied fillet or chamfer rounds its own edge, or stops with a message where that edge can't be told apart.
 - **Chamfers** that are too large can take minutes to be refused: on a loft's foot (#38005, open), or on the rims of a bored ball (#38239, open).
 - **Shells:**
-  - refused: a wall that is too thick, and a cone with round notches in its rim (#38794, open);
-  - wrong: much of a block with slots can stay solid (#37404, open), and a body of two touching solids can come out with one of them filled (#41481, open);
-  - wrong: the wall round a closed hollow is left out when the body is several separate solids (#37666, open);
-  - wrong: a round bar with an open end can lose the wall round a hole that breaks through that end (#40796, open).
+  - refused: a wall that is too thick;
+  - wrong: much of a block with slots can stay solid (#37404, open), and a body of two touching solids can come out with one of them filled (#41481, open).
 - **Joins and cuts:**
   - refused: a join that would lose part of a body, a cut that would lose a whole piece, and a cut that leaves the body whole although its tool lies inside it;
-  - wrong: a slot across a turned block can leave out one of the pieces (#39048, open), and two pieces of one ball can join into a body without a volume (#38714, open).
+  - wrong: a slot across a turned block can leave out one of the pieces (#39048, open).
 - **Lofts:** a wall that crosses itself is refused.
 - **Circular patterns:** an angle that stacks all copies on the original is refused, and one that stacks some gives a warning.
-- **Sizes that can't be changed later:**
-  - where a point on a sketch's x axis has its distance from the origin as a dimension, Auto Constrain adds the same length again as a horizontal distance, and the size can't be changed any more *(tried; #43966, open)*. On the y axis, or with a horizontal distance, it can;
-  - a hole on a pattern copy's face is lost when a size splits that face (#41120, open);
-  - Auto Constrain leaves out the tangent where a line meets an arc on the sketch's origin (#43833, open).
 
 ## Geometry and the kernel
 
@@ -172,7 +165,7 @@ From the release notes of 0.70.0 to 0.77.0 and the issues still open. The check 
 - **Describe the need generically.** Never name this plugin or what it does: write "a command plugin that builds features from geometry it has measured".
 - Sign posts "Written with help from Claude Code."
 
-**Open issues that matter here** (state on 2026-12-30):
+**Open issues that matter here** (state on 2027-01-02):
 
 | Issue | What | Effect |
 |---|---|---|
@@ -184,7 +177,6 @@ From the release notes of 0.70.0 to 0.77.0 and the issues still open. The check 
 | #43666 | A folder picked for one run isn't enough for `file.insert_mesh` | The STL has to be open first |
 | #22139 | Joins that nearly coincide fail | Exact shared numbers between features |
 | #2963 | A cut on a face can leave a sheet of no thickness | None is worked around |
-| #41120, #43833 | A changed size loses a hole, or is refused | Goldens and the user's STLs whose sizes can't all change |
-| #42385 | Three fillets at a recess's corner | Missing fillets (#400 here) |
+| #42629 | One of two holes from sketch points isn't made on a plane that leans by a millionth | Directions are snapped to the axes first |
 
-Two requests are open too: a section as curves without a sketch (#27922), and features switched on and off in a parameter variant (#27925).
+Two requests were met: `inspect.section.curves` gives a section as curves without a sketch (0.79.0), and a parameter variant can switch features on and off (0.78.0). The plugin uses neither yet.
