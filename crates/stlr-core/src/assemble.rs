@@ -2436,12 +2436,15 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         // The hollow of a room's ceiling after the room it goes on up from, whose corners are
         // rounded first (decision 9-p20.9).
         let over = |i: usize, j: usize| matches!(&all[i].shape, Shape::Loft(l) if !l.adds) && all[j].kind == Kind::Pocket && all[j].walls.iter().any(|w| all[i].faces.contains(&w.face) || all[i].walls.iter().any(|x| x.face == w.face));
+        // The shell after a cut that makes a face its wall follows, such as the dish across a cap's top
+        // (decision 617-p4.3).
+        let follows = |i: usize, j: usize| matches!(&all[i].shape, Shape::Shell(sh) if cuts(j) && all[j].faces.iter().any(|f| sh.outer.contains(f)));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
             let pos = pending.iter().position(|&i| {
                 let deeper = |&j: &usize| matches!((&all[i].shape, &all[j].shape), (Shape::Hole(h), Shape::Hole(wide)) if h.goes_on_from(wide, part.tol));
-                if pending.iter().any(deeper) || waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j) || over(i, j))) {
+                if pending.iter().any(deeper) || waits(i, &pending) || pending.iter().any(|&j| j != i && (between(i, j) || above(i, j) || over(i, j) || follows(i, j))) {
                     return false;
                 }
                 all[i].needs.iter().all(|&f| order.iter().any(|&j| all[j].faces.contains(&f) || all[j].walls.iter().any(|w| w.face == f)))

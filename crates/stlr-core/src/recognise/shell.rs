@@ -181,6 +181,10 @@ fn with_feet(part: &Part, most: f64) -> Option<Candidate> {
             }
         }
     }
+    // A dish and the wall's inside behind it look like a bore and its outside too, the other way round.
+    let radius = |f: u32| if let Some(Surface::Cylinder { radius, .. }) = part.surface(f) { *radius } else { 0.0 };
+    let dishes: Vec<(u32, u32)> = pairs.iter().filter(|x| radius(x.1) > radius(x.0)).map(|x| (x.1, x.0)).collect();
+    pairs.retain(|x| !dishes.contains(&(x.0, x.1)));
     // The thickness most inner area pairs at.
     let mut best: Option<(f64, f64)> = None;
     for &(_, _, t) in &pairs {

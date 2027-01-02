@@ -245,6 +245,12 @@ fn loft(part: &Part, frame: &Frame, faces: &[u32], ring: &[u32], ends: &[Vec<u32
     if l1 - l0 <= 10.0 * tol {
         return None;
     }
+    // The wall lies between its sections. Round the whole of a hollow body, from one side of a wall to
+    // the other, it goes far past them (decision 617-p4.2).
+    let past = 0.25 * (l1 - l0);
+    if ring.iter().flat_map(|&f| &part.verts[f as usize]).any(|p| !(l0 - past..=l1 + past).contains(&frame.level(*p))) {
+        return None;
+    }
     let on = |(chain, level, other): (&Vec<u32>, f64, f64)| -> Option<Vec<u32>> {
         let kept: Vec<u32> = chain.iter().copied().filter(|&v| (height(v) - level).abs() <= tol).collect();
         ((other - level).abs() <= 0.25 * (l1 - l0) && 2 * kept.len() >= chain.len()).then_some(kept)
