@@ -4563,8 +4563,11 @@ impl Reading {
         follow::ball_ends_follow(&mut t.program);
         follow::sides_radial(&mut t.program);
         follow::sides_touch(&mut t.program);
-        // A twisted outline turns as a whole, and a knurl is cut into a plain one.
-        if self.twist.is_none() && self.knurl.is_none() {
+        if let Some(w) = &self.twist {
+            coil::twist_features(t, w, &w.faces(&self.model));
+        }
+        // A knurl is cut into a plain outline.
+        if self.knurl.is_none() {
             teeth::teeth_repeat(t, self.tol);
         }
         follow::counts_named(&mut t.program, &|q| self.mesh.contains(q));
@@ -4572,9 +4575,6 @@ impl Reading {
         follow::path_sizes(&mut t.program);
         follow::loft_sizes(&mut t.program);
         coil::track_features(t, &self.tracks, self.tol);
-        if let Some(w) = &self.twist {
-            coil::twist_features(t, w, &w.faces(&self.model));
-        }
         if let Some(k) = &self.knurl {
             match &k.grooves {
                 Some(g) => knurl_feature(t, k, g),
