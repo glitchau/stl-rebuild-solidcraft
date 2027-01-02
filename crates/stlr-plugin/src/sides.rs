@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn near_the_surface_the_comparison_tells_only_away_from_its_regions() {
-        let found = Ok(json!({"identical": false, "unlisted_regions": 0, "warnings": [], "sampling": {"spacing_mm": 0.5}, "regions": [{"bbox": {"min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 11.0]}}]}));
+        let found = Ok(json!({"identical": false, "unlisted_regions": 0, "warnings": [], "sampling": {"spacing_mm": 0.5, "points_a": 900}, "regions": [{"bbox": {"min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 11.0]}}]}));
         let agreed = Agreed::of(&found).unwrap();
         // By the comparison alone: the side wall agrees, the top is asked about, and so are the points in the volume.
         assert_eq!(sides(&cuboid([10.0; 3])[1..], 1000.0, Some(&agreed)), [None, None, None, Some(Held::Inside), None]);
