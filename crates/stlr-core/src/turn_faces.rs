@@ -581,6 +581,7 @@ fn profile(mesh: &Mesh, model: &FaceModel, origin: V3, d: V3, tol: f64, root: Op
         if lp.area() <= close * close {
             return Err("a profile loop has no area".into());
         }
+        let lp = crate::profile::on_circles(lp);
         loops.push(if lp.signed_area() < 0.0 { lp.reversed() } else { lp });
     }
     let alternatives = alternatives(mesh, model, origin, d, close, &full, &nodes, &pieces, &left);
