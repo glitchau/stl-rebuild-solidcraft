@@ -557,10 +557,14 @@ pub fn candidates(part: &Part, max_dirs: usize) -> Vec<Candidate> {
     if !out.iter().any(|c| c.kind == Kind::Shell)
         && let Some(shell) = loft::hollow(part, &out)
     {
-        // The hollow is no cut then.
-        out.retain(|c| !matches!(&c.shape, Shape::Loft(l) if !l.adds) || c.faces.iter().any(|f| !shell.faces.contains(f)));
         out.push(shell);
     }
+    // What a shell hollows is no loft's cut (decision 617-p4.2).
+    if let Some(hollow) = out.iter().find(|c| c.kind == Kind::Shell).map(|c| c.faces.clone()) {
+        out.retain(|c| !matches!(&c.shape, Shape::Loft(l) if !l.adds) || c.faces.iter().any(|f| !hollow.contains(f)));
+    }
+    let stems: Vec<Candidate> = out.iter().filter(|c| c.kind == Kind::Shell).flat_map(|c| shell::stems(part, c, &out)).collect();
+    out.extend(stems);
     step("revolves");
     out.extend(revolve::revolves(part));
     out.iter_mut().for_each(|c| arm::into_hubs(part, c));

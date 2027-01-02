@@ -153,6 +153,26 @@ fn closed(part: &Part, inner: &[u32], blends: &[u32]) -> bool {
     faces().all(|&f| part.model.loops.get(f as usize).is_some_and(|ls| ls.iter().flat_map(|l| &l.edges).all(|e| own(e.other))))
 }
 
+/// The bodies among `found` whose walls all end at one round face of the `shell`'s inside, as bosses on
+/// it, drawn from their own flat end: a key cap's stem on its dished ceiling (decision 617-p4.4).
+pub fn stems(part: &Part, shell: &Candidate, found: &[Candidate]) -> Vec<Candidate> {
+    let round = |g: &u32| !matches!(part.surface(*g), Some(Surface::Plane { .. }));
+    found
+        .iter()
+        .filter_map(|c| {
+            let Shape::Prism(p) = &c.shape else { return None };
+            // Flat at one end only, and as deep as its deepest wall.
+            let side = part.cap_side(*c.faces.first()?, p.frame.normal)?;
+            if c.kind != Kind::Prism || !p.adds || c.walls.is_empty() || !c.short.is_empty() || c.faces.iter().any(|&f| part.cap_side(f, p.frame.normal) != Some(side)) {
+                return None;
+            }
+            let meets = |g: &u32| c.walls.iter().all(|w| part.sharp.neighbours(w.face).iter().any(|(o, k)| o == g && *k == EdgeKind::Concave));
+            let on = shell.faces.iter().copied().filter(round).find(meets)?;
+            Some(Candidate { kind: Kind::Boss, needs: vec![on], ..c.clone() })
+        })
+        .collect()
+}
+
 /// The shell, if the part is one.
 ///
 /// Where the STL has a closed hollow, more than feet may stand on the outside: an eye on a float's
@@ -312,6 +332,59 @@ mod tests {
             }
         }
         Mesh::weld(&soup, 1e-9)
+    }
+
+    /// A square cap 18 wide at its foot whose walls lean in 0.294 for 1, with a dish of 30 across its
+    /// whole top, hollowed from below to a wall of 1.5.
+    fn cap() -> Mesh {
+        const N: usize = 30;
+        let lean: f64 = 0.294;
+        let wall = 1.5 * (1.0 + lean * lean).sqrt();
+        // The top at (i, j): where the dish of `r` is, in from walls that start at `half`.
+        let top = |half: f64, r: f64, i: usize, j: usize| -> V3 {
+            let (u, v) = (2.0 * i as f64 / N as f64 - 1.0, 2.0 * j as f64 / N as f64 - 1.0);
+            let mut h = 36.0 - r;
+            for _ in 0..40 {
+                h = 36.0 - (r * r - (u * (half - lean * h)).powi(2)).sqrt();
+            }
+            [u * (half - lean * h), v * (half - lean * h), h]
+        };
+        let mut soup = Soup::default();
+        let mut quad = |a: V3, b: V3, c: V3, d: V3| soup.triangles.extend([[a, b, c], [a, c, d]]);
+        for (half, r, out) in [(9.0, 30.0, true), (9.0 - wall, 31.5, false)] {
+            let mut put = |a: V3, b: V3, c: V3, d: V3| if out { quad(a, b, c, d) } else { quad(d, c, b, a) };
+            let foot = |k: usize| half * (2.0 * k as f64 / N as f64 - 1.0);
+            for i in 0..N {
+                for j in 0..N {
+                    put(top(half, r, i, j), top(half, r, i + 1, j), top(half, r, i + 1, j + 1), top(half, r, i, j + 1));
+                }
+                let (p, q) = (foot(i), foot(i + 1));
+                put([p, -half, 0.0], [q, -half, 0.0], top(half, r, i + 1, 0), top(half, r, i, 0));
+                put([half, p, 0.0], [half, q, 0.0], top(half, r, N, i + 1), top(half, r, N, i));
+                put([q, half, 0.0], [p, half, 0.0], top(half, r, i, N), top(half, r, i + 1, N));
+                put([-half, q, 0.0], [-half, p, 0.0], top(half, r, 0, i), top(half, r, 0, i + 1));
+            }
+        }
+        // The rim, looking down.
+        for k in 0..N {
+            let at = |half: f64, k: usize| half * (2.0 * k as f64 / N as f64 - 1.0);
+            let (o, i) = (9.0, 9.0 - wall);
+            quad([at(o, k + 1), -o, 0.0], [at(o, k), -o, 0.0], [at(i, k), -i, 0.0], [at(i, k + 1), -i, 0.0]);
+            quad([o, at(o, k + 1), 0.0], [o, at(o, k), 0.0], [i, at(i, k), 0.0], [i, at(i, k + 1), 0.0]);
+            quad([at(o, k), o, 0.0], [at(o, k + 1), o, 0.0], [at(i, k + 1), i, 0.0], [at(i, k), i, 0.0]);
+            quad([-o, at(o, k), 0.0], [-o, at(o, k + 1), 0.0], [-i, at(i, k + 1), 0.0], [-i, at(i, k), 0.0]);
+        }
+        Mesh::weld(&soup, 1e-9)
+    }
+
+    /// Its walls are no loft from one side of a wall to the other, its ceiling is the larger cylinder,
+    /// and the dish is cut before the hollow (issue #617).
+    #[test]
+    fn a_dished_cap_is_hollowed_after_its_dish() {
+        let mesh = cap();
+        assert!(mesh.stats().closed(), "{:?}", mesh.stats());
+        let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Cap");
+        assert!(off < 0.01 && t.kinds.iter().map(|k| k.1).eq(["extrude", "cut", "shell"]), "{off} {:?}", t.kinds);
     }
 
     #[test]

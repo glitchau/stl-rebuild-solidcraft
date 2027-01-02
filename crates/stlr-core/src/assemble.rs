@@ -2436,9 +2436,10 @@ fn build_with(part: &Part, all: &[Candidate], body_name: &str, chosen: Vec<usize
         // The hollow of a room's ceiling after the room it goes on up from, whose corners are
         // rounded first (decision 9-p20.9).
         let over = |i: usize, j: usize| matches!(&all[i].shape, Shape::Loft(l) if !l.adds) && all[j].kind == Kind::Pocket && all[j].walls.iter().any(|w| all[i].faces.contains(&w.face) || all[i].walls.iter().any(|x| x.face == w.face));
-        // The shell after a cut that makes a face its wall follows, such as the dish across a cap's top
-        // (decision 617-p4.3).
-        let follows = |i: usize, j: usize| matches!(&all[i].shape, Shape::Shell(sh) if cuts(j) && all[j].faces.iter().any(|f| sh.outer.contains(f)));
+        // The shell after a cut that makes a face its wall follows, such as the dish across a cap's top,
+        // where the base doesn't make that face itself (decision 617-p4.3).
+        let own = |f: &u32| all[base].faces.contains(f) || all[base].walls.iter().any(|w| w.face == *f);
+        let follows = |i: usize, j: usize| matches!(&all[i].shape, Shape::Shell(sh) if cuts(j) && all[j].faces.iter().any(|f| sh.outer.contains(f) && !own(f)));
         let mut guard = 0;
         while !pending.is_empty() && guard < 1000 {
             guard += 1;
