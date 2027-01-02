@@ -4792,8 +4792,9 @@ fn numbered(parameters: &[Parameter], plane: &program::Plane) -> program::Plane 
 /// cut's sketch plane, square to the axis, lies. The cut stays where it was drawn when the size
 /// changes: golden end-cap-drain's L-grooves, drawn on its spigot, no longer reached the spigot
 /// 10% larger, and the chamfer on the edge they split lost it. A sweep's section the same
-/// ([`swept_from`]).
+/// ([`swept_from`]). A length keeps its name where the cut's plane goes with it ([`on_lengths`]).
 pub(crate) fn cut_from(program: &mut Program) {
+    let gone_with = on_lengths(program);
     let mut names: Vec<String> = Vec::new();
     for (k, f) in program.features.iter().enumerate() {
         if let Op::Sweep(sw) = &f.op
@@ -4809,13 +4810,14 @@ pub(crate) fn cut_from(program: &mut Program) {
         };
         // What the later cuts are drawn from: radii about the axis, and places along it.
         let (mut radii, mut places) = (Vec::new(), Vec::new());
-        for g in &program.features[k + 1..] {
+        for (j, g) in program.features.iter().enumerate().skip(k + 1) {
             let Op::Extrude { sketch, operation: program::Operation::Cut, .. } = &g.op else { continue };
             // Where the cut is drawn, its plane's offset by its value when it is a parameter.
             let plane = &numbered(&program.parameters, &sketch.plane);
             if let Some(o) = world_of(plane, [0.0, 0.0])
                 && let (Some(x), Some(y)) = (world_of(plane, [1.0, 0.0]), world_of(plane, [0.0, 1.0]))
                 && geom::dot(geom::cross(geom::sub(x, o), geom::sub(y, o)), axis.dir).abs() > 1.0 - 1e-9
+                && !gone_with.contains(&j)
             {
                 places.push(off(o).1);
             }
@@ -4846,6 +4848,60 @@ pub(crate) fn cut_from(program: &mut Program) {
     for n in names {
         unname(program, &n);
     }
+}
+
+/// Puts what starts at the end of a turned base on that end (#131 part 6): a cut's world plane, or a
+/// hole's, is as far from the origin as the length of the base that runs from the origin to it. A
+/// screw's hexagon socket then goes with the top of its head, and the head's height is a size to
+/// change. Gives the features moved so.
+fn on_lengths(program: &mut Program) -> Vec<usize> {
+    // Each length from the origin: along which axis, to where, and its name.
+    let Some((Feature { op: Op::Revolve { sketch, axis, angle: None, .. }, .. }, rest)) = program.features.split_first_mut() else { return Vec::new() };
+    let curves: Vec<&program::Curve> = sketch.loops.iter().flatten().collect();
+    let value = |n: &str| program.parameters.iter().find(|p| p.name == n).map(|p| p.value);
+    let mut lengths: Vec<(f64, &str)> = Vec::new();
+    for d in sketch.dimensions.iter().filter(|d| d.kind == DimensionKind::Length) {
+        let (Some(c), Some(v)) = (curves.get(d.curve), value(&d.name)) else { continue };
+        let (Some(a), Some(b)) = (world_of(&sketch.plane, c.start()), world_of(&sketch.plane, c.end())) else { continue };
+        let (a, b) = (geom::dot(a, axis.dir), geom::dot(b, axis.dir));
+        let (from, to) = if a.abs() < b.abs() { (a, b) } else { (b, a) };
+        if from.abs() <= 1e-6 && (to.abs() - v).abs() <= 1e-4 {
+            lengths.push((to, &d.name));
+        }
+    }
+    // The size that puts a plane with normal `n` at `v`.
+    let at = |n: V3, v: f64| {
+        let along = geom::dot(n, axis.dir);
+        let (to, name) = lengths.iter().find(|(to, _)| along.abs() > 1.0 - 1e-9 && (to * along - v).abs() <= 1e-4)?;
+        Some(Size::Expr(if to * along > 0.0 { (*name).to_string() } else { format!("-{name}") }))
+    };
+    let mut moved = Vec::new();
+    for (k, f) in rest.iter_mut().enumerate() {
+        let plane = match &mut f.op {
+            Op::Extrude { sketch, operation: program::Operation::Cut, .. } => &mut sketch.plane,
+            Op::Hole(h) if h.plane.is_none() && (h.at.len() == 1 || h.pattern.is_some()) => {
+                let Some(d) = h.direction else { continue };
+                let Some(w) = [WorldPlane::XY, WorldPlane::XZ, WorldPlane::YZ].into_iter().find(|w| geom::dot(w.axes().0, d).abs() > 1.0 - 1e-9) else { continue };
+                let v = geom::dot(h.at[0], w.axes().0);
+                if h.at.iter().all(|p| (geom::dot(*p, w.axes().0) - v).abs() <= 1e-4)
+                    && let Some(offset) = at(w.axes().0, v)
+                {
+                    h.plane = Some(Plane::World { world: w, offset });
+                    moved.push(k + 1);
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if let Plane::World { world, offset } = plane
+            && let Size::Number(v) = offset
+            && let Some(by) = at(world.axes().0, *v)
+        {
+            *offset = by;
+            moved.push(k + 1);
+        }
+    }
+    moved
 }
 
 /// A round branch starts from the axis of the turned base it stands on, as a designer draws it and
@@ -6328,6 +6384,38 @@ mod tests {
         let mut at = Program::from_json(&json.replace(r#"{"world": "XZ", "offset": 0}"#, r#"{"world": "XZ", "offset": "z"}"#).replace(r#"{"name": "e", "value": 10}"#, r#"{"name": "e", "value": 10}, {"name": "z", "value": 0}"#)).unwrap();
         cut_from(&mut at);
         assert_eq!(at.parameters.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), vec!["e", "z"]);
+    }
+
+    #[test]
+    fn a_cut_and_a_hole_at_a_revolves_end_go_with_its_length() {
+        // A screw along Z: a head 8 high, up from the origin, on a shank down to -25. A socket and a hole
+        // in the head's top, and a slot drawn on the shank's end.
+        let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "screw",
+          "parameters": [{"name": "all", "value": 33}, {"name": "head", "value": 8}, {"name": "shank", "value": 25}],
+          "features": [{"id": "Base", "kind": "revolve", "operation": "new", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]},
+            "sketch": {"plane": {"world": "XZ", "offset": 0},
+                       "loops": [[{"line": [[0, -8], [0, 25]]}, {"line": [[0, 25], [4, 25]]}, {"line": [[4, 25], [4, 0]]}, {"line": [[4, 0], [6, 0]]}, {"line": [[6, 0], [6, -8]]}, {"line": [[6, -8], [0, -8]]}]],
+                       "dimensions": [{"name": "all", "type": "length", "curve": 0}, {"name": "head", "type": "length", "curve": 4}, {"name": "shank", "type": "length", "curve": 2}]}},
+           {"id": "Socket", "kind": "extrude", "operation": "cut",
+            "sketch": {"plane": {"world": "XY", "offset": 8}, "loops": [[{"circle": {"center": [0, 0], "radius": 3}}]]},
+            "extent": {"distance": 4, "direction": "negative"}},
+           {"id": "Hole", "kind": "hole", "at": [[0, 0, 8]], "direction": [0, 0, -1], "diameter": 2, "depth": 6},
+           {"id": "Slot", "kind": "extrude", "operation": "cut",
+            "sketch": {"plane": {"world": "XY", "offset": -25}, "loops": [[{"circle": {"center": [0, 0], "radius": 1}}]]},
+            "extent": {"distance": 1, "direction": "positive"}}]}"#;
+        let mut p = Program::from_json(json).unwrap();
+        cut_from(&mut p);
+        let offset = |k: usize| match &p.features[k].op {
+            Op::Extrude { sketch: program::Sketch { plane: Plane::World { offset, .. }, .. }, .. } | Op::Hole(program::Hole { plane: Some(Plane::World { offset, .. }), .. }) => offset.clone(),
+            _ => panic!("a world plane"),
+        };
+        assert_eq!([1, 2, 3].map(offset), ["head", "head", "-shank"].map(|e| Size::Expr(e.to_string())));
+        assert_eq!(p.parameters.len(), 3);
+        assert_eq!(p.check(), Ok(()));
+        // A head that doesn't start at the origin has no length to go with, and its sizes lose their names.
+        let mut off = Program::from_json(&json.replace("[4, 0]", "[4, 1]").replace("[6, 0]", "[6, 1]").replace(r#""value": 8}"#, r#""value": 9}"#).replace(r#""value": 25}"#, r#""value": 24}"#)).unwrap();
+        cut_from(&mut off);
+        assert!(off.parameters.is_empty(), "{:?}", off.parameters);
     }
 
     #[test]
