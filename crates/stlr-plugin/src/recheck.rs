@@ -221,15 +221,17 @@ fn moved(mesh: &Mesh, measured: &Value, tolerance: f64) -> Option<V3> {
 /// One body against its STL, as a rebuild's reply says it. `alone`: the STL holds no other one.
 fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f64, alone: bool) -> Result<Value, PluginError> {
     host::progress(0.1, "Comparing the part with the STL");
-    let mut check = rebuild::check_faces(mesh, body, tolerance, &[])?;
+    let compared = alone.then(|| compare::ask(body, reference, tolerance));
+    let agreed = compared.as_ref().and_then(compare::Agreed::of);
+    let mut check = rebuild::check_faces(mesh, body, tolerance, &[], agreed.as_ref())?;
     let places = check["places"].take();
     let places = places.as_array().map_or(&[][..], Vec::as_slice);
     if let Some(c) = check.as_object_mut() {
         c.remove("still");
         c.remove("listed");
     }
-    if alone {
-        check["compare"] = compare::compare(mesh, body, reference, tolerance, &check);
+    if let Some(compared) = &compared {
+        check["compare"] = compare::compare(mesh, compared, tolerance, &check);
     }
     // As a rebuild says it: nothing that the check's own mesh made look off was real.
     compare::settle(&mut check, places.is_empty());

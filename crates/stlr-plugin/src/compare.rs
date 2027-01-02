@@ -23,20 +23,54 @@ const LEVEL: f64 = 0.999_998_5;
 /// The verdict of a design that fits.
 const WITHIN: &str = "within tolerance";
 
-/// What SolidCraft says of `body` and the mesh `reference`, for the reply's `check.compare`, which
-/// [`settle`] judges by. Where it can't compare the two, it says why. `check` is
-/// the plugin's own check of `body` against `mesh`, which `reference` was made from.
-pub fn compare(mesh: &Mesh, body: &str, reference: &str, tolerance: f64, check: &Value) -> Value {
+/// SolidCraft's comparison of `body` and the mesh `reference`, or why it can't compare them. Asked for
+/// before the check, which then asks about points only where the two differ ([`Agreed`]).
+pub fn ask(body: &str, reference: &str, tolerance: f64) -> Result<Value, String> {
     if tolerance < FINEST {
-        return json!({"error": format!("SolidCraft compares to {FINEST} mm at best")});
+        return Err(format!("SolidCraft compares to {FINEST} mm at best"));
     }
-    match step("inspect.compare", json!({"a": body, "b": reference, "tolerance": tolerance, "measure_regions": false, "max_regions": REGIONS})) {
+    step("inspect.compare", json!({"a": body, "b": reference, "tolerance": tolerance, "measure_regions": false, "max_regions": REGIONS}))
+}
+
+/// What it `found`, for the reply's `check.compare`, which [`settle`] judges by. `check` is the
+/// plugin's own check of the body against `mesh`, which the reference was made from.
+pub fn compare(mesh: &Mesh, found: &Result<Value, String>, tolerance: f64, check: &Value) -> Value {
+    match found {
         Ok(found) => {
             let sag = check["deviation"]["stl_facet_sag_mm"].as_f64().unwrap_or(0.0);
-            let depths = facet_depths(mesh, &points(&found), sag);
-            told(&found, &depths, tolerance)
+            let depths = facet_depths(mesh, &points(found), sag);
+            told(found, &depths, tolerance)
         }
         Err(why) => json!({"error": why}),
+    }
+}
+
+/// Where SolidCraft found the two surfaces within the tolerance of each other, without any allowance
+/// for the STL's facets: everywhere but in and near its regions.
+pub struct Agreed {
+    boxes: Vec<(V3, V3)>,
+    /// How much a region may be larger than its box: two of the pieces that one sample stands for.
+    reach: f64,
+}
+
+impl Agreed {
+    /// `None` where that isn't known of all of both surfaces: a region without a box or not listed, or
+    /// a warning (a face not read, a point not measured or in no region).
+    pub fn of(found: &Result<Value, String>) -> Option<Agreed> {
+        let found = found.as_ref().ok()?;
+        let whole = found["warnings"].as_array().is_some_and(Vec::is_empty) && found["unlisted_regions"].as_u64() == Some(0);
+        let spacing = found["sampling"]["spacing_mm"].as_f64()?;
+        let side = |r: &Value, k: &str| serde_json::from_value::<V3>(r["bbox"][k].clone()).ok();
+        let boxes = found["regions"].as_array()?.iter().map(|r| side(r, "min").zip(side(r, "max"))).collect::<Option<Vec<_>>>()?;
+        // Without a region it must say so itself.
+        (whole && (!boxes.is_empty() || found["identical"] == true)).then_some(Agreed { boxes, reach: 2.0 * spacing })
+    }
+
+    /// Whether the two surfaces agree all over the box round `points`, which are on or near one of
+    /// them, and `by` round it.
+    pub fn at(&self, points: &[V3], by: f64) -> bool {
+        let far = self.reach + by;
+        !self.boxes.iter().any(|(lo, hi)| (0..3).all(|k| points.iter().any(|p| p[k] >= lo[k] - far) && points.iter().any(|p| p[k] <= hi[k] + far)))
     }
 }
 
@@ -165,6 +199,21 @@ mod tests {
         for compare in [json!({"counted": 1, "warnings": []}), json!({"counted": 0, "warnings": ["a face"]}), json!({"error": "no"}), Value::Null] {
             assert_eq!(after(compare, true), (false, true));
         }
+    }
+
+    #[test]
+    fn the_surfaces_agree_away_from_every_region() {
+        let found = |regions: Value, more: u64, warnings: Value| Ok(json!({"identical": regions == json!([]), "regions": regions, "unlisted_regions": more, "warnings": warnings, "sampling": {"spacing_mm": 0.5}}));
+        let region = json!([{"bbox": {"min": [0.0, 0.0, 0.0], "max": [2.0, 4.0, 6.0]}}]);
+        let agreed = Agreed::of(&found(region.clone(), 0, json!([]))).unwrap();
+        // The samples are 0.5 mm apart, so what is off can reach past the box.
+        assert!(!agreed.at(&[[1.0, 1.0, 1.0]], 0.1) && !agreed.at(&[[3.05, 1.0, 1.0]], 0.1) && agreed.at(&[[3.15, 1.0, 1.0]], 0.1));
+        // A long facet that reaches over the region, with its corners and its middle outside.
+        assert!(!agreed.at(&[[-9.0, 1.0, 1.0], [30.0, 1.0, 1.0], [30.0, 2.0, 1.0]], 0.1));
+        assert!(Agreed::of(&found(json!([]), 0, json!([]))).unwrap().at(&[[0.0; 3]], 1.0));
+        // Not all of it was compared, or nothing says where a region is.
+        assert!(Agreed::of(&found(region.clone(), 1, json!([]))).is_none() && Agreed::of(&found(region, 0, json!(["a face"]))).is_none());
+        assert!(Agreed::of(&found(json!([{"side": "only_in_a"}]), 0, json!([]))).is_none() && Agreed::of(&Err("no".to_string())).is_none());
     }
 
     #[test]
