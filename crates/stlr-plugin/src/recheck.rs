@@ -232,9 +232,7 @@ fn one(mesh: &Mesh, body: &str, reference: &str, measured: &Value, tolerance: f6
         check["compare"] = compare::compare(mesh, body, reference, tolerance, &check);
     }
     // As a rebuild says it: nothing that the check's own mesh made look off was real.
-    if check["verdict"] != "within tolerance" {
-        check["confirmed"] = json!(places.is_empty());
-    }
+    compare::settle(&mut check, places.is_empty());
     host::progress(0.7, "Naming what is left");
     let mut gaps: Vec<Value> = designer::place_gaps(places, 0)?.into_iter().map(|g| g.0).collect();
     designer::describe(&mut gaps, mesh);

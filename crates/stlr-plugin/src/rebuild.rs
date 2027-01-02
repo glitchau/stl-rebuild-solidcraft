@@ -263,8 +263,12 @@ pub fn complete(reply: &Value) -> String {
     }
     let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
     let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
+    let counted = match reply["check"]["compare"]["counted"].as_u64() {
+        Some(n) if n > 0 => format!(". SolidCraft's comparison of the two whole surfaces counts {n} region(s) as further off, in `check.compare`: look at those if the part must fit closely"),
+        _ => String::new(),
+    };
     // What a round of the STL lacks of its circle, between two of its corners, is no fault of the model.
-    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds")
+    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds{counted}")
 }
 
 /// A reply of `build` with what came of the Program given, by [`design`]'s rule, as a rebuild's
