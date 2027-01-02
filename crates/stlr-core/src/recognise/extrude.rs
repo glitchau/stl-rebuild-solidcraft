@@ -1346,7 +1346,8 @@ pub fn tapered(part: &Part, d: V3) -> Vec<Candidate> {
             let outer = part.sharp.loops.get(c as usize).and_then(|ls| ls.iter().find(|l| l.outer));
             outer.is_some_and(|l| l.edges.iter().all(|x| walls.iter().any(|w| w.0 == x.other)))
         };
-        if kept().any(|c| part.cap_side(c, e).is_some() && shown(c)) {
+        // But only up to the lean of a wall: a steeper block has no other reading (decision 617-p1.1).
+        if walls.iter().all(|w| part.lean(w.0, e).is_some()) && kept().any(|c| part.cap_side(c, e).is_some() && shown(c)) {
             continue;
         }
         // The part's own flat end, past a chamfer or round that takes the walls' end off.
@@ -1581,6 +1582,17 @@ pub(crate) mod walled_tests {
         let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Nut");
         assert!(off < 0.01 && t.gaps.is_empty(), "{off} {:?}", t.gaps);
         assert_eq!(t.kinds.iter().map(|k| k.1).collect::<Vec<_>>(), ["extrude", "cut", "cut", "cut", "cut"], "{:?}", t.kinds);
+    }
+
+    #[test]
+    fn a_block_that_tapers_at_any_angle_is_one_extrude() {
+        for deg in [8.0f64, 14.0, 16.0, 30.0, 45.0] {
+            // 24 x 18 at its foot, 8.5 high.
+            let d = 8.5 * deg.to_radians().tan();
+            let mesh = super::super::loft::tests::stacked(&[(12.0, 9.0, 0.0), (12.0 - d, 9.0 - d, 8.5)]);
+            let (t, off, _) = crate::assemble::search::search_tree(&mesh, 0.05, u64::MAX, crate::assemble::search::WORK, "Foot");
+            assert!(off < 0.001 && t.kinds.iter().map(|k| k.1).eq(["extrude"]), "{deg}: {off} {:?}", t.kinds);
+        }
     }
 
     #[test]
