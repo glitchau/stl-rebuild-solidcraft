@@ -1,5 +1,6 @@
 //! An outline that repeats round a circle, a gear's or a ratchet's, as a plain disc and one tooth or
-//! one gap between teeth in a circular pattern (decision 443-p3.1).
+//! one gap between teeth in a circular pattern (decision 443-p3.1). Where the outline twists on its
+//! way, the tooth does, and the disc stays plain (decision 440-p6.1).
 
 use super::{Tree, add_param, numbered, world_of};
 use crate::geom;
@@ -23,8 +24,8 @@ struct Teeth {
 /// Draws the base of `t` as a disc with one tooth or gap in a pattern, where its outline repeats.
 pub(super) fn teeth_repeat(t: &mut Tree, tol: f64) {
     let Some(Feature { id, op: Op::Extrude { sketch, extent, operation: Operation::New }, .. }) = t.program.features.first() else { return };
-    let plain = sketch.ellipse.is_none() && sketch.free.is_empty() && sketch.curves.is_empty() && sketch.regions.is_empty() && !sketch.section && !sketch.group;
-    if !plain || extent.taper.is_some() || extent.twist.is_some() {
+    let plain = sketch.ellipse.is_none() && sketch.free.is_empty() && sketch.curves.is_empty() && sketch.regions.is_empty() && !sketch.section;
+    if !plain || extent.taper.is_some() {
         return;
     }
     let (id, extent, plane) = (id.clone(), extent.clone(), sketch.plane.clone());
@@ -32,6 +33,12 @@ pub(super) fn teeth_repeat(t: &mut Tree, tol: f64) {
         let (count, about) = repeats(lp, 0.2 * tol)?;
         // Everything else drawn with it lies inside its roots.
         let others = sketch.loops.iter().enumerate().filter(|(j, _)| *j != k).flat_map(|(_, l)| l).map(|c| reach(c, about)).fold(0.0, f64::max);
+        // A twist turns all that is drawn, and a group keeps the shape of it all: only the teeth then.
+        // And it turns about their middle, or the disc would not stay where it is.
+        let alone = sketch.loops.len() == 1 || (extent.twist.is_none() && !sketch.group);
+        if !alone || extent.twist.as_ref().is_some_and(|t| (t.about[0] - about[0]).hypot(t.about[1] - about[1]) > 0.2 * tol) {
+            return None;
+        }
         Some((k, about, one_of(lp, count, about, others, tol)?))
     }) else {
         return;
@@ -48,7 +55,9 @@ pub(super) fn teeth_repeat(t: &mut Tree, tol: f64) {
     let dir = geom::cross(geom::sub(x, o), geom::sub(y, o)).map(super::round6);
 
     let name = add_param(&mut t.program.parameters, format!("{}_diameter", id.to_lowercase().replace(' ', "_")), 2.0 * found.disc, "profile.diameter", Unit::Mm);
-    let Op::Extrude { sketch, .. } = &mut t.program.features[0].op else { return };
+    let Op::Extrude { sketch, extent: round, .. } = &mut t.program.features[0].op else { return };
+    round.twist = None;
+    sketch.group = false;
     sketch.loops[k] = vec![Curve::Circle { center: about, radius: found.disc }];
     for d in &mut sketch.dimensions {
         for c in std::iter::once(&mut d.curve).chain(d.to.as_mut()).filter(|c| **c > first) {
@@ -303,6 +312,29 @@ mod tests {
         let t = read(&wheel(&[(22.0, -2.5), (22.0, 2.5), (17.5, 5.0), (17.5, 13.0)], &[0, 2], 20)).unwrap();
         assert_eq!((t.count, t.disc, t.cut, t.one.len()), (20, 22.0, true, 4));
         assert!(matches!(t.one[1], Curve::Arc { radius, .. } if radius == 17.5), "{:?}", t.one);
+    }
+
+    #[test]
+    fn a_twisted_gear_is_a_plain_disc_with_one_twisted_tooth() {
+        let json = r#"{"schema": "stl-rebuild.program/1", "body_name": "gear", "parameters": [{"name": "turn", "value": 15, "unit": "deg"}],
+          "features": [{"id": "Base", "kind": "extrude", "operation": "new",
+            "sketch": {"plane": {"world": "XY", "offset": 0}, "loops": [[{"circle": {"center": [0, 0], "radius": 1}}]], "group": true},
+            "extent": {"distance": 10, "direction": "positive", "twist": {"angle": "turn", "about": [0, 0]}}}]}"#;
+        let gear = |about: P2| {
+            let mut program = program::Program::from_json(json).unwrap();
+            let Op::Extrude { sketch, extent, .. } = &mut program.features[0].op else { panic!() };
+            sketch.loops = vec![wheel(&[(22.0, -2.5), (22.0, 2.5), (17.5, 5.121), (17.5, 12.879)], &[2], 20)];
+            extent.twist.as_mut().unwrap().about = about;
+            let mut t = Tree { program, gaps: Vec::new(), explained: 1.0, kinds: vec![("Base".into(), "extrude")], chosen: Vec::new() };
+            teeth_repeat(&mut t, 0.05);
+            t.program
+        };
+        let p = gear([0.0; 2]);
+        let drawn = |k: usize| if let Op::Extrude { sketch, extent, .. } = &p.features[k].op { (sketch.loops[0].len(), sketch.group, extent.twist.is_some()) } else { panic!() };
+        assert_eq!((p.features.len(), drawn(0), drawn(1)), (3, (1, false, false), (4, false, true)));
+        assert_eq!(p.check(), Ok(()));
+        // One that turns about another point is no disc.
+        assert_eq!(gear([1.0, 0.0]).features.len(), 1);
     }
 
     #[test]
