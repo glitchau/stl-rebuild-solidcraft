@@ -220,10 +220,10 @@ impl AsBuilt {
     }
 }
 
-/// The warnings of a list of features, each with its feature's name, less the numbers in it (a
-/// place moves with the sizes).
+/// The warnings of a list of features, each with its feature's name, less the numbers in it and
+/// their signs (a place moves with the sizes; decision 556-p7.3).
 fn warnings(features: &Value) -> Vec<(&str, String)> {
-    let text = |w: &str| w.chars().filter(|c| !c.is_ascii_digit()).collect();
+    let text = |w: &str| w.chars().filter(|c| !c.is_ascii_digit() && *c != '-').collect();
     features.as_array().into_iter().flatten().filter_map(|f| Some((f["name"].as_str()?, text(f["warning"].as_str()?)))).collect()
 }
 
@@ -319,6 +319,9 @@ mod tests {
         let built = json!([{"name": "Slot 1", "warning": null}, {"name": "Chamfer 1", "warning": "4 edges are still sharp; a point on each: (60.000, 0.000)"}]);
         assert_eq!(broken(&changed, &built), ["Slot 1", "Slot 1 pattern"]);
         assert_eq!(broken(&changed, &json!([])).len(), 3);
+        // A place past the origin has a sign.
+        let past = json!([{"name": "Chamfer 1", "warning": "4 edges are still sharp; a point on each: (-2.598, -1.500)"}]);
+        assert_eq!(broken(&changed, &past), ["Slot 1", "Slot 1 pattern"]);
         assert!(broken(&reply(&[]), &built).is_empty());
     }
 }
