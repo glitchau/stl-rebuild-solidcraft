@@ -12,6 +12,9 @@ use crate::surface::Surface;
 
 use super::{Candidate, Kind, Part, Prism, Shape};
 
+/// How far inside an arm's side the part is looked for, in mm.
+const HAIR: f64 = 0.01;
+
 /// Draws the solid prism `c` into each round piece of the part that its outline is notched by.
 pub fn into_hubs(part: &Part, c: &mut Candidate) {
     let Shape::Prism(p) = &mut c.shape else { return };
@@ -60,11 +63,14 @@ fn drawn_in(part: &Part, p: &Prism, k: usize) -> Option<[Seg; 3]> {
         (inside(qa) && inside(qb) && dot(sub(qb, qa), sub(*b0, *a1)) > 0.0).then_some((qa, qb))
     };
     let to = p.to.unwrap_or(p.sketch);
-    // Whether the part is solid along both sides down to `depth`.
+    // Whether the part is solid along both sides down to `depth`, a hair inside them: a side that runs
+    // along the piece's own wall is on the STL's surface (decision 556-p21.1).
     let solid = |(qa, qb): (P2, P2)| {
+        let Some(u) = unit(sub(qb, qa)) else { return false };
         [(*a1, qa), (*b0, qb)].iter().filter(|(from, end)| dot(sub(*end, *from), sub(*end, *from)).sqrt() > 0.02).all(|(from, end)| {
             [0.25, 0.5, 0.75, 0.98].iter().all(|t| {
-                let q = [from[0] + t * (end[0] - from[0]), from[1] + t * (end[1] - from[1])];
+                let side = if *from == *a1 { HAIR } else { -HAIR };
+                let q = [from[0] + t * (end[0] - from[0]) + side * u[0], from[1] + t * (end[1] - from[1]) + side * u[1]];
                 [0.02, 0.5, 0.98].iter().all(|w| part.mesh.contains(p.frame.to3(q, p.sketch + w * (to - p.sketch))))
             })
         })
@@ -164,6 +170,31 @@ pub(crate) mod tests {
             let made: Vec<&String> = tree.program.features.iter().map(|f| &f.id).collect();
             assert!(off <= 1e-3 && tree.gaps.is_empty() && made.len() == 3, "{hub:?} {end:?} {off} {made:?}");
         }
+    }
+
+    /// The corner of the arm's side and the end's wall is found 0.03 mm before the end's axis.
+    #[test]
+    fn an_arm_whose_side_stops_short_of_the_axis_is_drawn_into_its_end() {
+        let mesh = round_lever([0.0, 20.0], [3.0, 17.0]);
+        let (tree, model, cands) = crate::assemble::tree_and_candidates(&mesh, 0.05, u64::MAX, "Lever");
+        assert!(!tree.program.features.is_empty());
+        let (blends, tol) = (crate::blends::blends(&mesh, &model), 0.05);
+        let sharp = crate::sharp::sharp(&model, &blends, tol);
+        let part = Part::new(&mesh, &model, &sharp, &blends, tol);
+        let mut arm = cands.into_iter().find(|c| matches!(&c.shape, Shape::Prism(p) if c.kind == Kind::Prism && p.outer.segs.len() == 4)).expect("the arm");
+        let Shape::Prism(p) = &mut arm.shape else { unreachable!() };
+        let near = |q: P2| (q[0] - 80.0).abs() < 1e-6 && q[1].abs() > 6.9;
+        let k = p.outer.segs.iter().position(|s| near(s.start()) && near(s.end())).expect("its end at the axis");
+        let n = p.outer.segs.len();
+        let (a, b) = (p.outer.segs[k].start(), p.outer.segs[k].end());
+        let back = |q: P2| [79.97, q[1] * (1.0 + 0.03 * 0.0247 / 7.0)];
+        let (a, b) = (back(a), back(b));
+        if let Seg::Line { b: e, .. } = &mut p.outer.segs[(k + n - 1) % n] { *e = a }
+        if let Seg::Line { a: e, .. } = &mut p.outer.segs[(k + 1) % n] { *e = b }
+        p.outer.segs[k] = Seg::Arc { c: [80.0, 0.0], r: 7.0, a, b, ccw: p.outer.signed_area() < 0.0 };
+        into_hubs(&part, &mut arm);
+        let Shape::Prism(p) = &arm.shape else { unreachable!() };
+        assert!(matches!(&p.outer.segs[k], Seg::Line { a, b } if (a[0] - 80.0).abs() < 1e-6 && (b[0] - 80.0).abs() < 1e-6), "{:?}", p.outer.segs);
     }
 
     #[test]
