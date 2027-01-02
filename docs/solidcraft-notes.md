@@ -178,5 +178,7 @@ From the release notes of 0.70.0 to 0.80.0 and the issues still open. The check 
 | #22139 | Joins that nearly coincide fail | Exact shared numbers between features |
 | #2963 | A cut on a face can leave a sheet of no thickness | None is worked around |
 | #42629 | One of two holes from sketch points isn't made on a plane that leans by a millionth | Directions are snapped to the axes first |
+| #46690 | `inspect.compare` is 10 to 200 times slower in 0.80.0 where curved faces cut each other | The check of such a part takes minutes |
+| #46763 | A fillet where a branch's axis misses the pipe's by 0.0000002 to 0.000001 mm is refused | Plane origins are not rounded |
 
 Two requests were met: `inspect.section.curves` gives a section as curves without a sketch (0.79.0), and a parameter variant can switch features on and off (0.78.0). The plugin uses neither yet.
