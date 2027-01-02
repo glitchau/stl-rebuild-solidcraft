@@ -111,7 +111,9 @@ pub fn off_share(reply: &Value) -> f64 {
     let surface = check["both_ways"]["surface_off_share"].as_f64().unwrap_or(0.0);
     let volume = check["both_ways"]["volume_off_share"].as_f64().unwrap_or(0.0);
     let rebuilt_side = check["rebuilt_beyond_area"]["share"].as_f64().unwrap_or(0.0);
-    stl_side.max(surface).max(volume).max(rebuilt_side).min(1.0)
+    // What only the check's own mesh made look off is off nowhere (decision 431-p3.1).
+    let by_mesh = if check["confirmed"] == true && check["verdict"] == "within tolerance" { 0.0 } else { stl_side.max(rebuilt_side) };
+    by_mesh.max(surface).max(volume).min(1.0)
 }
 
 /// How much of the STL's volume a tree may get wrong, both ways, and still be one to finish by
@@ -2432,5 +2434,13 @@ mod tests {
         // A reply from before the rebuild's side was measured counts as before.
         let reply = json!({"check": {"beyond_area": {"share": 0.01}, "both_ways": {"surface_off_share": 0.0, "volume_off_share": 0.0}}});
         assert!((off_share(&reply) - 0.01).abs() < 1e-12);
+    }
+
+    #[test]
+    fn what_only_the_checks_mesh_made_look_off_is_no_share() {
+        let reply = |verdict: &str, confirmed: bool| json!({"check": {"verdict": verdict, "confirmed": confirmed, "beyond_area": {"share": 0.0}, "both_ways": {"surface_off_share": 0.01, "volume_off_share": 0.0}, "rebuilt_beyond_area": {"share": 0.3}}});
+        assert_eq!(off_share(&reply("within tolerance", true)), 0.01);
+        assert_eq!(off_share(&reply("outside tolerance", true)), 0.3);
+        assert_eq!(off_share(&reply("outside tolerance", false)), 0.3);
     }
 }
