@@ -20,9 +20,11 @@ const LISTED: usize = 50;
 const TOUCH: f64 = 1e-3;
 /// The cosine between two facets of one flat: under a tenth of a degree apart.
 const LEVEL: f64 = 0.999_998_5;
+/// The verdict of a design that fits.
+const WITHIN: &str = "within tolerance";
 
-/// What SolidCraft says of `body` and the mesh `reference`, for the reply's `check.compare`. Nothing
-/// is judged by it yet (decision 431-p1.1): where it can't compare the two, it says why. `check` is
+/// What SolidCraft says of `body` and the mesh `reference`, for the reply's `check.compare`, which
+/// [`settle`] judges by. Where it can't compare the two, it says why. `check` is
 /// the plugin's own check of `body` against `mesh`, which `reference` was made from.
 pub fn compare(mesh: &Mesh, body: &str, reference: &str, tolerance: f64, check: &Value) -> Value {
     if tolerance < FINEST {
@@ -36,6 +38,25 @@ pub fn compare(mesh: &Mesh, body: &str, reference: &str, tolerance: f64, check: 
         }
         Err(why) => json!({"error": why}),
     }
+}
+
+/// What the check answers where its own mesh made a right design look off: `confirmed` says whether
+/// SolidCraft found nothing off at any place in doubt. It is "within tolerance" only where the
+/// comparison of the two whole surfaces finds nothing off either (decision 431-p3.1). Each has seen
+/// designs as off that the other passed, so neither gives the verdict alone.
+pub fn settle(check: &mut Value, confirmed: bool) {
+    if check["verdict"] == WITHIN {
+        return;
+    }
+    check["confirmed"] = json!(confirmed);
+    if confirmed && fits(&check["compare"]) {
+        check["verdict"] = json!(WITHIN);
+    }
+}
+
+/// Whether SolidCraft compared all of both surfaces, and found nothing off that counts.
+fn fits(compare: &Value) -> bool {
+    compare["counted"] == 0 && compare["warnings"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// Where each region is furthest off.
@@ -127,6 +148,23 @@ mod tests {
         // The second is too far off even so, the third is on a flat facet, and one is not listed.
         assert_eq!(told["counted"], json!(3));
         assert_eq!(told["regions"].as_array().unwrap().iter().map(|r| r["counts"] == true).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[test]
+    fn a_confirmed_design_is_within_only_where_the_comparison_finds_nothing() {
+        let after = |compare: Value, confirmed: bool| {
+            let mut check = json!({"verdict": "outside tolerance", "compare": compare});
+            settle(&mut check, confirmed);
+            (check["verdict"] == WITHIN, check["confirmed"] == true)
+        };
+        let clean = json!({"counted": 0, "warnings": []});
+        assert_eq!(after(clean.clone(), true), (true, true));
+        // Something is off at a place in doubt, whatever the comparison says.
+        assert_eq!(after(clean, false), (false, false));
+        // A region counts, a face could not be read, SolidCraft could not compare, or was not asked to.
+        for compare in [json!({"counted": 1, "warnings": []}), json!({"counted": 0, "warnings": ["a face"]}), json!({"error": "no"}), Value::Null] {
+            assert_eq!(after(compare, true), (false, true));
+        }
     }
 
     #[test]

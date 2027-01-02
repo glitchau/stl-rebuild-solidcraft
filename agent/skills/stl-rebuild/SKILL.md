@@ -151,8 +151,8 @@ refine in SolidCraft, not through the Program.
 
 - **After a `build`,** read `design` and `gaps`. `complete` means that nothing is left to finish.
   `unfinished` means that `gaps` lists what this design still lacks. With `complete`, `verdict` can
-  still say `outside tolerance`: the mesh it measures is coarser than the tolerance, and SolidCraft
-  found nothing off at the places in doubt. Report both.
+  still say `outside tolerance`: SolidCraft found nothing off at the places in doubt, but its comparison
+  of the whole surfaces (`check.compare`) has regions that count, or could not be made. Report both.
 - **After adding a feature in SolidCraft,** run `stl-rebuild.check`. It needs no parameters: it finds
   the part and its STL by itself, uses the rebuild's tolerance, and changes no feature and no size. Its
   `design`, `gaps` and `verdict` mean what a rebuild's do, and `off_percent` says how much is still

@@ -789,7 +789,7 @@ fn run(params: &Value, source: &Source, given: Option<Program>) -> Result<Value,
         if small > 0 {
             notes.push(format!("the model and the STL also part in {small} spot(s) under {:.2} mm across", 10.0 * tolerance));
         }
-        check["confirmed"] = json!(places.is_empty() && gaps.is_empty());
+        crate::compare::settle(&mut check, places.is_empty() && gaps.is_empty());
         if places.len() == rebuild::PLACES {
             notes.push(format!("the model and the STL part in {} places or more: `gaps` has the largest", rebuild::PLACES));
         }

@@ -111,7 +111,9 @@ pub fn off_share(reply: &Value) -> f64 {
     let surface = check["both_ways"]["surface_off_share"].as_f64().unwrap_or(0.0);
     let volume = check["both_ways"]["volume_off_share"].as_f64().unwrap_or(0.0);
     let rebuilt_side = check["rebuilt_beyond_area"]["share"].as_f64().unwrap_or(0.0);
-    stl_side.max(surface).max(volume).max(rebuilt_side).min(1.0)
+    // What only the check's own mesh made look off is off nowhere (decision 431-p3.1).
+    let by_mesh = if check["confirmed"] == true && check["verdict"] == "within tolerance" { 0.0 } else { stl_side.max(rebuilt_side) };
+    by_mesh.max(surface).max(volume).min(1.0)
 }
 
 /// How much of the STL's volume a tree may get wrong, both ways, and still be one to finish by
@@ -263,8 +265,12 @@ pub fn complete(reply: &Value) -> String {
     }
     let stl_max = reply["check"]["deviation"]["stl_to_rebuilt"]["max_mm"].as_f64().unwrap_or(0.0);
     let confirmed = reply["check"]["confirmed_within_mm"].as_f64().unwrap_or(0.0);
+    let counted = match reply["check"]["compare"]["counted"].as_u64() {
+        Some(n) if n > 0 => format!(". SolidCraft's comparison of the two whole surfaces counts {n} region(s) as further off, in `check.compare`: look at those if the part must fit closely"),
+        _ => String::new(),
+    };
     // What a round of the STL lacks of its circle, between two of its corners, is no fault of the model.
-    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds")
+    format!("the design is complete. The verdict is `outside tolerance` because the check measures a mesh of the model, which is coarser than the tolerance: SolidCraft was asked about every place in doubt, and the model itself is right at each. No corner of the STL is more than {stl_max:.3} mm off, and nothing else more than {confirmed:.3} mm, which is the tolerance and what the STL's flat facets leave off its rounds{counted}")
 }
 
 /// A reply of `build` with what came of the Program given, by [`design`]'s rule, as a rebuild's
@@ -2428,5 +2434,13 @@ mod tests {
         // A reply from before the rebuild's side was measured counts as before.
         let reply = json!({"check": {"beyond_area": {"share": 0.01}, "both_ways": {"surface_off_share": 0.0, "volume_off_share": 0.0}}});
         assert!((off_share(&reply) - 0.01).abs() < 1e-12);
+    }
+
+    #[test]
+    fn what_only_the_checks_mesh_made_look_off_is_no_share() {
+        let reply = |verdict: &str, confirmed: bool| json!({"check": {"verdict": verdict, "confirmed": confirmed, "beyond_area": {"share": 0.0}, "both_ways": {"surface_off_share": 0.01, "volume_off_share": 0.0}, "rebuilt_beyond_area": {"share": 0.3}}});
+        assert_eq!(off_share(&reply("within tolerance", true)), 0.01);
+        assert_eq!(off_share(&reply("outside tolerance", true)), 0.3);
+        assert_eq!(off_share(&reply("outside tolerance", false)), 0.3);
     }
 }
