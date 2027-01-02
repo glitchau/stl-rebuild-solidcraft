@@ -82,7 +82,7 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
         let ideal = known.ideal(s, &points);
         // A few triangles can lie on nearly any cylinder: its radius says whether it is one.
         let ideal = ideal.filter(|s| f.triangles.len() >= FEW || !matches!(s, Surface::Cylinder { radius, .. } if (radius * 4.0).fract() != 0.0));
-        let ideal = ideal.or_else(|| known.about(s, &points));
+        let ideal = ideal.or_else(|| known.about(s, &points)).or_else(|| known.coned(s, &points));
         let (s, ideal) = (ideal.as_ref().unwrap_or(s).clone(), ideal.is_some() || matches!(s, Surface::Plane { .. }));
         if let Surface::Cylinder { origin, axis, radius } = s
             && ideal
@@ -90,6 +90,11 @@ pub(super) fn tidy(mesh: &Mesh, model: &FaceModel, error: f64) -> Vec<Tidy> {
             known.direction(axis);
             known.rounds.push((origin, axis, radius));
             known.axes.push((origin, axis));
+        }
+        if let Surface::Cone { apex, axis, .. } = s
+            && ideal
+        {
+            known.axes.push((apex, axis));
         }
         out.push(Tidy { surface: s, triangles: f.triangles.clone(), ideal });
     }
@@ -196,6 +201,22 @@ impl Known {
             let radius = (middle * 4.0).round() / 4.0;
             let round = Surface::Cylinder { origin: *origin, axis: *axis, radius };
             (radius > 0.0 && (middle - radius).abs() <= self.error && on(&round, points, self.error)).then_some(round)
+        })
+    }
+
+    /// The cone about an axis known already that a piece of a cone's points lie on. A piece's own fit
+    /// leans, as leaning and narrowing make up for each other (decision 556-p28.1).
+    fn coned(&self, s: &Surface, points: &[V3]) -> Option<Surface> {
+        let Surface::Cone { axis, .. } = s else { return None };
+        let d = self.leaning(*axis, points, 10.0)?;
+        self.axes.iter().filter(|(_, k)| geom::dot(*k, d).abs() > 1.0 - 1e-12).find_map(|(origin, axis)| {
+            // How far out the points are, as a line over how far along.
+            let at: Vec<[f64; 2]> = points.iter().map(|p| geom::sub(*p, *origin)).map(|v| [geom::dot(v, *axis), geom::norm(geom::cross(v, *axis))]).collect();
+            let [h, r] = [0, 1].map(|k| at.iter().map(|p| p[k]).sum::<f64>() / at.len() as f64);
+            let slope = at.iter().map(|p| (p[0] - h) * (p[1] - r)).sum::<f64>() / at.iter().map(|p| (p[0] - h).powi(2)).sum::<f64>();
+            let apex = geom::add(*origin, geom::scale(*axis, h - r / slope));
+            let cone = (slope.is_finite() && slope.abs() > 1e-3).then(|| self.cone(apex, *axis, slope.abs().atan(), points)).flatten()?;
+            on(&cone, points, self.error).then_some(cone)
         })
     }
 
@@ -459,5 +480,24 @@ mod tests {
         let fitted = Surface::Cylinder { origin: [2.0, 0.0, 0.3], axis: up, radius: 24.0 };
         assert_eq!(known.about(&fitted, &arc(26.003)), Some(Surface::Cylinder { origin: [0.0; 3], axis: up, radius: 26.0 }));
         assert_eq!(known.about(&fitted, &arc(26.1)), None);
+    }
+
+    #[test]
+    fn a_piece_of_a_cone_takes_an_axis_known_already() {
+        // 40 degrees of a cup's wall, 22 mm out at its foot and 30 at its rim, 58 mm up, to 0.01 mm.
+        let up = [0.0, 1.0, 0.0];
+        let known = Known { directions: vec![up], axes: vec![([0.0, 7.0, 0.0], up)], planes: Vec::new(), rounds: Vec::new(), error: 0.005 };
+        let two = |v: f64| (v * 100.0).round() / 100.0;
+        let piece = |bulge: f64| -> Vec<V3> {
+            let at = (0..=20).flat_map(|i| (0..=8).map(move |k| (f64::from(2 * i).to_radians(), 7.25 * f64::from(k))));
+            at.map(|(a, y)| (a, y, 22.0 + y * 8.0 / 58.0 + bulge * y * (58.0 - y) / 841.0)).map(|(a, y, r)| [two(r * a.cos()), two(y), two(r * a.sin())]).collect()
+        };
+        // Its own fit leans by 0.16 degrees.
+        let fitted = Surface::Cone { apex: [0.6, -164.1, -0.24], axis: geom::unit([-0.0028, 1.0, 0.0011]).unwrap(), half_angle: 0.134 };
+        assert_eq!(known.ideal(&fitted, &piece(0.0)), None);
+        let Some(Surface::Cone { apex, axis, half_angle }) = known.coned(&fitted, &piece(0.0)) else { panic!("no cone") };
+        assert!(axis == up && apex[0].hypot(apex[2]) < 1e-9 && (apex[1] + 159.5).abs() < 0.5 && (half_angle.tan() - 8.0 / 58.0).abs() < 3e-4, "{apex:?} {half_angle}");
+        // A wall that bulges by 0.1 mm is no cone.
+        assert_eq!(known.coned(&fitted, &piece(0.1)), None);
     }
 }
