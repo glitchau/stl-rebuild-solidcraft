@@ -230,16 +230,25 @@ fn warnings(features: &Value) -> Vec<(&str, String)> {
 /// The features that a changed size breaks though SolidCraft builds them: each with a warning it
 /// doesn't give in the design `as_built`, a list of its features (decisions 131-p1.1 and
 /// 131-p1.2). A cut that no longer reaches the part, a lug that comes loose or an outline that
-/// crosses itself is a warning there, not a failure.
+/// crosses itself is a warning there, not a failure. That a rounded edge now comes in pieces, each of
+/// them rounded, breaks nothing (decision 131-p4n.1).
 fn broken(changed: &Value, as_built: &Value) -> Vec<String> {
     let own = warnings(as_built);
     let mut out: Vec<String> = Vec::new();
     for w in warnings(&changed["diagnostics"]["warned"]) {
-        if !own.contains(&w) && !out.iter().any(|n| n == w.0) {
+        if !own.contains(&w) && !only_split(&w.1) && !out.iter().any(|n| n == w.0) {
             out.push(w.0.to_string());
         }
     }
     out
+}
+
+/// Whether the warning says no more than that edges now exist as several pieces, each of them blended:
+/// a hole that got wider ran into a chamfered edge, say.
+fn only_split(warning: &str) -> bool {
+    let blended = |s: &str| s == "every piece is blended";
+    let split = |s: &str| s.starts_with("the saved edge ") && s.contains(" now exists as ") && s.ends_with(" pieces");
+    warning.split("; ").any(blended) && warning.split("; ").all(|s| blended(s) || split(s))
 }
 
 #[cfg(test)]
@@ -279,6 +288,16 @@ mod tests {
         assert!(names.iter().all(|n| (1..=LABEL).contains(&n.len())), "{names:?}");
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len(), "{names:?}");
         assert_eq!(names[0], "boss_1_length +10%");
+    }
+
+    #[test]
+    fn a_rounded_edge_in_pieces_is_no_break() {
+        let split = "the saved edge `F23:bore:side:0|F7:top` now exists as 2 pieces; every piece is blended; the saved edge `F24:bore:side:0|F7:top@F8.2` now exists as 3 pieces; every piece is blended";
+        let changed = |w: &str| json!({"diagnostics": {"warned": [{"name": "Chamfer 1", "warning": w}]}});
+        assert!(broken(&changed(split), &json!([])).is_empty());
+        // Together with anything else, or with a piece left sharp, it counts.
+        assert_eq!(broken(&changed(&format!("{split}; 1 edge is still sharp")), &json!([])), ["Chamfer 1"]);
+        assert_eq!(broken(&changed("the saved edge `F7:top` now exists as 2 pieces"), &json!([])), ["Chamfer 1"]);
     }
 
     #[test]
