@@ -11,6 +11,9 @@ use crate::surface::Surface;
 /// its points, and a round number a little beside it.
 pub(super) const LOOSE: f64 = 4.0;
 
+/// A cone of less than this half angle (radians) may be a cylinder that was fitted so.
+const SLIGHT: f64 = 5e-3;
+
 /// One point in this many of a face may be another face's.
 const STRAY: usize = 25;
 
@@ -108,6 +111,9 @@ impl Known {
         match s {
             Surface::Plane { .. } => None,
             Surface::Cylinder { axis, .. } => self.along(*axis, points).and_then(|d| self.cylinder(d, points)),
+            // A part of a cylinder fitted as a cone that hardly narrows: how far it leans and how it
+            // narrows make up for each other, so its axis says less (decision 556-p24.1).
+            Surface::Cone { axis, half_angle, .. } if *half_angle < SLIGHT && self.along(*axis, points).is_none() => self.leaning(*axis, points, 5.0).and_then(|d| self.cylinder(d, points)),
             Surface::Cone { apex, axis, half_angle } => self.along(*axis, points).and_then(|d| self.cylinder(d, points).filter(fits).or_else(|| self.cone(*apex, d, *half_angle, points))),
             Surface::Sphere { centre, radius } => Some(Surface::Sphere { centre: centre.map(|v| typed(v, self.error)), radius: typed(*radius, self.error) }),
             Surface::Torus { centre, axis, major, minor } => self.along(*axis, points).map(|d| {
@@ -137,8 +143,13 @@ impl Known {
 
     /// The known direction that `axis` is, but for what the error can turn it by.
     fn along(&self, axis: V3, points: &[V3]) -> Option<V3> {
+        self.leaning(axis, points, 1.0)
+    }
+
+    /// [`Known::along`], where `axis` may lean `times` as far.
+    fn leaning(&self, axis: V3, points: &[V3], times: f64) -> Option<V3> {
         let (lo, hi) = points.iter().map(|p| geom::dot(*p, axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        let turn = (4.0 * self.error / (hi - lo).max(1e-9)).min(0.2);
+        let turn = (times * 4.0 * self.error / (hi - lo).max(1e-9)).min(0.2);
         self.directions.iter().copied().find(|k| geom::norm(geom::cross(*k, axis)) <= turn)
     }
 
@@ -299,6 +310,20 @@ mod tests {
         let r = known.touching([3.014, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points).expect("a fillet");
         assert!((r - 3.0).abs() < 2e-3, "{r}");
         assert_eq!(known.touching([3.1, 3.014, 0.0], [0.0, 0.0, 1.0], 3.019, &points), None);
+    }
+
+    /// A floor's 2 mm fillet, 30 long, as golden pocket-floor-and-rim has it at two decimals.
+    #[test]
+    fn a_fillet_fitted_as_a_slight_cone_is_a_cylinder() {
+        let planes = vec![([0.0; 3], [0.0, 1.0, 0.0]), ([0.0; 3], [0.0, 0.0, 1.0])];
+        let known = Known { directions: vec![[1.0, 0.0, 0.0]], axes: Vec::new(), planes, rounds: Vec::new(), error: 0.005 };
+        let two = |v: f64| (v * 100.0).round() / 100.0;
+        let points: Vec<V3> = (1..18).map(|a| (5.0 * f64::from(a)).to_radians()).flat_map(|a| [0.0, 30.0].map(|x| [x, two(2.0 - 2.0 * a.cos()), two(2.0 - 2.0 * a.sin())])).collect();
+        let axis = geom::unit([1.0, 0.0012, 0.0008]).unwrap();
+        let cone = |half_angle: f64| Surface::Cone { apex: geom::scale(axis, -2.0 / half_angle.tan()), axis, half_angle };
+        let Some(Surface::Cylinder { axis, radius, .. }) = known.ideal(&cone(7e-5), &points) else { panic!("no cylinder") };
+        assert!(axis == [1.0, 0.0, 0.0] && radius == 2.0, "{axis:?} {radius}");
+        assert_eq!(known.ideal(&cone(0.02), &points), None);
     }
 
     #[test]
