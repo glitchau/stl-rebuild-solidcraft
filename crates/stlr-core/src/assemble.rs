@@ -1200,12 +1200,39 @@ fn ellipse_sizes(lp: &Loop, key: &str, params: &mut Vec<Parameter>, snap_tol: f6
     Some(program::Ellipse { center: e.centre.map(|v| profile::typed(v, snap_tol)), angle: profile::snap_steps(e.angle, 0.05, &[1.0, 0.5, 0.1]), length, width })
 }
 
+/// The rectangle `lp` with its middle right on the sketch's axes where it is there but for `tol`: each
+/// pair of sides as far out as the one of them at the rounder number (decision 556-p18.1).
+fn centred(lp: &Loop, tol: f64) -> Option<Loop> {
+    let mut out = lp.clone();
+    for k in 0..2 {
+        let (lo, hi) = lp.segs.iter().map(|s| s.start()[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let off = 0.5 * (lo + hi);
+        if off.abs() <= 1e-6 || off.abs() > tol || lo >= 0.0 || hi <= 0.0 {
+            continue;
+        }
+        let places = |v: f64| [1.0, 10.0, 100.0, 1000.0].iter().position(|s| ((v * s).round() / s - v).abs() <= 1e-6).unwrap_or(4);
+        let half = if places(-lo) < places(hi) { -lo } else { hi };
+        for s in &mut out.segs {
+            if let Seg::Line { a, b } = s {
+                [a, b].into_iter().for_each(|p| p[k] = half.copysign(p[k]));
+            }
+        }
+    }
+    (out != *lp).then_some(out)
+}
+
 /// Names `lp`'s key sizes in `sk`, under `key`: a rectangle's sides (kept centred when it is),
 /// a circle's diameter, a regular polygon's one size, else what [`profile_sizes`] dimensions.
 /// `up`: as there.
 /// `whole`: the outline is the feature's own all round, so each of its sizes says something.
 fn name_sizes(sk: &mut program::Sketch, lp: &Loop, key: &str, (up, whole): (bool, bool), params: &mut Vec<Parameter>, snap_tol: f64) {
-    let settled = if whole && rectangle(lp).is_none() && lp.regular().is_none() { outline::settled(lp, up) } else { None };
+    let settled = if rectangle(lp).is_some() {
+        centred(lp, snap_tol)
+    } else if whole && lp.regular().is_none() {
+        outline::settled(lp, up)
+    } else {
+        None
+    };
     if let (Some(on), Some(first)) = (&settled, sk.loops.first_mut()) {
         *first = curves(on);
     }
@@ -6754,5 +6781,15 @@ mod tests {
         let t = Reading::new(&mesh, 0.05, u64::MAX).tree(Some(search::WORK), "Block", &[]).0;
         assert!(t.gaps.is_empty(), "{:?}", t.gaps);
         assert_eq!(t.kinds.iter().map(|k| k.1).nth(1), Some("chamfer"), "{:?}", t.kinds);
+    }
+
+    /// A 36 mm square whose one side an STL at two decimals has at 18.01 (golden fan-duct).
+    #[test]
+    fn a_rectangle_said_to_be_centred_is_drawn_centred() {
+        let of = |p: [[f64; 2]; 4]| Loop { segs: (0..4).map(|i| Seg::Line { a: p[i], b: p[(i + 1) % 4] }).collect() };
+        let square = of([[-18.0, -18.0], [18.0, -18.0], [18.0, 18.0], [-18.0, 18.0]]);
+        assert_eq!(centred(&of([[-18.0, -18.01], [18.0, -18.01], [18.0, 18.0], [-18.0, 18.0]]), 0.025), Some(square.clone()));
+        assert_eq!(centred(&square, 0.025), None);
+        assert_eq!(centred(&of([[-18.0, -18.5], [18.0, -18.5], [18.0, 18.0], [-18.0, 18.0]]), 0.025), None);
     }
 }
